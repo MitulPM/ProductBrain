@@ -1,0 +1,16 @@
+.v7-evaluation-caveat{color:var(--muted-foreground);font-size:var(--type-meta)}
+.v7-evaluation-empty{border-top:1px solid var(--border);padding-block:var(--space-6);max-width:52rem}
+.v7-evaluation-run,.v7-eval-toolbar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-3);flex-wrap:wrap}
+.v7-evaluation-run{font-size:var(--type-meta);border-block:1px solid var(--border);padding-block:var(--space-2);margin-block:var(--space-4)}
+.v7-metric-area,.v7-case-section{margin-block:var(--space-6);min-width:0}
+.v7-metric-area h2,.v7-case-section h2{margin:0}
+.v7-reference-chart{height:12rem;max-width:46rem;width:100%;margin:var(--space-4) 0;aspect-ratio:auto}
+.v7-case-link.button{white-space:normal;justify-content:start;text-align:start;height:auto;min-height:var(--control);padding:var(--space-1);border-color:transparent}
+.v7-case-detail details,.v7-evaluation-method{border-top:1px solid var(--border);padding-block:var(--space-3)}
+.v7-metric-area summary,.v7-case-detail summary,.v7-evaluation-method summary{min-height:var(--control);cursor:pointer}
+.v7-case-outcomes{list-style:none;margin:0 0 var(--space-3);padding:0;border-top:1px solid var(--border)}
+.v7-case-outcomes li{display:flex;justify-content:space-between;gap:var(--space-2);padding-block:var(--space-2);border-bottom:1px solid var(--border)}
+.v7-case-outcomes span{color:var(--muted-foreground);text-align:end}
+
+.v7-case-section{max-width:70rem}
+.v7-case-section .v7-data-table th:first-child{width:50%}

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workbench components · ProductBrain</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/views.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <main id="main" class="page component-showcase" tabindex="-1">
+    <header class="pbv-header">
+      <a href="/">Return to workbench</a>
+      <h1>Workbench components</h1>
+    </header>
+    <section class="pbv-panel" aria-labelledby="controls">
+      <h2 id="controls">Controls</h2>
+      <div class="pbv-filters">
+        <label class="pbv-control">Search <input type="search"></label>
+        <label class="pbv-control">Effective as of <input type="date"></label>
+        <button type="button" disabled>Apply filters</button>
+      </div>
+      <details><summary>Evidence details</summary><p>Choose a source version to view its exact evidence.</p></details>
+    </section>
+    <section class="pbv-panel" aria-labelledby="states">
+      <h2 id="states">Content states</h2>
+      <p role="status">No source records match these filters.</p>
+      <p class="pbv-muted">An effective date can be unknown while the version retains its recorded date.</p>
+      <div class="pbv-table-region" role="region" aria-label="Evidence metadata" tabindex="0">
+        <table>
+          <caption>Evidence metadata</caption>
+          <thead><tr><th scope="col">Field</th><th scope="col">State</th></tr></thead>
+          <tbody><tr><th scope="row">Effective date</th><td>Unknown</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

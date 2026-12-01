@@ -1,0 +1,232 @@
+{
+  "schema_version": "1.0",
+  "proposal_id": "orcharddesk-scheduled-summary-pilot-v1",
+  "product_id": "orcharddesk",
+  "scope": {
+    "root_label": "v5-skill-demo",
+    "allowed_paths": [
+      "history.md",
+      "pilot.md",
+      "observation.md"
+    ]
+  },
+  "sources": [
+    {
+      "id": "history",
+      "relative_path": "history.md",
+      "sha256": "87dfdffc922138ffe93f6e53da46b4df3e837acb7a724e0581b35b961c5c439f",
+      "source_kind": "decision",
+      "title": "OrchardDesk decision log",
+      "content": "# OrchardDesk decision log\nEffective date: 2026-04-22\nThe team deferred scheduled summaries while notification controls were incomplete.\nThe June pilot decision superseded this April deferral.\n",
+      "effective_at": "2026-04-22",
+      "recorded_at": null,
+      "synthetic": true
+    },
+    {
+      "id": "pilot",
+      "relative_path": "pilot.md",
+      "sha256": "8e03573b62399610a012d9cacb5fff32a45799ba1fa5adea02438a681b63f932",
+      "source_kind": "decision",
+      "title": "OrchardDesk pilot decision",
+      "content": "# OrchardDesk pilot decision\nEffective date: 2026-06-04\nThe product team approved a two-week pilot for administrator-only scheduled summaries.\nThe approval does not extend to workspace members.\n",
+      "effective_at": "2026-06-04",
+      "recorded_at": null,
+      "synthetic": true
+    },
+    {
+      "id": "observation",
+      "relative_path": "observation.md",
+      "sha256": "a158f9f37c96bb7528d036998897b947bf6302cfd143a9e82480deba1af8c8c7",
+      "source_kind": "observation",
+      "title": "OrchardDesk pilot observation",
+      "content": "# OrchardDesk pilot observation\nEffective date: 2026-06-25\nSeven administrators configured the pilot and four used scheduled summaries twice.\nThis records feature use. It does not establish time saved.\n",
+      "effective_at": "2026-06-25",
+      "recorded_at": null,
+      "synthetic": true
+    }
+  ],
+  "entities": [
+    {
+      "id": "scheduled-summaries",
+      "type": "feature",
+      "name": "Scheduled summaries",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "history",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The team deferred scheduled summaries while notification controls were incomplete."
+        },
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The product team approved a two-week pilot for administrator-only scheduled summaries."
+        }
+      ]
+    },
+    {
+      "id": "april-deferral",
+      "type": "decision",
+      "name": "April scheduled-summary deferral",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "history",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The team deferred scheduled summaries while notification controls were incomplete.\nThe June pilot decision superseded this April deferral."
+        }
+      ]
+    },
+    {
+      "id": "june-approval",
+      "type": "decision",
+      "name": "June administrator-only pilot approval",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The product team approved a two-week pilot for administrator-only scheduled summaries.\nThe approval does not extend to workspace members."
+        }
+      ]
+    },
+    {
+      "id": "pilot-observation",
+      "type": "observation",
+      "name": "Scheduled-summary pilot use",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "observation",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Seven administrators configured the pilot and four used scheduled summaries twice.\nThis records feature use. It does not establish time saved."
+        }
+      ]
+    }
+  ],
+  "claims": [
+    {
+      "id": "notification-controls-incomplete",
+      "subject_entity_id": "april-deferral",
+      "statement": "The team deferred scheduled summaries while notification controls were incomplete.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "history",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The team deferred scheduled summaries while notification controls were incomplete."
+        }
+      ]
+    },
+    {
+      "id": "administrator-only",
+      "subject_entity_id": "june-approval",
+      "statement": "The product team approved a two-week pilot for administrator-only scheduled summaries. The approval does not extend to workspace members.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The product team approved a two-week pilot for administrator-only scheduled summaries.\nThe approval does not extend to workspace members."
+        }
+      ]
+    },
+    {
+      "id": "pilot-usage",
+      "subject_entity_id": "pilot-observation",
+      "statement": "Seven administrators configured the pilot and four used scheduled summaries twice.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "observation",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Seven administrators configured the pilot and four used scheduled summaries twice."
+        }
+      ]
+    },
+    {
+      "id": "time-saved-not-established",
+      "subject_entity_id": "pilot-observation",
+      "statement": "This records feature use. It does not establish time saved.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "observation",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "This records feature use. It does not establish time saved."
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "june-supersedes-april",
+      "type": "SUPERSEDES",
+      "from_entity_id": "june-approval",
+      "to_entity_id": "april-deferral",
+      "evidence": [
+        {
+          "source_id": "history",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "The June pilot decision superseded this April deferral."
+        },
+        {
+          "source_id": "pilot",
+          "start_line": 2,
+          "end_line": 3,
+          "quote": "Effective date: 2026-06-04\nThe product team approved a two-week pilot for administrator-only scheduled summaries."
+        }
+      ],
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-06-04"
+    },
+    {
+      "id": "usage-measures-summaries",
+      "type": "MEASURES",
+      "from_entity_id": "pilot-observation",
+      "to_entity_id": "scheduled-summaries",
+      "evidence": [
+        {
+          "source_id": "observation",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Seven administrators configured the pilot and four used scheduled summaries twice.\nThis records feature use. It does not establish time saved."
+        }
+      ],
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-06-25"
+    },
+    {
+      "id": "usage-relates-to-approved-pilot",
+      "type": "RELATES_TO",
+      "from_entity_id": "pilot-observation",
+      "to_entity_id": "june-approval",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The product team approved a two-week pilot for administrator-only scheduled summaries."
+        },
+        {
+          "source_id": "observation",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Seven administrators configured the pilot and four used scheduled summaries twice."
+        }
+      ],
+      "epistemic_status": "inferred",
+      "effective_at": "2026-06-25"
+    }
+  ]
+}

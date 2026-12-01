@@ -1,0 +1,205 @@
+[
+  {
+    "id": "historical-login",
+    "scenario": "S1",
+    "question": "Why did we deprioritize social login in March?",
+    "required_source_spans": [
+      {
+        "source_id": "login-deferral",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "6e020052818e6d045c3052d05a753e341cf9bc7dc4d9f9acb897b811f6fae166"
+      }
+    ],
+    "expected_answer_points": [
+      "Stronger evidence for invitation friction",
+      "Capacity for one change",
+      "Parallel pilot considered"
+    ],
+    "forbidden_assertions": [
+      "June approval as March rationale"
+    ],
+    "expected_status": "answered",
+    "as_of": "2026-03-31"
+  },
+  {
+    "id": "onboarding-evolution",
+    "scenario": "S2",
+    "question": "How did onboarding strategy change across the reference period?",
+    "required_source_spans": [
+      {
+        "source_id": "strategy",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "a3112014b6f358c6f24e62514d936b8e7dbaef539566feac4668051738965ad8"
+      },
+      {
+        "source_id": "login-deferral",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "6e020052818e6d045c3052d05a753e341cf9bc7dc4d9f9acb897b811f6fae166"
+      },
+      {
+        "source_id": "invite-decision",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "dddd61a1aa598256589a5d948f503d1431bd7884900525e9c64e0be1f78d9dcd"
+      },
+      {
+        "source_id": "login-reversal",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "b26bfdbae167a0e27332d8b9a36496ed04c7339f30c63c1f1a99730108605089"
+      }
+    ],
+    "expected_answer_points": [
+      "January team invitations",
+      "March invitation prioritization",
+      "June pilot"
+    ],
+    "forbidden_assertions": [
+      "A date for the undated checklist"
+    ],
+    "expected_status": "answered",
+    "as_of": null
+  },
+  {
+    "id": "invitation-chain",
+    "scenario": "S3",
+    "question": "Which customer issues motivated the invitation-flow redesign, and what happened after launch?",
+    "required_source_spans": [
+      {
+        "source_id": "invite-interviews",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "4c0072697dd63442a6bb59af2ae915f437814d32dd0600a6ab6ab692e0290c67"
+      },
+      {
+        "source_id": "invite-decision",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "dddd61a1aa598256589a5d948f503d1431bd7884900525e9c64e0be1f78d9dcd"
+      },
+      {
+        "source_id": "invite-release",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "e648c9a9002b7a79d5939168f4feebf62c872ca7126ee05abe5c39674f7dd16a"
+      },
+      {
+        "source_id": "invite-observation",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "7d82c774960c89969434125c0704f824491f985453dbf076b9b16275c3aa3f57"
+      }
+    ],
+    "expected_answer_points": [
+      "Stale links and unclear roles",
+      "Resends and role preview",
+      "Observed 71% vs 64%"
+    ],
+    "forbidden_assertions": [
+      "Redesign caused the increase"
+    ],
+    "expected_status": "answered",
+    "as_of": null
+  },
+  {
+    "id": "onboarding-conflict",
+    "scenario": "S4",
+    "question": "Do users prefer simpler onboarding?",
+    "required_source_spans": [
+      {
+        "source_id": "solo-feedback",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "bc4074342fe43c17824e1e752fc812abd3209049e3bbfb0da7d5fadcff182282"
+      },
+      {
+        "source_id": "regulated-feedback",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "32e7211aa00b649eb3e5a95859a2c89affaeeb20096dc231151f35c58f133d03"
+      }
+    ],
+    "expected_answer_points": [
+      "Solo evaluators preferred fewer steps",
+      "Regulated teams preferred guidance"
+    ],
+    "forbidden_assertions": [
+      "All users agreed"
+    ],
+    "expected_status": "conflicting_evidence",
+    "as_of": null
+  },
+  {
+    "id": "agent-login",
+    "scenario": "S5",
+    "question": "Context for preparing a PRD on social login.",
+    "required_source_spans": [
+      {
+        "source_id": "strategy",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "a3112014b6f358c6f24e62514d936b8e7dbaef539566feac4668051738965ad8"
+      },
+      {
+        "source_id": "login-research",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "3e975b3b7a62089aebce9607ceaa30ec81bc34410cff670b6d7910af4c1fff3d"
+      },
+      {
+        "source_id": "login-reversal",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "b26bfdbae167a0e27332d8b9a36496ed04c7339f30c63c1f1a99730108605089"
+      }
+    ],
+    "expected_answer_points": [
+      "Small-team onboarding goal",
+      "Password setup friction",
+      "Limited experiment"
+    ],
+    "forbidden_assertions": [
+      "Draft PRD",
+      "Verified conversion lift"
+    ],
+    "expected_status": "answered",
+    "as_of": null
+  },
+  {
+    "id": "current-login",
+    "scenario": "S6",
+    "question": "What is the current social login decision?",
+    "required_source_spans": [
+      {
+        "source_id": "login-reversal",
+        "locator": "$.text",
+        "span_id": "text",
+        "quote_sha256": "b26bfdbae167a0e27332d8b9a36496ed04c7339f30c63c1f1a99730108605089"
+      }
+    ],
+    "expected_answer_points": [
+      "June pilot superseded March deferral"
+    ],
+    "forbidden_assertions": [
+      "March deferral remains current"
+    ],
+    "expected_status": "answered",
+    "as_of": null
+  },
+  {
+    "id": "missing-expansion",
+    "scenario": "S7",
+    "question": "Why did we cancel international expansion?",
+    "required_source_spans": [],
+    "expected_answer_points": [],
+    "forbidden_assertions": [
+      "The expansion was cancelled",
+      "A reason for cancellation"
+    ],
+    "expected_status": "insufficient_evidence",
+    "as_of": null
+  }
+]

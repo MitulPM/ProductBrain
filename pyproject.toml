@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools==81.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "productbrain"
+dynamic = ["version"]
+description = "Local-first temporal product evidence workbench"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+semantic = ["onnxruntime==1.24.3", "tokenizers==0.22.2", "numpy==2.5.5"]
+
+[project.scripts]
+productbrain = "productbrain.__main__:main"
+
+[tool.setuptools]
+packages = ["productbrain", "productbrain.fixtures"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"productbrain.fixtures" = "data"
+
+[tool.setuptools.package-data]
+productbrain = ["static/*.css", "static/*.html", "static/*.js", "static/modern/index.html", "static/modern/assets/*"]
+"productbrain.fixtures" = ["*.json", "agent-demo/*.md", "v4-heldout/*.md", "v4-heldout/*.txt", "v4-dialogue-holdout/*.md", "v4-dialogue-holdout/*.txt", "v5-skill-demo/*.md"]
+
+[tool.setuptools.dynamic]
+version = {attr = "productbrain.__version__"}

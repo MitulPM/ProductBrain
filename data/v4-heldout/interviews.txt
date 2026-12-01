@@ -1,0 +1,4 @@
+HarborDesk finance interviews
+Effective: 2026-04-02
+Billing administrators reported that assembling invoices individually takes an hour each month.
+Standard members said bulk downloads would obscure which invoice had already been filed.

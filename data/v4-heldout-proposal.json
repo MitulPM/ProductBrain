@@ -1,0 +1,492 @@
+{
+  "schema_version": "1.0",
+  "proposal_id": "harbordesk-export-scoped-review-01",
+  "product_id": "harbordesk-synthetic",
+  "scope": {
+    "root_label": "Authorized HarborDesk synthetic source folder",
+    "allowed_paths": [
+      "decision-march.md",
+      "decision-july.md",
+      "interviews.txt",
+      "late-note.md",
+      "pilot.md",
+      "undated.txt"
+    ]
+  },
+  "sources": [
+    {
+      "id": "march",
+      "relative_path": "decision-march.md",
+      "source_kind": "decision_record",
+      "title": "HarborDesk export authorization",
+      "sha256": "77d7118ec602d721e0a9b9a2cb30ea20547d01e35d677b83c1fab9163bdb3fd8",
+      "content": "# HarborDesk export authorization\nEffective: 2026-03-10\nThe March export decision deferred bulk invoice downloads until account permissions could be audited.\nThe finance team accepted single-invoice downloads in the interim.\n",
+      "effective_at": "2026-03-10",
+      "synthetic": true
+    },
+    {
+      "id": "july",
+      "relative_path": "decision-july.md",
+      "source_kind": "decision_record",
+      "title": "HarborDesk finance export decision",
+      "sha256": "bbc3bdd25f4ba457d1f46b9263508158fa02f267f0ff0339b29da5def19f466b",
+      "content": "# HarborDesk finance export decision\nEffective: 2026-07-13\nThe July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only.\nThe pilot excludes standard members.\n",
+      "effective_at": "2026-07-13",
+      "synthetic": true
+    },
+    {
+      "id": "interviews",
+      "relative_path": "interviews.txt",
+      "source_kind": "interview",
+      "title": "HarborDesk finance interviews",
+      "sha256": "71962eae93aed4e753192e4d9769947a598ff76f4c723fd973605e365a0e50a3",
+      "content": "HarborDesk finance interviews\nEffective: 2026-04-02\nBilling administrators reported that assembling invoices individually takes an hour each month.\nStandard members said bulk downloads would obscure which invoice had already been filed.\n",
+      "effective_at": "2026-04-02",
+      "synthetic": true
+    },
+    {
+      "id": "audit",
+      "relative_path": "late-note.md",
+      "source_kind": "report",
+      "title": "HarborDesk permissions audit",
+      "sha256": "82feb458df5e2f055811aecf039a1761c0fdbf650812c253184471332d62d1d2",
+      "content": "# HarborDesk permissions audit\nEffective: 2026-04-14\nThe audit found billing and workspace roles are distinct. This memo was collected after the July review.\n",
+      "effective_at": "2026-04-14",
+      "synthetic": true
+    },
+    {
+      "id": "pilot",
+      "relative_path": "pilot.md",
+      "source_kind": "observation",
+      "title": "HarborDesk finance pilot observation",
+      "sha256": "4f5ff455f0f8d9fa83ce328a1a491fa9716281bd70b908c5802e5465d8be5756",
+      "content": "# HarborDesk finance pilot observation\nEffective: 2026-08-04\nSix billing administrators entered the pilot. Four used the bulk invoice download.\nThe observation measures usage only and does not establish time saved.\n",
+      "effective_at": "2026-08-04",
+      "synthetic": true
+    },
+    {
+      "id": "notes",
+      "relative_path": "undated.txt",
+      "source_kind": "note",
+      "title": "HarborDesk notes",
+      "sha256": "0855d2467c96074281a2dd0bad36802e7d7e4cc309e1761bc2ec225e000ae60b",
+      "content": "HarborDesk notes\nSupport staff use the word Harbor for an internal test account and for a retired customer portal.\nThe author did not record an effective date for these notes.\n",
+      "effective_at": null,
+      "synthetic": true
+    }
+  ],
+  "entities": [
+    {
+      "id": "march-deferral",
+      "type": "decision",
+      "name": "March bulk invoice download deferral",
+      "evidence": [
+        {
+          "source_id": "march",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The March export decision deferred bulk invoice downloads until account permissions could be audited.\nThe finance team accepted single-invoice downloads in the interim."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "july-approval",
+      "type": "decision",
+      "name": "July bulk invoice download approval",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only.\nThe pilot excludes standard members."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "bulk-invoice-download",
+      "type": "feature",
+      "name": "Bulk invoice download",
+      "evidence": [
+        {
+          "source_id": "march",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The March export decision deferred bulk invoice downloads until account permissions could be audited."
+        },
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "billing-admins",
+      "type": "user_segment",
+      "name": "Billing administrators",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only."
+        },
+        {
+          "source_id": "interviews",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Billing administrators reported that assembling invoices individually takes an hour each month."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "standard-members",
+      "type": "user_segment",
+      "name": "Standard members",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "The pilot excludes standard members."
+        },
+        {
+          "source_id": "interviews",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "Standard members said bulk downloads would obscure which invoice had already been filed."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "permissions-audit",
+      "type": "observation",
+      "name": "Billing and workspace roles audit",
+      "evidence": [
+        {
+          "source_id": "audit",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The audit found billing and workspace roles are distinct. This memo was collected after the July review."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "billing-bulk-export-pilot",
+      "type": "experiment",
+      "name": "Billing administrator bulk export pilot",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only.\nThe pilot excludes standard members."
+        },
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Six billing administrators entered the pilot. Four used the bulk invoice download.\nThe observation measures usage only and does not establish time saved."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "pilot-usage",
+      "type": "observation",
+      "name": "Bulk export pilot usage",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Six billing administrators entered the pilot. Four used the bulk invoice download.\nThe observation measures usage only and does not establish time saved."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "billing-assembly-cost",
+      "type": "pain_point",
+      "name": "Monthly individual invoice assembly",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Billing administrators reported that assembling invoices individually takes an hour each month."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "member-filing-risk",
+      "type": "risk",
+      "name": "Standard member invoice filing ambiguity",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "Standard members said bulk downloads would obscure which invoice had already been filed."
+        }
+      ],
+      "review_status": "agent_proposed"
+    },
+    {
+      "id": "harbor-test-account",
+      "type": "product",
+      "name": "Harbor",
+      "evidence": [
+        {
+          "source_id": "notes",
+          "start_line": 2,
+          "end_line": 2,
+          "quote": "Support staff use the word Harbor for an internal test account and for a retired customer portal."
+        }
+      ],
+      "review_status": "agent_proposed",
+      "description": "Internal test account. The notes also use Harbor for a separate retired customer portal."
+    },
+    {
+      "id": "harbor-retired-portal",
+      "type": "product",
+      "name": "Harbor",
+      "evidence": [
+        {
+          "source_id": "notes",
+          "start_line": 2,
+          "end_line": 2,
+          "quote": "Support staff use the word Harbor for an internal test account and for a retired customer portal."
+        }
+      ],
+      "review_status": "agent_proposed",
+      "description": "Retired customer portal. The notes also use Harbor for a separate internal test account."
+    }
+  ],
+  "claims": [
+    {
+      "id": "deferral-reason",
+      "subject_entity_id": "march-deferral",
+      "statement": "March deferred bulk invoice downloads pending a permissions audit, with single-invoice downloads accepted in the interim.",
+      "evidence": [
+        {
+          "source_id": "march",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The March export decision deferred bulk invoice downloads until account permissions could be audited.\nThe finance team accepted single-invoice downloads in the interim."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "approval-scope",
+      "subject_entity_id": "july-approval",
+      "statement": "July approved bulk invoice downloads as a pilot for billing administrators and excluded standard members.",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only.\nThe pilot excludes standard members."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "billing-reported-time",
+      "subject_entity_id": "billing-assembly-cost",
+      "statement": "Billing administrators report spending an hour each month assembling individual invoices.",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Billing administrators reported that assembling invoices individually takes an hour each month."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "member-reported-risk",
+      "subject_entity_id": "member-filing-risk",
+      "statement": "Standard members expect bulk downloads would obscure which invoices they had filed.",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "Standard members said bulk downloads would obscure which invoice had already been filed."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "roles-distinction",
+      "subject_entity_id": "permissions-audit",
+      "statement": "The audit reports distinct billing and workspace roles. The memo says it was collected after the July review without giving a collection date.",
+      "evidence": [
+        {
+          "source_id": "audit",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The audit found billing and workspace roles are distinct. This memo was collected after the July review."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "usage-not-impact",
+      "subject_entity_id": "pilot-usage",
+      "statement": "Six administrators entered the pilot and four used bulk download. The observation establishes usage only, with no measured time savings.",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Six billing administrators entered the pilot. Four used the bulk invoice download.\nThe observation measures usage only and does not establish time saved."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "test-account-name",
+      "subject_entity_id": "harbor-test-account",
+      "statement": "Support staff use the word Harbor for an internal test account.",
+      "evidence": [
+        {
+          "source_id": "notes",
+          "start_line": 2,
+          "end_line": 2,
+          "quote": "Support staff use the word Harbor for an internal test account and for a retired customer portal."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    },
+    {
+      "id": "retired-portal-name",
+      "subject_entity_id": "harbor-retired-portal",
+      "statement": "Support staff also use the word Harbor for a retired customer portal.",
+      "evidence": [
+        {
+          "source_id": "notes",
+          "start_line": 2,
+          "end_line": 2,
+          "quote": "Support staff use the word Harbor for an internal test account and for a retired customer portal."
+        }
+      ],
+      "epistemic_status": "source_reported"
+    }
+  ],
+  "relations": [
+    {
+      "id": "july-supersedes-march",
+      "from_entity_id": "july-approval",
+      "to_entity_id": "march-deferral",
+      "type": "SUPERSEDES",
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-07-13",
+      "evidence": [
+        {
+          "source_id": "march",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The March export decision deferred bulk invoice downloads until account permissions could be audited."
+        },
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only."
+        }
+      ]
+    },
+    {
+      "id": "approval-pilot",
+      "from_entity_id": "july-approval",
+      "to_entity_id": "billing-bulk-export-pilot",
+      "type": "RELATES_TO",
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-07-13",
+      "evidence": [
+        {
+          "source_id": "july",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The July export decision superseded the March bulk export deferral and approved a pilot for billing administrators only.\nThe pilot excludes standard members."
+        }
+      ]
+    },
+    {
+      "id": "pilot-measured-use",
+      "from_entity_id": "pilot-usage",
+      "to_entity_id": "billing-bulk-export-pilot",
+      "type": "MEASURES",
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-08-04",
+      "evidence": [
+        {
+          "source_id": "pilot",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Six billing administrators entered the pilot. Four used the bulk invoice download.\nThe observation measures usage only and does not establish time saved."
+        }
+      ]
+    },
+    {
+      "id": "admin-assembly",
+      "from_entity_id": "billing-admins",
+      "to_entity_id": "billing-assembly-cost",
+      "type": "RELATES_TO",
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-04-02",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Billing administrators reported that assembling invoices individually takes an hour each month."
+        }
+      ]
+    },
+    {
+      "id": "member-filing",
+      "from_entity_id": "standard-members",
+      "to_entity_id": "member-filing-risk",
+      "type": "RELATES_TO",
+      "epistemic_status": "source_explicit",
+      "effective_at": "2026-04-02",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "Standard members said bulk downloads would obscure which invoice had already been filed."
+        }
+      ]
+    },
+    {
+      "id": "segment-tradeoff",
+      "from_entity_id": "billing-assembly-cost",
+      "to_entity_id": "member-filing-risk",
+      "type": "RELATES_TO",
+      "epistemic_status": "inferred",
+      "effective_at": "2026-04-02",
+      "evidence": [
+        {
+          "source_id": "interviews",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Billing administrators reported that assembling invoices individually takes an hour each month.\nStandard members said bulk downloads would obscure which invoice had already been filed."
+        }
+      ]
+    }
+  ]
+}

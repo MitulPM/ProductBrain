@@ -1,0 +1,14 @@
+{
+  "synthetic": true,
+  "questions": [
+    {"question": "Why did we defer bulk invoice downloads in March?", "expected_path": "decision-march.md", "as_of": "2026-03-31"},
+    {"question": "What is the current bulk invoice export decision?", "expected_path": "decision-july.md"},
+    {"question": "How many administrators used the pilot?", "expected_path": "pilot.md"},
+    {"question": "Which account could Harbor denote?", "expected_path": "undated.txt"},
+    {"question": "Did we cancel international expansion?", "expected_status": "insufficient_evidence"}
+  ],
+  "relations": [
+    {"type": "SUPERSEDES", "from_source": "decision-july.md", "to_source": "decision-march.md"},
+    {"type": "CONTRADICTS", "from_source": "interviews.txt", "to_source": "interviews.txt"}
+  ]
+}

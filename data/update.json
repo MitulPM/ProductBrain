@@ -1,0 +1,50 @@
+[
+  {
+    "id": "login-reversal",
+    "title": "June social login decision",
+    "kind": "decision",
+    "date": "2026-06-03",
+    "synthetic": true,
+    "text": "The team approved a limited social login experiment for solo evaluators, superseding the March deferral. New interviews documented password setup friction. Continue the invitation work and measure first-session project access in the pilot.",
+    "entities": {
+      "social-login": "Social login",
+      "defer-login": "Social login deferral",
+      "trial-login": "Social login experiment",
+      "solo": "Solo evaluators",
+      "onboarding": "Onboarding"
+    },
+    "edges": [
+      {
+        "from": "trial-login",
+        "to": "defer-login",
+        "type": "SUPERSEDES"
+      },
+      {
+        "from": "trial-login",
+        "to": "social-login",
+        "type": "RELATES_TO"
+      }
+    ],
+    "state": "approved"
+  },
+  {
+    "id": "login-observation",
+    "title": "Social login pilot observation",
+    "kind": "observation",
+    "date": "2026-06-25",
+    "synthetic": true,
+    "text": "Among 20 invited solo evaluators, 8 chose social login. This small opt-in pilot recorded sign-in method selection only. It did not estimate a conversion lift.",
+    "entities": {
+      "social-login": "Social login",
+      "trial-login": "Social login experiment",
+      "solo": "Solo evaluators"
+    },
+    "edges": [
+      {
+        "from": "social-login",
+        "to": "trial-login",
+        "type": "RELATES_TO"
+      }
+    ]
+  }
+]

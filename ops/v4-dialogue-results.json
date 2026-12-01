@@ -1,0 +1,375 @@
+{
+  "synthetic": true,
+  "dataset": "beaconboard-v1",
+  "snapshot_checks": true,
+  "modes": {
+    "keyword": {
+      "passed": 4,
+      "cases": [
+        {
+          "question": "Why did we defer scheduled exports in May?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md",
+            "may-decision.md"
+          ],
+          "passed": false,
+          "citation_roundtrip": true,
+          "graph_paths": 4,
+          "elapsed_ms": 1.1624879989540204
+        },
+        {
+          "question": "What changed for scheduled exports in August?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 2,
+          "elapsed_ms": 0.8922189990698826
+        },
+        {
+          "question": "Did scheduled exports reduce weekly reconciliation time?",
+          "status": "answered",
+          "ranked_paths": [
+            "interview-west.txt",
+            "interview-east.txt"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 0.7406639997498132
+        },
+        {
+          "question": "How many admins sent a scheduled export?",
+          "status": "answered",
+          "ranked_paths": [
+            "pilot-notes.md",
+            "august-decision.md",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 5,
+          "elapsed_ms": 0.8421050006290898
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "status": "insufficient_evidence",
+          "ranked_paths": [],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 0.6717649994243402
+        }
+      ],
+      "median_ms": 0.8421050006290898
+    },
+    "vector": {
+      "passed": 4,
+      "cases": [
+        {
+          "question": "Why did we defer scheduled exports in May?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md",
+            "august-decision.md"
+          ],
+          "passed": false,
+          "citation_roundtrip": true,
+          "graph_paths": 3,
+          "elapsed_ms": 1.16357099977904
+        },
+        {
+          "question": "What changed for scheduled exports in August?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 4,
+          "elapsed_ms": 1.0847220000869129
+        },
+        {
+          "question": "Did scheduled exports reduce weekly reconciliation time?",
+          "status": "answered",
+          "ranked_paths": [
+            "interview-west.txt",
+            "interview-east.txt",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 1,
+          "elapsed_ms": 0.9246810004697181
+        },
+        {
+          "question": "How many admins sent a scheduled export?",
+          "status": "answered",
+          "ranked_paths": [
+            "pilot-notes.md",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 2,
+          "elapsed_ms": 0.9655780013417825
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "status": "insufficient_evidence",
+          "ranked_paths": [],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 0.8041030014283024
+        }
+      ],
+      "median_ms": 0.9655780013417825
+    },
+    "graph": {
+      "passed": 3,
+      "cases": [
+        {
+          "question": "Why did we defer scheduled exports in May?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md",
+            "august-decision.md"
+          ],
+          "passed": false,
+          "citation_roundtrip": true,
+          "graph_paths": 1,
+          "elapsed_ms": 1.0776189992611762
+        },
+        {
+          "question": "What changed for scheduled exports in August?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 4,
+          "elapsed_ms": 1.0978470018017106
+        },
+        {
+          "question": "Did scheduled exports reduce weekly reconciliation time?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md",
+            "pilot-notes.md",
+            "august-decision.md",
+            "interview-west.txt"
+          ],
+          "passed": false,
+          "citation_roundtrip": true,
+          "graph_paths": 3,
+          "elapsed_ms": 1.0987389978254214
+        },
+        {
+          "question": "How many admins sent a scheduled export?",
+          "status": "answered",
+          "ranked_paths": [
+            "pilot-notes.md",
+            "may-decision.md",
+            "august-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 2,
+          "elapsed_ms": 1.1283640014880802
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "status": "insufficient_evidence",
+          "ranked_paths": [],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 1.0369019983045291
+        }
+      ],
+      "median_ms": 1.0978470018017106
+    },
+    "temporal_graph": {
+      "passed": 4,
+      "cases": [
+        {
+          "question": "Why did we defer scheduled exports in May?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 1,
+          "elapsed_ms": 0.7021419987722766
+        },
+        {
+          "question": "What changed for scheduled exports in August?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md",
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 4,
+          "elapsed_ms": 1.0931480028375518
+        },
+        {
+          "question": "Did scheduled exports reduce weekly reconciliation time?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md",
+            "pilot-notes.md",
+            "august-decision.md",
+            "interview-west.txt"
+          ],
+          "passed": false,
+          "citation_roundtrip": true,
+          "graph_paths": 3,
+          "elapsed_ms": 1.0568199977569748
+        },
+        {
+          "question": "How many admins sent a scheduled export?",
+          "status": "answered",
+          "ranked_paths": [
+            "pilot-notes.md",
+            "may-decision.md",
+            "august-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 2,
+          "elapsed_ms": 1.0729299974627793
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "status": "insufficient_evidence",
+          "ranked_paths": [],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 0.923498002521228
+        }
+      ],
+      "median_ms": 1.0568199977569748
+    },
+    "semantic": {
+      "passed": 5,
+      "cases": [
+        {
+          "question": "Why did we defer scheduled exports in May?",
+          "status": "answered",
+          "ranked_paths": [
+            "may-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 1,
+          "elapsed_ms": 375.31223699988914
+        },
+        {
+          "question": "What changed for scheduled exports in August?",
+          "status": "answered",
+          "ranked_paths": [
+            "august-decision.md",
+            "interview-east.txt"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 178.53421200197772
+        },
+        {
+          "question": "Did scheduled exports reduce weekly reconciliation time?",
+          "status": "answered",
+          "ranked_paths": [
+            "interview-east.txt",
+            "interview-west.txt"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 5.749563999415841
+        },
+        {
+          "question": "How many admins sent a scheduled export?",
+          "status": "answered",
+          "ranked_paths": [
+            "pilot-notes.md",
+            "may-decision.md",
+            "august-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 1,
+          "elapsed_ms": 5.942055999184959
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "status": "insufficient_evidence",
+          "ranked_paths": [
+            "interview-west.txt",
+            "interview-east.txt",
+            "august-decision.md"
+          ],
+          "passed": true,
+          "citation_roundtrip": true,
+          "graph_paths": 0,
+          "elapsed_ms": 5.6145299968193285
+        }
+      ],
+      "median_ms": 5.942055999184959
+    }
+  },
+  "agent_findings": {
+    "relations": [
+      {
+        "type": "SUPERSEDES",
+        "status": "source_explicit",
+        "paths": [
+          "august-decision.md"
+        ]
+      },
+      {
+        "type": "RELATES_TO",
+        "status": "source_explicit",
+        "paths": [
+          "may-decision.md"
+        ]
+      },
+      {
+        "type": "RELATES_TO",
+        "status": "source_explicit",
+        "paths": [
+          "august-decision.md"
+        ]
+      },
+      {
+        "type": "CONTRADICTS",
+        "status": "inferred",
+        "paths": [
+          "interview-east.txt",
+          "interview-west.txt"
+        ]
+      },
+      {
+        "type": "MEASURES",
+        "status": "source_explicit",
+        "paths": [
+          "pilot-notes.md"
+        ]
+      }
+    ],
+    "ambiguous_entity_count": 2,
+    "projections": 25,
+    "replay": "duplicate"
+  }
+}

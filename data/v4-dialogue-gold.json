@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "checks": [
+    {"question": "Why did we defer scheduled exports in May?", "as_of": "2026-05-31", "expect": ["may-decision.md"], "exclude": ["august-decision.md"]},
+    {"question": "What changed for scheduled exports in August?", "expect": ["august-decision.md"]},
+    {"question": "Did scheduled exports reduce weekly reconciliation time?", "expect": ["interview-east.txt","interview-west.txt"]},
+    {"question": "How many admins sent a scheduled export?", "expect": ["pilot-notes.md"]},
+    {"question": "Did we cancel international expansion?", "status": "insufficient_evidence"}
+  ],
+  "explicit_supersession": ["august-decision.md", "may-decision.md"],
+  "conflict": ["interview-east.txt", "interview-west.txt"],
+  "ambiguous_labels": ["Beacon"]
+}

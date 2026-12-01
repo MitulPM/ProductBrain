@@ -1,0 +1,83 @@
+.ev-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.ev-split:has(.ev-inspector:not([hidden])) {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+}
+.ev-results, .ev-inspector { min-width: 0; }
+.ev-inspector { overflow-wrap: anywhere; }
+.ev-inspector > a { display: inline-block; margin: .25rem .65rem .25rem 0; }
+.ev-tools { margin-block: .55rem; }
+.ev-tools > summary { cursor: pointer; padding-block: .45rem; }
+.ev-tools .pbv-filters { margin-block: .55rem; }
+.ev-period {
+  border-inline-start: 2px solid #9cae99;
+  margin: .4rem .25rem 1.3rem;
+  padding: .15rem 0 .2rem 1.1rem;
+}
+.ev-period > h2 { display: inline; font-size: 1.1rem; }
+.ev-count { font-size: .8rem; margin-inline-start: .7rem; }
+.ev-event {
+  margin-block: .85rem;
+  position: relative;
+  padding: .55rem .85rem;
+  border: 1px solid #cbd3c7;
+  border-radius: .55rem;
+}
+.ev-event::before {
+  content: "";
+  position: absolute;
+  inset: 1rem auto auto -1.39rem;
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: #39664c;
+}
+.ev-event h3 { margin: .2rem 0; }
+.ev-event > .pbv-muted { margin-block: .35rem; }
+.ev-chip { font-size: .8rem; margin: .15rem 0; color: #31513e; }
+.ev-table-wrap {
+  max-width: 100%;
+  overflow: auto;
+}
+.ev-table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  font-size: .9rem;
+}
+.ev-table caption {
+  text-align: start;
+  font-weight: 600;
+  padding-block: .4rem .65rem;
+}
+.ev-table td, .ev-table th {
+  text-align: start;
+  padding: .55rem .7rem .55rem .1rem;
+  vertical-align: top;
+  border-block-end: 1px solid #d4dad1;
+}
+.ev-table td:first-child { min-inline-size: 8rem; }
+.ev-facts {
+  display: grid;
+  grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr);
+  gap: .4rem .6rem;
+  font-size: .85rem;
+}
+.ev-facts dt { font-weight: 600; }
+.ev-facts dd { margin: 0; }
+.ev-excerpt { scroll-margin-block: 4rem; }
+.ev-excerpt mark {
+  background: #ecf1cc;
+  color: #243126;
+  white-space: pre-wrap;
+}
+.ev-comparison { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .7rem; }
+.ev-inspector pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev-pagination { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; margin-block-start: .75rem; }
+@media (max-width: 850px) {
+  .ev-split:has(.ev-inspector:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  .ev-inspector { grid-row: 1; }
+}

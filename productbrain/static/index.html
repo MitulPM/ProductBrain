@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProductBrain</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header>
+    <a class="brand" href="/">ProductBrain</a>
+    <nav aria-label="Workspace">
+      <a href="#ask">Ask</a>
+      <a href="#sources">Sources</a>
+      <a href="#history">History</a>
+      <a href="#evaluation">Evaluation</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section id="ask">
+      <h1>Ask your product records</h1>
+      <form id="question-form">
+        <label for="question">Question</label>
+        <textarea id="question" rows="3" maxlength="500" required placeholder="Why did we deprioritize social login?"></textarea>
+        <div class="fields">
+          <label>Effective as of <input name="as_of" type="date"></label>
+          <label>Recorded by <input name="recorded_as_of" type="date"></label>
+          <label>Retrieval mode
+            <select name="mode">
+              <option value="temporal_graph">Temporal graph</option>
+              <option value="graph">Graph</option>
+              <option value="vector">Vector</option>
+              <option value="keyword">Keyword</option>
+            </select>
+          </label>
+        </div>
+        <button>Ask question</button>
+      </form>
+      <p id="ask-status" role="status">Enter a question to look for supporting evidence.</p>
+      <div id="result" hidden>
+        <h2>Answer</h2>
+        <p id="answer"></p>
+        <ul id="uncertainties"></ul>
+        <h3>Source evidence</h3>
+        <ol id="evidence"></ol>
+        <h3>Related records</h3>
+        <ul id="relationships"></ul>
+        <details>
+          <summary>Agent context</summary>
+          <a id="download" download="productbrain-context.json">Download JSON</a>
+          <pre id="context" tabindex="0"></pre>
+        </details>
+      </div>
+    </section>
+    <section id="sources">
+      <h2>Sources</h2>
+      <form id="import-form">
+        <label for="source-file">Product records (.json)</label>
+        <input type="file" id="source-file" accept=".json,application/json" required>
+        <button>Import records</button>
+      </form>
+      <p id="import-status" role="status">Choose a JSON file containing an array of product records.</p>
+      <details id="inspect">
+        <summary>Source inspector</summary>
+        <p id="source-status" role="status">Select a source from the evidence or history.</p>
+        <article id="source-content"></article>
+      </details>
+    </section>
+    <section id="history">
+      <h2>Source history</h2>
+      <p id="history-status" role="status"></p>
+      <ol id="events"></ol>
+    </section>
+    <section id="evaluation">
+      <h2>Retrieval evaluation</h2>
+      <button type="button" id="evaluate">Run reference evaluation</button>
+      <p id="evaluation-status" role="status">Evaluation not run.</p>
+      <div id="evaluation-results"></div>
+    </section>
+  </main>
+</body>
+</html>

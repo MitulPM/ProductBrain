@@ -1,0 +1,348 @@
+{
+  "synthetic": true,
+  "proposal_id": "harbordesk-export-scoped-review-01",
+  "source_count": 6,
+  "results": {
+    "keyword": {
+      "cases": [
+        {
+          "question": "Why did we defer bulk invoice downloads in March?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "interviews.txt",
+            "interviews.txt"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "What is the current bulk invoice export decision?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "How many administrators used the pilot?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Which account could Harbor denote?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "undated.txt",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "undated.txt",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [],
+          "status": "insufficient_evidence"
+        }
+      ],
+      "passes": 5
+    },
+    "vector": {
+      "cases": [
+        {
+          "question": "Why did we defer bulk invoice downloads in March?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-july.md",
+            "interviews.txt"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "What is the current bulk invoice export decision?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "How many administrators used the pilot?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Which account could Harbor denote?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "decision-march.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [],
+          "status": "insufficient_evidence"
+        }
+      ],
+      "passes": 5
+    },
+    "graph": {
+      "cases": [
+        {
+          "question": "Why did we defer bulk invoice downloads in March?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-july.md",
+            "interviews.txt"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "What is the current bulk invoice export decision?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "How many administrators used the pilot?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Which account could Harbor denote?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "decision-march.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [],
+          "status": "insufficient_evidence"
+        }
+      ],
+      "passes": 5
+    },
+    "temporal_graph": {
+      "cases": [
+        {
+          "question": "Why did we defer bulk invoice downloads in March?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "What is the current bulk invoice export decision?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "How many administrators used the pilot?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Which account could Harbor denote?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "decision-march.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [],
+          "status": "insufficient_evidence"
+        }
+      ],
+      "passes": 5
+    },
+    "semantic": {
+      "cases": [
+        {
+          "question": "Why did we defer bulk invoice downloads in March?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-march.md",
+            "decision-march.md",
+            "decision-march.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "What is the current bulk invoice export decision?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-july.md",
+            "decision-march.md",
+            "decision-march.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "How many administrators used the pilot?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "pilot.md",
+            "decision-july.md",
+            "late-note.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Which account could Harbor denote?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "undated.txt",
+            "decision-july.md",
+            "late-note.md"
+          ],
+          "status": "answered"
+        },
+        {
+          "question": "Did we cancel international expansion?",
+          "passed": true,
+          "citation_roundtrip": true,
+          "ranked_paths": [
+            "decision-july.md",
+            "decision-july.md",
+            "decision-july.md",
+            "decision-july.md",
+            "decision-july.md",
+            "decision-july.md"
+          ],
+          "status": "insufficient_evidence"
+        }
+      ],
+      "passes": 5
+    }
+  }
+}

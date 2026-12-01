@@ -1,0 +1,423 @@
+{
+  "schema_version": "1.0",
+  "proposal_id": "beaconboard-dialogue-agent-v1",
+  "product_id": "beaconboard-synthetic",
+  "scope": {
+    "root_label": "Authorized BeaconBoard dialogue holdout",
+    "allowed_paths": [
+      "may-decision.md",
+      "august-decision.md",
+      "interview-east.txt",
+      "interview-west.txt",
+      "pilot-notes.md"
+    ]
+  },
+  "sources": [
+    {
+      "id": "may",
+      "relative_path": "may-decision.md",
+      "sha256": "d4dcef629be7efeedc441f61340acc22fbe5db785ba22ce7a150f3a5572605a3",
+      "source_kind": "decision",
+      "title": "BeaconBoard scheduled exports",
+      "effective_at": "2026-05-08",
+      "content": "# BeaconBoard scheduled exports\nEffective: 2026-05-08\nThe May decision deferred scheduled exports because export recipients could not be audited.\nManual CSV exports remained available.\n",
+      "synthetic": true
+    },
+    {
+      "id": "august",
+      "relative_path": "august-decision.md",
+      "sha256": "8f03660fa9cf16b9aef3fadc5494fb25599de6f074caed96eb3a6f8421978fa5",
+      "source_kind": "decision",
+      "title": "BeaconBoard scheduled exports pilot",
+      "effective_at": "2026-08-17",
+      "content": "# BeaconBoard scheduled exports pilot\nEffective: 2026-08-17\nThe August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot.\nIt did not approve rollout to members.\n",
+      "synthetic": true
+    },
+    {
+      "id": "east",
+      "relative_path": "interview-east.txt",
+      "sha256": "a1d110ff0645e48206c59d71668b58c41efd50e7b1684ede548aeeba837142be",
+      "source_kind": "interview",
+      "title": "BeaconBoard operations panel, East cohort",
+      "effective_at": "2026-08-20",
+      "content": "BeaconBoard operations panel, East cohort\nEffective: 2026-08-20\nPanel members reported that scheduled exports reduced their weekly reconciliation time.\nThey referred to the administration dashboard as Beacon.\n",
+      "synthetic": true
+    },
+    {
+      "id": "west",
+      "relative_path": "interview-west.txt",
+      "sha256": "3197c332466ae9e44d8d90c5ce53114db801570a5c07a43da93c047ec7725370",
+      "source_kind": "interview",
+      "title": "BeaconBoard operations panel, West cohort",
+      "effective_at": "2026-08-21",
+      "content": "BeaconBoard operations panel, West cohort\nEffective: 2026-08-21\nPanel members reported that scheduled exports did not reduce their weekly reconciliation time.\nThey referred to a retired reporting bot as Beacon.\n",
+      "synthetic": true
+    },
+    {
+      "id": "tally",
+      "relative_path": "pilot-notes.md",
+      "sha256": "f1194c4b6fd732e266cfc594d9401e0410929e80bc4604c1fba1ddef2cc606a0",
+      "source_kind": "observation",
+      "title": "BeaconBoard pilot tally",
+      "effective_at": "2026-09-03",
+      "content": "# BeaconBoard pilot tally\nEffective: 2026-09-03\nEight admins activated the pilot and five sent a scheduled export.\nThe tally does not measure reconciliation time. A support note had no effective date.\n",
+      "synthetic": true
+    }
+  ],
+  "entities": [
+    {
+      "id": "scheduled-exports",
+      "type": "feature",
+      "name": "Scheduled exports",
+      "description": "Export automation subject to the May and August decisions.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "may",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The May decision deferred scheduled exports because export recipients could not be audited."
+        },
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot."
+        }
+      ]
+    },
+    {
+      "id": "may-deferral",
+      "type": "decision",
+      "name": "May scheduled exports deferral",
+      "description": "The auditability constraint drove deferral.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "may",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The May decision deferred scheduled exports because export recipients could not be audited."
+        }
+      ]
+    },
+    {
+      "id": "august-approval",
+      "type": "decision",
+      "name": "August scheduled exports pilot approval",
+      "description": "Admin-only pilot approval that supersedes the deferral.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot.\nIt did not approve rollout to members."
+        }
+      ]
+    },
+    {
+      "id": "east-feedback",
+      "type": "observation",
+      "name": "East cohort reported reduced reconciliation time",
+      "description": "Interview participants reported a reduction in weekly reconciliation time.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "east",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Panel members reported that scheduled exports reduced their weekly reconciliation time."
+        }
+      ]
+    },
+    {
+      "id": "west-feedback",
+      "type": "observation",
+      "name": "West cohort reported no reconciliation-time reduction",
+      "description": "Interview participants reported no reduction in weekly reconciliation time.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "west",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Panel members reported that scheduled exports did not reduce their weekly reconciliation time."
+        }
+      ]
+    },
+    {
+      "id": "beacon-admin",
+      "type": "feature",
+      "name": "Beacon",
+      "description": "Administration dashboard, as named by the East cohort.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "east",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "They referred to the administration dashboard as Beacon."
+        }
+      ]
+    },
+    {
+      "id": "beacon-bot",
+      "type": "feature",
+      "name": "Beacon",
+      "description": "Retired reporting bot, as named by the West cohort.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "west",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "They referred to a retired reporting bot as Beacon."
+        }
+      ]
+    },
+    {
+      "id": "pilot-tally",
+      "type": "metric",
+      "name": "Scheduled exports pilot adoption",
+      "description": "Eight activations and five admins sending at least one scheduled export.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Eight admins activated the pilot and five sent a scheduled export.\nThe tally does not measure reconciliation time. A support note had no effective date."
+        }
+      ]
+    },
+    {
+      "id": "support-note",
+      "type": "source_document",
+      "name": "Undated support note",
+      "description": "The tally mentions a support note with no effective date. The note is not supplied separately.",
+      "review_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "The tally does not measure reconciliation time. A support note had no effective date."
+        }
+      ]
+    }
+  ],
+  "claims": [
+    {
+      "id": "deferral-reason",
+      "subject_entity_id": "may-deferral",
+      "statement": "The May decision deferred scheduled exports because export recipients could not be audited.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "may",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The May decision deferred scheduled exports because export recipients could not be audited."
+        }
+      ]
+    },
+    {
+      "id": "manual-option",
+      "subject_entity_id": "may-deferral",
+      "statement": "Manual CSV exports remained available.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "may",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "Manual CSV exports remained available."
+        }
+      ]
+    },
+    {
+      "id": "august-scope",
+      "subject_entity_id": "august-approval",
+      "statement": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot."
+        }
+      ]
+    },
+    {
+      "id": "member-rollout",
+      "subject_entity_id": "august-approval",
+      "statement": "The August decision did not approve rollout to members.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot.\nIt did not approve rollout to members."
+        }
+      ]
+    },
+    {
+      "id": "east-result",
+      "subject_entity_id": "east-feedback",
+      "statement": "The East panel reported reduced weekly reconciliation time.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "east",
+          "start_line": 1,
+          "end_line": 3,
+          "quote": "BeaconBoard operations panel, East cohort\nEffective: 2026-08-20\nPanel members reported that scheduled exports reduced their weekly reconciliation time."
+        }
+      ]
+    },
+    {
+      "id": "west-result",
+      "subject_entity_id": "west-feedback",
+      "statement": "The West panel reported no reduction in weekly reconciliation time.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "west",
+          "start_line": 1,
+          "end_line": 3,
+          "quote": "BeaconBoard operations panel, West cohort\nEffective: 2026-08-21\nPanel members reported that scheduled exports did not reduce their weekly reconciliation time."
+        }
+      ]
+    },
+    {
+      "id": "activation-count",
+      "subject_entity_id": "pilot-tally",
+      "statement": "Eight admins activated the pilot and five sent a scheduled export.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "Eight admins activated the pilot and five sent a scheduled export."
+        }
+      ]
+    },
+    {
+      "id": "measurement-limit",
+      "subject_entity_id": "pilot-tally",
+      "statement": "The tally does not measure reconciliation time.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "The tally does not measure reconciliation time. A support note had no effective date."
+        }
+      ]
+    },
+    {
+      "id": "undated-note",
+      "subject_entity_id": "support-note",
+      "statement": "The support note had no effective date.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 4,
+          "end_line": 4,
+          "quote": "The tally does not measure reconciliation time. A support note had no effective date."
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "id": "august-replaces-may",
+      "from_entity_id": "august-approval",
+      "to_entity_id": "may-deferral",
+      "type": "SUPERSEDES",
+      "epistemic_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot."
+        }
+      ],
+      "effective_at": "2026-08-17"
+    },
+    {
+      "id": "deferral-concerns-export",
+      "from_entity_id": "may-deferral",
+      "to_entity_id": "scheduled-exports",
+      "type": "RELATES_TO",
+      "epistemic_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "may",
+          "start_line": 3,
+          "end_line": 3,
+          "quote": "The May decision deferred scheduled exports because export recipients could not be audited."
+        }
+      ]
+    },
+    {
+      "id": "approval-concerns-export",
+      "from_entity_id": "august-approval",
+      "to_entity_id": "scheduled-exports",
+      "type": "RELATES_TO",
+      "epistemic_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "august",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "The August decision superseded the May deferral and approved scheduled exports for workspace admins in a two-week pilot.\nIt did not approve rollout to members."
+        }
+      ]
+    },
+    {
+      "id": "cohort-reports-differ",
+      "from_entity_id": "east-feedback",
+      "to_entity_id": "west-feedback",
+      "type": "CONTRADICTS",
+      "epistemic_status": "inferred",
+      "evidence": [
+        {
+          "source_id": "east",
+          "start_line": 1,
+          "end_line": 3,
+          "quote": "BeaconBoard operations panel, East cohort\nEffective: 2026-08-20\nPanel members reported that scheduled exports reduced their weekly reconciliation time."
+        },
+        {
+          "source_id": "west",
+          "start_line": 1,
+          "end_line": 3,
+          "quote": "BeaconBoard operations panel, West cohort\nEffective: 2026-08-21\nPanel members reported that scheduled exports did not reduce their weekly reconciliation time."
+        }
+      ],
+      "effective_at": "2026-08-21"
+    },
+    {
+      "id": "tally-concerns-pilot",
+      "from_entity_id": "pilot-tally",
+      "to_entity_id": "scheduled-exports",
+      "type": "MEASURES",
+      "epistemic_status": "source_explicit",
+      "evidence": [
+        {
+          "source_id": "tally",
+          "start_line": 3,
+          "end_line": 4,
+          "quote": "Eight admins activated the pilot and five sent a scheduled export.\nThe tally does not measure reconciliation time. A support note had no effective date."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ProductBrain</title>
+  <link rel="stylesheet" href="/workbench.css">
+  <link rel="stylesheet" href="/views.css">
+  <script src="/views.js" defer></script>
+  <script src="/chat.js" defer></script>
+  <link rel="stylesheet" href="/graph.css">
+  <link rel="stylesheet" href="/evidence.css">
+  <link rel="stylesheet" href="/operations.css">
+  <script src="/graph.js" defer></script>
+  <script src="/evidence.js" defer></script>
+  <script src="/operations.js" defer></script>
+  <script src="/settings.js" defer></script>
+  <script src="/shell.js" defer></script>
+</head>
+<body>
+  <a href="#page" class="skip-link">Skip to content</a>
+  <div class="workbench">
+    <aside class="rail" id="workspace-navigation" aria-label="Workspace navigation">
+      <a class="wordmark" href="/chat"><span aria-hidden="true" class="wordmark-icon">◈</span> ProductBrain</a>
+      <nav aria-label="Knowledge workspace">
+        <a data-route="chat" href="/chat"><span aria-hidden="true">◫</span> Chat</a>
+        <a data-route="graph" href="/graph"><span aria-hidden="true">⌑</span> Graph</a>
+        <a data-route="timeline" href="/timeline"><span aria-hidden="true">↳</span> Timeline</a>
+        <a data-route="sources" href="/sources"><span aria-hidden="true">▤</span> Sources</a>
+        <a data-route="jobs" href="/jobs"><span aria-hidden="true">⊡</span> Graph updates</a>
+        <a data-route="evaluation" href="/evaluation"><span aria-hidden="true">▥</span> Evaluation</a>
+        <a data-route="settings" href="/settings"><span aria-hidden="true">⚙</span> Settings</a>
+      </nav>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="text-button nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-navigation">Menu</button>
+        <span id="current-view"></span>
+        <span class="workspace-label" id="workspace-label">Local workspace</span>
+      </header>
+      <main tabindex="-1" class="page" id="page"></main>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,78 @@
+.ev-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3, .75rem); margin-block: var(--space-3, .75rem); }
+.ev-filters > label { display: grid; flex: 1 1 10rem; gap: var(--space-1, .25rem); min-width: 0; }
+.ev-filters input, .ev-filters select { width: 100%; min-width: 0; }
+.ev-split { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--space-4, 1rem); align-items: start; }
+.ev-period + .ev-period { margin-top: var(--space-5, 1.5rem); }
+.ev-period h2 { margin: 0 0 var(--space-3, .75rem); }
+.ev-event { border-inline-start: 2px solid var(--border); padding: var(--space-2, .5rem) var(--space-3, .75rem); }
+.ev-event h3, .ev-event p { margin: var(--space-1, .25rem) 0; }
+.ev-link-button { appearance: none; border: 0; color: var(--primary); background: none; text-align: start; padding: 0; min-height: 1.5rem; text-decoration: none; font: inherit; }
+.ev-scroll { overflow-x: auto; }
+.ev-table { border-collapse: collapse; width: 100%; text-align: start; }
+.ev-table caption { text-align: start; font-weight: 650; padding-bottom: var(--space-2, .5rem); }
+.ev-table td, .ev-table th { border-bottom: 1px solid var(--border); padding: var(--space-2, .5rem); text-align: start; vertical-align: top; }
+.ev-pagination { display: flex; flex-wrap: wrap; gap: var(--space-2, .5rem); align-items: center; margin-top: var(--space-3, .75rem); }
+.ev-cards { list-style: none; margin: 0; padding: 0; }
+.ev-cards li { padding: var(--space-3, .75rem) 0; border-bottom: 1px solid var(--border); }
+.ev-cards p { margin: var(--space-1, .25rem) 0; }
+.ev-mobile-cards { display: none; }
+.ev-inspector, .ev-inspector > * { min-width: 0; overflow-wrap: anywhere; }
+.ev-inspector pre, .ev-quote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev-quote { margin-inline: 0; padding: var(--space-3, .75rem); background: var(--accent); border-radius: var(--radius-md, .625rem); }
+.ev-quote mark { background: transparent; color: inherit; }
+.ev-facts { display: grid; grid-template-columns: auto minmax(0,1fr); column-gap: var(--space-3, .75rem); }
+.ev-facts dd { margin: 0; }
+.ev-facts dt { font-weight: 650; }
+.ev-comparison { display: grid; gap: var(--space-3); }
+.ev-comparison section { padding: var(--space-3); background: var(--muted); border-radius: var(--radius-small); }
+.ev-comparison h3 { margin: 0; }
+.ev-comparison blockquote { margin: var(--space-2) 0 0; padding: 0; border: 0; background: transparent; font: inherit; }
+.ev-revision-meta { margin: 0; color: var(--muted-foreground); font-size: var(--type-meta); }
+@media (max-width: 767px) {
+  .ev-desktop-table { display: none; }
+  .ev-mobile-cards { display: block; }
+}
+
+.ev-toolbar{display:flex;flex-wrap:wrap;gap:var(--space-3);align-items:end;padding-block:var(--space-3);border-block:1px solid var(--border)}
+.ev-search{flex:1 1 15rem}
+.ev-toolbar .button,.page-heading .button{display:inline-flex;gap:var(--space-2);align-items:center}
+.ev-active-filters,.ev-badges{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.ev-active-filters{padding-block:var(--space-2)}
+.ev-badge{background:var(--muted);border:1px solid var(--border);color:var(--primary);border-radius:var(--radius-small);padding:var(--space-1) var(--space-2);font-size:var(--type-meta);line-height:1.25}
+.ev-origin,.ev-badge[data-lifecycle="superseded"],.ev-badge[data-lifecycle="previous"]{background:var(--background);color:var(--muted-foreground)}
+.ev-chronology,.ev-library{min-width:0;margin-block:var(--space-4)}
+.ev-period{display:grid;grid-template-columns:minmax(7rem,1fr) minmax(0,5fr);column-gap:var(--space-3)}
+.ev-period h2{grid-column:1;grid-row:1;align-self:start;padding-block:var(--space-2);font-size:1rem}
+.ev-event{position:relative;grid-column:2;display:grid;gap:var(--space-1);padding:var(--space-2) var(--space-4) var(--space-4)}
+.ev-event::before{content:"";position:absolute;top:var(--space-4);left:calc(-1 * var(--space-1));width:var(--space-2);height:var(--space-2);border-radius:100%;background:var(--primary)}
+.ev-event-heading,.ev-relationship{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
+.ev-event h3,.ev-event p{margin:0}
+.ev-event h3 .button{font-weight:650;text-decoration:none}
+.ev-event h3 .button:hover{color:var(--foreground);background:var(--muted)}
+.ev-event>.citation{justify-self:start}
+.ev-event p,.ev-relationship,.ev-source-link{font-size:var(--type-meta)}
+.ev-source-link{justify-self:start;min-height:var(--space-6)}
+.ev-compare{margin-block:var(--space-4);padding:var(--space-4);background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.ev-library .ev-table th,.ev-library .ev-table td{padding:var(--space-3)}
+.ev-library td:first-child a,.ev-cards a{font-weight:650}
+.ev-library tr:hover{background:var(--muted)}
+.ev-library .ev-table caption{font-size:var(--type-meta);color:var(--muted-foreground)}
+.ev-cards li{display:grid;gap:var(--space-2)}
+.ev-inspector{margin-top:var(--space-4)}
+.ev-inspector h2{margin-top:var(--space-3)}
+.ev-inspector .ev-facts{margin-block:var(--space-4);font-size:var(--type-meta)}
+.ev-inspector summary{min-height:var(--space-8)}
+@media (max-width:767px){
+  .ev-period{display:block}
+  .ev-period h2{padding:0;margin-block:var(--space-3)}
+  .ev-event{margin-inline:var(--space-1)}
+}
+.v7-timeline-detail{padding:var(--space-4);border-left:1px solid var(--border);overflow-wrap:anywhere}
+.v7-compare-dialog[data-slot=dialog-content]{width:min(52rem,calc(100vw - 1rem));max-width:none;max-height:calc(100dvh - 1rem);overflow:auto}
+.v7-compare-surface .ev-filters{margin:0 0 var(--space-3)}
+.v7-compare-surface .ev-filters input{min-width:0}
+.ev-event h3 .button{white-space:normal;justify-content:start;max-width:100%}
+.v7-date-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:var(--space-3);margin-block:var(--space-2) var(--space-4)}
+.v7-date-pair fieldset{min-width:0;border:1px solid var(--border);border-radius:var(--radius-small);padding:var(--space-3)}
+.v7-date-pair legend{font-weight:600;padding-inline:var(--space-1)}
+.v7-date-pair .field+.field{margin-top:var(--space-2)}

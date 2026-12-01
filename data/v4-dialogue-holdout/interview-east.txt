@@ -1,0 +1,4 @@
+BeaconBoard operations panel, East cohort
+Effective: 2026-08-20
+Panel members reported that scheduled exports reduced their weekly reconciliation time.
+They referred to the administration dashboard as Beacon.

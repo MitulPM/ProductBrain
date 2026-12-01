@@ -1,0 +1,4 @@
+BeaconBoard operations panel, West cohort
+Effective: 2026-08-21
+Panel members reported that scheduled exports did not reduce their weekly reconciliation time.
+They referred to a retired reporting bot as Beacon.

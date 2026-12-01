@@ -1,0 +1,7 @@
+{
+  "schema_version": "proposal-0.1",
+  "source": {"source_id": "synthetic-decision-log", "source_version_id": "v1", "title": "Synthetic decision log", "synthetic": true, "content_hash": "placeholder-not-a-real-hash"},
+  "evidence_span": {"span_id": "p3", "source_version_id": "v1", "locator": "section:3", "excerpt": "Placeholder; no real source content yet"},
+  "assertion": {"claim_id": "example-claim", "kind": "decision", "statement": "Placeholder decision", "verification_status": "extracted_candidate", "valid_from": null, "valid_to": null, "recorded_at": null, "evidence_span_ids": ["p3"]},
+  "relationship": {"edge_id": "example-edge", "type": "SUPERSEDES", "from_id": "future-decision", "to_id": "example-claim", "verification_status": "extracted_candidate", "evidence_span_ids": ["p3"]}
+}

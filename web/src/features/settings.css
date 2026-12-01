@@ -1,0 +1,11 @@
+.v7-settings{max-width:58rem}
+.v7-settings section{padding-block:var(--space-3)}
+.v7-settings h2{margin-bottom:var(--space-1)}
+.v7-setting-row{display:grid;grid-template-columns:minmax(12rem,1fr) minmax(0,24rem);gap:var(--space-4);align-items:center;padding-block:var(--space-2)}
+.v7-setting-row strong{font-size:.875rem;font-weight:600}
+.v7-setting-row p,.v7-setting-actions p{margin:0;color:var(--muted-foreground);font-size:var(--type-meta)}
+.v7-setting-value{min-width:0;display:flex;align-items:center;gap:var(--space-2);flex-wrap:wrap}
+.v7-setting-value [data-slot=select-trigger],.v7-setting-value input{width:100%}
+.v7-setting-warning{padding:var(--space-2) var(--space-3);background:var(--muted);font-size:var(--type-meta)}
+.v7-setting-actions{display:flex;align-items:center;justify-content:end;gap:var(--space-2);flex-wrap:wrap;padding-block:var(--space-2)}
+@media(max-width:40rem){.v7-setting-row{grid-template-columns:minmax(0,1fr);gap:var(--space-1)}}
