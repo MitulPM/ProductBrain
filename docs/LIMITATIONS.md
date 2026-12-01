@@ -6,4 +6,4 @@
 - The benchmark is a small synthetic reference corpus. It does not establish performance on arbitrary product material or generated answer quality.
 - Independent UX scoring and graph readability approval at 1280px remain pending. Physical-device and screen-reader checks were not performed. Chromium keyboard, reflow and sampled accessibility checks have been executed.
 
-The canonical foundations candidate supports v2 validation and terminal review. Workbench browse/retrieval and Graph Updates still use legacy records. Production v2 HTTP and Agent Skill integration, scoped supersession execution, decision tracing, prioritization, comparative PM benefit and representative-scale graph performance remain future work. [Milestone boundary](CANONICAL_FOUNDATIONS.md)
+ProductBrain v0.0.2 supports v2 validation and terminal review. Workbench browse/retrieval and Graph Updates still use legacy records. Production v2 HTTP and Agent Skill integration, scoped supersession execution, decision tracing, prioritization, comparative PM benefit and representative-scale graph performance remain future work. [Milestone boundary](CANONICAL_FOUNDATIONS.md)

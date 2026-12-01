@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased · Canonical Knowledge Foundations
+## v0.0.2 · Canonical Knowledge Foundations
 
 - Add canonical vocabulary, typed attributes, applicability, temporal helpers and immutable evidence references.
 - Validate additive v2 proposals offline and apply dependency-complete selections through interactive terminal review.

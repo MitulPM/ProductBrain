@@ -1,6 +1,6 @@
-# ProductBrain v0.0.2 candidate · Canonical Knowledge Foundations
+# ProductBrain v0.0.2 · Canonical Knowledge Foundations
 
-The development candidate adds a [canonical vocabulary](KNOWLEDGE_VOCABULARY.md), [typed attributes](KNOWLEDGE_ATTRIBUTES.md), [relationship semantics](RELATIONSHIP_SEMANTICS.md), [temporal helpers](TEMPORAL_SEMANTICS.md) and [exact evidence references](EVIDENCE_REFERENCES.md). It combines these through [standalone v2 validation](PROPOSAL_V2.md), [recoverable migrations](KNOWLEDGE_PROJECTION.md) and [interactive terminal review](REVIEWED_V2.md). The package still reports 0.0.1 until release approval.
+ProductBrain v0.0.2 adds a [canonical vocabulary](KNOWLEDGE_VOCABULARY.md), [typed attributes](KNOWLEDGE_ATTRIBUTES.md), [relationship semantics](RELATIONSHIP_SEMANTICS.md), [temporal helpers](TEMPORAL_SEMANTICS.md) and [exact evidence references](EVIDENCE_REFERENCES.md). It combines these through [standalone v2 validation](PROPOSAL_V2.md), [recoverable migrations](KNOWLEDGE_PROJECTION.md) and [interactive terminal review](REVIEWED_V2.md). The package and CLI report 0.0.2.
 
 ## Disposable walkthrough
 

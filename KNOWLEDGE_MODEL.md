@@ -1,6 +1,8 @@
-# Conceptual knowledge model
+# ProductBrain knowledge model
 
-This is an **evolving ontology proposal**, not a mandatory database schema. Choose the minimum subset necessary for the seven evaluation scenarios. Preserve the distinction between a **source**, a **claim about the world**, and a **verified decision**.
+![Canonical knowledge identities, revisions and evidence](assets/diagrams/knowledge-model.svg)
+
+The canonical model separates stable identities from revisions, and claims from their evidence. Its [vocabulary](docs/KNOWLEDGE_VOCABULARY.md) and [typed attributes](docs/KNOWLEDGE_ATTRIBUTES.md) are consumed by [v2 proposals](docs/PROPOSAL_V2.md). Approved items are preserved through [terminal review](docs/REVIEWED_V2.md). Existing browser retrieval uses the legacy representation. The following conceptual inventory describes broader design responsibilities.
 
 ## Records
 
