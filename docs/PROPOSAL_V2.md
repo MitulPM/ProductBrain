@@ -64,3 +64,7 @@ The structural checker interprets the subset emitted by the generator from the s
 **PB-009** must map per-item v1 locators to immutable source revisions losslessly and retain exact lookup, scope isolation, schema backup and recovery, existing receipts and baselines. Preserve distinct proposal item, domain identity and immutable revision semantics. No physical schema is chosen here.
 
 **PB-010** must bind exact content fingerprint and actual workspace revision to a server-owned preview token. A human reviews precise accepted/rejected item IDs. Local dependencies returned here describe required sources, passages, entities, predecessors, lineage and scoped references; workspace dependencies still need lookup. Verify dependency closure and workspace authority at preview and again inside one atomic apply transaction, reject stale previews and conflicting replays, and record actual committed changes in immutable receipts. Idempotency must bind the exact proposal, base revision and decision set. No approval or commit timestamps are agent-controlled. No token is issued at PB-008.
+
+## Reviewed application follow-up
+
+PB-010 adds a separate interactive `graph review-v2` command after migration 3. The existing v1 proposal commands, HTTP endpoints and Skill retain their semantics. [Reviewed v2 guide](REVIEWED_V2.md)

@@ -31,3 +31,5 @@ Answer claims include `kind`, `verification_status` and `support_quotes`. Each s
 ## Version 2.0 standalone validation
 
 The [v2 schema](graph-proposal-v2.schema.json) describes additive external interchange for standalone validation. The [contract guide](../docs/PROPOSAL_V2.md) explains examples, validation levels, limits and deferred review/application. Production endpoints, CLI and the Agent Skill still use v1.
+
+The [reviewed v2 terminal workflow](../docs/REVIEWED_V2.md) is available after explicit migration 3. The existing v1 commands and routes still do not accept v2 application requests.

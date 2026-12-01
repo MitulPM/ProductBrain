@@ -8,6 +8,7 @@ from contextlib import closing
 from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 
+from . import review_storage
 from . import store as storage
 from .vocabulary import ENTITIES, PREDICATES
 
@@ -431,6 +432,10 @@ def review(store, bundle, accepted_ids=None, *, rejected_ids=None):
     with closing(sqlite3.connect(store.path)) as connection, connection:
         connection.execute("BEGIN IMMEDIATE")
         _init_ledger(connection)
+        if review_storage.installed(connection) and connection.execute(
+            "SELECT 1 FROM native_proposal_receipts WHERE proposal_id=?", (proposal_id,)
+        ).fetchone():
+            return _result([{"item": proposal_id, "message": "This proposal ID already has a native review."}])
         existing = connection.execute(
             "SELECT digest, receipt FROM graph_proposal_jobs WHERE proposal_id = ?", (proposal_id,)
         ).fetchone()
@@ -443,6 +448,17 @@ def review(store, bundle, accepted_ids=None, *, rejected_ids=None):
         records = (json.loads(payload) for (payload,) in connection.execute("SELECT payload FROM versions"))
         if conflicts := _type_conflicts(bundle, records):
             return _result(conflicts)
+        if review_storage.installed(connection):
+            for entity in bundle["entities"]:
+                if entity["id"] not in selected:
+                    continue
+                identity = _namespace(bundle["product_id"], entity["id"])
+                if connection.execute("""
+                    SELECT 1 FROM knowledge_revisions WHERE product_id=? AND category='entity'
+                    AND identity_id=? GROUP BY identity_id
+                    HAVING count(legacy_version_id)=0
+                """, (bundle["product_id"], identity)).fetchone():
+                    return _result([{"item": entity["id"], "message": "Identity is owned by native v2 knowledge."}])
         writes = storage.write_records(connection, _records(bundle, selected))
         if writes["errors"]:
             connection.rollback()
