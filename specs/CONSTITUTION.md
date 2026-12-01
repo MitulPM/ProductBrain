@@ -14,3 +14,5 @@
 12. Match release claims to verified capabilities.
 
 A later approved specification can explicitly amend these principles or revise technical decisions.
+
+For scoped maintenance, record the problem, intended behavior, non-goals, affected areas, compatibility, verification and stopping conditions. Justify significant refactors, dependencies, abstractions and new settings. Stop at the approved acceptance boundary.

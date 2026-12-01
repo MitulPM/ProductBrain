@@ -1,7 +1,13 @@
-## Approved scope or bug
+## Approved specification or scoped task
 
-## Changes and compatibility
+## Problem and change summary
 
-## Verification and limitations
+## Scope and intentional behavior changes
+
+## Verification and evidence
 
 ## Documentation
+
+## Compatibility, security and privacy
+
+## Rollback and remaining limitations
