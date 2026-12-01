@@ -7,7 +7,11 @@ npx skills add . --list
 npx skills add . --skill productbrain-graph
 ```
 
-Run these from the checkout root. Host-specific installation and reload may vary. A GitHub shorthand will be usable after public publication.
+Run these from the checkout root. Host-specific installation and reload may vary. To install directly from GitHub, run:
+
+```sh
+npx skills add MitulPM/ProductBrain --skill productbrain-graph
+```
 
 Example prompt: “Inspect the Markdown files in the authorized `data/v5-skill-demo/` folder. Prepare and validate a graph proposal for the demo workspace. Report the proposal path and evidence questions. Do not apply it.”
 

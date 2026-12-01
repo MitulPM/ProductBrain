@@ -36,4 +36,4 @@ The release diagrams and editorial artwork are repository assets. The screenshot
 
 ## Publication checks
 
-The project's own license needs owner approval before public distribution. Third-party terms do not assign a license to ProductBrain. Review source and generated artifacts for secrets and personal data, ensure notices accompany redistributed assets, and keep any public push, package release, repository visibility change or remote tag subject to explicit owner approval. See [reporting guidance](../SECURITY.md).
+ProductBrain is distributed under [Apache 2.0](../LICENSE). Third-party components retain their applicable terms. Review source and generated artifacts for secrets and personal data, ensure notices accompany redistributed assets, and keep any public push, package release, repository visibility change or remote tag subject to explicit owner approval. See [reporting guidance](../SECURITY.md).

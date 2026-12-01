@@ -2,7 +2,15 @@
 
 The base application needs Python 3.11 or newer, SQLite through the Python standard library and a modern browser. The wheel includes the React frontend. Build from source with Node 24 and npm plus Python and the pinned build backend. Use Python 3.14 for the verified optional semantic dependency set.
 
-## Install the local release artifacts
+## Install from GitHub
+
+```sh
+uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.1/productbrain-0.0.1-py3-none-any.whl
+```
+
+The [release assets](https://github.com/MitulPM/ProductBrain/releases/tag/v0.0.1) include the wheel, source distribution and SHA-256 checksums.
+
+## Install local release artifacts
 
 ```sh
 uv tool install ./productbrain-0.0.1-py3-none-any.whl
