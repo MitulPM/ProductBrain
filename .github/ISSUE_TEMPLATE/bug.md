@@ -4,8 +4,10 @@ about: Report a reproducible issue using synthetic data
 ---
 ## Expected and actual behavior
 
-## Steps to reproduce
+## Steps and relevant fixture
 
-## ProductBrain version, OS and installation method
+## Version, environment and installation
 
-## Redacted diagnostics
+## Redacted evidence and impact
+
+Use the private channel in SECURITY.md for vulnerabilities.

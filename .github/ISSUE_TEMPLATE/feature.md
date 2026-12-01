@@ -1,9 +1,11 @@
 ---
-name: Feature proposal
-about: Discuss a user problem before defining a solution
+name: Product opportunity
+about: Propose a user problem for discussion
 ---
-## User and problem
+## Intended user and problem
 
-## Current workflow and evidence
+## Product value and evidence
+
+## Current workflow and alternatives
 
 ## Desired outcome and non-goals

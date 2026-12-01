@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
@@ -21,6 +23,12 @@ jobs:
           for file in productbrain/static/*.js; do
             node --check "$file" || exit
           done
+      - name: Check Python and documentation
+        run: |
+          python -m pip install ruff==0.17.6
+          python -m ruff check productbrain scripts tests
+          python -m ruff format --check scripts/check_doc_links.py
+          python scripts/check_doc_links.py
       - run: npm --prefix web ci
       - run: npm --prefix web run typecheck && npm --prefix web run lint && npm --prefix web test && npm --prefix web run build
       - run: python -m unittest discover -s tests -v
@@ -29,11 +37,33 @@ jobs:
       - run: python -m build
       - name: Install wheel and source distribution
         run: |
+          version="$(python -m productbrain --version)"
           for artifact in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
             env="$RUNNER_TEMP/productbrain-${artifact##*.}"
             python -m venv "$env"
             "$env/bin/python" -m pip install "$artifact"
             "$env/bin/python" -m pip check
-            test "$("$env/bin/productbrain" --version)" = "ProductBrain 0.0.1"
+            test "$("$env/bin/productbrain" --version)" = "$version"
             (cd "$RUNNER_TEMP" && "$env/bin/python" "$GITHUB_WORKSPACE/scripts/verify_v5_install.py")
           done
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan committed history
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts='--all' .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Audit frontend runtime lockfile
+        run: npm --prefix web audit --omit=dev --audit-level=high
