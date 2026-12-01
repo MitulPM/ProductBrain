@@ -19,3 +19,9 @@ Use `productbrain --help`, `productbrain COMMAND --help` and `productbrain --ver
 productbrain --db productbrain-demo.sqlite3 ask 'Why did we defer social login?' --as-of 2026-03-31
 productbrain graph validate proposal.json
 ```
+
+## Interactive v2 review
+
+After explicit migration 3, use `graph review-v2 PATH` in a terminal to inspect and approve exact item IDs. Use `--create-product` to explicitly establish a new product partition. `graph receipt-v2 PATH --accept ID [ID ...] [--reject ID ...]` recovers an exact committed review. [Reviewed v2 guide](REVIEWED_V2.md)
+
+`reset` keeps its legacy behavior in legacy-only workspaces. It refuses before deleting anything if accepted v2 knowledge exists. Restore to a new file or use a separate workspace.

@@ -40,7 +40,7 @@ class MigrationTests(unittest.TestCase):
         original_digest = hashlib.sha256(self.original_path.read_bytes()).hexdigest()
         restore(self.original_path, self.copy_path)
 
-        self.assertEqual(migrate(self.copy_path, self.backup_path)["applied"], [1, 2])
+        self.assertEqual(migrate(self.copy_path, self.backup_path)["applied"], [1, 2, 3])
         self.assertEqual(migrate(self.copy_path, self.backup_path)["applied"], [])
         candidate = Store(self.copy_path)
         self.assertEqual(candidate.history(), versions)

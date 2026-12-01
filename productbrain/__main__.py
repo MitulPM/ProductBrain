@@ -3,6 +3,7 @@
 import argparse
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 from . import __version__
@@ -46,6 +47,13 @@ def main():
             approval.add_argument("--approve-all", action="store_true")
             approval.add_argument("--accept", nargs="+")
             approval.add_argument("--dry-run", action="store_true")
+    v2 = graph.add_parser("review-v2", help="Interactively preview and approve an exact v2 proposal")
+    v2.add_argument("proposal")
+    v2.add_argument("--create-product", action="store_true")
+    receipt = graph.add_parser("receipt-v2", help="Recover an exact committed v2 receipt")
+    receipt.add_argument("proposal")
+    receipt.add_argument("--accept", nargs="+", required=True)
+    receipt.add_argument("--reject", nargs="*", default=[])
     server = commands.add_parser("serve")
     server.add_argument("--port", type=int, default=8000)
     server.add_argument("--legacy", action="store_true", help="Serve the native compatibility workbench")
@@ -60,6 +68,27 @@ def main():
 
             result = answer(Store(args.db), {"question": args.question, "mode": "answer",
                            "consent": args.send_evidence, "fallback": not args.no_fallback})
+        elif args.command == "graph" and args.action in ("review-v2", "receipt-v2"):
+            from .proposal_contract import MAX_BYTES
+            from .review_v2 import ReviewSession
+
+            if args.action == "review-v2" and not sys.stdin.isatty():
+                raise ValueError("V2 review requires an interactive terminal")
+            with Path(args.proposal).open("rb") as file:
+                raw = file.read(MAX_BYTES + 1)
+            session = ReviewSession(args.db)
+            if args.action == "receipt-v2":
+                result = session.receipt(raw, args.accept, args.reject)
+            else:
+                preview = session.preview(raw, create_product=args.create_product)
+                print(json.dumps(preview, indent=2))
+                accepted = input("Accepted item IDs (space separated): ").split()
+                rejected = input("Rejected item IDs (space separated, optional): ").split()
+                confirmation = input("Type APPLY to authorize exactly those selections: ")
+                with Path(args.proposal).open("rb") as file:
+                    approved_bytes = file.read(MAX_BYTES + 1)
+                result = session.apply(approved_bytes, preview["preview_id"], accepted, rejected,
+                                       confirmed=confirmation == "APPLY")
         elif args.command == "graph":
             from .proposals import preview, review, validate
 
@@ -75,11 +104,20 @@ def main():
             Store(args.db)
             with sqlite3.connect(args.db) as connection:
                 connection.execute("PRAGMA foreign_keys = ON")
+                from .review_storage import reset_guard
+
+                connection.execute("BEGIN IMMEDIATE")
+                reset_guard(connection)
                 connection.execute("DELETE FROM versions")
                 if connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='graph_proposal_jobs'"
                 ).fetchone():
                     connection.execute("DELETE FROM graph_proposal_jobs")
+                if connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='knowledge_projection'"
+                ).fetchone():
+                    connection.execute("DELETE FROM knowledge_identities")
+                    connection.execute("DELETE FROM knowledge_sources")
             result = {"status": "reset"}
         elif args.command in {"evaluate", "demo"}:
             from tempfile import TemporaryDirectory
@@ -111,7 +149,7 @@ def main():
                 result = store.history()
             else:
                 result = store.query(args.question, args.mode, args.as_of, args.recorded_as_of)
-    except (ValueError, OSError, RuntimeError, sqlite3.Error) as error:
+    except (EOFError, ValueError, OSError, RuntimeError, sqlite3.Error) as error:
         parser.exit(1, f"ProductBrain: {error}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return int(isinstance(result, dict) and result.get("status") in {"error", "partial"})

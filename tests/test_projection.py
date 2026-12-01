@@ -82,7 +82,7 @@ class ProjectionTests(unittest.TestCase):
         history = self.store.history()
         version = history[0]["version_id"]
         before = api_state(self.store, version)
-        self.assertEqual(cli(self.path, "migrate", "--backup", str(self.backup))["applied"], [1, 2])
+        self.assertEqual(cli(self.path, "migrate", "--backup", str(self.backup))["applied"], [1, 2, 3])
         self.assertEqual(api_state(self.store, version), before)
         self.assertEqual(cli(self.path, "source", version), self.store.source(version))
         self.assertEqual(cli(self.path, "timeline"), history)
@@ -116,7 +116,7 @@ class ProjectionTests(unittest.TestCase):
             connection.execute("INSERT INTO schema_migrations VALUES (1, 'original', ?)", (checksum,))
             row = ("model", vid, 1, b"\x00\x00\x80\x3f", "source-hash", "old")
             connection.execute("INSERT INTO embeddings VALUES (?,?,?,?,?,?)", row)
-        self.assertEqual(migrations.migrate(self.path, self.backup)["applied"], [2])
+        self.assertEqual(migrations.migrate(self.path, self.backup)["applied"], [2, 3])
         with acquire(self.path) as connection:
             self.assertEqual(connection.execute("SELECT * FROM embeddings").fetchall(), [row])
             self.assertEqual(connection.execute("SELECT checksum FROM schema_migrations WHERE version=1").fetchone(),
@@ -262,7 +262,7 @@ class ProjectionTests(unittest.TestCase):
             def broken(connection):
                 original_backfill(connection)
                 if mode == "constraint":
-                    connection.execute("INSERT INTO knowledge_projection VALUES (2,'invalid',0,0)")
+                    connection.execute("INSERT INTO knowledge_projection (singleton,workspace_id,generation,projected_generation) VALUES (2,'invalid',0,0)")
                 elif mode == "verification":
                     connection.execute("DELETE FROM knowledge_passages")
                     projection.verify_backfill(connection)

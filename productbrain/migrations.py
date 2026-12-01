@@ -6,8 +6,9 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from . import projection
+from . import projection, review_storage
 
 MIGRATIONS = {
     1: """
@@ -22,6 +23,7 @@ MIGRATIONS = {
         )
     """,
     2: projection.SCHEMA,
+    3: review_storage.SCHEMA,
 }
 
 
@@ -53,7 +55,16 @@ def _copy(source, target):
 
 def restore(backup_path, destination):
     """Restore to a fresh path so application rollback cannot overwrite a database."""
-    _copy(backup_path, destination)
+    destination = Path(destination)
+    with TemporaryDirectory(dir=destination.parent, prefix=".productbrain-restore-") as directory:
+        restored = Path(directory) / "restored.sqlite3"
+        _copy(backup_path, restored)
+        with closing(_open(restored, "rw")) as connection, connection:
+            if review_storage.installed(connection):
+                connection.execute("UPDATE knowledge_projection SET incarnation=lower(hex(randomblob(16)))")
+                _check_integrity(connection)
+        # Install the intact, rotated snapshot without replacing an existing file.
+        os.link(restored, destination)
     return {"status": "ok", "restored_path": str(destination)}
 
 
@@ -95,7 +106,8 @@ def migrate(path, backup_path):
         if list(recorded) and sorted(recorded) != list(MIGRATIONS)[:len(recorded)]:
             raise ValueError("Migration history has a gap")
         if (("embeddings" in tables) != (1 in recorded)
-                or ("knowledge_projection" in tables) != (2 in recorded)):
+                or ("knowledge_projection" in tables) != (2 in recorded)
+                or ("native_proposal_receipts" in tables) != (3 in recorded)):
             raise ValueError("Database tables do not match the migration history")
         pending = {version: sql for version, sql in MIGRATIONS.items() if version not in recorded}
         if not pending:
