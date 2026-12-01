@@ -13,7 +13,7 @@ A legacy-only JSON extension would preserve familiar reads but leave source and 
 | `schema_migrations` | Explicit version, application timestamp and SQL checksum. Migration 1 defines `embeddings`, keyed by model and immutable legacy version, with vector, fingerprint and computed time. |
 | Connection policy | Existing default SQLite journal settings stay unchanged. Migration reserves a writer with `BEGIN IMMEDIATE` and enforces foreign keys. Semantic cache and reset already enable them. Legacy source writes and review use their existing connection behavior; triggers do not depend on their FK pragma. |
 
-The application version remains **0.0.1**. Existing API generations remain **v1/v2/v4**. The production proposal format remains **1.0** and the standalone contract remains **2.0**. The migration ledger advances from **1 to 2** (or applies both to an initialized pre-ledger database). The legacy `PRAGMA user_version` remains 0. Workspace generation is independent of all of these.
+The application version is **0.0.2**. Existing API generations remain **v1/v2/v4**. The production proposal format remains **1.0** and the standalone contract remains **2.0**. The migration ledger advances from **1 to 2** (migration 3 then adds reviewed v2 support; an initialized pre-ledger database applies all three). The legacy `PRAGMA user_version` remains 0. Workspace generation is independent of all of these.
 
 ## Schema and authority after migration
 

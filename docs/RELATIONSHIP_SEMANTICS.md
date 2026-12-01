@@ -1,6 +1,6 @@
 # Internal directed relationship semantics
 
-The 14 existing [predicate entries](../productbrain/vocabulary.py) carry interpretation metadata. [relationships.py](../productbrain/relationships.py) validates standalone candidates, classifies endpoint usage and compares scope shapes. No production consumer calls those helpers. The published v1 proposal validator still uses exact membership and its original rules. Legacy import keeps its broader predicate format. A legacy or generic endpoint can be assessed as requiring clarification without coercing its identity or filtering it from storage.
+The 14 existing [predicate entries](../productbrain/vocabulary.py) carry interpretation metadata. [relationships.py](../productbrain/relationships.py) validates standalone candidates, classifies endpoint usage and compares scope shapes. The v2 proposal validator consumes the canonical relationship registry. Production retrieval has no scoped relationship resolution. The published v1 proposal validator still uses exact membership and its original rules. Legacy import keeps its broader predicate format. A legacy or generic endpoint can be assessed as requiring clarification without coercing its identity or filtering it from storage.
 
 ## Predicate contract
 

@@ -5,26 +5,26 @@ The base application needs Python 3.11 or newer, SQLite through the Python stand
 ## Install from GitHub
 
 ```sh
-uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.1/productbrain-0.0.1-py3-none-any.whl
+uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.2/productbrain-0.0.2-py3-none-any.whl
 ```
 
-The [release assets](https://github.com/MitulPM/ProductBrain/releases/tag/v0.0.1) include the wheel, source distribution and SHA-256 checksums.
+The [release assets](https://github.com/MitulPM/ProductBrain/releases/tag/v0.0.2) include the wheel, source distribution and SHA-256 checksums.
 
 ## Install local release artifacts
 
 ```sh
-uv tool install ./productbrain-0.0.1-py3-none-any.whl
+uv tool install ./productbrain-0.0.2-py3-none-any.whl
 ```
 
 Or install inside a Python virtual environment:
 
 ```sh
 python -m venv .venv
-.venv/bin/python -m pip install ./productbrain-0.0.1-py3-none-any.whl
+.venv/bin/python -m pip install ./productbrain-0.0.2-py3-none-any.whl
 .venv/bin/productbrain --version
 ```
 
-On Windows use the virtual environment's `Scripts` directory. A prepared source distribution includes built assets and can be installed with `python -m pip install ./productbrain-0.0.1.tar.gz` in a fresh virtual environment with network access to provision the pinned build backend. For a checkout build, follow [Development](DEVELOPMENT.md).
+On Windows use the virtual environment's `Scripts` directory. A prepared source distribution includes built assets and can be installed with `python -m pip install ./productbrain-0.0.2.tar.gz` in a fresh virtual environment with network access to provision the pinned build backend. For a checkout build, follow [Development](DEVELOPMENT.md).
 
 ## First run
 

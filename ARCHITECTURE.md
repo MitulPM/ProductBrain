@@ -1,6 +1,10 @@
-# Logical architecture — technology-neutral
+# ProductBrain architecture
 
-**Status: conceptual.** No language/framework/database/provider selection is approved. Structural boundaries below express responsibilities, not mandatory microservices.
+![Local interfaces, authoritative stores and derived projection](assets/diagrams/architecture.svg)
+
+The React workbench and loopback API use the legacy version store for retrieval and v1 proposal workflows. The CLI also validates v2 proposals and offers interactive review. Approved v2 records and receipts are authoritative in SQLite. The product-scoped projection combines compatible legacy records and native v2 knowledge and exposes its freshness state. See [storage and recovery](docs/KNOWLEDGE_PROJECTION.md).
+
+## Conceptual responsibilities
 
 ```text
 Authorized local files / structured records
@@ -49,7 +53,7 @@ Invalid format → explicit rejection and no corrupt write. Partial extraction �
 - `answer(question, evidence_set) -> cited_answer_or_abstention`
 - `evaluate(dataset, strategies) -> reproducible_report`
 
-Exact transport, serialization, provider and storage choices are OPEN. JSON examples in `contracts/` are provisional interchange proposals rather than approved permanent schemas.
+See the [published interchange contracts](contracts/README.md) for implemented interfaces and formats.
 
 ## Architecture decision criteria
 

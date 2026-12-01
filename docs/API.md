@@ -1,6 +1,6 @@
 # Loopback API
 
-Interface versions describe JSON contracts independently of the application version. Read the [machine-readable contracts](../contracts/) and [proposal schema](../skills/productbrain-graph/references/graph-proposal.schema.json). The workbench uses loopback and validates the request origin for local writes.
+Interface versions describe JSON contracts independently of the application version. Read the [machine-readable contracts](../contracts/) and [proposal schema](../skills/productbrain-graph/references/graph-proposal.schema.json). The workbench uses loopback and validates the request origin for local writes. V2 proposal validation and reviewed application are available through the [CLI](REVIEWED_V2.md). Proposal routes reject v2 inputs.
 
 | Method and path | Request and response |
 |---|---|
@@ -12,7 +12,7 @@ Interface versions describe JSON contracts independently of the application vers
 | POST `/api/v1/import` | `{"records":[…]}` returns `status`, counts and per-record errors. |
 | POST `/api/v1/context`, `/api/v4/context` | Question, retrieval mode, optional cutoffs and source scope. Returns evidence and context; V4 supports learned semantic retrieval. |
 | POST `/api/v4/answer` | Question, mode, explicit consent, fallback preference, retrieval options and bounded conversation context. Returns evidence and an Answer or fallback. |
-| POST `/api/v1/jobs/{preview,apply}`, `/api/v4/proposals/{validate,preview,apply}` | Proposal envelope. Apply requires accepted IDs and accepts rejected IDs. Returns validation, preview or receipt. |
+| POST `/api/v1/jobs/{preview,apply}`, `/api/v4/proposals/{validate,preview,apply}` | V1 proposal envelope. Apply requires accepted IDs and accepts rejected IDs. Returns validation, preview or receipt. |
 | POST `/api/{v1,v2,v4}/evaluation` | Empty JSON object. V1 returns a summary, V2 adds case evidence, V4 adds a run ID. |
 
 ```sh
