@@ -21,3 +21,5 @@ productbrain --db productbrain-demo.sqlite3 graph preview proposal.json
 ```
 
 Open Graph Updates and review the proposal. The human selects what to approve. Keep snapshots and proofs local unless the owner explicitly authorizes disclosure. [Exact contract](../skills/productbrain-graph/references/graph-proposal.schema.json)
+
+The bundled production Skill remains v1 and stops at review. The development v2 schema and standalone validation can prepare richer proposals. A local operator reviews and applies exact selections in the terminal. Graph Updates and HTTP remain v1. [Reviewed v2 workflow](REVIEWED_V2.md)

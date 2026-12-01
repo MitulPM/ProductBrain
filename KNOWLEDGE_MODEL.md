@@ -46,3 +46,5 @@ Do not silently delete assertions that supported prior answers. Supersede and ma
 See provisional envelopes in `contracts/knowledge-record.example.json` and `contracts/context-response.example.json`; implementation may revise them through an ADR while preserving these invariants.
 
 ![Sources, immutable versions, evidence spans, typed entities, relationships and decision history](assets/diagrams/knowledge-model.svg)
+
+The development canonical models separate entity identities from revisions, applicability from lifecycle, and source revisions from evidence. The [canonical foundations guide](docs/CANONICAL_FOUNDATIONS.md) links the accepted contracts and distinguishes internal helpers from supported terminal application.
