@@ -43,4 +43,4 @@ The synthetic reference benchmark measures retrieval and citation checks, not ge
 
 ## Development and license
 
-See [Contributing](CONTRIBUTING.md), [specifications](specs/README.md), [Security](SECURITY.md) and the [changelog](CHANGELOG.md). The project license is pending owner approval. Third-party components retain their respective terms. [Attribution](docs/V5_SECURITY_AND_ATTRIBUTION.md)
+See [Contributing](CONTRIBUTING.md), [specifications](specs/README.md), [Security](SECURITY.md) and the [changelog](CHANGELOG.md). ProductBrain is licensed under [Apache 2.0](LICENSE). Third-party components retain their respective terms. [Attribution](docs/V5_SECURITY_AND_ATTRIBUTION.md)

@@ -8,6 +8,8 @@ dynamic = ["version"]
 description = "Local-first temporal product evidence workbench"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.optional-dependencies]
