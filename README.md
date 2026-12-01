@@ -18,6 +18,10 @@ productbrain --db productbrain-demo.sqlite3 serve
 
 Open [Chat](http://127.0.0.1:8000/chat) and ask “Why did we deprioritize social login in March?” Open a citation to inspect the stored excerpt, or compare the March and June decisions in Timeline. These commands use a synthetic corpus. The wheel is a local release artifact; see [installation](docs/INSTALL.md) for pip, source builds and model provisioning.
 
+## Development milestone
+
+The v0.0.2 candidate adds typed knowledge, exact v2 proposal validation, and transactional terminal review. Existing web workflows continue to use v1. The [milestone walkthrough](docs/CANONICAL_FOUNDATIONS.md) demonstrates the supported workflow and recovery on a disposable workload.
+
 ## Workbench
 
 ![Local Evidence chat with an exact quote and source citation](assets/screenshots/chat.png)

@@ -14,3 +14,5 @@
 - [Canonical vocabulary](KNOWLEDGE_VOCABULARY.md) and [typed attributes](KNOWLEDGE_ATTRIBUTES.md)
 - [Directed relationships](RELATIONSHIP_SEMANTICS.md), [temporal semantics](TEMPORAL_SEMANTICS.md) and [evidence references](EVIDENCE_REFERENCES.md)
 - [Standalone proposal v2](PROPOSAL_V2.md) and [SQLite knowledge projection](KNOWLEDGE_PROJECTION.md)
+
+[Canonical Knowledge Foundations candidate walkthrough](CANONICAL_FOUNDATIONS.md)

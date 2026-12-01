@@ -66,3 +66,5 @@ The SQLite version store validates input before insertion and holds one immutabl
 ## V4 conversation boundary
 
 The browser, CLI and HTTP adapter call a shared optional Answer service. Retrieval reads immutable scoped evidence before any provider request. Consent is scoped to that request, including any recent questions sent from its conversation. The response service round-trips immutable references and validates exact support quotes. Model-generated paraphrases and interpretations carry a review label. A provider refusal, unconfigured provider or rejected claim can return local Evidence. Answer generation has no canonical write path.
+
+Explicit migrations 2 and 3 preserve legacy authority and add a product-scoped projection plus authoritative native v2 records. Legacy writes mark derived knowledge stale. Interactive v2 review refreshes it under lock, rechecks authority in the apply transaction and writes a native receipt. [Storage and review](docs/REVIEWED_V2.md)

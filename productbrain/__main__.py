@@ -81,10 +81,15 @@ def main():
                 result = session.receipt(raw, args.accept, args.reject)
             else:
                 preview = session.preview(raw, create_product=args.create_product)
-                print(json.dumps(preview, indent=2))
-                accepted = input("Accepted item IDs (space separated): ").split()
-                rejected = input("Rejected item IDs (space separated, optional): ").split()
-                confirmation = input("Type APPLY to authorize exactly those selections: ")
+                print(json.dumps({"workspace_path": str(session.path), **preview}, indent=2))
+                try:
+                    accepted = input("Accepted item IDs (space separated): ").split()
+                    rejected = input("Rejected item IDs (space separated, optional): ").split()
+                    confirmation = input("Type APPLY to authorize exactly those selections: ")
+                except (EOFError, KeyboardInterrupt):
+                    parser.exit(1, "\nProductBrain: Review cancelled. No knowledge was applied.\n")
+                if confirmation != "APPLY":
+                    parser.exit(1, "ProductBrain: Review cancelled. No knowledge was applied.\n")
                 with Path(args.proposal).open("rb") as file:
                     approved_bytes = file.read(MAX_BYTES + 1)
                 result = session.apply(approved_bytes, preview["preview_id"], accepted, rejected,

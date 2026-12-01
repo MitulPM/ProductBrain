@@ -324,3 +324,48 @@ class ReviewTests(unittest.TestCase):
             migrations.restore(self.path, destination)
         self.assertFalse(destination.exists())
         self.assertEqual(self.path.read_bytes(), before)
+
+    @unittest.skipUnless(sys.platform != "win32", "terminal verification requires a POSIX pseudo-terminal")
+    def test_interactive_refusals_do_not_apply_knowledge(self):
+        from pty import openpty
+        import signal
+
+        self.migrate()
+        file = EXAMPLES / "proposal-v2-minimal.json"
+        args = [sys.executable, "-m", "productbrain", "--db", str(self.path),
+                "graph", "review-v2", str(file), "--create-product"]
+        item_ids = "source-D030 evidence-D030 entity-operator-interview"
+        for response, message in (
+            (b"\n\nAPPLY\n", b"Select at least one item"),
+            (b"unrecognized-item\n\nAPPLY\n", b"distinct reviewed item IDs"),
+            (b"source-D030 source-D030\n\nAPPLY\n", b"distinct reviewed item IDs"),
+            (b"entity-operator-interview\nsource-D030\nAPPLY\n", b"unapproved dependency"),
+            (f"{item_ids}\n\nCANCEL\n".encode(), b"Review cancelled"),
+            (b"\x04", b"Review cancelled"),
+            (None, b"Review cancelled"),
+        ):
+            with self.subTest(response=response):
+                master, terminal = openpty()
+                try:
+                    with subprocess.Popen(args, stdin=terminal, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+                        while True:
+                            line = child.stdout.readline()
+                            self.assertTrue(line, "Preview ended before displaying the prompt")
+                            if line == b"}\n":
+                                break
+                        if response is None:
+                            self.assertEqual(child.stdout.read(len(b"Accepted item IDs (space separated): ")),
+                                             b"Accepted item IDs (space separated): ")
+                            child.send_signal(signal.SIGINT)
+                        else:
+                            os.write(master, response)
+                        _, errors = child.communicate(timeout=10)
+                        self.assertEqual(child.returncode, 1, errors)
+                        self.assertIn(message, errors)
+                        self.assertNotIn(b"Traceback", errors)
+                finally:
+                    os.close(terminal)
+                    os.close(master)
+                self.assertEqual(self.authority()[2], 0)
+                with self.db() as db:
+                    self.assertEqual(db.execute("SELECT count(*) FROM native_proposal_receipts").fetchone(), (0,))
