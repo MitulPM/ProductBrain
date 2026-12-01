@@ -1,0 +1,774 @@
+{
+  "schema_version": "2.0",
+  "proposal_id": "relay-comprehensive",
+  "product_id": "relay",
+  "scope": {
+    "root_label": "Synthetic Relay development corpus",
+    "allowed_paths": [
+      "development/sources/"
+    ]
+  },
+  "sources": [
+    {
+      "item_id": "source-D006",
+      "source_id": "D006",
+      "version_id": "D006",
+      "relative_path": "development/sources/d006-setup-steps-and-first-week-activation.md",
+      "content": "# Setup steps and first-week activation\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D006 · Assumption · Effective date 2024-02-01\n\nWe assume removing initial setup steps increases seven-day completion for small teams. We have no equivalent hypothesis for production launches at operators.\n\nThe proposed metric is the Q1 real-approval definition.\n",
+      "sha256": "3aeb86c268226090b0ebd2d48e1d1ec77c928c5a3fbdacbc315ab90ba3d05347",
+      "source_kind": "note",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D013",
+      "source_id": "D013",
+      "version_id": "D013",
+      "relative_path": "development/sources/d013-manual-access-review-for-production.md",
+      "content": "# Manual access review for production\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D013 · Decision · Effective date 2024-04-03\n\nEffective 2024-04-03, require manual Access Review before an operator can publish a production workflow. This decision depends on named approver verification; template preview is still allowed before review.\n\nWe rejected a blanket freeze because preview can be isolated. We deferred delegated review because connector credentials were not yet scoped.\n",
+      "sha256": "e6089efc816f669b7fe339f73bdaba1ef96b40f1146ecb782165d2a23a791bf7",
+      "source_kind": "decision_record",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D014",
+      "source_id": "D014",
+      "version_id": "D014",
+      "relative_path": "development/sources/d014-delegated-review-parking-note.md",
+      "content": "# Delegated review parking note\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D014 · Alternative · Effective date 2024-04-08\n\nDelegated review was deferred in April pending scoped connector credentials. A permanent ban was never agreed.\n\nThe committee notes contain no estimate for delegated-review engineering.\n",
+      "sha256": "0cc2a576a45eb57fa53dda8dcd0d1c15c8222231154ee566420e2faa1c43692c",
+      "source_kind": "decision_record",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D028",
+      "source_id": "D028",
+      "version_id": "D028",
+      "relative_path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+      "content": "# Delegated Review for verified connectors\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D028 · Decision · Effective date 2024-07-15\n\nEffective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review.\n\nThe decision relies on the scoped credential prerequisite and named approver verification. It does not authorize bypass.\n",
+      "sha256": "67e9dc1eba2d749e8a456bdfd2899526e9a0bf48e50ddb3f9c751bc313e85df8",
+      "source_kind": "decision_record",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D015",
+      "source_id": "D015",
+      "version_id": "D015",
+      "relative_path": "development/sources/d015-checklist-pilot-readout.md",
+      "content": "# Checklist pilot readout\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D015 · Experiment result · Effective date 2024-05-20\n\nAmong opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive.\n\nInvite latency differed during the test, and no operator workspaces were enrolled.\n",
+      "sha256": "eff5f8d21ca08810a0ee8286b405c6071fc52d04ebcb71719d9adfac881d1a12",
+      "source_kind": "experiment",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D047",
+      "source_id": "D047",
+      "version_id": "D047",
+      "relative_path": "development/sources/d047-unified-workflow-bundles.md",
+      "content": "# Unified workflow bundles\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D047 · Opportunity · Effective date 2024-12-01\n\nOperators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet.\n\nDo not compare ten-minute delivery rates with the activation objective.\n",
+      "sha256": "f5e51c2460f46a45c80c86da266eec4bc4e59d03dbf480cf5d7a66d47988fc4f",
+      "source_kind": "roadmap",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D041",
+      "source_id": "replay-audit",
+      "version_id": "D041",
+      "relative_path": "development/sources/d041-operations-replay-audit-revision-1.md",
+      "content": "# Operations replay audit, revision 1\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D041 · Metric report · Effective date 2024-10-07\n\nThe October operator audit says 12 of 80 fallback notices were delayed longer than ten minutes. The number comes from the first export.\n\nThis report concerns fallback notifications, not ordinary assignment notifications.\n",
+      "sha256": "5242b35a55e23d6f105c318e8b29adec16d274206b4c576c8f9cb2ede0082cfc",
+      "source_kind": "metrics",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D042",
+      "source_id": "replay-audit",
+      "version_id": "D042",
+      "relative_path": "development/sources/d042-operations-replay-audit-revision-2.md",
+      "content": "# Operations replay audit, revision 2\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D042 · Metric report · Effective date 2024-10-07\n\nThe corrected October operator audit says 8 of 80 fallback notices were delayed longer than ten minutes; four rows were duplicates in the first export.\n\nRetain revision 1 as the contemporaneous source. The correction was entered on 2024-11-12.\n",
+      "sha256": "271ad2362f3849e0c511e843a50b3cc6fe491c311eec1850d80ade6b0763de6d",
+      "source_kind": "metrics",
+      "synthetic": true,
+      "previous": {
+        "kind": "local",
+        "id": "source-D041"
+      }
+    },
+    {
+      "item_id": "source-D043",
+      "source_id": "D043",
+      "version_id": "D043",
+      "relative_path": "development/sources/d043-separate-october-ledger-count.md",
+      "content": "# Separate October ledger count\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D043 · Feedback · Effective date 2024-10-07\n\nA separately reviewed October incident ledger says fallback delays over ten minutes were 10 of the same 80 events. It reports the same cohort and threshold as the corrected export.\n\nReconciliation is open. The ledger records a conflicting claim, not proof that either source is right.\n",
+      "sha256": "81287051a5c03158e392d9c7f16183b16b95b04cb54c3925bc4c835c5d2bd911",
+      "source_kind": "report",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D022",
+      "source_id": "D022",
+      "version_id": "D022",
+      "relative_path": "development/sources/d022-repeated-studio-ticket.md",
+      "content": "# Repeated studio ticket\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D022 · Feedback · Effective date 2024-05-26\n\nStudio ticket R-17 says the invite never appeared. The earlier support digest and this note quote the same ticket, so count it once.\n\nThis is not independent confirmation of an outage.\n",
+      "sha256": "5ddd980bab9ba30a1fee79bd000747d5493962dde7f4e498fe7700bf2e089f07",
+      "source_kind": "feedback",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D023",
+      "source_id": "D023",
+      "version_id": "D023",
+      "relative_path": "development/sources/d023-q2-sequencing.md",
+      "content": "# Q2 sequencing\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D023 · Retro · Effective date 2024-06-01\n\nTemplate preview shipped while manual review stayed in place. Delayed delivery and metric definition drift made the pilot hard to read.\n\nNext quarter separate delivery work from activation experiments. The quarter digest reproduced studio ticket R-17: “the invite never appeared.”\n",
+      "sha256": "fe52739c888cf70e77843c3f3cd38fe1e03721670f9acab7291972d93869aef1",
+      "source_kind": "report",
+      "synthetic": true
+    },
+    {
+      "item_id": "source-D030",
+      "source_id": "D030",
+      "version_id": "D030",
+      "relative_path": "development/sources/d030-late-arriving-operator-interview.md",
+      "content": "# Late-arriving operator interview\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D030 · Research · Effective date 2024-05-06\n\nThe interview took place on 2024-05-06. The participant said their finance policy requires a named internal approver even when a connector is verified.\n\nThe notebook was received by the PM on 2024-08-09; it was unavailable when the July decision was taken.\n",
+      "sha256": "f2568afd56b769b927c8bedeb1a0c18ffd5ed559c34086d8ad80ad0bb7561ad3",
+      "source_kind": "interview",
+      "synthetic": true,
+      "source_reported_at": "2024-05-06"
+    }
+  ],
+  "evidence_references": [
+    {
+      "item_id": "evidence-D006",
+      "source": {
+        "kind": "local",
+        "id": "source-D006"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "We assume removing initial setup steps increases seven-day completion for small teams. We have no equivalent hypothesis for production launches at operators.",
+      "quote_sha256": "f4b172b4c07ef53dbe8393a573065ab0ffbd8d73670c8f57f68177cae2470374"
+    },
+    {
+      "item_id": "evidence-D013",
+      "source": {
+        "kind": "local",
+        "id": "source-D013"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Effective 2024-04-03, require manual Access Review before an operator can publish a production workflow. This decision depends on named approver verification; template preview is still allowed before review.",
+      "quote_sha256": "706f269680fe5523f56324825df28971045d701583057c0140133ee26925e8a0"
+    },
+    {
+      "item_id": "evidence-D014",
+      "source": {
+        "kind": "local",
+        "id": "source-D014"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Delegated review was deferred in April pending scoped connector credentials. A permanent ban was never agreed.",
+      "quote_sha256": "a95c7659266e31e7c44852a56b155955b066b0bb7ea5e945c5611a237cf3da64"
+    },
+    {
+      "item_id": "evidence-D028",
+      "source": {
+        "kind": "local",
+        "id": "source-D028"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Effective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review.",
+      "quote_sha256": "56183102d235562e33ecfa6e95170f068bfb6466ee13f1969d530080a4be15ee"
+    },
+    {
+      "item_id": "evidence-D015",
+      "source": {
+        "kind": "local",
+        "id": "source-D015"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Among opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive.",
+      "quote_sha256": "9bfa0939d65f1b125cd71e817c9de42f23c34918ae5dde7dcda7e9c8f41f6c9b"
+    },
+    {
+      "item_id": "evidence-D047",
+      "source": {
+        "kind": "local",
+        "id": "source-D047"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Operators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet.",
+      "quote_sha256": "b15e7cc892ca67903b2f79506314c7062300a82391cdcf19df401135170b3291"
+    },
+    {
+      "item_id": "evidence-D041",
+      "source": {
+        "kind": "local",
+        "id": "source-D041"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "The October operator audit says 12 of 80 fallback notices were delayed longer than ten minutes. The number comes from the first export.",
+      "quote_sha256": "088f7571cb28b7eb17adab28b5b63fb458f8bbb08838c69147d02d2266ee5c24"
+    },
+    {
+      "item_id": "evidence-D042",
+      "source": {
+        "kind": "local",
+        "id": "source-D042"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "The corrected October operator audit says 8 of 80 fallback notices were delayed longer than ten minutes; four rows were duplicates in the first export.",
+      "quote_sha256": "3d3f426c8e0e97412b8b6e15c7c1720a80114375f1205934a53bea04467ff06c"
+    },
+    {
+      "item_id": "evidence-D043",
+      "source": {
+        "kind": "local",
+        "id": "source-D043"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "A separately reviewed October incident ledger says fallback delays over ten minutes were 10 of the same 80 events. It reports the same cohort and threshold as the corrected export.",
+      "quote_sha256": "dca66b53700e4e7acbf8df1672a2475e1cadff61ce62822d66e1f9814232b3ce"
+    },
+    {
+      "item_id": "evidence-D022",
+      "source": {
+        "kind": "local",
+        "id": "source-D022"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Studio ticket R-17 says the invite never appeared. The earlier support digest and this note quote the same ticket, so count it once.",
+      "quote_sha256": "5ed457be6d383d955d853b7db107e76b84c1e5840ef88403ff6d7798e97eaced"
+    },
+    {
+      "item_id": "evidence-D023",
+      "source": {
+        "kind": "local",
+        "id": "source-D023"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 9,
+        "end_line": 9
+      },
+      "quote": "Next quarter separate delivery work from activation experiments. The quarter digest reproduced studio ticket R-17: “the invite never appeared.”",
+      "quote_sha256": "cc028eb94be3171254e0438b48a276d428df3469012af7cf2aaa2d6cde90649d"
+    },
+    {
+      "item_id": "evidence-D030",
+      "source": {
+        "kind": "local",
+        "id": "source-D030"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "The interview took place on 2024-05-06. The participant said their finance policy requires a named internal approver even when a connector is verified.",
+      "quote_sha256": "2f92608b8dfff5fedddef0c4487a1dfa196280c6a657871121436c5b1a4c5ebf"
+    }
+  ],
+  "entities": [
+    {
+      "item_id": "entity-operators",
+      "entity_id": "operators",
+      "type": "segment",
+      "name": "Mid-sized operators",
+      "evidence": [
+        "evidence-D028"
+      ]
+    },
+    {
+      "item_id": "entity-manual-review",
+      "entity_id": "manual-review",
+      "type": "decision",
+      "name": "Manual production review",
+      "evidence": [
+        "evidence-D013"
+      ]
+    },
+    {
+      "item_id": "entity-delegated-review",
+      "entity_id": "delegated-review",
+      "type": "decision",
+      "name": "Delegated review",
+      "evidence": [
+        "evidence-D028"
+      ]
+    },
+    {
+      "item_id": "entity-shorter-setup",
+      "entity_id": "shorter-setup",
+      "type": "assumption",
+      "name": "Shorter setup may improve activation",
+      "evidence": [
+        "evidence-D006"
+      ]
+    },
+    {
+      "item_id": "entity-pilot-readout",
+      "entity_id": "pilot-readout",
+      "type": "outcome",
+      "name": "Checklist pilot readout",
+      "evidence": [
+        "evidence-D015"
+      ]
+    },
+    {
+      "item_id": "entity-pilot-control",
+      "entity_id": "pilot-control",
+      "type": "outcome",
+      "name": "Checklist pilot control",
+      "evidence": [
+        "evidence-D015"
+      ]
+    },
+    {
+      "item_id": "entity-bundles",
+      "entity_id": "bundles",
+      "type": "opportunity",
+      "name": "Unified workflow bundles",
+      "evidence": [
+        "evidence-D047"
+      ]
+    },
+    {
+      "item_id": "entity-audit-initial",
+      "entity_id": "audit-initial",
+      "type": "outcome",
+      "name": "Initial audit count",
+      "evidence": [
+        "evidence-D041"
+      ]
+    },
+    {
+      "item_id": "entity-audit-corrected",
+      "entity_id": "audit-corrected",
+      "type": "outcome",
+      "name": "Corrected audit count",
+      "evidence": [
+        "evidence-D042"
+      ]
+    },
+    {
+      "item_id": "entity-audit-independent",
+      "entity_id": "audit-independent",
+      "type": "outcome",
+      "name": "Independent audit count",
+      "evidence": [
+        "evidence-D043"
+      ]
+    }
+  ],
+  "entity_revisions": [
+    {
+      "item_id": "change-manual-v1",
+      "revision_id": "manual-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-manual-review"
+      },
+      "entity_type": "decision",
+      "evidence": [
+        "evidence-D013"
+      ],
+      "applicability": {
+        "state": "restricted",
+        "include": {
+          "customer_segment": [
+            "local:entity-operators"
+          ]
+        }
+      },
+      "effective": {
+        "precision": "day",
+        "start": "2024-04-03",
+        "end": "open"
+      },
+      "attributes": {
+        "chosen_direction": "Manual review before publish"
+      }
+    },
+    {
+      "item_id": "change-delegated-v1",
+      "revision_id": "delegated-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-delegated-review"
+      },
+      "entity_type": "decision",
+      "evidence": [
+        "evidence-D028"
+      ],
+      "applicability": {
+        "state": "restricted",
+        "include": {
+          "customer_segment": [
+            "local:entity-operators"
+          ],
+          "operating_context": [
+            "Scoped connector credentials"
+          ]
+        },
+        "exclude": {
+          "operating_context": [
+            "Unscoped connector credentials"
+          ]
+        }
+      },
+      "effective": {
+        "precision": "day",
+        "start": "2024-07-15",
+        "end": "open"
+      },
+      "attributes": {
+        "chosen_direction": "Allow delegated review"
+      }
+    },
+    {
+      "item_id": "change-delegated-v2",
+      "revision_id": "delegated-v2",
+      "entity": {
+        "kind": "local",
+        "id": "entity-delegated-review"
+      },
+      "entity_type": "decision",
+      "evidence": [
+        "evidence-D028"
+      ],
+      "previous": {
+        "kind": "local",
+        "id": "change-delegated-v1"
+      },
+      "applicability": {
+        "state": "restricted",
+        "include": {
+          "customer_segment": [
+            "local:entity-operators"
+          ],
+          "operating_context": [
+            "Scoped connector credentials"
+          ]
+        },
+        "exclude": {
+          "operating_context": [
+            "Unscoped connector credentials"
+          ]
+        }
+      },
+      "effective": {
+        "precision": "day",
+        "start": "2024-07-15",
+        "end": "open"
+      },
+      "attributes": {
+        "chosen_direction": "Allow delegated review on verified connectors"
+      }
+    },
+    {
+      "item_id": "change-assumption-v1",
+      "revision_id": "assumption-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-shorter-setup"
+      },
+      "entity_type": "assumption",
+      "evidence": [
+        "evidence-D006"
+      ],
+      "attributes": {
+        "belief_statement": "Fewer steps may improve small-team activation",
+        "assessment": "untested"
+      }
+    },
+    {
+      "item_id": "change-pilot-v1",
+      "revision_id": "pilot-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-pilot-readout"
+      },
+      "entity_type": "outcome",
+      "evidence": [
+        "evidence-D015"
+      ],
+      "attributes": {
+        "measurement": {
+          "kind": "observation",
+          "unit": "count",
+          "value": 26,
+          "denominator": 59,
+          "population": {
+            "state": "restricted",
+            "include": {
+              "cohort": [
+                "Opted-in treatment workspaces"
+              ]
+            }
+          },
+          "limitations": "Control reported 21 of 60; result inconclusive",
+          "source_ref": "local:evidence-D015"
+        }
+      }
+    },
+    {
+      "item_id": "change-pilot-control-v1",
+      "revision_id": "pilot-control-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-pilot-control"
+      },
+      "entity_type": "outcome",
+      "evidence": [
+        "evidence-D015"
+      ],
+      "attributes": {
+        "measurement": {
+          "kind": "observation",
+          "unit": "count",
+          "value": 21,
+          "denominator": 60,
+          "population": {
+            "state": "restricted",
+            "include": {
+              "cohort": [
+                "Opted-in control workspaces"
+              ]
+            }
+          },
+          "limitations": "Opted-in controls only",
+          "source_ref": "local:evidence-D015"
+        }
+      }
+    },
+    {
+      "item_id": "change-bundles-v1",
+      "revision_id": "bundles-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-bundles"
+      },
+      "entity_type": "opportunity",
+      "evidence": [
+        "evidence-D047"
+      ],
+      "attributes": {
+        "effort": {
+          "kind": "unknown"
+        }
+      }
+    },
+    {
+      "item_id": "change-initial-v1",
+      "revision_id": "initial-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-audit-initial"
+      },
+      "entity_type": "outcome",
+      "evidence": [
+        "evidence-D041"
+      ],
+      "attributes": {
+        "measurement": {
+          "kind": "observation",
+          "unit": "count",
+          "value": 12,
+          "denominator": 80,
+          "definition": "Notice delayed more than ten minutes",
+          "source_ref": "local:evidence-D041"
+        }
+      }
+    },
+    {
+      "item_id": "change-corrected-v1",
+      "revision_id": "corrected-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-audit-corrected"
+      },
+      "entity_type": "outcome",
+      "evidence": [
+        "evidence-D042"
+      ],
+      "attributes": {
+        "measurement": {
+          "kind": "observation",
+          "unit": "count",
+          "value": 8,
+          "denominator": 80,
+          "definition": "Notice delayed more than ten minutes",
+          "source_ref": "local:evidence-D042"
+        }
+      }
+    },
+    {
+      "item_id": "change-independent-v1",
+      "revision_id": "independent-v1",
+      "entity": {
+        "kind": "local",
+        "id": "entity-audit-independent"
+      },
+      "entity_type": "outcome",
+      "evidence": [
+        "evidence-D043"
+      ],
+      "attributes": {
+        "measurement": {
+          "kind": "observation",
+          "unit": "count",
+          "value": 10,
+          "denominator": 80,
+          "definition": "Notice delayed more than ten minutes",
+          "source_ref": "local:evidence-D043"
+        }
+      }
+    }
+  ],
+  "claims": [
+    {
+      "item_id": "claim-pilot",
+      "claim_id": "no-conclusive-effect",
+      "subject": {
+        "kind": "local",
+        "id": "entity-shorter-setup"
+      },
+      "statement": "The readout cannot isolate the effect of shorter setup.",
+      "epistemic_status": "inference",
+      "evidence": [
+        "evidence-D015"
+      ]
+    },
+    {
+      "item_id": "claim-notes",
+      "claim_id": "late-operator-notes",
+      "subject": {
+        "kind": "local",
+        "id": "entity-delegated-review"
+      },
+      "statement": "Notes documenting a May interview arrived August 9.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        "evidence-D030"
+      ]
+    },
+    {
+      "item_id": "claim-deferred",
+      "claim_id": "delegation-deferred-in-april",
+      "subject": {
+        "kind": "local",
+        "id": "entity-manual-review"
+      },
+      "statement": "Delegated review was deferred in April pending scoped credentials.",
+      "epistemic_status": "source_reported",
+      "evidence": [
+        "evidence-D014"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "item_id": "relation-replacement",
+      "relation_id": "scoped-delegation",
+      "subject": {
+        "kind": "local",
+        "id": "entity-delegated-review"
+      },
+      "object": {
+        "kind": "local",
+        "id": "entity-manual-review"
+      },
+      "predicate": "SUPERSEDES",
+      "epistemic_status": "source_explicit",
+      "applicability": {
+        "state": "restricted",
+        "include": {
+          "customer_segment": [
+            "local:entity-operators"
+          ],
+          "operating_context": [
+            "Scoped connector credentials"
+          ]
+        },
+        "exclude": {
+          "operating_context": [
+            "Unscoped connector credentials"
+          ]
+        }
+      },
+      "effective": {
+        "precision": "day",
+        "start": "2024-07-15",
+        "end": "open"
+      },
+      "evidence": [
+        "evidence-D028"
+      ]
+    }
+  ],
+  "lineage": [
+    {
+      "item_id": "lineage-correction",
+      "kind": "correction",
+      "subject": "evidence-D042",
+      "related": "evidence-D041",
+      "basis": [
+        "evidence-D042"
+      ]
+    },
+    {
+      "item_id": "lineage-repeated",
+      "kind": "repeated",
+      "subject": "evidence-D023",
+      "related": "evidence-D022",
+      "basis": [
+        "evidence-D023",
+        "evidence-D022"
+      ]
+    },
+    {
+      "item_id": "lineage-open",
+      "kind": "unknown",
+      "subject": "evidence-D043",
+      "related": "evidence-D042",
+      "uncertainty": "Reconciliation is open; review independence and definitions separately."
+    }
+  ]
+}

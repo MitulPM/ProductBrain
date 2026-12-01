@@ -1,0 +1,1082 @@
+[
+  {
+    "id": "D001",
+    "category": "strategy",
+    "path": "development/sources/d001-first-approvals-then-automation.md",
+    "split": "development",
+    "source": "D001",
+    "revision_of": null,
+    "effective": "2024-01-02",
+    "recorded": "2024-01-02"
+  },
+  {
+    "id": "D002",
+    "category": "objective",
+    "path": "development/sources/d002-q1-first-completed-approval.md",
+    "split": "development",
+    "source": "D002",
+    "revision_of": null,
+    "effective": "2024-01-08",
+    "recorded": "2024-01-08"
+  },
+  {
+    "id": "D003",
+    "category": "interview",
+    "path": "development/sources/d003-studio-admin-setup-notes.md",
+    "split": "development",
+    "source": "D003",
+    "revision_of": null,
+    "effective": "2024-01-14",
+    "recorded": "2024-01-14"
+  },
+  {
+    "id": "D004",
+    "category": "interview",
+    "path": "development/sources/d004-the-operator-s-access-gate.md",
+    "split": "development",
+    "source": "D004",
+    "revision_of": null,
+    "effective": "2024-01-20",
+    "recorded": "2024-01-20"
+  },
+  {
+    "id": "D005",
+    "category": "research",
+    "path": "development/sources/d005-discovery-synthesis-january.md",
+    "split": "development",
+    "source": "D005",
+    "revision_of": null,
+    "effective": "2024-01-26",
+    "recorded": "2024-01-26"
+  },
+  {
+    "id": "D006",
+    "category": "assumption",
+    "path": "development/sources/d006-setup-steps-and-first-week-activation.md",
+    "split": "development",
+    "source": "D006",
+    "revision_of": null,
+    "effective": "2024-02-01",
+    "recorded": "2024-02-01"
+  },
+  {
+    "id": "D007",
+    "category": "feedback",
+    "path": "development/sources/d007-two-names-for-starter-templates.md",
+    "split": "development",
+    "source": "D007",
+    "revision_of": null,
+    "effective": "2024-02-07",
+    "recorded": "2024-02-07"
+  },
+  {
+    "id": "D008",
+    "category": "experiment-plan",
+    "path": "development/sources/d008-first-approval-checklist-pilot.md",
+    "split": "development",
+    "source": "D008",
+    "revision_of": null,
+    "effective": "2024-02-03",
+    "recorded": "2024-02-03"
+  },
+  {
+    "id": "D009",
+    "category": "metric-report",
+    "path": "development/sources/d009-baseline-audit.md",
+    "split": "development",
+    "source": "D009",
+    "revision_of": null,
+    "effective": "2024-02-09",
+    "recorded": "2024-02-09"
+  },
+  {
+    "id": "D010",
+    "category": "risk",
+    "path": "development/sources/d010-shared-inbox-is-not-a-role.md",
+    "split": "development",
+    "source": "D010",
+    "revision_of": null,
+    "effective": "2024-02-12",
+    "recorded": "2024-02-12"
+  },
+  {
+    "id": "D011",
+    "category": "opportunity",
+    "path": "development/sources/d011-starter-kits-opportunity.md",
+    "split": "development",
+    "source": "D011",
+    "revision_of": null,
+    "effective": "2024-03-02",
+    "recorded": "2024-03-02"
+  },
+  {
+    "id": "D012",
+    "category": "requirement",
+    "path": "development/sources/d012-approval-event-contract.md",
+    "split": "development",
+    "source": "D012",
+    "revision_of": null,
+    "effective": "2024-03-05",
+    "recorded": "2024-03-05"
+  },
+  {
+    "id": "D013",
+    "category": "decision",
+    "path": "development/sources/d013-manual-access-review-for-production.md",
+    "split": "development",
+    "source": "D013",
+    "revision_of": null,
+    "effective": "2024-04-03",
+    "recorded": "2024-04-03"
+  },
+  {
+    "id": "D014",
+    "category": "alternative",
+    "path": "development/sources/d014-delegated-review-parking-note.md",
+    "split": "development",
+    "source": "D014",
+    "revision_of": null,
+    "effective": "2024-04-08",
+    "recorded": "2024-04-08"
+  },
+  {
+    "id": "D015",
+    "category": "experiment-result",
+    "path": "development/sources/d015-checklist-pilot-readout.md",
+    "split": "development",
+    "source": "D015",
+    "revision_of": null,
+    "effective": "2024-05-20",
+    "recorded": "2024-05-20"
+  },
+  {
+    "id": "D016",
+    "category": "learning",
+    "path": "development/sources/d016-what-the-checklist-taught-us.md",
+    "split": "development",
+    "source": "D016",
+    "revision_of": null,
+    "effective": "2024-05-22",
+    "recorded": "2024-05-22"
+  },
+  {
+    "id": "D017",
+    "category": "research",
+    "path": "development/sources/d017-template-versus-launch.md",
+    "split": "development",
+    "source": "D017",
+    "revision_of": null,
+    "effective": "2024-04-26",
+    "recorded": "2024-04-26"
+  },
+  {
+    "id": "D018",
+    "category": "specification",
+    "path": "development/sources/d018-starter-kits-first-release.md",
+    "split": "development",
+    "source": "D018",
+    "revision_of": null,
+    "effective": "2024-05-02",
+    "recorded": "2024-05-02"
+  },
+  {
+    "id": "D019",
+    "category": "release-note",
+    "path": "development/sources/d019-april-template-preview.md",
+    "split": "development",
+    "source": "D019",
+    "revision_of": null,
+    "effective": "2024-04-24",
+    "recorded": "2024-04-24"
+  },
+  {
+    "id": "D020",
+    "category": "constraint",
+    "path": "development/sources/d020-unscoped-connector-token.md",
+    "split": "development",
+    "source": "D020",
+    "revision_of": null,
+    "effective": "2024-04-02",
+    "recorded": "2024-04-02"
+  },
+  {
+    "id": "D021",
+    "category": "objective",
+    "path": "development/sources/d021-q2-invitation-reliability.md",
+    "split": "development",
+    "source": "D021",
+    "revision_of": null,
+    "effective": "2024-05-20",
+    "recorded": "2024-05-20"
+  },
+  {
+    "id": "D022",
+    "category": "feedback",
+    "path": "development/sources/d022-repeated-studio-ticket.md",
+    "split": "development",
+    "source": "D022",
+    "revision_of": null,
+    "effective": "2024-05-26",
+    "recorded": "2024-05-26"
+  },
+  {
+    "id": "D023",
+    "category": "retro",
+    "path": "development/sources/d023-q2-sequencing.md",
+    "split": "development",
+    "source": "D023",
+    "revision_of": null,
+    "effective": "2024-06-01",
+    "recorded": "2024-06-01"
+  },
+  {
+    "id": "D024",
+    "category": "event",
+    "path": "development/sources/d024-early-april-mail-delay.md",
+    "split": "development",
+    "source": "D024",
+    "revision_of": null,
+    "effective": "2024-04-12",
+    "recorded": "2024-04-12"
+  },
+  {
+    "id": "D025",
+    "category": "strategy",
+    "path": "development/sources/d025-operator-growth-without-permission-regressions.md",
+    "split": "development",
+    "source": "D025",
+    "revision_of": null,
+    "effective": "2024-07-02",
+    "recorded": "2024-07-02"
+  },
+  {
+    "id": "D026",
+    "category": "objective",
+    "path": "development/sources/d026-q3-publish-lead-time.md",
+    "split": "development",
+    "source": "D026",
+    "revision_of": null,
+    "effective": "2024-07-03",
+    "recorded": "2024-07-03"
+  },
+  {
+    "id": "D027",
+    "category": "specification",
+    "path": "development/sources/d027-scoped-credential-prerequisite.md",
+    "split": "development",
+    "source": "D027",
+    "revision_of": null,
+    "effective": "2024-07-08",
+    "recorded": "2024-07-08"
+  },
+  {
+    "id": "D028",
+    "category": "decision",
+    "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+    "split": "development",
+    "source": "D028",
+    "revision_of": null,
+    "effective": "2024-07-15",
+    "recorded": "2024-07-15"
+  },
+  {
+    "id": "D029",
+    "category": "release-note",
+    "path": "development/sources/d029-verified-connector-pilot.md",
+    "split": "development",
+    "source": "D029",
+    "revision_of": null,
+    "effective": "2024-07-16",
+    "recorded": "2024-07-16"
+  },
+  {
+    "id": "D030",
+    "category": "research",
+    "path": "development/sources/d030-late-arriving-operator-interview.md",
+    "split": "development",
+    "source": "D030",
+    "revision_of": null,
+    "effective": "2024-05-06",
+    "recorded": "2024-08-09"
+  },
+  {
+    "id": "D031",
+    "category": "metric-report",
+    "path": "development/sources/d031-lead-time-first-pilot-cohort.md",
+    "split": "development",
+    "source": "D031",
+    "revision_of": null,
+    "effective": "2024-07-30",
+    "recorded": "2024-07-30"
+  },
+  {
+    "id": "D032",
+    "category": "risk",
+    "path": "development/sources/d032-fallback-alert-dependency.md",
+    "split": "development",
+    "source": "D032",
+    "revision_of": null,
+    "effective": "2024-07-18",
+    "recorded": "2024-07-18"
+  },
+  {
+    "id": "D033",
+    "category": "requirement",
+    "path": "development/sources/d033-manual-fallback-message.md",
+    "split": "development",
+    "source": "D033",
+    "revision_of": null,
+    "effective": "2024-07-19",
+    "recorded": "2024-07-19"
+  },
+  {
+    "id": "D034",
+    "category": "event",
+    "path": "development/sources/d034-scoped-token-enabled.md",
+    "split": "development",
+    "source": "D034",
+    "revision_of": null,
+    "effective": "2024-07-10",
+    "recorded": "2024-07-10"
+  },
+  {
+    "id": "D035",
+    "category": "feedback",
+    "path": "development/sources/d035-access-label-confusion.md",
+    "split": "development",
+    "source": "D035",
+    "revision_of": null,
+    "effective": "2024-08-05",
+    "recorded": "2024-08-05"
+  },
+  {
+    "id": "D036",
+    "category": "retro",
+    "path": "development/sources/d036-pilot-expansion-caution.md",
+    "split": "development",
+    "source": "D036",
+    "revision_of": null,
+    "effective": "2024-09-27",
+    "recorded": "2024-09-27"
+  },
+  {
+    "id": "D037",
+    "category": "decision",
+    "path": "development/sources/d037-fallback-notifications-ahead-of-automation.md",
+    "split": "development",
+    "source": "D037",
+    "revision_of": null,
+    "effective": "2024-10-03",
+    "recorded": "2024-10-03"
+  },
+  {
+    "id": "D038",
+    "category": "experiment-plan",
+    "path": "development/sources/d038-digest-batching-trial.md",
+    "split": "development",
+    "source": "D038",
+    "revision_of": null,
+    "effective": "2024-10-04",
+    "recorded": "2024-10-04"
+  },
+  {
+    "id": "D039",
+    "category": "experiment-result",
+    "path": "development/sources/d039-digest-failed-team-guardrail.md",
+    "split": "development",
+    "source": "D039",
+    "revision_of": null,
+    "effective": "2024-11-05",
+    "recorded": "2024-11-05"
+  },
+  {
+    "id": "D040",
+    "category": "interview",
+    "path": "development/sources/d040-small-teams-like-summary-mail.md",
+    "split": "development",
+    "source": "D040",
+    "revision_of": null,
+    "effective": "2024-10-20",
+    "recorded": "2024-10-20"
+  },
+  {
+    "id": "D041",
+    "category": "metric-report",
+    "path": "development/sources/d041-operations-replay-audit-revision-1.md",
+    "split": "development",
+    "source": "D041",
+    "revision_of": null,
+    "effective": "2024-10-07",
+    "recorded": "2024-10-07"
+  },
+  {
+    "id": "D042",
+    "category": "metric-report",
+    "path": "development/sources/d042-operations-replay-audit-revision-2.md",
+    "split": "development",
+    "source": "D041",
+    "revision_of": "D041",
+    "effective": "2024-10-07",
+    "recorded": "2024-11-12"
+  },
+  {
+    "id": "D043",
+    "category": "feedback",
+    "path": "development/sources/d043-separate-october-ledger-count.md",
+    "split": "development",
+    "source": "D043",
+    "revision_of": null,
+    "effective": "2024-10-07",
+    "recorded": "2024-11-19"
+  },
+  {
+    "id": "D044",
+    "category": "research",
+    "path": "development/sources/d044-notification-classes-synthesis.md",
+    "split": "development",
+    "source": "D044",
+    "revision_of": null,
+    "effective": "2024-11-22",
+    "recorded": "2024-11-22"
+  },
+  {
+    "id": "D045",
+    "category": "requirement",
+    "path": "development/sources/d045-fallback-queue-first.md",
+    "split": "development",
+    "source": "D045",
+    "revision_of": null,
+    "effective": "2024-10-11",
+    "recorded": "2024-10-11"
+  },
+  {
+    "id": "D046",
+    "category": "release-note",
+    "path": "development/sources/d046-fallback-notification-release.md",
+    "split": "development",
+    "source": "D046",
+    "revision_of": null,
+    "effective": "2024-11-25",
+    "recorded": "2024-11-25"
+  },
+  {
+    "id": "D047",
+    "category": "opportunity",
+    "path": "development/sources/d047-unified-workflow-bundles.md",
+    "split": "development",
+    "source": "D047",
+    "revision_of": null,
+    "effective": "2024-12-01",
+    "recorded": "2024-12-01"
+  },
+  {
+    "id": "D048",
+    "category": "retro",
+    "path": "development/sources/d048-digest-decision-check.md",
+    "split": "development",
+    "source": "D048",
+    "revision_of": null,
+    "effective": "2024-12-10",
+    "recorded": "2024-12-10"
+  },
+  {
+    "id": "D049",
+    "category": "strategy",
+    "path": "development/sources/d049-from-first-approval-to-repeat-use.md",
+    "split": "development",
+    "source": "D049",
+    "revision_of": null,
+    "effective": "2025-01-02",
+    "recorded": "2025-01-02"
+  },
+  {
+    "id": "D050",
+    "category": "objective",
+    "path": "development/sources/d050-q1-weekly-repeat-approvals.md",
+    "split": "development",
+    "source": "D050",
+    "revision_of": null,
+    "effective": "2025-01-08",
+    "recorded": "2025-01-08"
+  },
+  {
+    "id": "D051",
+    "category": "opportunity",
+    "path": "development/sources/d051-reporting-export-opportunity.md",
+    "split": "development",
+    "source": "D051",
+    "revision_of": null,
+    "effective": "2025-01-14",
+    "recorded": "2025-01-14"
+  },
+  {
+    "id": "D052",
+    "category": "specification",
+    "path": "development/sources/d052-access-log-export-contract.md",
+    "split": "development",
+    "source": "D052",
+    "revision_of": null,
+    "effective": "2025-01-20",
+    "recorded": "2025-01-20"
+  },
+  {
+    "id": "D053",
+    "category": "constraint",
+    "path": "development/sources/d053-platform-capacity-in-q1.md",
+    "split": "development",
+    "source": "D053",
+    "revision_of": null,
+    "effective": "2025-01-15",
+    "recorded": "2025-01-15"
+  },
+  {
+    "id": "D054",
+    "category": "decision",
+    "path": "development/sources/d054-fund-access-log-this-quarter.md",
+    "split": "development",
+    "source": "D054",
+    "revision_of": null,
+    "effective": "2025-01-16",
+    "recorded": "2025-01-16"
+  },
+  {
+    "id": "D055",
+    "category": "interview",
+    "path": "development/sources/d055-finance-audit-month-end.md",
+    "split": "development",
+    "source": "D055",
+    "revision_of": null,
+    "effective": "2025-02-07",
+    "recorded": "2025-02-07"
+  },
+  {
+    "id": "D056",
+    "category": "experiment-plan",
+    "path": "development/sources/d056-matched-audit-usability-test.md",
+    "split": "development",
+    "source": "D056",
+    "revision_of": null,
+    "effective": "2025-02-13",
+    "recorded": "2025-02-13"
+  },
+  {
+    "id": "D057",
+    "category": "experiment-result",
+    "path": "development/sources/d057-read-only-export-task-results.md",
+    "split": "development",
+    "source": "D057",
+    "revision_of": null,
+    "effective": "2025-02-20",
+    "recorded": "2025-02-20"
+  },
+  {
+    "id": "D058",
+    "category": "release-note",
+    "path": "development/sources/d058-read-only-audit-export-pilot.md",
+    "split": "development",
+    "source": "D058",
+    "revision_of": null,
+    "effective": "2025-03-05",
+    "recorded": "2025-03-05"
+  },
+  {
+    "id": "D059",
+    "category": "risk",
+    "path": "development/sources/d059-billing-estimate-is-not-known.md",
+    "split": "development",
+    "source": "D059",
+    "revision_of": null,
+    "effective": "2025-01-14",
+    "recorded": "2025-01-14"
+  },
+  {
+    "id": "D060",
+    "category": "prioritization",
+    "path": "development/sources/d060-january-evidence-comparison.md",
+    "split": "development",
+    "source": "D060",
+    "revision_of": null,
+    "effective": "2025-01-17",
+    "recorded": "2025-01-17"
+  },
+  {
+    "id": "D061",
+    "category": "objective",
+    "path": "development/sources/d061-q2-audit-evidence-access.md",
+    "split": "development",
+    "source": "D061",
+    "revision_of": null,
+    "effective": "2025-04-02",
+    "recorded": "2025-04-02"
+  },
+  {
+    "id": "D062",
+    "category": "experiment-plan",
+    "path": "development/sources/d062-export-retrieval-exercise.md",
+    "split": "development",
+    "source": "D062",
+    "revision_of": null,
+    "effective": "2025-04-08",
+    "recorded": "2025-04-08"
+  },
+  {
+    "id": "D063",
+    "category": "experiment-result",
+    "path": "development/sources/d063-approver-lookup-exercise.md",
+    "split": "development",
+    "source": "D063",
+    "revision_of": null,
+    "effective": "2025-05-02",
+    "recorded": "2025-05-02"
+  },
+  {
+    "id": "D064",
+    "category": "decision",
+    "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+    "split": "development",
+    "source": "D064",
+    "revision_of": null,
+    "effective": "2025-05-05",
+    "recorded": "2025-05-05"
+  },
+  {
+    "id": "D065",
+    "category": "requirement",
+    "path": "development/sources/d065-actor-role-label-correction.md",
+    "split": "development",
+    "source": "D065",
+    "revision_of": null,
+    "effective": "2025-05-06",
+    "recorded": "2025-05-06"
+  },
+  {
+    "id": "D066",
+    "category": "research",
+    "path": "development/sources/d066-mixed-terminology-in-audit-calls.md",
+    "split": "development",
+    "source": "D066",
+    "revision_of": null,
+    "effective": "2025-05-02",
+    "recorded": "2025-05-02"
+  },
+  {
+    "id": "D067",
+    "category": "interview",
+    "path": "development/sources/d067-small-workspace-reporting-needs.md",
+    "split": "development",
+    "source": "D067",
+    "revision_of": null,
+    "effective": "2025-05-08",
+    "recorded": "2025-05-08"
+  },
+  {
+    "id": "D068",
+    "category": "feedback",
+    "path": "development/sources/d068-unresolved-workspace-note.md",
+    "split": "development",
+    "source": "D068",
+    "revision_of": null,
+    "effective": null,
+    "recorded": "2025-04-09"
+  },
+  {
+    "id": "D069",
+    "category": "release-note",
+    "path": "development/sources/d069-historical-role-labels-staged.md",
+    "split": "development",
+    "source": "D069",
+    "revision_of": null,
+    "effective": "2025-06-04",
+    "recorded": "2025-06-04"
+  },
+  {
+    "id": "D070",
+    "category": "retro",
+    "path": "development/sources/d070-q2-observed-value.md",
+    "split": "development",
+    "source": "D070",
+    "revision_of": null,
+    "effective": "2025-06-24",
+    "recorded": "2025-06-24"
+  },
+  {
+    "id": "D071",
+    "category": "constraint",
+    "path": "development/sources/d071-historical-role-coverage.md",
+    "split": "development",
+    "source": "D071",
+    "revision_of": null,
+    "effective": "2025-06-02",
+    "recorded": "2025-06-02"
+  },
+  {
+    "id": "D072",
+    "category": "event",
+    "path": "development/sources/d072-finance-reconciliation-rescheduled.md",
+    "split": "development",
+    "source": "D072",
+    "revision_of": null,
+    "effective": "2025-06-07",
+    "recorded": "2025-06-07"
+  },
+  {
+    "id": "D073",
+    "category": "strategy",
+    "path": "development/sources/d073-sustainable-rollout.md",
+    "split": "development",
+    "source": "D073",
+    "revision_of": null,
+    "effective": "2025-07-02",
+    "recorded": "2025-07-02"
+  },
+  {
+    "id": "D074",
+    "category": "objective",
+    "path": "development/sources/d074-q3-tagged-audit-identification.md",
+    "split": "development",
+    "source": "D074",
+    "revision_of": null,
+    "effective": "2025-07-08",
+    "recorded": "2025-07-08"
+  },
+  {
+    "id": "D075",
+    "category": "decision",
+    "path": "development/sources/d075-open-verified-audit-exports.md",
+    "split": "development",
+    "source": "D075",
+    "revision_of": null,
+    "effective": "2025-07-15",
+    "recorded": "2025-07-15"
+  },
+  {
+    "id": "D076",
+    "category": "release-note",
+    "path": "development/sources/d076-verified-operator-export.md",
+    "split": "development",
+    "source": "D076",
+    "revision_of": null,
+    "effective": "2025-07-17",
+    "recorded": "2025-07-17"
+  },
+  {
+    "id": "D077",
+    "category": "metric-report",
+    "path": "development/sources/d077-repeat-approvals-quarter-close.md",
+    "split": "development",
+    "source": "D077",
+    "revision_of": null,
+    "effective": "2025-09-29",
+    "recorded": "2025-09-29"
+  },
+  {
+    "id": "D078",
+    "category": "experiment-result",
+    "path": "development/sources/d078-bundles-sandbox-signal.md",
+    "split": "development",
+    "source": "D078",
+    "revision_of": null,
+    "effective": "2025-08-18",
+    "recorded": "2025-08-18"
+  },
+  {
+    "id": "D079",
+    "category": "assumption",
+    "path": "development/sources/d079-operator-bundles-and-retention.md",
+    "split": "development",
+    "source": "D079",
+    "revision_of": null,
+    "effective": "2025-08-19",
+    "recorded": "2025-08-19"
+  },
+  {
+    "id": "D080",
+    "category": "prioritization",
+    "path": "development/sources/d080-september-close-planning.md",
+    "split": "development",
+    "source": "D080",
+    "revision_of": null,
+    "effective": "2025-09-22",
+    "recorded": "2025-09-22"
+  },
+  {
+    "id": "D081",
+    "category": "risk",
+    "path": "development/sources/d081-role-coverage-regression.md",
+    "split": "development",
+    "source": "D081",
+    "revision_of": null,
+    "effective": "2025-08-19",
+    "recorded": "2025-08-19"
+  },
+  {
+    "id": "D082",
+    "category": "learning",
+    "path": "development/sources/d082-confirmed-versus-conjectured-benefits.md",
+    "split": "development",
+    "source": "D082",
+    "revision_of": null,
+    "effective": "2025-08-25",
+    "recorded": "2025-08-25"
+  },
+  {
+    "id": "D083",
+    "category": "retro",
+    "path": "development/sources/d083-september-outcome-review.md",
+    "split": "development",
+    "source": "D083",
+    "revision_of": null,
+    "effective": "2025-09-30",
+    "recorded": "2025-09-30"
+  },
+  {
+    "id": "D084",
+    "category": "hypothesis",
+    "path": "development/sources/d084-role-coverage-and-export-adoption-hypothesis.md",
+    "split": "development",
+    "source": "D084",
+    "revision_of": null,
+    "effective": "2025-09-30",
+    "recorded": "2025-09-30"
+  },
+  {
+    "id": "H001",
+    "category": "objective",
+    "path": "holdout/sources/h001-connector-recovery-by-department.md",
+    "split": "holdout",
+    "source": "H001",
+    "revision_of": null,
+    "effective": "2024-10-02",
+    "recorded": "2024-10-02"
+  },
+  {
+    "id": "H002",
+    "category": "interview",
+    "path": "holdout/sources/h002-purchasing-recovery-controls.md",
+    "split": "holdout",
+    "source": "H002",
+    "revision_of": null,
+    "effective": "2024-10-05",
+    "recorded": "2024-10-05"
+  },
+  {
+    "id": "H003",
+    "category": "interview",
+    "path": "holdout/sources/h003-logistics-test-queue-recovery.md",
+    "split": "holdout",
+    "source": "H003",
+    "revision_of": null,
+    "effective": "2024-10-06",
+    "recorded": "2024-10-06"
+  },
+  {
+    "id": "H004",
+    "category": "research",
+    "path": "holdout/sources/h004-separate-restart-populations.md",
+    "split": "holdout",
+    "source": "H004",
+    "revision_of": null,
+    "effective": "2024-10-13",
+    "recorded": "2024-10-13"
+  },
+  {
+    "id": "H005",
+    "category": "assumption",
+    "path": "holdout/sources/h005-resume-hints-improve-recovery.md",
+    "split": "holdout",
+    "source": "H005",
+    "revision_of": null,
+    "effective": "2024-10-13",
+    "recorded": "2024-10-13"
+  },
+  {
+    "id": "H006",
+    "category": "decision",
+    "path": "holdout/sources/h006-manual-resume-for-staged-purchasing.md",
+    "split": "holdout",
+    "source": "H006",
+    "revision_of": null,
+    "effective": "2024-10-14",
+    "recorded": "2024-10-14"
+  },
+  {
+    "id": "H007",
+    "category": "requirement",
+    "path": "holdout/sources/h007-run-token-prerequisite.md",
+    "split": "holdout",
+    "source": "H007",
+    "revision_of": null,
+    "effective": "2024-10-10",
+    "recorded": "2024-10-10"
+  },
+  {
+    "id": "H008",
+    "category": "constraint",
+    "path": "holdout/sources/h008-connector-has-no-outage-clock.md",
+    "split": "holdout",
+    "source": "H008",
+    "revision_of": null,
+    "effective": "2024-10-23",
+    "recorded": "2024-10-23"
+  },
+  {
+    "id": "H009",
+    "category": "experiment-plan",
+    "path": "holdout/sources/h009-resume-hint-trial.md",
+    "split": "holdout",
+    "source": "H009",
+    "revision_of": null,
+    "effective": "2024-10-26",
+    "recorded": "2024-10-26"
+  },
+  {
+    "id": "H010",
+    "category": "experiment-result",
+    "path": "holdout/sources/h010-hint-pilot-narrow-benefit.md",
+    "split": "holdout",
+    "source": "H010",
+    "revision_of": null,
+    "effective": "2024-11-07",
+    "recorded": "2024-11-07"
+  },
+  {
+    "id": "H011",
+    "category": "risk",
+    "path": "holdout/sources/h011-the-sync-name-collision.md",
+    "split": "holdout",
+    "source": "H011",
+    "revision_of": null,
+    "effective": "2024-11-01",
+    "recorded": "2024-11-01"
+  },
+  {
+    "id": "H012",
+    "category": "feedback",
+    "path": "holdout/sources/h012-ambiguous-recovery-ticket.md",
+    "split": "holdout",
+    "source": "H012",
+    "revision_of": null,
+    "effective": null,
+    "recorded": "2024-10-17"
+  },
+  {
+    "id": "H013",
+    "category": "strategy",
+    "path": "holdout/sources/h013-recovery-before-new-integrations.md",
+    "split": "holdout",
+    "source": "H013",
+    "revision_of": null,
+    "effective": "2025-01-02",
+    "recorded": "2025-01-02"
+  },
+  {
+    "id": "H014",
+    "category": "decision",
+    "path": "holdout/sources/h014-automatic-resume-only-for-safe-tests.md",
+    "split": "holdout",
+    "source": "H014",
+    "revision_of": null,
+    "effective": "2025-01-21",
+    "recorded": "2025-01-21"
+  },
+  {
+    "id": "H015",
+    "category": "release-note",
+    "path": "holdout/sources/h015-dispatch-sandbox-restart.md",
+    "split": "holdout",
+    "source": "H015",
+    "revision_of": null,
+    "effective": "2025-01-22",
+    "recorded": "2025-01-22"
+  },
+  {
+    "id": "H016",
+    "category": "research",
+    "path": "holdout/sources/h016-delayed-dispatch-support-interview.md",
+    "split": "holdout",
+    "source": "H016",
+    "revision_of": null,
+    "effective": "2024-11-18",
+    "recorded": "2025-02-14"
+  },
+  {
+    "id": "H017",
+    "category": "metric-report",
+    "path": "holdout/sources/h017-dispatch-restart-audit-version-1.md",
+    "split": "holdout",
+    "source": "H017",
+    "revision_of": null,
+    "effective": "2025-01-23",
+    "recorded": "2025-01-23"
+  },
+  {
+    "id": "H018",
+    "category": "metric-report",
+    "path": "holdout/sources/h018-dispatch-restart-audit-version-2.md",
+    "split": "holdout",
+    "source": "H017",
+    "revision_of": "H017",
+    "effective": "2025-01-23",
+    "recorded": "2025-02-20"
+  },
+  {
+    "id": "H019",
+    "category": "feedback",
+    "path": "holdout/sources/h019-independent-sandbox-replay-count.md",
+    "split": "holdout",
+    "source": "H019",
+    "revision_of": null,
+    "effective": "2025-01-23",
+    "recorded": "2025-02-21"
+  },
+  {
+    "id": "H020",
+    "category": "decision",
+    "path": "holdout/sources/h020-disable-automatic-dispatch-resume-pending-verification.md",
+    "split": "holdout",
+    "source": "H020",
+    "revision_of": null,
+    "effective": "2025-02-24",
+    "recorded": "2025-02-24"
+  },
+  {
+    "id": "H021",
+    "category": "opportunity",
+    "path": "holdout/sources/h021-expose-token-expiry.md",
+    "split": "holdout",
+    "source": "H021",
+    "revision_of": null,
+    "effective": "2025-02-25",
+    "recorded": "2025-02-25"
+  },
+  {
+    "id": "H022",
+    "category": "opportunity",
+    "path": "holdout/sources/h022-new-connector-discovery.md",
+    "split": "holdout",
+    "source": "H022",
+    "revision_of": null,
+    "effective": "2025-02-25",
+    "recorded": "2025-02-25"
+  },
+  {
+    "id": "H023",
+    "category": "prioritization",
+    "path": "holdout/sources/h023-february-alternatives-for-recovery.md",
+    "split": "holdout",
+    "source": "H023",
+    "revision_of": null,
+    "effective": "2025-02-26",
+    "recorded": "2025-02-26"
+  },
+  {
+    "id": "H024",
+    "category": "retro",
+    "path": "holdout/sources/h024-sandbox-rollback-outcomes.md",
+    "split": "holdout",
+    "source": "H024",
+    "revision_of": null,
+    "effective": "2025-02-28",
+    "recorded": "2025-02-28"
+  }
+]

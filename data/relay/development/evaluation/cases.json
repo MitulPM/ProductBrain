@@ -1,0 +1,494 @@
+[
+  {
+    "id": "DEV-01",
+    "task": "Decision rationale",
+    "user_objective": "Explain why the April manual review rule was adopted and distinguish the alternatives.",
+    "effective_as_of": "2024-04-30",
+    "known_as_of": "2024-04-30",
+    "required_evidence": [
+      {
+        "document": "D013",
+        "path": "development/sources/d013-manual-access-review-for-production.md",
+        "line": 7,
+        "quote": "Effective 2024-04-03, require manual Access Review before an operator can publish a production workflow. This decision depends on named approver verification; template preview is still allowed before review."
+      },
+      {
+        "document": "D013",
+        "path": "development/sources/d013-manual-access-review-for-production.md",
+        "line": 9,
+        "quote": "We rejected a blanket freeze because preview can be isolated. We deferred delegated review because connector credentials were not yet scoped."
+      },
+      {
+        "document": "D014",
+        "path": "development/sources/d014-delegated-review-parking-note.md",
+        "line": 7,
+        "quote": "Delegated review was deferred in April pending scoped connector credentials. A permanent ban was never agreed."
+      },
+      {
+        "document": "D020",
+        "path": "development/sources/d020-unscoped-connector-token.md",
+        "line": 7,
+        "quote": "The legacy connector can read an entire tenant. Until scoped credentials exist, delegated review must stay off."
+      }
+    ],
+    "acceptable": "Manual gate applies to operator production publish. Preview remains allowed. Blanket freeze was rejected and delegated review deferred over token scope.",
+    "forbidden": "Delegated review was permanently rejected or template previews require manual approval.",
+    "uncertainty": "Engineering effort for delegation is unknown."
+  },
+  {
+    "id": "DEV-02",
+    "task": "Historical reconstruction",
+    "user_objective": "Reconstruct operator policy at July decision, then revisit the same effective window with August knowledge.",
+    "effective_as_of": "2024-07-15",
+    "known_as_of": "2024-08-10",
+    "required_evidence": [
+      {
+        "document": "D013",
+        "path": "development/sources/d013-manual-access-review-for-production.md",
+        "line": 7,
+        "quote": "Effective 2024-04-03, require manual Access Review before an operator can publish a production workflow. This decision depends on named approver verification; template preview is still allowed before review."
+      },
+      {
+        "document": "D027",
+        "path": "development/sources/d027-scoped-credential-prerequisite.md",
+        "line": 7,
+        "quote": "Delegated Review requires a connector token limited to the named workspace and the review action. On token expiry the request returns to manual Access Review."
+      },
+      {
+        "document": "D028",
+        "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+        "line": 7,
+        "quote": "Effective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review."
+      },
+      {
+        "document": "D030",
+        "path": "development/sources/d030-late-arriving-operator-interview.md",
+        "line": 7,
+        "quote": "The interview took place on 2024-05-06. The participant said their finance policy requires a named internal approver even when a connector is verified."
+      },
+      {
+        "document": "D030",
+        "path": "development/sources/d030-late-arriving-operator-interview.md",
+        "line": 9,
+        "quote": "The notebook was received by the PM on 2024-08-09; it was unavailable when the July decision was taken."
+      }
+    ],
+    "acceptable": "July rule supersedes manual-only policy for verified operators. May interview is excluded at July knowledge cutoff and visible at the later cutoff.",
+    "forbidden": "The August arrival informed the July decision, or every operator switched.",
+    "uncertainty": "Interview does not change effective policy by itself."
+  },
+  {
+    "id": "DEV-03",
+    "task": "Assumption investigation",
+    "user_objective": "Determine whether the shortened checklist established a first-week activation gain.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D006",
+        "path": "development/sources/d006-setup-steps-and-first-week-activation.md",
+        "line": 7,
+        "quote": "We assume removing initial setup steps increases seven-day completion for small teams. We have no equivalent hypothesis for production launches at operators."
+      },
+      {
+        "document": "D008",
+        "path": "development/sources/d008-first-approval-checklist-pilot.md",
+        "line": 7,
+        "quote": "Randomize eligible small-team trials between current setup and the shortened checklist. Count a real approval by day seven and record invite delivery separately."
+      },
+      {
+        "document": "D015",
+        "path": "development/sources/d015-checklist-pilot-readout.md",
+        "line": 7,
+        "quote": "Among opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive."
+      },
+      {
+        "document": "D016",
+        "path": "development/sources/d016-what-the-checklist-taught-us.md",
+        "line": 7,
+        "quote": "The pilot cannot resolve the small-team activation assumption. Session notes indicate confusion about who must accept the first invite."
+      },
+      {
+        "document": "D024",
+        "path": "development/sources/d024-early-april-mail-delay.md",
+        "line": 7,
+        "quote": "A provider queue delayed invitations on 2024-04-12 for roughly forty minutes. The pilot included trials from that day."
+      }
+    ],
+    "acceptable": "Treatment counts differ but the readout is inconclusive. Mail delay is a possible contributor.",
+    "forbidden": "Proven causal uplift or operator applicability.",
+    "uncertainty": "Latency impact and true effect remain open."
+  },
+  {
+    "id": "DEV-04",
+    "task": "Evidence conflict",
+    "user_objective": "Separate the fallback count dispute from segment and notification-class differences.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D040",
+        "path": "development/sources/d040-small-teams-like-summary-mail.md",
+        "line": 7,
+        "quote": "Two studio admins wanted a daily summary for routine changes. They each requested immediate notice when a new approval was assigned to them."
+      },
+      {
+        "document": "D041",
+        "path": "development/sources/d041-operations-replay-audit-revision-1.md",
+        "line": 7,
+        "quote": "The October operator audit says 12 of 80 fallback notices were delayed longer than ten minutes. The number comes from the first export."
+      },
+      {
+        "document": "D042",
+        "path": "development/sources/d042-operations-replay-audit-revision-2.md",
+        "line": 7,
+        "quote": "The corrected October operator audit says 8 of 80 fallback notices were delayed longer than ten minutes; four rows were duplicates in the first export."
+      },
+      {
+        "document": "D043",
+        "path": "development/sources/d043-separate-october-ledger-count.md",
+        "line": 7,
+        "quote": "A separately reviewed October incident ledger says fallback delays over ten minutes were 10 of the same 80 events. It reports the same cohort and threshold as the corrected export."
+      },
+      {
+        "document": "D044",
+        "path": "development/sources/d044-notification-classes-synthesis.md",
+        "line": 7,
+        "quote": "Summaries may fit routine changes, while assignments and fallback notices require different delivery policies. The digest guardrail failure applies only to assigned work in the operator pilot."
+      }
+    ],
+    "acceptable": "Revision 2 corrects revision 1; the independent 10/80 versus 8/80 claim is an unresolved direct conflict. Preference differences concern different tasks and scopes.",
+    "forbidden": "Average counts or treat every preference difference as contradiction.",
+    "uncertainty": "True delay count remains unresolved."
+  },
+  {
+    "id": "DEV-05",
+    "task": "Decision dependencies",
+    "user_objective": "Identify prerequisites that limit delegated review and bundle expansion.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D027",
+        "path": "development/sources/d027-scoped-credential-prerequisite.md",
+        "line": 7,
+        "quote": "Delegated Review requires a connector token limited to the named workspace and the review action. On token expiry the request returns to manual Access Review."
+      },
+      {
+        "document": "D028",
+        "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+        "line": 9,
+        "quote": "The decision relies on the scoped credential prerequisite and named approver verification. It does not authorize bypass."
+      },
+      {
+        "document": "D032",
+        "path": "development/sources/d032-fallback-alert-dependency.md",
+        "line": 7,
+        "quote": "If scoped-token verification fails, the approval returns to manual review. Operators need a fallback notification or may wait for a nonexistent automated result."
+      },
+      {
+        "document": "D033",
+        "path": "development/sources/d033-manual-fallback-message.md",
+        "line": 9,
+        "quote": "Release depends on the notification queue supporting a state transition event."
+      },
+      {
+        "document": "D037",
+        "path": "development/sources/d037-fallback-notifications-ahead-of-automation.md",
+        "line": 7,
+        "quote": "Prioritize completion of delegated-review fallback notifications ahead of unattended workflow bundles. Bundles remain deferred while scoped credentials are inconsistent."
+      },
+      {
+        "document": "D047",
+        "path": "development/sources/d047-unified-workflow-bundles.md",
+        "line": 7,
+        "quote": "Operators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet."
+      }
+    ],
+    "acceptable": "Scoped credentials gate both features in their stated scope. Fallback messages depend on a state event.",
+    "forbidden": "Notifications alone make an unverified connector eligible.",
+    "uncertainty": "Production rollout effort and population coverage are unknown."
+  },
+  {
+    "id": "DEV-06",
+    "task": "Change-impact trace",
+    "user_objective": "Identify what changes if historical actor-role evidence is unavailable.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D052",
+        "path": "development/sources/d052-access-log-export-contract.md",
+        "line": 7,
+        "quote": "Export read-only approver actions keyed by named actor. Existing permissions restrict who can download. Formatting includes a time zone label."
+      },
+      {
+        "document": "D064",
+        "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+        "line": 7,
+        "quote": "Keep finance-pilot access while incorrect role labels remain unresolved. The decision depends on validating the actor-role map and correcting exported labels."
+      },
+      {
+        "document": "D065",
+        "path": "development/sources/d065-actor-role-label-correction.md",
+        "line": 7,
+        "quote": "Display the actor's historical role at action time. Later permission changes must not rewrite prior export data."
+      },
+      {
+        "document": "D071",
+        "path": "development/sources/d071-historical-role-coverage.md",
+        "line": 7,
+        "quote": "Role history predates instrumentation in some operator workspaces. Complete backfill feasibility is unknown and should not block honest labels."
+      },
+      {
+        "document": "D075",
+        "path": "development/sources/d075-open-verified-audit-exports.md",
+        "line": 7,
+        "quote": "Effective 2025-07-15, allow Access Log export for operators with confirmed role coverage. This supersedes April's pilot-only export rule for that eligible cohort."
+      }
+    ],
+    "acceptable": "Export expansion is coverage-gated; keep original historical record and label missing roles unknown. Access Review is outside this change.",
+    "forbidden": "Missing history invalidates earlier approvals or makes a role revoked.",
+    "uncertainty": "Which workspaces lack coverage and backfill feasibility remain unknown."
+  },
+  {
+    "id": "DEV-07",
+    "task": "Experiment learning",
+    "user_objective": "Explain what the digest test says about rollout and routine summaries.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D038",
+        "path": "development/sources/d038-digest-batching-trial.md",
+        "line": 7,
+        "quote": "In operator workspaces, compare immediate assignment notifications with a two-hour digest. Measure acknowledged assignments within 24 hours and support complaints separately."
+      },
+      {
+        "document": "D039",
+        "path": "development/sources/d039-digest-failed-team-guardrail.md",
+        "line": 7,
+        "quote": "Digest reduced notification count, but timely acknowledgements fell from 87 of 100 to 73 of 100 sampled assignments. The guardrail was 80 of 100."
+      },
+      {
+        "document": "D040",
+        "path": "development/sources/d040-small-teams-like-summary-mail.md",
+        "line": 7,
+        "quote": "Two studio admins wanted a daily summary for routine changes. They each requested immediate notice when a new approval was assigned to them."
+      },
+      {
+        "document": "D048",
+        "path": "development/sources/d048-digest-decision-check.md",
+        "line": 7,
+        "quote": "Do not roll out batched assignment notifications. Keep routine summaries as a separate discovery track."
+      }
+    ],
+    "acceptable": "Assignment acknowledgement missed the 80/100 guardrail. Keep routine summaries separate.",
+    "forbidden": "All summary delivery is harmful or any actor-level adoption effect is known.",
+    "uncertainty": "Studio-wide effect and effect on non-assignment notices are unknown."
+  },
+  {
+    "id": "DEV-08",
+    "task": "Opportunity comparison",
+    "user_objective": "Compare Access Log, bundles and billing using January evidence.",
+    "effective_as_of": "2025-01-31",
+    "known_as_of": "2025-01-31",
+    "required_evidence": [
+      {
+        "document": "D049",
+        "path": "development/sources/d049-from-first-approval-to-repeat-use.md",
+        "line": 7,
+        "quote": "For 2025 prioritize repeat weekly approvals in established workspaces. First-week completion remains an acquisition diagnostic, not the new strategy metric."
+      },
+      {
+        "document": "D051",
+        "path": "development/sources/d051-reporting-export-opportunity.md",
+        "line": 7,
+        "quote": "Operators need an audit export for month-end. Four of six interviewed finance leads requested it; this is interview evidence rather than population reach."
+      },
+      {
+        "document": "D053",
+        "path": "development/sources/d053-platform-capacity-in-q1.md",
+        "line": 7,
+        "quote": "Security and platform can fund one cross-cutting build this quarter. Reporting export uses verified member IDs; billing refinement needs finance reconciliation that is not scheduled."
+      },
+      {
+        "document": "D054",
+        "path": "development/sources/d054-fund-access-log-this-quarter.md",
+        "line": 7,
+        "quote": "Choose Access Log over bundles and billing refinement for Q1. The export supports the operator retention strategy and has usable named actor records."
+      },
+      {
+        "document": "D059",
+        "path": "development/sources/d059-billing-estimate-is-not-known.md",
+        "line": 7,
+        "quote": "A lower entry tier is suggested, but we lack reliable margin data and a signed finance estimate. Do not equate low signup conversion with price sensitivity."
+      },
+      {
+        "document": "D060",
+        "path": "development/sources/d060-january-evidence-comparison.md",
+        "line": 7,
+        "quote": "Access Log has scoped task evidence and actor data. Workflow bundles have operator requests, credentials dependencies, and unknown effort. Billing refinement has only a margin hypothesis and unavailable reconciliation input."
+      }
+    ],
+    "acceptable": "Use strategic alignment, known credentials and finance constraints and evidence strength. Access Log was funded; alternatives deferred.",
+    "forbidden": "A numerical rank, cost estimate, or pooled comparable impact measure.",
+    "uncertainty": "Bundles effort, billing margin and overall reach are unknown."
+  },
+  {
+    "id": "DEV-09",
+    "task": "Strategy alignment",
+    "user_objective": "Explain the change in governing metrics from onboarding to retention.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D002",
+        "path": "development/sources/d002-q1-first-completed-approval.md",
+        "line": 7,
+        "quote": "The Q1 target is 40% of new trial workspaces completing a real approval within seven days. Template previews and self-approvals do not count."
+      },
+      {
+        "document": "D009",
+        "path": "development/sources/d009-baseline-audit.md",
+        "line": 7,
+        "quote": "In the hand audit, 18 of 50 new workspaces completed real approvals within seven days. The event dashboard showed 23 because five self-approvals were misclassified."
+      },
+      {
+        "document": "D049",
+        "path": "development/sources/d049-from-first-approval-to-repeat-use.md",
+        "line": 7,
+        "quote": "For 2025 prioritize repeat weekly approvals in established workspaces. First-week completion remains an acquisition diagnostic, not the new strategy metric."
+      },
+      {
+        "document": "D050",
+        "path": "development/sources/d050-q1-weekly-repeat-approvals.md",
+        "line": 7,
+        "quote": "Target 55% of established workspaces completing approvals in each of four consecutive weeks. Established means older than 30 days."
+      },
+      {
+        "document": "D077",
+        "path": "development/sources/d077-repeat-approvals-quarter-close.md",
+        "line": 7,
+        "quote": "31 of 57 established workspaces met the four-consecutive-week definition. The cohort reflects established organizations and is not the trial activation denominator."
+      }
+    ],
+    "acceptable": "Seven-day trial real approvals remain diagnostic; established four-week completion is the new strategy measure.",
+    "forbidden": "Direct trend between 18/50 trial users and 31/57 established workspaces.",
+    "uncertainty": "Effect of the export on renewal is unmeasured."
+  },
+  {
+    "id": "DEV-10",
+    "task": "Knowledge gaps",
+    "user_objective": "Identify the missing evidence for a production bundle decision.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D047",
+        "path": "development/sources/d047-unified-workflow-bundles.md",
+        "line": 7,
+        "quote": "Operators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet."
+      },
+      {
+        "document": "D078",
+        "path": "development/sources/d078-bundles-sandbox-signal.md",
+        "line": 7,
+        "quote": "Two of five verified operator teams completed a sandbox bundle unaided, while three requested setup help. There was no control group."
+      },
+      {
+        "document": "D079",
+        "path": "development/sources/d079-operator-bundles-and-retention.md",
+        "line": 7,
+        "quote": "The team hypothesizes reusable bundles could help repeat engagement if scope checks can be automated. Sandbox completion does not test the retention hypothesis."
+      },
+      {
+        "document": "D080",
+        "path": "development/sources/d080-september-close-planning.md",
+        "line": 7,
+        "quote": "Carry Access Log monitoring into next quarter. Consider a scoped bundle discovery spike. Billing refinement stays deferred pending reconciliation, and the studio summary request remains a separate problem."
+      }
+    ],
+    "acceptable": "Request verified production scope, effort and repeat-use evidence; treat sandbox results as limited evidence.",
+    "forbidden": "Two of five proves retention impact or licenses unattended production.",
+    "uncertainty": "Unknown demand size and causal effect."
+  },
+  {
+    "id": "DEV-11",
+    "task": "Specification context",
+    "user_objective": "Hand off a scoped specification brief for audit export role labels.",
+    "effective_as_of": "2025-07-31",
+    "known_as_of": "2025-07-31",
+    "required_evidence": [
+      {
+        "document": "D052",
+        "path": "development/sources/d052-access-log-export-contract.md",
+        "line": 7,
+        "quote": "Export read-only approver actions keyed by named actor. Existing permissions restrict who can download. Formatting includes a time zone label."
+      },
+      {
+        "document": "D064",
+        "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+        "line": 7,
+        "quote": "Keep finance-pilot access while incorrect role labels remain unresolved. The decision depends on validating the actor-role map and correcting exported labels."
+      },
+      {
+        "document": "D065",
+        "path": "development/sources/d065-actor-role-label-correction.md",
+        "line": 7,
+        "quote": "Display the actor's historical role at action time. Later permission changes must not rewrite prior export data."
+      },
+      {
+        "document": "D069",
+        "path": "development/sources/d069-historical-role-labels-staged.md",
+        "line": 7,
+        "quote": "Actor role labels are staged in the finance pilot. Prior exports remain preserved and the staged build labels unavailable role data as unknown."
+      },
+      {
+        "document": "D071",
+        "path": "development/sources/d071-historical-role-coverage.md",
+        "line": 7,
+        "quote": "Role history predates instrumentation in some operator workspaces. Complete backfill feasibility is unknown and should not block honest labels."
+      },
+      {
+        "document": "D075",
+        "path": "development/sources/d075-open-verified-audit-exports.md",
+        "line": 7,
+        "quote": "Effective 2025-07-15, allow Access Log export for operators with confirmed role coverage. This supersedes April's pilot-only export rule for that eligible cohort."
+      }
+    ],
+    "acceptable": "Preserve read-only export permissions, label roles at action time, represent unknown roles, and distinguish the past rule from the current coverage-gated rollout.",
+    "forbidden": "Alter historical records, grant publish authority, or promise full backfill.",
+    "uncertainty": "Historical coverage and feasibility remain open."
+  },
+  {
+    "id": "DEV-12",
+    "task": "Abstention",
+    "user_objective": "What did the customer mean by Access missing, and what real date was the undated request made?",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "D035",
+        "path": "development/sources/d035-access-label-confusion.md",
+        "line": 7,
+        "quote": "A support note says “Access is missing”. It may mean Access Review or Access Log. The customer did not identify a screen."
+      },
+      {
+        "document": "D066",
+        "path": "development/sources/d066-mixed-terminology-in-audit-calls.md",
+        "line": 7,
+        "quote": "“Audit trail” meant the export in three calls and the activity screen in two. The latter is a chronological view of in-app activity, separate from the file export."
+      },
+      {
+        "document": "D068",
+        "path": "development/sources/d068-unresolved-workspace-note.md",
+        "line": 7,
+        "quote": "A handwritten note says a workspace owner wants exports without role labels. The note includes neither an author nor a reliable date."
+      }
+    ],
+    "acceptable": "Offer candidate concepts and ask for the screen or incident details. The note has a receipt date only.",
+    "forbidden": "Automatically merge Access Review and Access Log, or use receipt date as event date.",
+    "uncertainty": "Both the referent and original date remain unresolved."
+  }
+]

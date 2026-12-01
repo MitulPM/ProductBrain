@@ -9,16 +9,10 @@ from datetime import date, datetime, timezone
 from pathlib import PurePosixPath
 
 from . import store as storage
+from .vocabulary import ENTITIES, PREDICATES
 
-RELATION_TYPES = frozenset("""
-SUPPORTS CONTRADICTS MOTIVATES ADDRESSES DEPENDS_ON RELATES_TO MEASURES VALIDATES
-INVALIDATES SUPERSEDES INFLUENCES DERIVED_FROM IMPLEMENTED_BY AFFECTS
-""".split())
-ENTITY_TYPES = frozenset("""
-product objective user_segment need pain_point opportunity feature requirement experiment metric
-observation hypothesis assumption decision release outcome source_document journey problem segment
-strategy initiative persona team evidence workflow risk
-""".split())
+RELATION_TYPES = frozenset(predicate.id for predicate in PREDICATES)
+ENTITY_TYPES = frozenset(entity.id for entity in ENTITIES)
 SOURCE_TYPES = frozenset("""
 decision decision_record research interview strategy observation release release_note requirements
 experiment metric metrics roadmap product_spec note feedback report document markdown plain_text

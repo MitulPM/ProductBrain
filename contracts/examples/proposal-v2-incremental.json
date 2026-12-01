@@ -1,0 +1,64 @@
+{
+  "schema_version": "2.0",
+  "proposal_id": "relay-incremental",
+  "product_id": "relay",
+  "scope": {
+    "root_label": "Synthetic Relay development corpus",
+    "allowed_paths": [
+      "development/sources/"
+    ]
+  },
+  "sources": [
+    {
+      "item_id": "source-D028",
+      "source_id": "D028",
+      "version_id": "D028",
+      "relative_path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+      "content": "# Delegated Review for verified connectors\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D028 · Decision · Effective date 2024-07-15\n\nEffective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review.\n\nThe decision relies on the scoped credential prerequisite and named approver verification. It does not authorize bypass.\n",
+      "sha256": "67e9dc1eba2d749e8a456bdfd2899526e9a0bf48e50ddb3f9c751bc313e85df8",
+      "source_kind": "decision_record",
+      "synthetic": true
+    }
+  ],
+  "evidence_references": [
+    {
+      "item_id": "evidence-D028",
+      "source": {
+        "kind": "local",
+        "id": "source-D028"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "Effective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review.",
+      "quote_sha256": "56183102d235562e33ecfa6e95170f068bfb6466ee13f1969d530080a4be15ee"
+    }
+  ],
+  "base_revision": "fixture-workspace-revision",
+  "entity_revisions": [
+    {
+      "item_id": "change-next-eligible-rule",
+      "revision_id": "next-eligible-rule",
+      "entity": {
+        "kind": "workspace",
+        "id": "delegated-review",
+        "product_id": "relay",
+        "entity_type": "decision"
+      },
+      "entity_type": "decision",
+      "evidence": [
+        "evidence-D028"
+      ],
+      "previous": {
+        "kind": "workspace",
+        "id": "deployed-delegated-revision",
+        "product_id": "relay"
+      },
+      "attributes": {
+        "chosen_direction": "Require scoped credentials"
+      }
+    }
+  ]
+}

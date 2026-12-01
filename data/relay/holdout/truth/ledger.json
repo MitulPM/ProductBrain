@@ -1,0 +1,355 @@
+{
+  "entities": [
+    {
+      "id": "manual-purchasing",
+      "kind": "decision",
+      "label": "Manual staged purchasing resume",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H006",
+          "path": "holdout/sources/h006-manual-resume-for-staged-purchasing.md",
+          "line": 7,
+          "quote": "Effective 2024-10-14, keep manual resume for staged purchasing runs. The choice depends on the run-token requirement. Automatic resume was rejected for these runs because order state can change."
+        }
+      ]
+    },
+    {
+      "id": "auto-dispatch-tests",
+      "kind": "decision",
+      "label": "Automatic dispatch sandbox resume",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H014",
+          "path": "holdout/sources/h014-automatic-resume-only-for-safe-tests.md",
+          "line": 7,
+          "quote": "Effective 2025-01-21, allow automatic resume for synthetic logistics dispatch tests with a valid run token. Staged purchasing remains under the October manual decision."
+        },
+        {
+          "document": "H015",
+          "path": "holdout/sources/h015-dispatch-sandbox-restart.md",
+          "line": 7,
+          "quote": "The logistics test sandbox can resume automatically when its run token remains valid. No production purchasing behavior changed."
+        }
+      ]
+    },
+    {
+      "id": "stop-auto-dispatch",
+      "kind": "decision",
+      "label": "Disable dispatch auto-resume",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H020",
+          "path": "holdout/sources/h020-disable-automatic-dispatch-resume-pending-verification.md",
+          "line": 7,
+          "quote": "Effective 2025-02-24, disable automatic resume even for synthetic dispatch tests, superseding the January exception. The trigger was unresolved invalid-token resume evidence."
+        }
+      ]
+    },
+    {
+      "id": "run-token",
+      "kind": "requirement",
+      "label": "Original run token",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H007",
+          "path": "holdout/sources/h007-run-token-prerequisite.md",
+          "line": 7,
+          "quote": "A staged job may resume only with its original run token. The original token links retries and prevents treating every restart as a new action."
+        }
+      ]
+    },
+    {
+      "id": "dispatch-sandbox",
+      "kind": "environment",
+      "label": "Synthetic dispatch sandbox",
+      "aliases": [
+        "sim dispatch"
+      ],
+      "evidence": [
+        {
+          "document": "H015",
+          "path": "holdout/sources/h015-dispatch-sandbox-restart.md",
+          "line": 7,
+          "quote": "The logistics test sandbox can resume automatically when its run token remains valid. No production purchasing behavior changed."
+        }
+      ]
+    },
+    {
+      "id": "retry-navigator",
+      "kind": "feature",
+      "label": "Purchasing retry navigator",
+      "aliases": [
+        "Sync"
+      ],
+      "evidence": [
+        {
+          "document": "H011",
+          "path": "holdout/sources/h011-the-sync-name-collision.md",
+          "line": 7,
+          "quote": "Purchasing calls its retry navigator “Sync”. Logistics calls the full connector status page “Sync”. The products and identifiers differ."
+        }
+      ]
+    },
+    {
+      "id": "status-page",
+      "kind": "feature",
+      "label": "Logistics connector status page",
+      "aliases": [
+        "Sync"
+      ],
+      "evidence": [
+        {
+          "document": "H011",
+          "path": "holdout/sources/h011-the-sync-name-collision.md",
+          "line": 7,
+          "quote": "Purchasing calls its retry navigator “Sync”. Logistics calls the full connector status page “Sync”. The products and identifiers differ."
+        }
+      ]
+    },
+    {
+      "id": "expiry-messaging",
+      "kind": "opportunity",
+      "label": "Expose token expiry",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H021",
+          "path": "holdout/sources/h021-expose-token-expiry.md",
+          "line": 7,
+          "quote": "Make token expiry visible before operators attempt a restart. Both pilots report ambiguity, but the actual eligible population and effort remain unknown."
+        }
+      ]
+    },
+    {
+      "id": "inventory-connector",
+      "kind": "opportunity",
+      "label": "Inventory connector discovery",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "H022",
+          "path": "holdout/sources/h022-new-connector-discovery.md",
+          "line": 7,
+          "quote": "Sales asked for an inventory connector. There is no signed integration partner or estimate, and onboarding reach is still anecdotal."
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source": "manual-purchasing",
+      "predicate": "depends_on",
+      "target": "run-token",
+      "direction": "source_to_target",
+      "scope": "Staged purchasing only",
+      "evidence": [
+        {
+          "document": "H006",
+          "path": "holdout/sources/h006-manual-resume-for-staged-purchasing.md",
+          "line": 7,
+          "quote": "Effective 2024-10-14, keep manual resume for staged purchasing runs. The choice depends on the run-token requirement. Automatic resume was rejected for these runs because order state can change."
+        },
+        {
+          "document": "H007",
+          "path": "holdout/sources/h007-run-token-prerequisite.md",
+          "line": 7,
+          "quote": "A staged job may resume only with its original run token. The original token links retries and prevents treating every restart as a new action."
+        }
+      ]
+    },
+    {
+      "source": "auto-dispatch-tests",
+      "predicate": "depends_on",
+      "target": "run-token",
+      "direction": "source_to_target",
+      "scope": "Synthetic logistics dispatch tests only",
+      "evidence": [
+        {
+          "document": "H014",
+          "path": "holdout/sources/h014-automatic-resume-only-for-safe-tests.md",
+          "line": 7,
+          "quote": "Effective 2025-01-21, allow automatic resume for synthetic logistics dispatch tests with a valid run token. Staged purchasing remains under the October manual decision."
+        }
+      ]
+    },
+    {
+      "source": "stop-auto-dispatch",
+      "predicate": "supersedes",
+      "target": "auto-dispatch-tests",
+      "direction": "source_to_target",
+      "scope": "Synthetic logistics tests only",
+      "evidence": [
+        {
+          "document": "H020",
+          "path": "holdout/sources/h020-disable-automatic-dispatch-resume-pending-verification.md",
+          "line": 7,
+          "quote": "Effective 2025-02-24, disable automatic resume even for synthetic dispatch tests, superseding the January exception. The trigger was unresolved invalid-token resume evidence."
+        }
+      ]
+    }
+  ],
+  "snapshots": [
+    {
+      "effective_as_of": "2025-01-21",
+      "known_as_of": "2025-01-21",
+      "present": [
+        "H006",
+        "H014"
+      ],
+      "excluded": [
+        "H016",
+        "H020"
+      ],
+      "interpretation": "Sandbox exception known. Purchasing remains manual."
+    },
+    {
+      "effective_as_of": "2025-01-21",
+      "known_as_of": "2025-02-15",
+      "present": [
+        "H006",
+        "H014",
+        "H016"
+      ],
+      "excluded": [
+        "H020"
+      ],
+      "interpretation": "Later-received dispatch interview is eligible. February rollback lies beyond effective scope."
+    },
+    {
+      "effective_as_of": "2025-02-28",
+      "known_as_of": "2025-02-28",
+      "present": [
+        "H006",
+        "H014",
+        "H017",
+        "H018",
+        "H019",
+        "H020"
+      ],
+      "excluded": [
+        "H012"
+      ],
+      "interpretation": "Dispatch exception disabled; preserve independent conflicting evidence. Purchasing policy remains unchanged."
+    }
+  ],
+  "adjudications": [
+    {
+      "kind": "same_scope_conflict",
+      "disposition": "The corrected 6/60 and independent 7/60 disagree. The initial 9/60 is superseded as a source revision.",
+      "evidence": [
+        {
+          "document": "H017",
+          "path": "holdout/sources/h017-dispatch-restart-audit-version-1.md",
+          "line": 7,
+          "quote": "The January sandbox audit lists 9 retries that resumed without a valid run token among 60 test runs. This is the initial tally."
+        },
+        {
+          "document": "H018",
+          "path": "holdout/sources/h018-dispatch-restart-audit-version-2.md",
+          "line": 7,
+          "quote": "The corrected January sandbox audit lists 6 retries that resumed without a valid run token among the same 60 test runs. Three imported rows were duplicate events."
+        },
+        {
+          "document": "H019",
+          "path": "holdout/sources/h019-independent-sandbox-replay-count.md",
+          "line": 7,
+          "quote": "The replay team independently counted 7 resumes without a valid token in the same 60 January sandbox runs and used the same definition as the audit."
+        }
+      ]
+    },
+    {
+      "kind": "different_scope",
+      "disposition": "Purchasing production safety and logistics synthetic test preferences are different scopes.",
+      "evidence": [
+        {
+          "document": "H002",
+          "path": "holdout/sources/h002-purchasing-recovery-controls.md",
+          "line": 7,
+          "quote": "Two purchasing leads require explicit resume after a connector outage because a supplier order might have changed during the pause."
+        },
+        {
+          "document": "H003",
+          "path": "holdout/sources/h003-logistics-test-queue-recovery.md",
+          "line": 7,
+          "quote": "Three logistics coordinators prefer automatic resume for synthetic dispatch tests. Production actions still require review."
+        },
+        {
+          "document": "H004",
+          "path": "holdout/sources/h004-separate-restart-populations.md",
+          "line": 7,
+          "quote": "The purchasing and logistics preferences refer to different queues and consequences. We cannot infer a single preference distribution."
+        }
+      ]
+    },
+    {
+      "kind": "ambiguous_alias",
+      "disposition": "The word Sync does not identify a unique feature.",
+      "evidence": [
+        {
+          "document": "H011",
+          "path": "holdout/sources/h011-the-sync-name-collision.md",
+          "line": 7,
+          "quote": "Purchasing calls its retry navigator “Sync”. Logistics calls the full connector status page “Sync”. The products and identifiers differ."
+        },
+        {
+          "document": "H012",
+          "path": "holdout/sources/h012-ambiguous-recovery-ticket.md",
+          "line": 7,
+          "quote": "A forwarded message says “Sync broke after the pause”. The original was undated, and the sender did not identify a queue or screen."
+        }
+      ]
+    },
+    {
+      "kind": "unknown",
+      "disposition": "Receipt time cannot supply an outage start, duration, or effective date.",
+      "evidence": [
+        {
+          "document": "H008",
+          "path": "holdout/sources/h008-connector-has-no-outage-clock.md",
+          "line": 7,
+          "quote": "The purchasing connector lacks a durable outage event time. Support may see receipt time only."
+        },
+        {
+          "document": "H012",
+          "path": "holdout/sources/h012-ambiguous-recovery-ticket.md",
+          "line": 7,
+          "quote": "A forwarded message says “Sync broke after the pause”. The original was undated, and the sender did not identify a queue or screen."
+        }
+      ]
+    },
+    {
+      "kind": "unsupported",
+      "disposition": "Staggered hint results cannot justify automatic resume.",
+      "evidence": [
+        {
+          "document": "H009",
+          "path": "holdout/sources/h009-resume-hint-trial.md",
+          "line": 7,
+          "quote": "Compare a visible resume hint against current manual controls for staged purchasing queues. Count duplicate handoffs per 20 observed queues within two hours after restart."
+        },
+        {
+          "document": "H010",
+          "path": "holdout/sources/h010-hint-pilot-narrow-benefit.md",
+          "line": 7,
+          "quote": "Two of 20 hint queues and five of 20 control queues showed duplicate handoffs. Enrollment was staggered across distinct weeks."
+        }
+      ]
+    },
+    {
+      "kind": "uncertain",
+      "disposition": "No post-rollback measurement establishes effectiveness.",
+      "evidence": [
+        {
+          "document": "H024",
+          "path": "holdout/sources/h024-sandbox-rollback-outcomes.md",
+          "line": 7,
+          "quote": "The team disabled dispatch automatic resume and kept purchasing manual. We cannot tell whether the invalid-token condition has been eliminated by the rollback alone."
+        }
+      ]
+    }
+  ]
+}

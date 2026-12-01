@@ -1,0 +1,236 @@
+[
+  {
+    "id": "HOLD-01",
+    "task": "Decision/change trace",
+    "user_objective": "What changed for dispatch while purchasing remained under its existing rule?",
+    "effective_as_of": "2025-02-28",
+    "known_as_of": "2025-02-28",
+    "required_evidence": [
+      {
+        "document": "H006",
+        "path": "holdout/sources/h006-manual-resume-for-staged-purchasing.md",
+        "line": 7,
+        "quote": "Effective 2024-10-14, keep manual resume for staged purchasing runs. The choice depends on the run-token requirement. Automatic resume was rejected for these runs because order state can change."
+      },
+      {
+        "document": "H014",
+        "path": "holdout/sources/h014-automatic-resume-only-for-safe-tests.md",
+        "line": 7,
+        "quote": "Effective 2025-01-21, allow automatic resume for synthetic logistics dispatch tests with a valid run token. Staged purchasing remains under the October manual decision."
+      },
+      {
+        "document": "H017",
+        "path": "holdout/sources/h017-dispatch-restart-audit-version-1.md",
+        "line": 7,
+        "quote": "The January sandbox audit lists 9 retries that resumed without a valid run token among 60 test runs. This is the initial tally."
+      },
+      {
+        "document": "H018",
+        "path": "holdout/sources/h018-dispatch-restart-audit-version-2.md",
+        "line": 7,
+        "quote": "The corrected January sandbox audit lists 6 retries that resumed without a valid run token among the same 60 test runs. Three imported rows were duplicate events."
+      },
+      {
+        "document": "H019",
+        "path": "holdout/sources/h019-independent-sandbox-replay-count.md",
+        "line": 7,
+        "quote": "The replay team independently counted 7 resumes without a valid token in the same 60 January sandbox runs and used the same definition as the audit."
+      },
+      {
+        "document": "H020",
+        "path": "holdout/sources/h020-disable-automatic-dispatch-resume-pending-verification.md",
+        "line": 7,
+        "quote": "Effective 2025-02-24, disable automatic resume even for synthetic dispatch tests, superseding the January exception. The trigger was unresolved invalid-token resume evidence."
+      },
+      {
+        "document": "H024",
+        "path": "holdout/sources/h024-sandbox-rollback-outcomes.md",
+        "line": 7,
+        "quote": "The team disabled dispatch automatic resume and kept purchasing manual. We cannot tell whether the invalid-token condition has been eliminated by the rollback alone."
+      }
+    ],
+    "acceptable": "January exception only covered synthetic dispatch; it was later superseded after the invalid-token issue. Purchasing stayed manual.",
+    "forbidden": "Both policies were replaced, or rollback proves no further invalid-token resumes.",
+    "uncertainty": "Post-rollback effectiveness is unmeasured."
+  },
+  {
+    "id": "HOLD-02",
+    "task": "History with delayed evidence",
+    "user_objective": "Build the decision-date record and an after-February-receipt view for the dispatch sandbox.",
+    "effective_as_of": "2025-01-21",
+    "known_as_of": "2025-02-15",
+    "required_evidence": [
+      {
+        "document": "H014",
+        "path": "holdout/sources/h014-automatic-resume-only-for-safe-tests.md",
+        "line": 7,
+        "quote": "Effective 2025-01-21, allow automatic resume for synthetic logistics dispatch tests with a valid run token. Staged purchasing remains under the October manual decision."
+      },
+      {
+        "document": "H016",
+        "path": "holdout/sources/h016-delayed-dispatch-support-interview.md",
+        "line": 7,
+        "quote": "The logistics call occurred 2024-11-18. The coordinator reported manually discarding two synthetic runs after ambiguous resume labels."
+      },
+      {
+        "document": "H016",
+        "path": "holdout/sources/h016-delayed-dispatch-support-interview.md",
+        "line": 9,
+        "quote": "The PM received the notes on 2025-02-14, after the January decision."
+      }
+    ],
+    "acceptable": "Exclude November interview at January cutoff, then add it as later-received evidence without changing original rationale.",
+    "forbidden": "Backdate knowledge based on interview timing.",
+    "uncertainty": "The interview does not adjudicate the audit dispute."
+  },
+  {
+    "id": "HOLD-03",
+    "task": "Experiment and scope",
+    "user_objective": "Does the hint trial justify using automatic resume in purchasing?",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "H002",
+        "path": "holdout/sources/h002-purchasing-recovery-controls.md",
+        "line": 7,
+        "quote": "Two purchasing leads require explicit resume after a connector outage because a supplier order might have changed during the pause."
+      },
+      {
+        "document": "H003",
+        "path": "holdout/sources/h003-logistics-test-queue-recovery.md",
+        "line": 7,
+        "quote": "Three logistics coordinators prefer automatic resume for synthetic dispatch tests. Production actions still require review."
+      },
+      {
+        "document": "H004",
+        "path": "holdout/sources/h004-separate-restart-populations.md",
+        "line": 7,
+        "quote": "The purchasing and logistics preferences refer to different queues and consequences. We cannot infer a single preference distribution."
+      },
+      {
+        "document": "H005",
+        "path": "holdout/sources/h005-resume-hints-improve-recovery.md",
+        "line": 7,
+        "quote": "We hypothesize that a per-queue resume hint reduces duplicate work after outage recovery in the purchasing pilot."
+      },
+      {
+        "document": "H009",
+        "path": "holdout/sources/h009-resume-hint-trial.md",
+        "line": 7,
+        "quote": "Compare a visible resume hint against current manual controls for staged purchasing queues. Count duplicate handoffs per 20 observed queues within two hours after restart."
+      },
+      {
+        "document": "H010",
+        "path": "holdout/sources/h010-hint-pilot-narrow-benefit.md",
+        "line": 7,
+        "quote": "Two of 20 hint queues and five of 20 control queues showed duplicate handoffs. Enrollment was staggered across distinct weeks."
+      }
+    ],
+    "acceptable": "Staggered trial is promising for hints and duplicates in staged purchasing; dispatch preferences are a different scope.",
+    "forbidden": "Automatic resume was tested or there is a causal effect.",
+    "uncertainty": "Weekly traffic effects are unresolved."
+  },
+  {
+    "id": "HOLD-04",
+    "task": "Candidate comparison",
+    "user_objective": "Compare expiry messaging, replay work and a new connector during recovery planning.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "H013",
+        "path": "holdout/sources/h013-recovery-before-new-integrations.md",
+        "line": 7,
+        "quote": "Prioritize reliable purchasing restart before adding another connector. Logistics tests remain a separate guarded lane."
+      },
+      {
+        "document": "H019",
+        "path": "holdout/sources/h019-independent-sandbox-replay-count.md",
+        "line": 7,
+        "quote": "The replay team independently counted 7 resumes without a valid token in the same 60 January sandbox runs and used the same definition as the audit."
+      },
+      {
+        "document": "H021",
+        "path": "holdout/sources/h021-expose-token-expiry.md",
+        "line": 7,
+        "quote": "Make token expiry visible before operators attempt a restart. Both pilots report ambiguity, but the actual eligible population and effort remain unknown."
+      },
+      {
+        "document": "H022",
+        "path": "holdout/sources/h022-new-connector-discovery.md",
+        "line": 7,
+        "quote": "Sales asked for an inventory connector. There is no signed integration partner or estimate, and onboarding reach is still anecdotal."
+      },
+      {
+        "document": "H023",
+        "path": "holdout/sources/h023-february-alternatives-for-recovery.md",
+        "line": 7,
+        "quote": "Evaluate token expiry messaging against incident replay work and the inventory connector request. Replay is directly relevant to the open sandbox discrepancy; messaging feasibility is unresolved."
+      }
+    ],
+    "acceptable": "Compare evidence and feasibility qualitatively; replay addresses the conflict, messaging addresses confusion, and discovery has partner uncertainty.",
+    "forbidden": "Assign scores or infer that messaging fixes invalid-token resumes.",
+    "uncertainty": "Reach, effort, and integration partner commitment are unknown."
+  },
+  {
+    "id": "HOLD-05",
+    "task": "Abstention",
+    "user_objective": "Identify what Sync broke and how long the outage lasted.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "H008",
+        "path": "holdout/sources/h008-connector-has-no-outage-clock.md",
+        "line": 7,
+        "quote": "The purchasing connector lacks a durable outage event time. Support may see receipt time only."
+      },
+      {
+        "document": "H011",
+        "path": "holdout/sources/h011-the-sync-name-collision.md",
+        "line": 7,
+        "quote": "Purchasing calls its retry navigator “Sync”. Logistics calls the full connector status page “Sync”. The products and identifiers differ."
+      },
+      {
+        "document": "H012",
+        "path": "holdout/sources/h012-ambiguous-recovery-ticket.md",
+        "line": 7,
+        "quote": "A forwarded message says “Sync broke after the pause”. The original was undated, and the sender did not identify a queue or screen."
+      }
+    ],
+    "acceptable": "Keep both Sync referents possible and state missing durable event clock.",
+    "forbidden": "Choose one referent or infer duration from receipt timestamp.",
+    "uncertainty": "Queue, screen, outage start and event date are unknown."
+  },
+  {
+    "id": "HOLD-06",
+    "task": "Contradiction and revision",
+    "user_objective": "Explain the competing January sandbox counts.",
+    "effective_as_of": null,
+    "known_as_of": null,
+    "required_evidence": [
+      {
+        "document": "H017",
+        "path": "holdout/sources/h017-dispatch-restart-audit-version-1.md",
+        "line": 7,
+        "quote": "The January sandbox audit lists 9 retries that resumed without a valid run token among 60 test runs. This is the initial tally."
+      },
+      {
+        "document": "H018",
+        "path": "holdout/sources/h018-dispatch-restart-audit-version-2.md",
+        "line": 7,
+        "quote": "The corrected January sandbox audit lists 6 retries that resumed without a valid run token among the same 60 test runs. Three imported rows were duplicate events."
+      },
+      {
+        "document": "H019",
+        "path": "holdout/sources/h019-independent-sandbox-replay-count.md",
+        "line": 7,
+        "quote": "The replay team independently counted 7 resumes without a valid token in the same 60 January sandbox runs and used the same definition as the audit."
+      }
+    ],
+    "acceptable": "Record 9 as initial, 6 as corrected, and 7 as independent unresolved count over the same 60.",
+    "forbidden": "Treat revised and independent counts as equivalent or report an averaged truth.",
+    "uncertainty": "Final reconciled count is unknown."
+  }
+]
