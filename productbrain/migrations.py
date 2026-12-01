@@ -7,6 +7,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import projection
+
 MIGRATIONS = {
     1: """
         CREATE TABLE embeddings (
@@ -18,7 +20,8 @@ MIGRATIONS = {
             computed_at TEXT NOT NULL,
             PRIMARY KEY (model_key, version_id)
         )
-    """
+    """,
+    2: projection.SCHEMA,
 }
 
 
@@ -54,6 +57,18 @@ def restore(backup_path, destination):
     return {"status": "ok", "restored_path": str(destination)}
 
 
+def _statements(sql):
+    """Keep DDL inside the caller's transaction, including trigger bodies."""
+    statement = ""
+    for line in sql.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            yield statement
+            statement = ""
+    if statement.strip():
+        raise ValueError("Incomplete migration SQL")
+
+
 def migrate(path, backup_path):
     """Apply outstanding migrations once, backing up before the first schema write."""
     with closing(_open(path, "rw")) as connection, connection:
@@ -61,6 +76,9 @@ def migrate(path, backup_path):
         # A second read-only connection can copy the last committed snapshot while
         # this connection reserves the only writer slot.
         connection.execute("BEGIN IMMEDIATE")
+        _check_integrity(connection)
+        if connection.execute("PRAGMA user_version").fetchone()[0] != 0:
+            raise ValueError("Unsupported SQLite user_version for ProductBrain")
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         )}
@@ -76,9 +94,16 @@ def migrate(path, backup_path):
             raise ValueError("Unknown or changed migration checksum")
         if list(recorded) and sorted(recorded) != list(MIGRATIONS)[:len(recorded)]:
             raise ValueError("Migration history has a gap")
+        if (("embeddings" in tables) != (1 in recorded)
+                or ("knowledge_projection" in tables) != (2 in recorded)):
+            raise ValueError("Database tables do not match the migration history")
         pending = {version: sql for version, sql in MIGRATIONS.items() if version not in recorded}
         if not pending:
-            return {"status": "ok", "applied": [], "backup_path": None}
+            status = projection.state(connection)["status"]
+            if status == "current":
+                projection.verify_backfill(connection)
+            return {"status": "ok", "applied": [], "backup_path": None,
+                    "projection_status": status}
         _copy(path, backup_path)
         connection.execute("""
             CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -88,10 +113,18 @@ def migrate(path, backup_path):
             )
         """)
         for version, sql in pending.items():
-            connection.execute(sql)
+            try:
+                for statement in _statements(sql + (";" if not sql.rstrip().endswith(";") else "")):
+                    connection.execute(statement)
+                if version == 2:
+                    projection.backfill(connection)
+                _check_integrity(connection)
+            except sqlite3.IntegrityError as error:
+                raise ValueError(f"Migration {version} rolled back: structural constraint failed") from error
             connection.execute(
                 "INSERT INTO schema_migrations VALUES (?, ?, ?)",
                 (version, datetime.now(timezone.utc).isoformat(), checksums[version]),
             )
         _check_integrity(connection)
-        return {"status": "ok", "applied": list(pending), "backup_path": str(backup_path)}
+        return {"status": "ok", "applied": list(pending), "backup_path": str(backup_path),
+                "projection_status": projection.state(connection)["status"]}

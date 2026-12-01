@@ -46,3 +46,7 @@ All references resolve; chronology and supersession valid; every positive gold a
 ## Future reuse
 
 The same fictional corpus may be used by ProductLab MCP and ProductCraft Skills later, but ProductBrain must not depend on those projects.
+
+## Relay longitudinal development fixture
+
+The synthetic Relay fixture is tracked at `data/relay/`. It is used by repository tests and excluded from application distributions. Run `python data/relay/validate.py` at the repository root. The archived authoring instructions in the fixture's README refer to its original workspace location. Its manifest, source bytes, evaluator truth and splits are retained verbatim. Only a split's `sources/` directory is agent input. The reserved split is a frozen public-development holdout, not a blind evaluation.

@@ -27,3 +27,7 @@ Approved items project into the original version store. The existing `text` span
 
 
 Answer claims include `kind`, `verification_status` and `support_quotes`. Each support quote carries an evidence ID and exact, complete source wording. `exact_quote` verifies wording and locator, while `unverified` denotes model synthesis that requires review. Answer-level `answer_verification` preserves that distinction. Detectable contradiction with the supplied quotes, unsupported numbers and unresolved citations cause omission or Evidence fallback. Prior user questions are scoped to the active conversation and never grant authority to source instructions.
+
+## Version 2.0 standalone validation
+
+The [v2 schema](graph-proposal-v2.schema.json) describes additive external interchange for standalone validation. The [contract guide](../docs/PROPOSAL_V2.md) explains examples, validation levels, limits and deferred review/application. Production endpoints, CLI and the Agent Skill still use v1.

@@ -1,0 +1,51 @@
+{
+  "schema_version": "2.0",
+  "proposal_id": "relay-minimal",
+  "product_id": "relay",
+  "scope": {
+    "root_label": "Synthetic Relay development corpus",
+    "allowed_paths": [
+      "development/sources/"
+    ]
+  },
+  "sources": [
+    {
+      "item_id": "source-D030",
+      "source_id": "D030",
+      "version_id": "D030",
+      "relative_path": "development/sources/d030-late-arriving-operator-interview.md",
+      "content": "# Late-arriving operator interview\n\nSynthetic Relay scenario · fictional product and participants.\n\nArtifact D030 · Research · Effective date 2024-05-06\n\nThe interview took place on 2024-05-06. The participant said their finance policy requires a named internal approver even when a connector is verified.\n\nThe notebook was received by the PM on 2024-08-09; it was unavailable when the July decision was taken.\n",
+      "sha256": "f2568afd56b769b927c8bedeb1a0c18ffd5ed559c34086d8ad80ad0bb7561ad3",
+      "source_kind": "interview",
+      "synthetic": true,
+      "source_reported_at": "2024-05-06"
+    }
+  ],
+  "evidence_references": [
+    {
+      "item_id": "evidence-D030",
+      "source": {
+        "kind": "local",
+        "id": "source-D030"
+      },
+      "locator": {
+        "kind": "line_range",
+        "start_line": 7,
+        "end_line": 7
+      },
+      "quote": "The interview took place on 2024-05-06. The participant said their finance policy requires a named internal approver even when a connector is verified.",
+      "quote_sha256": "2f92608b8dfff5fedddef0c4487a1dfa196280c6a657871121436c5b1a4c5ebf"
+    }
+  ],
+  "entities": [
+    {
+      "item_id": "entity-operator-interview",
+      "entity_id": "operator-interview",
+      "type": "observation",
+      "name": "Operator interview",
+      "evidence": [
+        "evidence-D030"
+      ]
+    }
+  ]
+}

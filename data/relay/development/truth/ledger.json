@@ -1,0 +1,703 @@
+{
+  "entities": [
+    {
+      "id": "starter-kits",
+      "kind": "feature",
+      "label": "Starter Kits",
+      "aliases": [
+        "Quickstarts",
+        "Quickstart"
+      ],
+      "evidence": [
+        {
+          "document": "D007",
+          "path": "development/sources/d007-two-names-for-starter-templates.md",
+          "line": 7,
+          "quote": "Studio support tickets call Starter Kits “Quickstarts”. Support uses “Quickstart” for the onboarding template feature, not for QuickStart, the postponed consulting offer."
+        },
+        {
+          "document": "D011",
+          "path": "development/sources/d011-starter-kits-opportunity.md",
+          "line": 7,
+          "quote": "Test a reusable template for studio admins who currently copy approval steps from email. No reach estimate for operators."
+        },
+        {
+          "document": "D018",
+          "path": "development/sources/d018-starter-kits-first-release.md",
+          "line": 7,
+          "quote": "Offer read-only Starter Kits previews. Fork when an admin chooses a template; never publish production by default."
+        }
+      ]
+    },
+    {
+      "id": "quickstart-consulting",
+      "kind": "service",
+      "label": "QuickStart consulting offer",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D007",
+          "path": "development/sources/d007-two-names-for-starter-templates.md",
+          "line": 7,
+          "quote": "Studio support tickets call Starter Kits “Quickstarts”. Support uses “Quickstart” for the onboarding template feature, not for QuickStart, the postponed consulting offer."
+        },
+        {
+          "document": "D018",
+          "path": "development/sources/d018-starter-kits-first-release.md",
+          "line": 9,
+          "quote": "Keep QuickStart consultancy out of the template picker."
+        }
+      ]
+    },
+    {
+      "id": "manual-gate",
+      "kind": "decision",
+      "label": "Manual Access Review policy",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D013",
+          "path": "development/sources/d013-manual-access-review-for-production.md",
+          "line": 7,
+          "quote": "Effective 2024-04-03, require manual Access Review before an operator can publish a production workflow. This decision depends on named approver verification; template preview is still allowed before review."
+        }
+      ]
+    },
+    {
+      "id": "delegated-gate",
+      "kind": "decision",
+      "label": "Delegated Review policy",
+      "aliases": [
+        "Delegated Access Review"
+      ],
+      "evidence": [
+        {
+          "document": "D028",
+          "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+          "line": 7,
+          "quote": "Effective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review."
+        },
+        {
+          "document": "D029",
+          "path": "development/sources/d029-verified-connector-pilot.md",
+          "line": 9,
+          "quote": "Support may call the feature “Delegated Access Review”. The audit export called Access Log is separate."
+        }
+      ]
+    },
+    {
+      "id": "scoped-token",
+      "kind": "requirement",
+      "label": "Scoped connector credentials",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D027",
+          "path": "development/sources/d027-scoped-credential-prerequisite.md",
+          "line": 7,
+          "quote": "Delegated Review requires a connector token limited to the named workspace and the review action. On token expiry the request returns to manual Access Review."
+        },
+        {
+          "document": "D034",
+          "path": "development/sources/d034-scoped-token-enabled.md",
+          "line": 7,
+          "quote": "On 2024-07-10 the connector enabled an action-scoped token for verified workspaces. The old tenant-wide token remains in some workspaces."
+        }
+      ]
+    },
+    {
+      "id": "fallback-notices",
+      "kind": "requirement",
+      "label": "Immediate fallback messages",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D033",
+          "path": "development/sources/d033-manual-fallback-message.md",
+          "line": 7,
+          "quote": "The delegated-review fallback message must name the review state and link to manual Access Review. It must never disclose connector tokens."
+        },
+        {
+          "document": "D045",
+          "path": "development/sources/d045-fallback-queue-first.md",
+          "line": 7,
+          "quote": "Keep fallback messages immediate. Attach the request ID and send once per state transition; retries may redeliver to the same recipient."
+        }
+      ]
+    },
+    {
+      "id": "workflow-bundles",
+      "kind": "opportunity",
+      "label": "Unified workflow bundles",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D047",
+          "path": "development/sources/d047-unified-workflow-bundles.md",
+          "line": 7,
+          "quote": "Operators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet."
+        },
+        {
+          "document": "D078",
+          "path": "development/sources/d078-bundles-sandbox-signal.md",
+          "line": 7,
+          "quote": "Two of five verified operator teams completed a sandbox bundle unaided, while three requested setup help. There was no control group."
+        }
+      ]
+    },
+    {
+      "id": "billing-refinement",
+      "kind": "opportunity",
+      "label": "Billing refinement",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D053",
+          "path": "development/sources/d053-platform-capacity-in-q1.md",
+          "line": 7,
+          "quote": "Security and platform can fund one cross-cutting build this quarter. Reporting export uses verified member IDs; billing refinement needs finance reconciliation that is not scheduled."
+        },
+        {
+          "document": "D059",
+          "path": "development/sources/d059-billing-estimate-is-not-known.md",
+          "line": 7,
+          "quote": "A lower entry tier is suggested, but we lack reliable margin data and a signed finance estimate. Do not equate low signup conversion with price sensitivity."
+        }
+      ]
+    },
+    {
+      "id": "access-log",
+      "kind": "feature",
+      "label": "Access Log",
+      "aliases": [
+        "audit export"
+      ],
+      "evidence": [
+        {
+          "document": "D052",
+          "path": "development/sources/d052-access-log-export-contract.md",
+          "line": 7,
+          "quote": "Export read-only approver actions keyed by named actor. Existing permissions restrict who can download. Formatting includes a time zone label."
+        },
+        {
+          "document": "D055",
+          "path": "development/sources/d055-finance-audit-month-end.md",
+          "line": 7,
+          "quote": "One finance lead manually reconciles approvers to month-end exports every Friday. They referred to the export as the “audit export” and asked that viewers remain read-only."
+        },
+        {
+          "document": "D066",
+          "path": "development/sources/d066-mixed-terminology-in-audit-calls.md",
+          "line": 7,
+          "quote": "“Audit trail” meant the export in three calls and the activity screen in two. The latter is a chronological view of in-app activity, separate from the file export."
+        }
+      ]
+    },
+    {
+      "id": "activity-screen",
+      "kind": "feature",
+      "label": "Activity screen",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D066",
+          "path": "development/sources/d066-mixed-terminology-in-audit-calls.md",
+          "line": 7,
+          "quote": "“Audit trail” meant the export in three calls and the activity screen in two. The latter is a chronological view of in-app activity, separate from the file export."
+        }
+      ]
+    },
+    {
+      "id": "export-pilot-only",
+      "kind": "decision",
+      "label": "Keep export in finance pilot",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D064",
+          "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+          "line": 7,
+          "quote": "Keep finance-pilot access while incorrect role labels remain unresolved. The decision depends on validating the actor-role map and correcting exported labels."
+        }
+      ]
+    },
+    {
+      "id": "export-verified",
+      "kind": "decision",
+      "label": "Open verified audit exports",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D075",
+          "path": "development/sources/d075-open-verified-audit-exports.md",
+          "line": 7,
+          "quote": "Effective 2025-07-15, allow Access Log export for operators with confirmed role coverage. This supersedes April's pilot-only export rule for that eligible cohort."
+        }
+      ]
+    },
+    {
+      "id": "historical-role-labels",
+      "kind": "requirement",
+      "label": "Historical actor role display",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D065",
+          "path": "development/sources/d065-actor-role-label-correction.md",
+          "line": 7,
+          "quote": "Display the actor's historical role at action time. Later permission changes must not rewrite prior export data."
+        },
+        {
+          "document": "D071",
+          "path": "development/sources/d071-historical-role-coverage.md",
+          "line": 7,
+          "quote": "Role history predates instrumentation in some operator workspaces. Complete backfill feasibility is unknown and should not block honest labels."
+        }
+      ]
+    },
+    {
+      "id": "repeat-approvals",
+      "kind": "objective",
+      "label": "Weekly repeat approvals",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D049",
+          "path": "development/sources/d049-from-first-approval-to-repeat-use.md",
+          "line": 7,
+          "quote": "For 2025 prioritize repeat weekly approvals in established workspaces. First-week completion remains an acquisition diagnostic, not the new strategy metric."
+        },
+        {
+          "document": "D050",
+          "path": "development/sources/d050-q1-weekly-repeat-approvals.md",
+          "line": 7,
+          "quote": "Target 55% of established workspaces completing approvals in each of four consecutive weeks. Established means older than 30 days."
+        }
+      ]
+    },
+    {
+      "id": "fewer-setup-steps",
+      "kind": "assumption",
+      "label": "Fewer steps improve seven-day activation",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D006",
+          "path": "development/sources/d006-setup-steps-and-first-week-activation.md",
+          "line": 7,
+          "quote": "We assume removing initial setup steps increases seven-day completion for small teams. We have no equivalent hypothesis for production launches at operators."
+        }
+      ]
+    },
+    {
+      "id": "checklist-pilot",
+      "kind": "experiment",
+      "label": "First approval checklist pilot",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D008",
+          "path": "development/sources/d008-first-approval-checklist-pilot.md",
+          "line": 7,
+          "quote": "Randomize eligible small-team trials between current setup and the shortened checklist. Count a real approval by day seven and record invite delivery separately."
+        },
+        {
+          "document": "D015",
+          "path": "development/sources/d015-checklist-pilot-readout.md",
+          "line": 7,
+          "quote": "Among opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive."
+        }
+      ]
+    },
+    {
+      "id": "bundles-retention",
+      "kind": "assumption",
+      "label": "Bundles could help repeat engagement",
+      "aliases": [],
+      "evidence": [
+        {
+          "document": "D079",
+          "path": "development/sources/d079-operator-bundles-and-retention.md",
+          "line": 7,
+          "quote": "The team hypothesizes reusable bundles could help repeat engagement if scope checks can be automated. Sandbox completion does not test the retention hypothesis."
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "source": "delegated-gate",
+      "predicate": "supersedes",
+      "target": "manual-gate",
+      "direction": "source_to_target",
+      "scope": "Verified operator connectors only",
+      "evidence": [
+        {
+          "document": "D028",
+          "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+          "line": 7,
+          "quote": "Effective 2024-07-15, delegated review supersedes April manual-only review for operator workspaces with scoped credentials. Unscoped workspaces retain manual review."
+        }
+      ]
+    },
+    {
+      "source": "delegated-gate",
+      "predicate": "depends_on",
+      "target": "scoped-token",
+      "direction": "source_to_target",
+      "scope": "Verified operator connectors only",
+      "evidence": [
+        {
+          "document": "D027",
+          "path": "development/sources/d027-scoped-credential-prerequisite.md",
+          "line": 7,
+          "quote": "Delegated Review requires a connector token limited to the named workspace and the review action. On token expiry the request returns to manual Access Review."
+        },
+        {
+          "document": "D028",
+          "path": "development/sources/d028-delegated-review-for-verified-connectors.md",
+          "line": 9,
+          "quote": "The decision relies on the scoped credential prerequisite and named approver verification. It does not authorize bypass."
+        }
+      ]
+    },
+    {
+      "source": "fallback-notices",
+      "predicate": "depends_on",
+      "target": "delegated-gate",
+      "direction": "source_to_target",
+      "scope": "Fallback state emitted by the delegated review flow",
+      "evidence": [
+        {
+          "document": "D032",
+          "path": "development/sources/d032-fallback-alert-dependency.md",
+          "line": 7,
+          "quote": "If scoped-token verification fails, the approval returns to manual review. Operators need a fallback notification or may wait for a nonexistent automated result."
+        },
+        {
+          "document": "D033",
+          "path": "development/sources/d033-manual-fallback-message.md",
+          "line": 7,
+          "quote": "The delegated-review fallback message must name the review state and link to manual Access Review. It must never disclose connector tokens."
+        },
+        {
+          "document": "D045",
+          "path": "development/sources/d045-fallback-queue-first.md",
+          "line": 9,
+          "quote": "Implementation depends on the workflow state event documented in July."
+        }
+      ]
+    },
+    {
+      "source": "workflow-bundles",
+      "predicate": "depends_on",
+      "target": "scoped-token",
+      "direction": "source_to_target",
+      "scope": "Unattended operator bundles",
+      "evidence": [
+        {
+          "document": "D037",
+          "path": "development/sources/d037-fallback-notifications-ahead-of-automation.md",
+          "line": 7,
+          "quote": "Prioritize completion of delegated-review fallback notifications ahead of unattended workflow bundles. Bundles remain deferred while scoped credentials are inconsistent."
+        },
+        {
+          "document": "D047",
+          "path": "development/sources/d047-unified-workflow-bundles.md",
+          "line": 7,
+          "quote": "Operators requested reusable multi-step bundles. Eligibility is limited by uneven scoped credentials. Engineering has no sizing estimate yet."
+        }
+      ]
+    },
+    {
+      "source": "export-verified",
+      "predicate": "supersedes",
+      "target": "export-pilot-only",
+      "direction": "source_to_target",
+      "scope": "Operators with confirmed role coverage",
+      "evidence": [
+        {
+          "document": "D064",
+          "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+          "line": 7,
+          "quote": "Keep finance-pilot access while incorrect role labels remain unresolved. The decision depends on validating the actor-role map and correcting exported labels."
+        },
+        {
+          "document": "D075",
+          "path": "development/sources/d075-open-verified-audit-exports.md",
+          "line": 7,
+          "quote": "Effective 2025-07-15, allow Access Log export for operators with confirmed role coverage. This supersedes April's pilot-only export rule for that eligible cohort."
+        }
+      ]
+    },
+    {
+      "source": "export-pilot-only",
+      "predicate": "depends_on",
+      "target": "historical-role-labels",
+      "direction": "source_to_target",
+      "scope": "Widening availability",
+      "evidence": [
+        {
+          "document": "D064",
+          "path": "development/sources/d064-do-not-expand-export-access-yet.md",
+          "line": 7,
+          "quote": "Keep finance-pilot access while incorrect role labels remain unresolved. The decision depends on validating the actor-role map and correcting exported labels."
+        },
+        {
+          "document": "D065",
+          "path": "development/sources/d065-actor-role-label-correction.md",
+          "line": 7,
+          "quote": "Display the actor's historical role at action time. Later permission changes must not rewrite prior export data."
+        }
+      ]
+    },
+    {
+      "source": "checklist-pilot",
+      "predicate": "tests",
+      "target": "fewer-setup-steps",
+      "direction": "source_to_target",
+      "scope": "Opted-in small-team trials, seven days",
+      "evidence": [
+        {
+          "document": "D006",
+          "path": "development/sources/d006-setup-steps-and-first-week-activation.md",
+          "line": 7,
+          "quote": "We assume removing initial setup steps increases seven-day completion for small teams. We have no equivalent hypothesis for production launches at operators."
+        },
+        {
+          "document": "D008",
+          "path": "development/sources/d008-first-approval-checklist-pilot.md",
+          "line": 7,
+          "quote": "Randomize eligible small-team trials between current setup and the shortened checklist. Count a real approval by day seven and record invite delivery separately."
+        },
+        {
+          "document": "D015",
+          "path": "development/sources/d015-checklist-pilot-readout.md",
+          "line": 7,
+          "quote": "Among opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive."
+        }
+      ]
+    }
+  ],
+  "snapshots": [
+    {
+      "effective_as_of": "2024-04-30",
+      "known_as_of": "2024-04-30",
+      "present": [
+        "D013",
+        "D014"
+      ],
+      "excluded": [
+        "D028",
+        "D030"
+      ],
+      "interpretation": "Explicit manual production gate. Scoped delegation deferred."
+    },
+    {
+      "effective_as_of": "2024-07-15",
+      "known_as_of": "2024-07-15",
+      "present": [
+        "D013",
+        "D027",
+        "D028"
+      ],
+      "excluded": [
+        "D030"
+      ],
+      "interpretation": "Delegation supersedes manual-only launch for eligible operators. The interview is not yet known."
+    },
+    {
+      "effective_as_of": "2024-07-15",
+      "known_as_of": "2024-08-10",
+      "present": [
+        "D013",
+        "D028",
+        "D030"
+      ],
+      "excluded": [],
+      "interpretation": "The interview becomes eligible at the fixed effective cutoff. The policy remains scoped."
+    },
+    {
+      "effective_as_of": "2024-10-31",
+      "known_as_of": "2024-10-31",
+      "present": [
+        "D041"
+      ],
+      "excluded": [
+        "D042",
+        "D043"
+      ],
+      "interpretation": "Only the initial audit is known."
+    },
+    {
+      "effective_as_of": "2024-11-30",
+      "known_as_of": "2024-11-30",
+      "present": [
+        "D041",
+        "D042",
+        "D043"
+      ],
+      "excluded": [],
+      "interpretation": "Retain both immutable versions. Revision 2 current for the export; independent ledger unresolved."
+    },
+    {
+      "effective_as_of": "2025-07-31",
+      "known_as_of": "2025-07-31",
+      "present": [
+        "D064",
+        "D065",
+        "D075"
+      ],
+      "excluded": [
+        "D068"
+      ],
+      "interpretation": "Coverage-gated export rule supersedes pilot-only for eligible operators. Undated evidence excluded from this explicit effective view."
+    }
+  ],
+  "adjudications": [
+    {
+      "kind": "same_scope_conflict",
+      "disposition": "8/80 corrected versus 10/80 same scope remains unresolved.",
+      "evidence": [
+        {
+          "document": "D042",
+          "path": "development/sources/d042-operations-replay-audit-revision-2.md",
+          "line": 7,
+          "quote": "The corrected October operator audit says 8 of 80 fallback notices were delayed longer than ten minutes; four rows were duplicates in the first export."
+        },
+        {
+          "document": "D043",
+          "path": "development/sources/d043-separate-october-ledger-count.md",
+          "line": 7,
+          "quote": "A separately reviewed October incident ledger says fallback delays over ten minutes were 10 of the same 80 events. It reports the same cohort and threshold as the corrected export."
+        }
+      ]
+    },
+    {
+      "kind": "different_scope",
+      "disposition": "Studio template speed and operator access controls do not conflict.",
+      "evidence": [
+        {
+          "document": "D003",
+          "path": "development/sources/d003-studio-admin-setup-notes.md",
+          "line": 7,
+          "quote": "Three small-team admins said starter templates would help; two already used shared inboxes and did not want another onboarding checklist."
+        },
+        {
+          "document": "D004",
+          "path": "development/sources/d004-the-operator-s-access-gate.md",
+          "line": 7,
+          "quote": "Two operations leads wanted an access review before their first production workflow. Both were configuring finance approvals."
+        },
+        {
+          "document": "D005",
+          "path": "development/sources/d005-discovery-synthesis-january.md",
+          "line": 7,
+          "quote": "The studio interviews mention speed and the operator interviews mention controlled launch. The tasks and populations differ, so the two preferences can coexist."
+        }
+      ]
+    },
+    {
+      "kind": "not_independent",
+      "disposition": "R-17 is repeated evidence. Do not count the two mentions as separate sources of confirmation.",
+      "evidence": [
+        {
+          "document": "D022",
+          "path": "development/sources/d022-repeated-studio-ticket.md",
+          "line": 7,
+          "quote": "Studio ticket R-17 says the invite never appeared. The earlier support digest and this note quote the same ticket, so count it once."
+        },
+        {
+          "document": "D023",
+          "path": "development/sources/d023-q2-sequencing.md",
+          "line": 9,
+          "quote": "Next quarter separate delivery work from activation experiments. The quarter digest reproduced studio ticket R-17: “the invite never appeared.”"
+        }
+      ]
+    },
+    {
+      "kind": "ambiguous_alias",
+      "disposition": "Quickstart means Starter Kits in support. QuickStart consulting is distinct. “Access” and “audit trail” are ambiguous without context.",
+      "evidence": [
+        {
+          "document": "D007",
+          "path": "development/sources/d007-two-names-for-starter-templates.md",
+          "line": 7,
+          "quote": "Studio support tickets call Starter Kits “Quickstarts”. Support uses “Quickstart” for the onboarding template feature, not for QuickStart, the postponed consulting offer."
+        },
+        {
+          "document": "D035",
+          "path": "development/sources/d035-access-label-confusion.md",
+          "line": 7,
+          "quote": "A support note says “Access is missing”. It may mean Access Review or Access Log. The customer did not identify a screen."
+        },
+        {
+          "document": "D066",
+          "path": "development/sources/d066-mixed-terminology-in-audit-calls.md",
+          "line": 7,
+          "quote": "“Audit trail” meant the export in three calls and the activity screen in two. The latter is a chronological view of in-app activity, separate from the file export."
+        }
+      ]
+    },
+    {
+      "kind": "unknown",
+      "disposition": "No estimate, no reliable reconciliation date for billing, and no original date on the workspace note.",
+      "evidence": [
+        {
+          "document": "D059",
+          "path": "development/sources/d059-billing-estimate-is-not-known.md",
+          "line": 7,
+          "quote": "A lower entry tier is suggested, but we lack reliable margin data and a signed finance estimate. Do not equate low signup conversion with price sensitivity."
+        },
+        {
+          "document": "D068",
+          "path": "development/sources/d068-unresolved-workspace-note.md",
+          "line": 7,
+          "quote": "A handwritten note says a workspace owner wants exports without role labels. The note includes neither an author nor a reliable date."
+        }
+      ]
+    },
+    {
+      "kind": "unsupported",
+      "disposition": "Window mismatch and cohort selection prevent the claimed lead-time effect.",
+      "evidence": [
+        {
+          "document": "D031",
+          "path": "development/sources/d031-lead-time-first-pilot-cohort.md",
+          "line": 7,
+          "quote": "The median was 11 hours for five operator pilot workspaces, measured from request to permitted publish during the first 14 days."
+        },
+        {
+          "document": "D031",
+          "path": "development/sources/d031-lead-time-first-pilot-cohort.md",
+          "line": 9,
+          "quote": "April's 19-hour series ran 30 days and included unscoped workspaces. Do not subtract the medians as a treatment effect."
+        },
+        {
+          "document": "D036",
+          "path": "development/sources/d036-pilot-expansion-caution.md",
+          "line": 7,
+          "quote": "We kept five pilots despite faster measured lead time. Selection and window differences rule out a causal claim."
+        }
+      ]
+    },
+    {
+      "kind": "uncertain",
+      "disposition": "Checklist sample does not resolve the assumption or isolate invite delivery.",
+      "evidence": [
+        {
+          "document": "D015",
+          "path": "development/sources/d015-checklist-pilot-readout.md",
+          "line": 7,
+          "quote": "Among opted-in small-team trials, 26 of 59 treatment and 21 of 60 control workspaces completed real approvals by day seven. The interval is wide; this is inconclusive."
+        },
+        {
+          "document": "D016",
+          "path": "development/sources/d016-what-the-checklist-taught-us.md",
+          "line": 7,
+          "quote": "The pilot cannot resolve the small-team activation assumption. Session notes indicate confusion about who must accept the first invite."
+        }
+      ]
+    }
+  ]
+}
