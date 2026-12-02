@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from productbrain import migrations, projection, proposals, review_storage, review_v2
+from productbrain import entity_lookup, migrations, projection, proposals, review_storage, review_v2
 from productbrain.store import Store
 from scripts.prepare_agent_demo import prepare
 
@@ -131,6 +131,16 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No matching committed receipt"):
             review_v2.ReviewSession(schema3_before).receipt(raw, receipt["accepted_ids"], [])
         self.assertEqual(receipt["evidence_ids"][item["item_id"]], version + "#text")
+        with entity_lookup.snapshot(self.path, doc["product_id"]) as reader:
+            self.assertEqual(reader.identity(identity).identity_id, identity)
+            legacy = reader.revision(identity, version)
+            native = reader.revision(identity, "rev-new")
+            self.assertEqual(legacy.legacy_version_id, version)
+            self.assertEqual(native.previous_revision_id, legacy.revision_id)
+            self.assertEqual(native.attributes["chosen_direction"], "Preserve historical wording")
+            self.assertEqual(reader.evidence(identity, native.revision_id).records[0].evidence_id,
+                             version + "#text")
+
         self.store.ingest(json.loads((ROOT / "data/reference.json").read_text()))
         followup = json.loads(sample())
         followup["proposal_id"] = "refresh-only-preview"
