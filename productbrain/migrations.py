@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import projection, review_storage
+from . import label_storage, projection, review_storage
 
 MIGRATIONS = {
     1: """
@@ -24,6 +24,7 @@ MIGRATIONS = {
     """,
     2: projection.SCHEMA,
     3: review_storage.SCHEMA,
+    4: label_storage.SCHEMA,
 }
 
 
@@ -107,14 +108,21 @@ def migrate(path, backup_path):
             raise ValueError("Migration history has a gap")
         if (("embeddings" in tables) != (1 in recorded)
                 or ("knowledge_projection" in tables) != (2 in recorded)
-                or ("native_proposal_receipts" in tables) != (3 in recorded)):
+                or ("native_proposal_receipts" in tables) != (3 in recorded)
+                or ("entity_label_index_state" in tables) != (4 in recorded)):
             raise ValueError("Database tables do not match the migration history")
         pending = {version: sql for version, sql in MIGRATIONS.items() if version not in recorded}
         if not pending:
+            rebuilt = None
+            if 4 in recorded and not label_storage.ready(connection):
+                _copy(path, backup_path)
+                label_storage.sync(connection, rebuild=True)
+                _check_integrity(connection)
+                rebuilt = str(backup_path)
             status = projection.state(connection)["status"]
             if status == "current":
                 projection.verify_backfill(connection)
-            return {"status": "ok", "applied": [], "backup_path": None,
+            return {"status": "ok", "applied": [], "backup_path": rebuilt,
                     "projection_status": status}
         _copy(path, backup_path)
         connection.execute("""
@@ -130,6 +138,8 @@ def migrate(path, backup_path):
                     connection.execute(statement)
                 if version == 2:
                     projection.backfill(connection)
+                if version == 4:
+                    label_storage.sync(connection, rebuild=True)
                 _check_integrity(connection)
             except sqlite3.IntegrityError as error:
                 raise ValueError(f"Migration {version} rolled back: structural constraint failed") from error

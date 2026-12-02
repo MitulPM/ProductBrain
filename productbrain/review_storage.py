@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from . import projection
+from . import label_storage, projection
 
 SCHEMA = """
 ALTER TABLE knowledge_projection ADD COLUMN incarnation TEXT NOT NULL DEFAULT '';
@@ -55,12 +55,13 @@ def installed(db):
 
 
 def reset_guard(db):
-    if installed(db) and any(db.execute(query).fetchone() for query in (
+    if (label_storage.installed(db) and db.execute("SELECT 1 FROM entity_alias_assertions LIMIT 1").fetchone()
+            or installed(db) and any(db.execute(query).fetchone() for query in (
         "SELECT 1 FROM native_proposal_receipts LIMIT 1",
         "SELECT 1 FROM knowledge_revisions WHERE legacy_version_id IS NULL LIMIT 1",
         "SELECT 1 FROM knowledge_source_versions WHERE legacy_version_id IS NULL LIMIT 1",
         "SELECT 1 FROM knowledge_evidence_lineage LIMIT 1",
-    )):
+    ))):
         raise ValueError("Reset refused: this workspace contains accepted v2 knowledge. Use a separate workspace or restore a backup to a new path.")
 
 
@@ -74,7 +75,9 @@ def refresh(db):
     """Refresh only missing legacy versions. Native rows are authoritative."""
     if not db.in_transaction:
         raise ValueError("Refresh requires a caller-owned write transaction")
-    if projection.state(db)["status"] == "current":
+    state = projection.state(db)
+    if state["generation"] == state["projected_generation"]:
+        label_storage.sync(db)
         return
     for version, source, recorded, raw in db.execute("""
         SELECT v.version_id, v.source_id, v.recorded_at, v.payload FROM versions AS v
@@ -91,6 +94,7 @@ def refresh(db):
     projection.verify_backfill(db)
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Projection foreign-key verification failed")
+    label_storage.sync(db)
     db.execute("UPDATE knowledge_projection SET projected_generation=generation")
 
 

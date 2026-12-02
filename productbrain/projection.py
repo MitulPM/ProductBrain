@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 
+from . import label_storage
 from .vocabulary import ENTITIES, PREDICATES
 
 # Compound keys keep references within a product partition of this one workspace.
@@ -321,8 +322,9 @@ def state(connection):
     if row is None:
         raise ValueError("Knowledge projection is incomplete")
     workspace, generation, projected = row
+    labels_current = not label_storage.installed(connection) or label_storage.ready(connection)
     return {"workspace_id": workspace, "generation": generation, "projected_generation": projected,
-            "status": "current" if generation == projected else "stale"}
+            "status": "current" if generation == projected and labels_current else "stale"}
 
 
 def resolve_legacy(connection, product, evidence_id):

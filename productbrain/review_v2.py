@@ -8,7 +8,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import evidence, migrations, projection, proposal_v2, review_storage
+from . import evidence, label_storage, migrations, projection, proposal_v2, review_storage
 
 PREVIEW_SECONDS = 900
 
@@ -115,6 +115,7 @@ class ReviewSession:
             plan.check(authority[2])
             now = datetime.now(timezone.utc).isoformat()
             plan.write(accepted_set, dependencies, now)
+            label_storage.sync(db)
             db.execute("UPDATE knowledge_projection SET generation=generation+1, projected_generation=generation+1")
             receipt = {"status": "ok", "receipt_id": secrets.token_hex(16), "schema_version": "2.0",
                        "proposal_id": doc["proposal_id"], "product_id": doc["product_id"],

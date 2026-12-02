@@ -58,7 +58,7 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(migrations.migrate(self.path, self.root / "before-v2.sqlite3")["applied"], [1, 2])
         checksum = "3b1b33399f120cfff58f4500d7ab9c54fe776ba7b13f4708eb39682376566446"
         self.assertEqual(hashlib.sha256(migrations.MIGRATIONS[2].encode()).hexdigest(), checksum)
-        self.assertEqual(self.migrate()["applied"], [3])
+        self.assertEqual(self.migrate()["applied"], [3, 4])
         before = self.authority()
         restored = self.root / "restored.sqlite3"
         migrations.restore(self.root / "before.sqlite3", restored)
@@ -69,7 +69,7 @@ class ReviewTests(unittest.TestCase):
         self.assertGreater(self.authority()[2], before[2])
 
     def test_relay_comprehensive_and_incremental_native_persistence(self):
-        self.assertEqual(self.migrate()["applied"], [1, 2, 3])
+        self.assertEqual(self.migrate()["applied"], [1, 2, 3, 4])
         receipt = self.apply(sample("comprehensive"))
         self.assertEqual(receipt["generation"], 1)
         with self.db() as db:
@@ -102,7 +102,9 @@ class ReviewTests(unittest.TestCase):
 
     def test_integrated_legacy_dependency_refresh_mixed_reset_restore_and_replay(self):
         self.assertEqual(proposals.review(self.store, prepare(ROOT / "data/agent-demo"))["status"], "ok")
-        self.migrate()
+        through_3 = {version: sql for version, sql in migrations.MIGRATIONS.items() if version < 4}
+        with patch.dict(migrations.MIGRATIONS, through_3, clear=True):
+            self.migrate()
         with self.db() as db:
             identity, version = db.execute("""SELECT identity_id,legacy_version_id FROM knowledge_revisions
                     WHERE category='entity' AND entity_type='decision' ORDER BY identity_id LIMIT 1""").fetchone()
@@ -131,6 +133,7 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No matching committed receipt"):
             review_v2.ReviewSession(schema3_before).receipt(raw, receipt["accepted_ids"], [])
         self.assertEqual(receipt["evidence_ids"][item["item_id"]], version + "#text")
+        self.assertEqual(migrations.migrate(self.path, self.root / "pre-labels.sqlite3")["applied"], [4])
         with entity_lookup.snapshot(self.path, doc["product_id"]) as reader:
             self.assertEqual(reader.identity(identity).identity_id, identity)
             legacy = reader.revision(identity, version)

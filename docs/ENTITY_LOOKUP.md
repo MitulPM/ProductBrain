@@ -1,6 +1,6 @@
 # Internal canonical entity lookup
 
-Use `productbrain.entity_lookup.snapshot(path, product_id)` to open a read-only SQLite transaction over an explicit partition. The transaction pins the migration, projection freshness, product and data reads to one database snapshot. Valid schema histories end at migration 2 or 3. A newer snapshot can refuse a stale projection while an already open snapshot continues to see its consistent earlier generation. Queries do not refresh projections or acquire write locks.
+Use `productbrain.entity_lookup.snapshot(path, product_id)` to open a read-only SQLite transaction over an explicit partition. The transaction pins the migration, projection freshness, product and data reads to one database snapshot. Valid schema histories end at migration 2, 3 or 4. In migration 4, pending terminology keys or a normalization-version mismatch also make the projection stale. A newer snapshot can refuse a stale projection while an already open snapshot continues to see its consistent earlier generation. Queries do not refresh projections or acquire write locks.
 
 ```python
 from productbrain.entity_lookup import snapshot
