@@ -1,3 +1,4 @@
+import { useCanonical } from "./CanonicalKnowledge";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -41,7 +42,44 @@ function Choice({label,value,onChange,options}:{label:string;value:string;onChan
   return <ChoiceSelect showLabel label={label} value={value} onChange={onChange} options={options.map(([value,label])=>({value,label}))}/>;
 }
 
+type CanonicalPassage = {source_id:string;version_id:string;recorded_at:string;quote:string|null;
+  lineage:{kind:string;subject:string;related:string}[];lineage_incomplete:boolean};
+type CanonicalSource = {title:string|null;source_id:string;version_id:string;recorded_at:string;
+  previous_version_id:string|null;text:string};
 export default function Sources() {
+  const [params,setParams]=useSearchParams();
+  const product=params.get("product");
+  const evidence=params.get("evidence")??"";
+  const version=params.get("version")??"";
+  const scoped=product!==null&&!!(evidence||version);
+  const passage=useCanonical<CanonicalPassage>("passage",{product:product??"",evidence},scoped&&!!evidence);
+  const source=useCanonical<CanonicalSource>("source",{product:product??"",version},scoped&&!!version);
+  if(!scoped)return <LegacySources/>;
+  return <Page title="Canonical source" actions={<ActionLink href="/sources">Back to evidence library</ActionLink>}>
+    <section className="v7-reader">
+      {(passage.isFetching||source.isFetching)&&<Status kind="loading">Resolving immutable source…</Status>}
+      {(passage.error||source.error)&&<Status kind="error">{messageOf(passage.error??source.error)}</Status>}
+      {passage.data&&<>
+        <h2>{passage.data.source_id}</h2><p>Recorded {passage.data.recorded_at}</p>
+        <blockquote className="whitespace-pre-wrap">{passage.data.quote}</blockquote>
+        <Button onClick={()=>setParams({product,version:passage.data!.version_id})}>Open exact source revision</Button>
+        {passage.data.lineage.map(row=><Button key={row.subject+row.related+row.kind} onClick={()=>setParams({
+          product,evidence:row.subject===evidence?row.related:row.subject
+        })}>{row.kind.replaceAll("_"," ")} · Compare cited passage</Button>)}
+        {passage.data.lineage_incomplete&&<Status>Lineage results are incomplete.</Status>}
+      </>}
+      {source.data&&<>
+        <h2>{source.data.title??source.data.source_id}</h2>
+        <p>Recorded {source.data.recorded_at} · {source.data.version_id}</p>
+        <pre className="whitespace-pre-wrap break-words">{source.data.text}</pre>
+        {source.data.previous_version_id&&<Button onClick={()=>setParams({
+          product,version:source.data!.previous_version_id!
+        })}>Open previous source revision</Button>}
+      </>}
+    </section>
+  </Page>;
+}
+function LegacySources() {
   const route = useLocation();
   const navigate = useNavigate();
   const navigationType = useNavigationType();

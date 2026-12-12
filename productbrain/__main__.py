@@ -50,6 +50,10 @@ def main():
     v2 = graph.add_parser("review-v2", help="Interactively preview and approve an exact v2 proposal")
     v2.add_argument("proposal")
     v2.add_argument("--create-product", action="store_true")
+    identity = graph.add_parser("review-identity", help="Review one exact identity action at a terminal")
+    identity.add_argument("proposal")
+    identity_receipt = graph.add_parser("receipt-identity", help="Recover an exact identity action receipt")
+    identity_receipt.add_argument("proposal")
     receipt = graph.add_parser("receipt-v2", help="Recover an exact committed v2 receipt")
     receipt.add_argument("proposal")
     receipt.add_argument("--accept", nargs="+", required=True)
@@ -68,6 +72,29 @@ def main():
 
             result = answer(Store(args.db), {"question": args.question, "mode": "answer",
                            "consent": args.send_evidence, "fallback": not args.no_fallback})
+        elif args.command == "graph" and args.action in ("review-identity", "receipt-identity"):
+            from .identity_review import IdentityReviewSession
+
+            if args.action == "review-identity" and not sys.stdin.isatty():
+                raise ValueError("Identity review requires an interactive terminal")
+            path = Path(args.proposal)
+            with path.open("rb") as file:
+                raw = file.read(8193)
+            session = IdentityReviewSession(args.db)
+            if args.action == "receipt-identity":
+                result = session.receipt(raw)
+            else:
+                preview = session.preview(raw)
+                print(json.dumps({"workspace_path": str(session.path), **preview}, indent=2))
+                try:
+                    approved = input("Type APPLY to authorize this exact identity action: ") == "APPLY"
+                except (EOFError, KeyboardInterrupt):
+                    approved = False
+                if not approved:
+                    parser.exit(1, "ProductBrain: Review cancelled. No identity decision was applied.\n")
+                with path.open("rb") as file:
+                    approved_bytes = file.read(8193)
+                result = session.apply(approved_bytes, preview["preview_id"], confirmed=True)
         elif args.command == "graph" and args.action in ("review-v2", "receipt-v2"):
             from .proposal_contract import MAX_BYTES
             from .review_v2 import ReviewSession

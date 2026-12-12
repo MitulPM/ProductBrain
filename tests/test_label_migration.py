@@ -154,7 +154,7 @@ class LabelMigrationTests(unittest.TestCase):
         with closing(migrations._open(self.path, "ro")) as db:
             self.assertFalse(label_storage.installed(db))
             self.assertEqual(db.execute("SELECT max(version) FROM schema_migrations").fetchone(), (3,))
-        self.assertEqual(migrations.migrate(self.path, self.root / "good.sqlite3")["applied"], [4])
+        self.assertEqual(migrations.migrate(self.path, self.root / "good.sqlite3")["applied"], [4, 5])
         self.assertEqual(self.outcome("Approval", product="").status, "unique_label_candidate")
         with closing(migrations._open(self.path, "rw")) as db, db:
             db.execute("UPDATE knowledge_revisions SET metadata=metadata WHERE category='entity'")

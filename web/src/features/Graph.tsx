@@ -1,3 +1,4 @@
+import { CanonicalDialog } from "./CanonicalKnowledge";
 import cytoscape, { type Core, type LayoutOptions, type Position } from "cytoscape";
 import dagre from "cytoscape-dagre";
 import { Crosshair, Maximize2, Minus, Plus, Search, SlidersHorizontal, X } from "lucide-react";
@@ -383,7 +384,7 @@ export default function Graph() {
     </Tabs>
   </aside>;
 
-  return <Page title="Graph explorer"><div className="v6-graph-page">
+  return <Page title="Graph explorer" actions={<CanonicalDialog/>}><div className="v6-graph-page">
     <div className="v6-graph-toolbar">
       <form className="v6-graph-search" role="search" onSubmit={submit}>
         <div><Search size={17} aria-hidden="true"/><Input type="search" aria-label="Search entities" placeholder="Search entities" maxLength={200} value={draft.q} onChange={(event) => setDraft({ ...draft, q: event.target.value })}/></div>

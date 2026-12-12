@@ -1,6 +1,6 @@
 # Reviewed v2 proposals
 
-PB-010 adds interactive terminal review of the exact bytes of a v2 proposal. [The v2 contract](PROPOSAL_V2.md) still provides standalone validation for authors. The HTTP proposal routes, Graph Updates and bundled Agent Skill continue to use v1. Existing source, timeline, evidence and graph routes continue reading the authoritative legacy store. They do not synthesize or show native v2 records. Native knowledge is persisted for later readers and remains available to workspace-aware review through its canonical IDs.
+PB-010 adds interactive terminal review of the exact bytes of a v2 proposal. [The v2 contract](PROPOSAL_V2.md) provides standalone validation. In the PB-015 development workbench, Graph Updates also supports explicit v2 review through a dedicated loopback browser boundary. Existing v1/v4 proposal endpoints and the bundled Agent Skill still use v1. Legacy graph and retrieval consumers remain available, with scoped native reads exposed separately in the [canonical workbench integration](IDENTITY_REVIEW.md).
 
 ## Review from a terminal
 

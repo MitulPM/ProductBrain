@@ -3,6 +3,7 @@
 import json
 from mimetypes import guess_type
 from datetime import datetime, timezone
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -50,7 +51,19 @@ def graph_records(store, filters):
 
 def create_server(store, port=0, *, modern=True):
     """Create a loopback server without starting its request loop."""
+    from .entity_lookup import LookupUnavailable
+    from .workbench_review import BrowserReview, COOKIE
+
+    browser_reviews = BrowserReview(store.path)
+
     class Handler(BaseHTTPRequestHandler):
+        def review_cookie(self):
+            try:
+                cookie = SimpleCookie(self.headers.get("Cookie", "")).get(COOKIE)
+            except CookieError:
+                return ""
+            return cookie.value if cookie else ""
+
         def log_message(self, _format, *_args):
             # Requests and their error paths may contain source identifiers.
             pass
@@ -62,6 +75,9 @@ def create_server(store, port=0, *, modern=True):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+            if (media_type == "text/html" and not browser_reviews.valid(self.review_cookie())
+                    and self.headers.get("Sec-Fetch-Site") in ("none", "same-origin")):
+                self.send_header("Set-Cookie", f"{COOKIE}={browser_reviews.mint()}; HttpOnly; SameSite=Strict; Path=/")
             self.end_headers()
             self.wfile.write(data)
 
@@ -86,14 +102,19 @@ def create_server(store, port=0, *, modern=True):
             self.fail(403, "Use the local ProductBrain address.")
             return False
 
-        def read_json(self):
+        def read_json(self, max_size=MAX_BODY, *, strict=False):
             if self.headers.get_content_type() != "application/json":
                 raise ValueError("Use application/json.")
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= MAX_BODY:
+            if not 0 < size <= max_size:
                 raise ValueError("Send a nonempty JSON body of at most 2 MB.")
             try:
-                payload = json.loads(self.rfile.read(size).decode("utf-8"))
+                raw = self.rfile.read(size).decode("utf-8")
+                if strict:
+                    from .proposal_v2 import _reject_constant, _strict_object
+                    payload = json.loads(raw, object_pairs_hook=_strict_object, parse_constant=_reject_constant)
+                else:
+                    payload = json.loads(raw)
             except (UnicodeError, json.JSONDecodeError, RecursionError):
                 raise ValueError("The request body must contain valid JSON.") from None
             if not isinstance(payload, dict):
@@ -127,6 +148,12 @@ def create_server(store, port=0, *, modern=True):
                 if asset:
                     name, media_type = asset
                     self.send_body(200, (STATIC / name).read_bytes(), media_type)
+                elif path.startswith("/api/v5/workbench/knowledge/"):
+                    from .workbench_knowledge import read
+
+                    result = read(store, path.rsplit("/", 1)[1],
+                                  parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=16))
+                    self.send_json(200, result) if result is not None else self.fail_v4(404, "not_found", "No matching canonical record.")
                 elif path == "/api/v4/models":
                     from .answers import provider_status
                     from .semantic import status
@@ -162,6 +189,12 @@ def create_server(store, port=0, *, modern=True):
                         self.send_json(200, source)
                 else:
                     self.fail(404, "Page or endpoint not found.")
+            except LookupUnavailable as error:
+                messages = {"stale_projection": "The workspace projection is stale. Refresh it before looking up canonical knowledge.",
+                            "unsupported_schema": "Run the explicit workspace migration with a fresh backup.",
+                            "label_index_requires_migration": "Run migration 4 or later to search labels and aliases.",
+                            "invalid_product_scope": "Choose an existing product partition."}
+                self.fail_v4(409, error.code, messages.get(error.code, "Canonical workspace data is incomplete."))
             except ValueError as error:
                 self.fail(400, str(error))
             except Exception:
@@ -172,6 +205,17 @@ def create_server(store, port=0, *, modern=True):
                 return
             path = urlsplit(self.path).path
             try:
+                if path.startswith("/api/v5/workbench/review/"):
+                    if (self.headers.get("Origin") != f'http://{self.headers.get("Host")}'
+                            or self.headers.get("Sec-Fetch-Site") != "same-origin"
+                            or self.headers.get("X-ProductBrain-Review") != "workbench"
+                            or not browser_reviews.valid(self.review_cookie())):
+                        self.fail_v4(403, "review_origin", "Start review from the local ProductBrain workbench.")
+                        return
+                    result = browser_reviews.dispatch(
+                        self.review_cookie(), path.rsplit("/", 1)[1], self.read_json(2_700_000, strict=True))
+                    self.send_json(200, result)
+                    return
                 payload = self.read_json()
                 if path.startswith("/api/v4/"):
                     self.post_v4(path, payload)

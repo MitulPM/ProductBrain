@@ -15,3 +15,8 @@ Start with a [synthetic workspace](INSTALL.md#first-run).
 Screenshots use the actual workbench with synthetic records.
 
 ![Authorized files, external agent, validated proposal and human review](../assets/diagrams/agent-workflow.svg)
+
+
+## PB-015 development workbench
+
+Graph explorer's canonical finder supports exact IDs, normalized labels and aliases, typed revisions, scoped historical views and on-demand evidence. **Proposal v2** in Graph Updates uses explicit dependency-safe selection and review. Settings reports migration and freshness status. See the [reviewed identity and v2 workflows](IDENTITY_REVIEW.md).

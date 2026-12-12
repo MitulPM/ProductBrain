@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import label_storage, projection, review_storage
+from . import identity_storage, label_storage, projection, review_storage
 
 MIGRATIONS = {
     1: """
@@ -25,6 +25,7 @@ MIGRATIONS = {
     2: projection.SCHEMA,
     3: review_storage.SCHEMA,
     4: label_storage.SCHEMA,
+    5: identity_storage.SCHEMA,
 }
 
 
@@ -109,7 +110,8 @@ def migrate(path, backup_path):
         if (("embeddings" in tables) != (1 in recorded)
                 or ("knowledge_projection" in tables) != (2 in recorded)
                 or ("native_proposal_receipts" in tables) != (3 in recorded)
-                or ("entity_label_index_state" in tables) != (4 in recorded)):
+                or ("entity_label_index_state" in tables) != (4 in recorded)
+                or ("identity_review_actions" in tables) != (5 in recorded)):
             raise ValueError("Database tables do not match the migration history")
         pending = {version: sql for version, sql in MIGRATIONS.items() if version not in recorded}
         if not pending:

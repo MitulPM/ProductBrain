@@ -1,3 +1,4 @@
+import { CanonicalDialog } from "./CanonicalKnowledge";
 import { graphChatContext } from "../lib/scope";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowUp, ArrowUpRight, CircleHelp, Plus, SlidersHorizontal, Square } from "lucide-react";
@@ -416,6 +417,7 @@ export default function Chat() {
   }
 
   return <section className={`pb-chat-main${active ? "" : " pb-chat-welcome"}`} aria-label="Chat">
+    <div className="actions"><CanonicalDialog button="Look up an entity"/></div>
       {graphContext && <div className="pb-chat-scopes"><Button variant="ghost" onClick={()=>navigate(graphContext.graphPath,{replace:true,state:{restoreGraphAsk:true,expanded:graphContext.expanded}})}>Return to graph</Button></div>}
       {!active && <div className="pb-chat-empty">
         <h1>Ask about your product</h1>

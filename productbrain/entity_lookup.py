@@ -113,8 +113,8 @@ def snapshot(path, product_id):
         ).fetchone()
         if ledger is None:
             raise LookupUnavailable("unsupported_schema")
-        versions = tuple(row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version LIMIT 5"))
-        if versions not in ((1, 2), (1, 2, 3), (1, 2, 3, 4)):
+        versions = tuple(row[0] for row in db.execute("SELECT version FROM schema_migrations ORDER BY version LIMIT 6"))
+        if versions not in ((1, 2), (1, 2, 3), (1, 2, 3, 4), (1, 2, 3, 4, 5)):
             raise LookupUnavailable("unsupported_schema")
         tables = {row[0] for row in db.execute("""
             SELECT name FROM sqlite_schema WHERE type='table' AND name IN (

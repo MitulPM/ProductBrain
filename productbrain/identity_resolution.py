@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from typing import NamedTuple
 
-from . import entity_lookup, label_storage, proposal_v2, temporal
+from . import entity_lookup, identity_storage, label_storage, proposal_v2, temporal
 from .identity_labels import comparison_key
 from .vocabulary import ENTITIES
 
@@ -114,6 +114,13 @@ def resolve(reader, *, label=None, identity_id=None, entity_type=None, view=None
     limits = set()
     if max(len(names), len(aliases)) > MAX_HITS_PER_KIND:
         limits.add("candidate_rows")
+    if aliases and identity_storage.installed(db):
+        aliases = [row for row in aliases[:MAX_HITS_PER_KIND] if not db.execute("""
+            SELECT 1 FROM identity_review_actions AS reversal
+            JOIN entity_alias_assertions AS a
+              ON a.product_id=reversal.product_id AND a.reviewed_action_id=reversal.reverses
+            WHERE a.product_id=? AND a.alias_id=? AND reversal.recorded_key<=?
+        """, (reader.product_id, row[1], cutoff)).fetchone()]
     candidates = {}
     authority = {}
     order = {"current_label": 0, "explicit_alias": 1, "historical_label": 2, "recorded_label": 3}

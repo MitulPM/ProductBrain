@@ -22,3 +22,10 @@ curl -fsS http://127.0.0.1:8000/api/v4/context \
 ```
 
 V4 errors use an `error` object with `code` and `message`, and may include details. Validation and conflicting review can return 422 and 409 respectively. V1 proposal validation may report `status: error` in an HTTP 200 response. Treat explicit error results as failures.
+
+
+## Development workbench v5
+
+PB-015 keeps existing v1/v4 proposal behavior. The React workbench uses scoped read routes at `GET /api/v5/workbench/knowledge/{workspace,resolve,history,revision,passage,source}`. Lookups require a persisted product and refuse stale projections. Revisions and evidence use bounded exclusive cursors. Native content is fetched one exact revision at a time.
+
+The browser-only review protocol at `POST /api/v5/workbench/review/{inspect,start,prepare,apply,cancel,receipt}` binds exact file bytes and explicit selections to a local expiring review capability. It requires the workbench cookie and strict matching origin and request metadata. These are local interface routes. Existing public v1 routes and the Agent Skill remain compatible. [Authorization and limits](IDENTITY_REVIEW.md).

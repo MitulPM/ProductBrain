@@ -1,3 +1,4 @@
+import scaleGuide from "../../../docs/SCALE_BENCHMARK.md?url&no-inline";
 import {useEffect,useRef,useState,useMemo} from "react";
 import {useMutation,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ColumnDef,SortingState} from "@tanstack/react-table";
@@ -85,6 +86,10 @@ export default function Evaluation(){
   return <Page title="Retrieval evaluation"
     actions={run.isPending?<Button onClick={stop}>Stop waiting</Button>:<Button variant="primary" onClick={()=>void start()}>Run reference evaluation</Button>}>
     <p className="v7-evaluation-caveat">Synthetic reference corpus. Results do not measure held-out answer quality.</p>
+    <details className="v7-evaluation-caveat"><summary>Scale benchmark methods</summary>
+      <p>Separate synthetic workload results cover backend timing, memory, and response size. They do not rate answer quality or production capacity.</p>
+      <a href={scaleGuide} download="productbrain-scale-benchmark.md">Download the scale benchmark report</a>
+    </details>
     {notice&&<Status>{notice}</Status>}{run.isPending&&<Status kind="loading">Running reference evaluation…</Status>}
     {run.error&&!notice&&<Status kind="error">{messageOf(run.error)} {report ? "Showing the last completed result." : "Run the reference evaluation again to retry."}</Status>}
     {!report&&!run.isPending&&<section className="v7-evaluation-empty"><h2>Compare retrieval on the same questions</h2><p>Run the reference evaluation to see which methods found the expected evidence and how they handled historical cutoffs.</p></section>}

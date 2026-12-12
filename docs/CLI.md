@@ -25,3 +25,6 @@ productbrain graph validate proposal.json
 After explicit migration 3, use `graph review-v2 PATH` in a terminal to inspect and approve exact item IDs. Use `--create-product` to explicitly establish a new product partition. `graph receipt-v2 PATH --accept ID [ID ...] [--reject ID ...]` recovers an exact committed review. [Reviewed v2 guide](REVIEWED_V2.md)
 
 `reset` keeps its legacy behavior in legacy-only workspaces. It refuses before deleting anything if accepted v2 knowledge exists. Restore to a new file or use a separate workspace.
+
+
+PB-015 development adds terminal `graph review-identity FILE` and `graph receipt-identity FILE`. The former requires explicit interactive confirmation. Both consume an exact single-action document. [Identity action format and workbench alternative](IDENTITY_REVIEW.md).

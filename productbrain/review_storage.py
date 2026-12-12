@@ -3,7 +3,7 @@
 import hashlib
 import json
 
-from . import label_storage, projection
+from . import identity_storage, label_storage, projection
 
 SCHEMA = """
 ALTER TABLE knowledge_projection ADD COLUMN incarnation TEXT NOT NULL DEFAULT '';
@@ -55,6 +55,8 @@ def installed(db):
 
 
 def reset_guard(db):
+    if identity_storage.installed(db) and db.execute("SELECT 1 FROM identity_review_actions LIMIT 1").fetchone():
+        raise ValueError("Reset refused: this workspace contains accepted identity decisions.")
     if (label_storage.installed(db) and db.execute("SELECT 1 FROM entity_alias_assertions LIMIT 1").fetchone()
             or installed(db) and any(db.execute(query).fetchone() for query in (
         "SELECT 1 FROM native_proposal_receipts LIMIT 1",

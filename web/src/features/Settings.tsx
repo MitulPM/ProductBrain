@@ -1,3 +1,4 @@
+import { WorkspaceHealth } from "./CanonicalKnowledge";
 import providerSetupUrl from "../../../docs/ANSWER_PROVIDER.md?url&no-inline";
 import skillUrl from "../../../skills/productbrain-graph/SKILL.md?url&no-inline";
 import cliGuideUrl from "../../../skills/productbrain-graph/references/cli-api.md?url&no-inline";
@@ -47,7 +48,7 @@ export default function Settings(){
       setNotice("Preferences saved.");
     }catch{setError("Browser storage is unavailable. Your changes are still in this form.");}
   }
-  return <Page title="Settings"><div className="v7-settings">
+  return <Page title="Settings"><div className="v7-settings"><div id="workspace"><WorkspaceHealth/></div>
     <form onSubmit={event=>{
       event.preventDefault();setNotice("");setError("");
       if(!next.workspace){setError("Enter a workspace name.");return;}

@@ -1,3 +1,4 @@
+import { WorkspaceReview } from "./WorkspaceReview";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, FileJson, Upload } from "lucide-react";
@@ -173,7 +174,10 @@ export default function Jobs() {
   return <Page title="Graph updates">
     <Tabs value={section} onValueChange={setSection}>
       <TabsList aria-label="Graph updates sections"><TabsTrigger value="work">Current proposal</TabsTrigger>
-        <TabsTrigger value="history">Applied history</TabsTrigger></TabsList>
+        <TabsTrigger value="rich">Proposal v2</TabsTrigger><TabsTrigger value="history">Applied history</TabsTrigger></TabsList>
+      <TabsContent value="rich"><WorkspaceReview mode="v2"/>
+        <details className="mt-4"><summary>Recover an identity action receipt</summary><WorkspaceReview mode="identity"/></details>
+      </TabsContent>
       <TabsContent value="work" className="v7-jobs-stage">
         <ol className="v7-jobs-steps" aria-label="Proposal progress">{["Intake","Review","Receipt"].map(label=>
           <li key={label} aria-current={label===stage?"step":undefined}>{label}</li>)}</ol>

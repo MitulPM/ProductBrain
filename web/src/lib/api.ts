@@ -38,7 +38,8 @@ export class ApiError extends Error {
 export async function api<T>(path: string, {body, signal}: {body?: unknown; signal?: AbortSignal} = {}): Promise<T> {
   const response = await fetch(path.startsWith("/") ? path : `/${path}`, {
     signal, credentials: "same-origin",
-    ...(body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { method: "POST", headers: {"Content-Type": "application/json",
+      ...(path.startsWith("/api/v5/workbench/review/") ? {"X-ProductBrain-Review": "workbench"} : {})}, body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => { throw new ApiError(response.status, "The server did not return JSON."); });
   if (!response.ok) throw new ApiError(response.status, data?.error?.message || data?.error || `Request failed (${response.status}).`);

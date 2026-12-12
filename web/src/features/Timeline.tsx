@@ -1,3 +1,4 @@
+import { CanonicalDialog } from "./CanonicalKnowledge";
 import { useEffect, useRef, useState } from 'react'
 import { useResource } from '../lib/useResource'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '../components/ui/dialog'
@@ -147,12 +148,12 @@ export default function Timeline() {
     <Citation refData={row}>View source</Citation>
   </article>;
   const {groups,grouped}=historyGroups(visible);
-  return <Page title="Decision history" actions={<Dialog>
+  return <Page title="Decision history" actions={<><CanonicalDialog button="Inspect canonical history"/><Dialog>
     <DialogTrigger asChild><Button><CalendarRange size={16} aria-hidden="true"/> Compare dates</Button></DialogTrigger>
     <DialogContent className="v7-compare-dialog">
       <DialogTitle>Compare dated views</DialogTitle><DialogDescription>Set each effective date and an optional recorded cutoff.</DialogDescription><Compare/>
     </DialogContent>
-  </Dialog>}>
+  </Dialog></>}>
     <div className="ev-toolbar">
       <label className="field ev-search">Find a decision<Input ref={filter} type="search" placeholder="Search titles and linked entities" value={scope.decision} onChange={event => change({ decision: event.target.value })}/></label>
       <div className="field"><span>Time basis</span><ChoiceSelect label="Time basis" value={scope.basis} onChange={basis=>change({basis})}
