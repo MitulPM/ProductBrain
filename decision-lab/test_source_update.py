@@ -39,6 +39,7 @@ def run():
             button("Attach these lines").click()
             button("Open original passage").wait_for()
             state=p.evaluate("JSON.stringify(sessionStorage)")
+            assert not button("Review source change").is_visible()
             upload(p,ORIGINAL,"renamed-copy.md")
             p.get_by_text("These bytes match the cited original. No new copy was added.",exact=True).wait_for()
             assert p.evaluate("JSON.stringify(sessionStorage)")==state
@@ -68,6 +69,19 @@ def run():
             assert base64.b64decode(case["laterSource"]["bytes"])==CHANGED
             assert case["laterSource"]["id"]!=case["timeline"]["source"]["id"]
             assert exported["schemaVersion"]==11
+            cue=button("Review source change")
+            cue.wait_for()
+            p.reload()
+            cue.wait_for()
+            cue.focus()
+            p.keyboard.press("Enter")
+            p.get_by_text("Supporting evidence needs review.",exact=True).wait_for()
+            assert p.get_by_role("heading",name="Changed lines",exact=True).evaluate("e=>e===document.activeElement")
+            assert cue.count()==1
+            button("Products").click()
+            p.get_by_label("New product name").fill("Unrelated new workspace")
+            button("Add product").click()
+            assert not cue.is_visible()
             tested=ctx.new_page()
             tested.goto(ENTRY)
             case["laterSource"]=None
@@ -142,6 +156,7 @@ def run_compare():
                 if variant=="capped":
                     p.get_by_text("Incomplete: showing the first six changed ranges.",exact=False).wait_for()
                     assert p.get_by_role("list",name="Changed line ranges").get_by_role("listitem").count()==6
+                assert not button("Review source change").is_visible()
                 assert p.evaluate("JSON.stringify(sessionStorage)")==baseline
                 button("Open original passage").click()
                 with p.expect_download() as exact:
@@ -207,6 +222,10 @@ def run_dependencies():
                     assert not listing.is_visible()
                     p.get_by_text("No confirmed citation overlaps in this decision.",exact=False).wait_for()
                 assert p.evaluate("JSON.stringify(sessionStorage)")==before
+                if expected:
+                    button(p,"Review source change").wait_for()
+                else:
+                    assert not button(p,"Review source change").is_visible()
                 assert p.get_by_label("What should happen?").first.input_value()=="Preserve reviewed behavior"
                 p.close()
         browser.close()

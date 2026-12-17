@@ -244,6 +244,9 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-citations{margin:8px 0 16px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
 .source-citations h5{font-size:13px;margin:0 0 4px}
 .source-support{font-size:13px;margin:4px 0 0;color:var(--ember);font-weight:600}
+.source-return{display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;margin:12px 0;padding-inline-start:10px;border-inline-start:2px solid var(--iris)}
+.source-return[hidden]{display:none}
+.source-return strong{font-size:14px}
 .source-citations ul{margin:4px 0 0;padding-inline-start:18px}
 .source-citations ul:empty{display:none}
 .source-change-list{list-style:none;padding:0;margin:8px 0}
@@ -506,6 +509,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <button class="quiet" type="button" id="entry-versions" hidden>Saved versions</button>
         </div>
       </section>
+      <div class="source-return" id="source-return" hidden>
+        <strong>A newer copy changes a line this decision cites.</strong>
+        <button class="link" type="button" id="source-return-open">Review source change</button>
+      </div>
       <section id="baseline-band" class="baseline-band" aria-labelledby="baseline-title" hidden>
         <div class="eyeline">
           <h2 id="baseline-title" tabindex="-1">Compare with a saved version</h2>
@@ -1118,6 +1125,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const productLabel = item=>item.title+" · Product "+productNumber(item);
     const change = document.querySelector("#change");
     const situations = document.querySelector("#situations");
+    const sourceReturn=document.querySelector("#source-return");
+    const sourceReturnOpen=document.querySelector("#source-return-open");
+    let sourceReturnCheck=null,sourceReturnCase=null;
     const contrast = document.querySelector("#contrast");
     const caseButtons=document.querySelector("#case-buttons");
     const caseAdd=document.querySelector("#case-add");
@@ -1666,6 +1676,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       draftCache.set(key,{draft,warning:storageStatus.textContent,saved:!draftSaved.hidden});
       renderBaseline();
+      refreshSourceReturn();
     }
     function renderDesk() {
       const key=activeDraftKey();
@@ -1909,6 +1920,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       refreshControls();
       updateOriginSignals();
       renderDesk();
+      refreshSourceReturn();
     }
     function mountOrigin(basis,item) {
       const panel=basis.querySelector(".origin-note");
@@ -1982,6 +1994,53 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       return {old,next,ranges,endingChange};
     }
+    function overlapsOriginal(range,citation){
+      return range.oldEnd>range.oldStart && range.oldStart<citation.end && range.oldEnd>=citation.start;
+    }
+    function refersToSource(candidate,source,digest){
+      const pinned=candidate.timeline.source, cite=candidate.citation;
+      return !!(cite && pinned && pinned.id===source.id && cite.sourceId===source.id &&
+        cite.digest===digest && pinned.bytes===source.bytes);
+    }
+    async function refreshSourceReturn(){
+      const active=draft, key=activeDraftKey();
+      const signature=active.cases.flatMap(item=>[item.id,item.timeline.source,item.laterSource,item.citation]);
+      if(sourceReturnCheck?.active===active && sourceReturnCheck.key===key &&
+        signature.length===sourceReturnCheck.signature.length &&
+        signature.every((value,index)=>value===sourceReturnCheck.signature[index]))return;
+      const run={active,key,signature};
+      sourceReturnCheck=run;
+      sourceReturnCase=null;
+      sourceReturn.hidden=true;
+      const stillCurrent=()=>sourceReturnCheck===run && draft===active && activeDraftKey()===key;
+      for(const {id,timeline:{source},laterSource,citation} of active.cases){
+        if(!source || !laterSource || !citation || source.id!==citation.sourceId)continue;
+        try{
+          if(await sourceDigest(source)!==citation.digest)continue;
+          if(!stillCurrent())return;
+          const alignment=locateSourceChanges(sourceLines(source),sourceLines(laterSource));
+          if(!alignment?.ranges.some(range=>!range.uncertain && active.cases.some(candidate=>
+            refersToSource(candidate,source,citation.digest) && overlapsOriginal(range,candidate.citation))))continue;
+          sourceReturnCase=id;
+          sourceReturn.hidden=false;
+          return;
+        }catch{if(!stillCurrent())return;}
+      }
+    }
+    sourceReturnOpen.addEventListener("click",()=>{
+      if(!sourceReturnCase || sourceReturn.hidden)return;
+      const key=activeDraftKey();
+      selectedCases.set(key,sourceReturnCase);
+      deskParts.set(key+"."+sourceReturnCase,"evidence");
+      renderDesk();
+      const card=Array.from(situations.children).find(node=>node.dataset.caseId===sourceReturnCase);
+      if(!card)return;
+      for(const el of [card.querySelector(".basis-note"),card.querySelector(".source-dates"),
+        card.querySelector("[data-later-source]")])el.open=true;
+      const trigger=card.querySelector("[data-compare-source]");
+      trigger.focus();
+      trigger.click();
+    });
     function sourceRangeFigure(title,lines,from,to){
       const figure=document.createElement("figure"),caption=document.createElement("figcaption");
       caption.textContent=title+(from===to?(from===0?" · before line 1":from===lines.length?" · after line "+from:
@@ -2022,11 +2081,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       let ambiguous=false;
       const matches=[];
       for(const [position,candidate] of snapshot.cases.entries()){
-        const citation=candidate.citation,source=candidate.timeline.source;
-        if(!citation||!source||source.id!==selectedOriginal.id||citation.sourceId!==source.id||
-            citation.digest!==digest||source.bytes!==selectedOriginal.bytes)continue;
-        const hits=ranges.filter(span=>span.oldEnd>span.oldStart &&
-          span.oldStart<citation.end && span.oldEnd>=citation.start);
+        const citation=candidate.citation;
+        if(!refersToSource(candidate,selectedOriginal,digest))continue;
+        const hits=ranges.filter(span=>overlapsOriginal(span,citation));
         if(hits.some(span=>!span.uncertain)){
           const row=document.createElement("li"),title=document.createElement("strong"),scope=document.createElement("p");
           title.textContent=candidate.actor.trim()||"Case "+(position+1);
