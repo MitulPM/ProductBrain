@@ -222,3 +222,12 @@ the current case’s saved outcome; **Show all outcomes** expands the full
 comparison. View and motion changes do not edit a draft, approve intent, or
 infer outcomes. Run `python decision-lab/test_canvas.py` for direct editing,
 keyboard focus, browser storage integrity, motion preference, and reflow.
+
+In the saved-version comparison, open a case’s **Inspect condition and
+action** details to see the exact saved and working context. A condition or
+action edit is marked even when the expectation text is unchanged. A
+wording difference is not a finding about actual behavior. **Focus** keeps
+the saved outcome in place and puts this detail under **Show all outcomes**;
+**All cases** shows the full comparison. Inspection never changes either
+version. Run `python decision-lab/test_comparison.py` for both layouts,
+exact wording, keyboard use and narrow reflow.

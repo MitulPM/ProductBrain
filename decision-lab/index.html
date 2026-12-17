@@ -45,6 +45,14 @@ textarea{display:block;resize:vertical}label{display:block;font-weight:620;margi
 .margin .question-label{color:var(--ember);font-weight:670;font-size:13px}
 .conclusion{margin-top:12px;color:var(--muted);font-size:14px;min-height:2rem}
 .comparison-summary{margin-top:12px;font-size:13px;color:var(--muted)}
+.comparison-inspection{grid-column:1/-1;margin-top:10px;border-top:1px solid var(--line);padding-top:7px;font-size:13px}
+.comparison-inspection summary{cursor:pointer;color:var(--iris);font-weight:650;min-height:36px;display:list-item;align-content:center}
+.comparison-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin-top:8px}
+.comparison-inspection-note{grid-column:1/-1;margin:0}
+.comparison-detail{min-width:0;padding:8px 10px;background:#f7f3fa;border-left:2px solid var(--line);overflow-wrap:anywhere}
+.comparison-detail strong{display:block;font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.comparison-detail p{margin-top:5px;white-space:pre-wrap}
+@media(max-width:620px){.comparison-body{grid-template-columns:minmax(0,1fr)}}
 dialog{width:min(41rem,calc(100% - 24px));max-height:calc(100% - 24px);padding:clamp(16px,4vw,30px);border:1px solid var(--line);border-radius:10px;background:var(--sheet);color:var(--ink)}
 dialog::backdrop{background:#29283c45}dialog h2{font:450 28px/1.1 var(--display);margin-bottom:12px}dialog p{margin-bottom:14px}
 dialog.evidence{margin:0 0 0 auto;min-height:100%;width:min(370px,100%);border-radius:0}
@@ -76,10 +84,10 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .baseline-outcomes dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0}
 .baseline-outcomes dt{font-size:12px;color:var(--muted);font-weight:620}
 .baseline-outcomes dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
-.outcome-delta{display:inline-block;font-size:12px;font-weight:680;margin-top:4px;color:var(--muted)}
-.outcome-delta[data-state="changed"],.outcome-delta[data-state="added"]{color:var(--iris)}
+.outcome-delta,.comparison-delta{display:inline-block;font-size:12px;font-weight:680;margin-top:4px;color:var(--muted)}
+.comparison-delta[data-state="changed"],.outcome-delta[data-state="changed"],.outcome-delta[data-state="added"]{color:var(--iris)}
 .outcome-delta[data-state="unresolved"],.outcome-delta[data-state="removed"]{color:var(--ember)}
-.outcome-delta[data-state="unchanged"]{color:var(--pine)}
+.comparison-delta[data-state="unchanged"],.outcome-delta[data-state="unchanged"]{color:var(--pine)}
 .baseline-outcomes .former{font-size:12px;margin-top:4px}
 @media(max-width:650px){.baseline-outcomes>li{grid-template-columns:minmax(0,1fr)}}
 .editor{container-type:inline-size}
@@ -870,6 +878,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const deskRead=new Map();
     const directClauses=new Map();
     const openBaselineOutcomes=new Set();
+    const openBaselineDetails=new Set();
     const foldBaseline=document.querySelector("#fold-baseline");
     foldBaseline.addEventListener("click",()=>{
       const key=activeDraftKey();
@@ -2278,6 +2287,34 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       column.append(term,result);
       return column;
     }
+    function comparisonDetail(label,before,after) {
+      const row=document.createElement("div");
+      row.className="comparison-detail";
+      const field=label.toLowerCase();
+      const heading=document.createElement("strong");
+      heading.textContent=label;
+      row.append(heading);
+      for(const [name,item] of [["Saved",before],["Working draft",after]]){
+        const value=document.createElement("p");
+        const prefix=document.createElement("span");
+        prefix.className="minor";
+        prefix.textContent=name+": ";
+        const text=document.createElement("span");
+        text.textContent=item ? (item[field].trim()?item[field]:"No text entered") : "No case in this version";
+        value.append(prefix,text);
+        row.append(value);
+      }
+      if(before && after){
+        const oldText=before[field];
+        const newText=after[field];
+        const status=document.createElement("span");
+        status.className="comparison-delta";
+        status.dataset.state=oldText===newText?"unchanged":"changed";
+        status.textContent=oldText===newText?"Text unchanged":"Text differs";
+        row.append(status);
+      }
+      return row;
+    }
     function outcomeDelta(before,after) {
       if(!before)return ["added",after.outcome.trim()?"Added":"Added · unresolved"];
       if(!after)return ["removed","Removed"];
@@ -2285,6 +2322,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       return before.outcome===after.outcome?["unchanged","Unchanged"]:["changed","Changed"];
     }
     function renderOutcomes(value) {
+      const focused=document.activeElement?.closest("#baseline-outcomes .comparison-inspection")?.dataset.key;
+      for(const details of baselineOutcomes.querySelectorAll(".comparison-inspection")){
+        if(details.open)openBaselineDetails.add(details.dataset.key);
+        else openBaselineDetails.delete(details.dataset.key);
+      }
       baselineOutcomes.replaceChildren();
       if(!value)return;
       for(const [i,{before,after}] of pairedOutcomes(value.parsed.cases,draft.cases).entries()){
@@ -2304,8 +2346,25 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         }
         const pair=document.createElement("dl");
         pair.append(outcomeCell("Saved outcome",before),outcomeCell("Working outcome",after));
-        row.append(identity,pair);
+        const details=document.createElement("details");
+        details.className="comparison-inspection";
+        const summary=document.createElement("summary");
+        const contextEdits=before && after && ["condition","action"].filter(key=>before[key]!==after[key]);
+        summary.textContent=contextEdits?.length===2?"Inspect condition and action edits":
+          contextEdits?.length===1?"Inspect "+contextEdits[0]+" edit":"Inspect condition and action";
+        summary.setAttribute("aria-label",summary.textContent+" for "+actor.textContent);
+        const note=document.createElement("p");
+        note.className="minor comparison-inspection-note";
+        note.textContent="Text differences are descriptive; behavior is not assessed.";
+        details.dataset.key=value.scope+"."+value.record.id+"."+(after??before).id;
+        details.open=openBaselineDetails.has(details.dataset.key);
+        const body=document.createElement("div");
+        body.className="comparison-body";
+        body.append(note,comparisonDetail("Condition",before,after),comparisonDetail("Action",before,after));
+        details.append(summary,body);
+        row.append(identity,pair,details);
         baselineOutcomes.append(row);
+        if(focused===details.dataset.key && !baselineOutcomes.hidden)summary.focus({preventScroll:true});
       }
     }
     function renderBaseline() {
