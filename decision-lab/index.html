@@ -105,7 +105,12 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .draft-tools .primary{margin-top:7px}
 .file-notice{margin-top:12px;color:var(--muted);font-size:14px}
 .file-notice.error{color:#85271e}
-#file-preview{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
+.brief-cases{margin:12px 0;max-height:32vh;overflow:auto;padding:0 8px 2px 0}
+.brief-cases h3{margin:8px 0 4px;color:var(--iris);font-size:15px;overflow-wrap:anywhere}
+.brief-cases dl{margin:0 0 12px;display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:4px 10px;font-size:14px}
+.brief-cases dt{color:var(--muted)}
+.brief-cases dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#file-preview,#brief-text{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
 dialog .toolbar{margin-top:12px}
 @media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
 @media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}}
@@ -138,6 +143,7 @@ dialog .toolbar{margin-top:12px}
           <h2 id="keep-title">Keep this decision</h2>
           <p class="minor">Download a private copy to reopen later.</p>
           <button class="primary" type="button" id="save">Review and save file</button>
+          <div><button class="quiet" type="button" id="brief-preview">Preview brief</button></div>
         </section>
       </div>
     </div>
@@ -188,6 +194,19 @@ dialog .toolbar{margin-top:12px}
     <div class="toolbar">
       <button type="button" id="close-review" autofocus>Back</button>
       <button class="primary" type="button" id="download">Download decision</button>
+    </div>
+  </dialog>
+  <dialog id="brief" aria-labelledby="brief-title">
+    <h2 id="brief-title">Decision brief</h2>
+    <p>A draft summary, not an approved decision. Save the decision file to keep all your notes.</p>
+    <div id="brief-cases" class="brief-cases" tabindex="0" role="region" aria-label="Brief preview"></div>
+    <details id="brief-raw" class="details">
+      <summary>Exact Markdown</summary>
+      <textarea id="brief-text" aria-label="Exact Markdown" readonly wrap="off"></textarea>
+    </details>
+    <div class="toolbar">
+      <button type="button" id="close-brief" autofocus>Back</button>
+      <button class="primary" type="button" id="download-brief">Download Markdown</button>
     </div>
   </dialog>
   <dialog id="replace" aria-labelledby="replace-title">
@@ -327,7 +346,7 @@ dialog .toolbar{margin-top:12px}
     const fileStatus = document.querySelector("#file-status");
     const filePreview = document.querySelector("#file-preview");
     const fileFormat = "productbrain.decision-lab";
-    const maxBytes = 262144;
+    const maxBytes = 327680;
     let pendingFile = null;
     let reviewedText = "";
     let draftEdits = 0;
@@ -728,6 +747,72 @@ dialog .toolbar{margin-top:12px}
       details.open=true;
       details.querySelector('[data-field="condition"]').focus();
     });
+    // User text is literal; only this formatter may insert table and line-break markup.
+    const markdownText = (value,empty) => value.trim() ? value.replace(/[&<>\\|`*_[\]~]/g,
+      char=>"&#"+char.charCodeAt(0)+";").replace(/\r\n?|\n/g,"<br>") : empty;
+    function briefData() {
+      return draft.cases.map((c,i)=>({
+        title:"Case "+(i+1)+": "+(c.actor.trim()||"Audience not entered"),
+        fields:[
+          ["Starting condition",c.condition.trim()||"Not entered"],
+          ["Action",c.action.trim()||"Not entered"],
+          ["Draft outcome",c.outcome.trim()||"Open"],
+          ["What stays unchanged",[
+            c.control?"Pinned reference (not verified)":"",
+            c.protection.keep.trim()?"Keep: "+c.protection.keep:"",
+            c.protection.prevent.trim()?"Prevent: "+c.protection.prevent:""
+          ].filter(Boolean).join("\n")||"None recorded"],
+          ["Open question",c.question.text.trim() ? c.question.text+"\n"+
+            (choiceIndex[c.question.choice]!==undefined?"Draft answer: "+c.question.answers[choiceIndex[c.question.choice]]:"Unresolved") : "None recorded"]
+        ]
+      }));
+    }
+    function makeBrief(cases) {
+      const lines=["# Decision brief","","Draft only. Outcomes are not approved.","",
+        "Change: "+markdownText(draft.change,"Not entered"),"",
+        "| Case | Starting condition | Action | Draft outcome | What stays unchanged | Open question |",
+        "| --- | --- | --- | --- | --- | --- |"];
+      for(const item of cases){
+        const cells=[item.title,...item.fields.map(([,value])=>value)];
+        lines.push("| "+cells.map(cell=>markdownText(cell,"")).join(" | ")+" |");
+      }
+      return lines.join("\n")+"\n";
+    }
+    const brief=document.querySelector("#brief");
+    const briefCases=document.querySelector("#brief-cases");
+    const briefText=document.querySelector("#brief-text");
+    const previewBrief=document.querySelector("#brief-preview");
+    const briefRaw=document.querySelector("#brief-raw");
+    previewBrief.addEventListener("click",()=>{
+      const cases=briefData();
+      briefText.value=makeBrief(cases);
+      const intro=document.createElement("p");
+      intro.textContent=draft.change.trim()||"Change not entered";
+      briefCases.replaceChildren(intro);
+      for(const item of cases){
+        const title=document.createElement("h3");
+        title.textContent=item.title;
+        const fields=document.createElement("dl");
+        for(const [key,value] of item.fields){
+          const term=document.createElement("dt");
+          const description=document.createElement("dd");
+          term.textContent=key;
+          description.textContent=value;
+          fields.append(term,description);
+        }
+        briefCases.append(title,fields);
+      }
+      briefCases.scrollTop=0;
+      briefRaw.open=false;
+      brief.showModal();
+    });
+    document.querySelector("#close-brief").addEventListener("click",()=>brief.close());
+    brief.addEventListener("close",()=>{briefText.value="";briefCases.replaceChildren();previewBrief.focus();});
+    document.querySelector("#download-brief").addEventListener("click",()=>{
+      if(!brief.open || !briefText.value)return;
+      downloadText(briefText.value,"text/markdown","productbrain-decision-brief.md");
+      brief.close();
+    });
     function fileMessage(message, isError = false) {
       fileStatus.textContent = message;
       fileStatus.classList.toggle("error", isError);
@@ -754,17 +839,20 @@ dialog .toolbar{margin-top:12px}
       filePreview.value = "";
       document.querySelector("#save").focus();
     });
-    document.querySelector("#download").addEventListener("click", () => {
-      if (!review.open || !reviewedText) return;
-      const url = URL.createObjectURL(new Blob([reviewedText],{type:"application/json;charset=utf-8"}));
+    function downloadText(value,type,filename) {
+      const url = URL.createObjectURL(new Blob([value],{type:type+";charset=utf-8"}));
       const link = document.createElement("a");
       link.href = url;
-      link.download = "productbrain-decision.json";
+      link.download = filename;
       document.body.append(link);
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
       fileMessage("Download requested. Check your browser’s downloads.");
+    }
+    document.querySelector("#download").addEventListener("click", () => {
+      if (!review.open || !reviewedText) return;
+      downloadText(reviewedText,"application/json","productbrain-decision.json");
       review.close();
     });
     document.querySelector("#open").addEventListener("click", () => file.click());
@@ -777,7 +865,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("");
       try {
         if (selected.size === 0 || selected.size > maxBytes) {
-          throw new Error("Choose a nonempty Decision Lab file no larger than 256 KiB.");
+          throw new Error("Choose a nonempty Decision Lab file no larger than 320 KiB.");
         }
         let packet;
         try {

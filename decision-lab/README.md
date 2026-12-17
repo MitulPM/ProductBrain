@@ -70,3 +70,8 @@ field is edited or the case is rebuilt. Files with trial text use v7.
 Use “Record a choice” to keep a draft choice, why it was made, what was
 ruled out and what could reverse it. It does not change outcomes, approve
 policy or resolve questions on this or another case. Draft notes use v8.
+
+“Preview brief” shows a readable summary and, on demand, the exact Markdown.
+The table conveys scope, controls and uncertainty without a model or
+account. It omits detailed working notes and is not a restorable draft.
+Pipes, HTML and line breaks in notes cannot create extra table cells or rows.

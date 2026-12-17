@@ -89,7 +89,7 @@ def run():
                     assert card["draft"]["cases"][0]["id"] != card["draft"]["cases"][1]["id"]
                     damaged = [
                         (b"{broken", "Couldn’t read"),
-                        (b" " * 262145, "256 KiB"),
+                        (b" " * 327681, "320 KiB"),
                         (data.replace(b'"schemaVersion": 1', b'"schemaVersion": 2'), "doesn’t match"),
                     ]
                     for raw, notice in damaged:
@@ -423,6 +423,44 @@ def run():
                     assert saved_member.get_by_text("Left open. No answer chosen.",exact=True).is_visible()
                     assert saved_member.get_by_label("What needs a decision?").input_value()=="Can they edit while offline?"
                     assert not (note_requests or note_errors or note_open_requests or note_open_errors)
+                    brief, brief_requests, brief_errors = new_page(browser.new_context(accept_downloads=True))
+                    brief.set_viewport_size({"width":320,"height":800})
+                    brief.get_by_label("What are you changing?").fill("View | Comment")
+                    brief.get_by_role("button",name="Add a case").click()
+                    guest=brief.get_by_role("article",name="Situation 1")
+                    guest.get_by_label("Who is affected?").fill("Guest | External")
+                    guest.get_by_text("Starting condition and action",exact=True).click()
+                    guest.get_by_label("What is already true?").fill("First line\nSecond line <script>")
+                    guest.get_by_text("Add an open question",exact=True).click()
+                    guest.get_by_label("What needs a decision?").fill("Allow links | pins?")
+                    brief.get_by_role("button",name="Duplicate case").click()
+                    editor=brief.get_by_role("article",name="Situation 2")
+                    editor.get_by_label("Who is affected?").fill("Paid editor")
+                    editor.get_by_label("What should happen?").fill("Keeps ⌘ editing")
+                    editor.get_by_role("button",name="Pin as unchanged",exact=False).click()
+                    button=brief.get_by_role("button",name="Preview brief")
+                    button.click()
+                    preview=brief.get_by_role("region",name="Brief preview")
+                    assert preview.get_by_text("Case 1: Guest | External").is_visible()
+                    assert preview.get_by_text("Second line <script>",exact=False).first.is_visible()
+                    brief.get_by_text("Exact Markdown",exact=True).click()
+                    reviewed=brief.get_by_label("Exact Markdown").input_value()
+                    assert "Guest &#124; External" in reviewed and "View &#124; Comment" in reviewed
+                    assert "First line<br>Second line &#60;script&#62;" in reviewed
+                    assert "Allow links &#124; pins?<br>Unresolved" in reviewed
+                    assert "| Open |" in reviewed and "Pinned reference (not verified)" in reviewed
+                    assert all(line.count("|")==7 for line in reviewed.splitlines() if line.startswith("|"))
+                    assert brief.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    brief.keyboard.press("Escape")
+                    assert button.evaluate("(el)=>el===document.activeElement")
+                    button.click()
+                    with brief.expect_download() as md:
+                        brief.get_by_role("button",name="Download Markdown").click()
+                    assert md.value.suggested_filename=="productbrain-decision-brief.md"
+                    path=Path(md.value.path())
+                    assert path.read_bytes()==reviewed.encode("utf-8")
+                    assert "Keeps ⌘ editing" in path.read_text(encoding="utf-8")
+                    assert not (brief_requests or brief_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()
