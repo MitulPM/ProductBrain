@@ -178,7 +178,7 @@ does not contact or modify a scheduler.
 
 Open [landing.html](landing.html) for the brand page or [index.html](index.html)
 to go directly to the offline workspace. Keep both HTML files and the
-`fonts/` folder together if sharing the full preview. The landing link to the
+`fonts/` and `media/` folders together if sharing the full preview. The landing link to the
 worked example does not replace a draft. Run `python decision-lab/test_landing.py`
 with Playwright and Chromium alongside the workspace regression.
 
@@ -195,6 +195,10 @@ The default **Focus** view keeps the case index next to one editable case.
 **Case**, **Evidence**, and **Choices** only change what is shown. **All cases**
 keeps both cases on the same page. With a baseline selected, the editor shows
 that case's saved outcome beside the working outcome; this doesn't change either
-version. The landing page's earlier-invitation selector is a disposable example,
-not a saved decision or a permission change. Run `python decision-lab/test_desk.py`
+version. The landing page illustrates the finished-product direction with a
+fictional case. Agent handoff and build review are labeled as planned, not live.
+The first scene and its three chapter stops use native scroll, layered parallax,
+and a changing decision annotation with no CDN or added runtime dependencies.
+The prototype proof uses actual browser captures with disposable data.
+Verify opening, midpoint, exit, mobile, and reduced motion when editing it. Run `python decision-lab/test_desk.py`
 for default-workspace keyboard, comparison, and preservation checks.

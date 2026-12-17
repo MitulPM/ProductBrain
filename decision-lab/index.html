@@ -310,6 +310,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
 .draft-layout[data-mode="focus"] .case-row h3{font:480 clamp(22px,3.2vw,37px)/1.03 var(--display);letter-spacing:-.035em;text-transform:none;color:var(--ink)}
 .draft-layout[data-mode="focus"] .case-row [data-field="outcome"]{background:#f4effd}
 .draft-layout[data-mode="focus"] .case-row [data-state="open"] [data-field="outcome"]{background:#fff5e7}
+/* A case reads as a decision, while its editable text keeps a clear focus state. */
+.draft-layout[data-mode="focus"] .case-row label{color:var(--muted);font-size:12px;letter-spacing:.015em}
+.draft-layout[data-mode="focus"] .case-row :is([data-field="actor"],[data-field="condition"],[data-field="action"]){padding-inline:3px;border:0;border-bottom:1px solid var(--edge);border-radius:0;background:transparent}
+.draft-layout[data-mode="focus"] .case-row :is([data-field="actor"],[data-field="condition"],[data-field="action"]):hover{background:#f3ecef}
+.draft-layout[data-mode="focus"] .case-row :is([data-field="actor"],[data-field="condition"],[data-field="action"]):focus{background:var(--sheet)}
+.draft-layout[data-mode="focus"] .case-row [data-field="outcome"]{border-top:0;border-right:0;border-bottom:0;border-radius:0;font-weight:550}
 @container (max-width:1000px){.draft-layout[data-mode="focus"]{grid-template-columns:minmax(145px,.7fr) minmax(0,2.3fr)}.draft-layout[data-mode="focus"] .draft-tools{grid-column:2;position:static}}
 @container (max-width:720px){.draft-layout[data-mode="focus"]{grid-template-columns:minmax(0,1fr);gap:15px}.case-navigator{position:static;border-top:0;padding:0}.case-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:6px;gap:5px}.case-nav{border:1px solid var(--line)}.case-nav-note{display:none}.draft-layout[data-mode="focus"] .draft-tools{grid-column:auto}}
 
