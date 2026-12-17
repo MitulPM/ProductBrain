@@ -351,3 +351,11 @@ explicit effective date independently; notes with no effective date stay out
 if that limit is set. UTC dates include the named day. These filters run before
 matching and counting, so later or unknown records don't appear in historical
 snippets. The source picker remains the separate authorization list.
+
+**Limit by action** matches the exact case action in allowed saved versions
+before showing evidence. Untyped note text cannot be treated as an action
+match. In **Compare two rules**, declare the action each quoted rule covers.
+An opposing pair about payment recovery is not a conflict about renewal
+cancellation or a reminder. This check compares explicit labels; it does
+not infer semantic equivalence, verify a reviewer’s classification, or
+decide how to resolve an applicable conflict.

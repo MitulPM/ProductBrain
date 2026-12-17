@@ -141,7 +141,7 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #context-status:empty,#context-search-status:empty,.context-matches:empty{display:none}
 #context-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:end;margin-top:8px}
 #context-search-form label{grid-column:1/-1;margin:0}
-#context-time{grid-column:1/-1}
+#context-time,#context-action-option{grid-column:1/-1}
 .context-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
 .context-dates input{min-width:0}
 @media(max-width:420px){.context-dates{grid-template-columns:minmax(0,1fr)}}
@@ -590,6 +590,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
                 <div class="rule-grid">
                   <fieldset>
                     <legend>Rule A</legend>
+                    <label>Action covered <input name="conflictRuleActionA" maxlength="100"></label>
                     <label>Approval <select name="conflictApprovalA"><option value="">Unknown</option><option value="approved">Approved</option><option value="unapproved">Not approved</option></select></label>
                     <label>Applies to this case? <select name="conflictAppliesA"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
                     <label>Effect <select name="conflictEffectA"><option value="">Unknown</option><option value="allow">Allow</option><option value="block">Block</option></select></label>
@@ -598,6 +599,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
                   </fieldset>
                   <fieldset>
                     <legend>Rule B</legend>
+                    <label>Action covered <input name="conflictRuleActionB" maxlength="100"></label>
                     <label>Approval <select name="conflictApprovalB"><option value="">Unknown</option><option value="approved">Approved</option><option value="unapproved">Not approved</option></select></label>
                     <label>Applies to this case? <select name="conflictAppliesB"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
                     <label>Effect <select name="conflictEffectB"><option value="">Unknown</option><option value="allow">Allow</option><option value="block">Block</option></select></label>
@@ -702,6 +704,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             <label>Effective by (UTC) <input type="date" id="context-effective-by"></label>
           </div>
           <p class="minor">Use either date or both. If a required date is missing, that source stays out of the results.</p>
+        </details>
+        <details class="details" id="context-action-option">
+          <summary>Limit by action</summary>
+          <label>Exact action to match <input type="text" id="context-action" maxlength="240" autocomplete="off" placeholder="Use the action as recorded in a case"></label>
+          <p class="minor">Notes without an explicit case action stay out of action-filtered results.</p>
         </details>
       </form>
       <p class="minor" id="context-search-status" role="status"></p>
@@ -1119,8 +1126,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       const knownScope=scope.every(Boolean);
       conflictScope.hidden=!knownScope;
       conflictScope.textContent=knownScope?scope.join(" · "):"";
+      const actions=[value("conflictRuleActionA"),value("conflictRuleActionB")];
+      const actionKnown=Boolean(scope[1]&&actions.every(Boolean));
+      const actionMatches=actionKnown&&actions.every(action=>action.toLowerCase()===scope[1].toLowerCase());
       const bothSources=[excerptA,excerptB,sourceA,sourceB].every(text=>text.trim());
-      const evidenceReady=knownScope&&bothSources;
+      const evidenceReady=knownScope&&bothSources&&actionMatches;
       const wasConflict=conflictResult.dataset.conflict==="yes";
       const isConflict=approvalA==="approved"&&approvalB==="approved"&&appliesA==="yes"&&appliesB==="yes"&&effectA&&effectB&&effectA!==effectB&&evidenceReady;
       conflictResult.dataset.conflict=isConflict?"yes":"no";
@@ -1134,7 +1144,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         conflictEvidence.querySelector('[data-source="'+id+'"]').textContent=evidenceReady?source:"";
       }
       const sameScope=appliesA==="yes"&&appliesB==="yes";
-      if(isConflict){
+      if(actionKnown&&!actionMatches){
+        setRuleResult(conflictResult,"outside","Different actions · these rules don’t both cover the action being reviewed. No applicable conflict shown.");
+      }else if(!actionKnown){
+        setRuleResult(conflictResult,"unresolved","Open · specify the action being reviewed and the action each rule covers.");
+      }else if(isConflict){
         if(!wasConflict)conflictEvidence.open=true;
         setRuleResult(conflictResult,"unresolved","Conflict · the two rules give opposite answers for this case. No winner selected."+(request?" The newer request remains a request.":""));
       }else if(approvalA==="approved"&&approvalB==="approved"&&sameScope&&effectA&&effectA===effectB&&evidenceReady){
@@ -1223,7 +1237,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     }
     ruleForm.addEventListener("submit",event=>event.preventDefault());
     document.querySelector("#load-conflict-example").addEventListener("click",()=>{
-      const sample={conflictCase:"Fictional workspace admins",conflictAction:"Invite a member",conflictResource:"Workspace",conflictApprovalA:"approved",conflictAppliesA:"yes",conflictEffectA:"allow",conflictExcerptA:"Fictional Rule A: Workspace admins may invite members.",conflictSourceA:"Sample-only fixture A, paragraph 1",conflictApprovalB:"approved",conflictAppliesB:"yes",conflictEffectB:"block",conflictExcerptB:"Fictional Rule B: Workspace admins may not invite members.",conflictSourceB:"Sample-only fixture B, paragraph 2",conflictRequest:""};
+      const sample={conflictCase:"Fictional workspace admins",conflictAction:"Invite a member",conflictResource:"Workspace",conflictRuleActionA:"Invite a member",conflictRuleActionB:"Invite a member",conflictApprovalA:"approved",conflictAppliesA:"yes",conflictEffectA:"allow",conflictExcerptA:"Fictional Rule A: Workspace admins may invite members.",conflictSourceA:"Sample-only fixture A, paragraph 1",conflictApprovalB:"approved",conflictAppliesB:"yes",conflictEffectB:"block",conflictExcerptB:"Fictional Rule B: Workspace admins may not invite members.",conflictSourceB:"Sample-only fixture B, paragraph 2",conflictRequest:""};
       for(const [name,value] of Object.entries(sample))ruleField(name).value=value;
       drawConflictComparison();
       conflictEvidence.open=true;
@@ -1237,8 +1251,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       if(/^conflict(Excerpt|Source)[AB]$/.test(name)){
         const id=name.at(-1);
-        for(const field of ["Approval","Applies","Effect"])ruleField("conflict"+field+id).value="";
+        for(const field of ["Approval","Applies","Effect","RuleAction"])ruleField("conflict"+field+id).value="";
       }
+      if(/^conflictRuleAction[AB]$/.test(name))ruleField("conflictApplies"+name.at(-1)).value="";
       if(event.target===ruleField("included"))ruleField("includeMatch").value="";
       if(event.target===ruleField("excluded") || event.target===ruleField("exclusion"))
         ruleField("excludeMatch").value="";
@@ -2321,6 +2336,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const contextMatches=document.querySelector("#context-matches");
     const contextRecorded=document.querySelector("#context-recorded-by");
     const contextEffective=document.querySelector("#context-effective-by");
+    const contextAction=document.querySelector("#context-action");
     let contextSelection=null, contextOperation=0, contextSearchGeneration=0;
     function clearContextMatches(){
       contextSearchGeneration++;
@@ -2339,7 +2355,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       contextQuery.value="";
       contextRecorded.value="";
       contextEffective.value="";
+      contextAction.value="";
       clearContextMatches();
+      document.querySelector("#context-action-option").open=false;
       document.querySelector("#context-time").open=false;
       document.querySelector("#context-search").open=false;
       document.querySelector("#context-access").open=true;
@@ -2461,18 +2479,19 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     contextQuery.addEventListener("input",clearContextMatches);
     contextRecorded.addEventListener("input",clearContextMatches);
     contextEffective.addEventListener("input",clearContextMatches);
-    function contextDateScope(versions,notes,recorded,effective){
+    contextAction.addEventListener("input",clearContextMatches);
+    function contextSourceScope(versions,notes,recorded,effective,action){
       const cut=recorded?Date.parse(recorded+"T00:00:00.000Z")+86400000:null;
       const inRecorded=value=>cut===null || Number.isFinite(value) && value<cut;
       const cards=versions.filter(({record})=>inRecorded(record.created)).flatMap(version=>{
-        if(!effective)return [version];
+        if(!effective&&!action)return [version];
         const cases=version.parsed.cases.filter(item=>{
           const date=item.timeline?.effective;
-          return Boolean(date && date<=effective);
+          return (!effective || Boolean(date && date<=effective)) && (!action || item.action.trim().toLowerCase()===action);
         });
         return cases.length?[{...version,parsed:{...version.parsed,cases}}]:[];
       });
-      return {cards,notes:effective?[]:notes.filter(note=>inRecorded(note.addedAt)),inRecorded};
+      return {cards,notes:effective||action?[]:notes.filter(note=>inRecorded(note.addedAt)),inRecorded};
     }
     function exactContextCards(selection){
       try{
@@ -2545,8 +2564,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         contextMatchStatus.textContent="Enter valid dates or leave the date limits blank.";
         return;
       }
-      const dated=contextDateScope(versions,selection.notes,recorded,effective);
-      if(recorded||effective)document.querySelector("#context-access").open=false;
+      const action=contextAction.value.trim().toLowerCase();
+      const dated=contextSourceScope(versions,selection.notes,recorded,effective,action);
+      if(recorded||effective||action)document.querySelector("#context-access").open=false;
       try{
         const results=await exactContextMatches(query,dated.cards,dated.notes,dated.inRecorded);
         if(!contextDialog.open || generation!==contextSearchGeneration || selection!==currentContext())return;

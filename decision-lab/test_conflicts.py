@@ -46,6 +46,7 @@ with sync_playwright() as pw:
     fill("conflictSourceA","Synthetic fixture A, paragraph 1")
     fill("conflictExcerptB","Fictional Rule B: Workspace admins may not invite members.")
     fill("conflictSourceB","Synthetic fixture B, paragraph 2")
+    fill("conflictRuleActionA","Invite a member"); fill("conflictRuleActionB","Invite a member")
     assert rule.locator('[name="conflictApprovalA"]').input_value()==""
     select("conflictApprovalA","approved"); select("conflictAppliesA","yes"); select("conflictEffectA","allow")
     select("conflictApprovalB","approved"); select("conflictAppliesB","yes"); select("conflictEffectB","block")
@@ -65,13 +66,26 @@ with sync_playwright() as pw:
     # Agreement is not a tie.
     select("conflictEffectB","allow")
     assert "Agreement" in result.inner_text()
-    # Same pair, distinct action: reviewer reports both rules out of scope.
-    fill("conflictAction","Delete a workspace")
+    # Opposing reported approvals in payment recovery are real but not about cancellation.
+    fill("conflictExcerptA","Reopen editing when recovery begins.")
+    fill("conflictExcerptB","Keep editing locked until payment clears.")
+    fill("conflictRuleActionA","Recover failed payment"); fill("conflictRuleActionB","Recover failed payment")
+    fill("conflictAction","Cancel renewal")
+    select("conflictApprovalA","approved"); select("conflictAppliesA","yes"); select("conflictEffectA","allow")
+    select("conflictApprovalB","approved"); select("conflictAppliesB","yes"); select("conflictEffectB","block")
+    assert "Different actions" in result.inner_text() and "Conflict ·" not in result.inner_text()
+    assert evidence.evaluate("el=>el.hidden") and not evidence.locator('[data-excerpt="A"]').text_content()
+    fill("conflictAction","Cancel only the next reminder")
+    select("conflictAppliesA","yes"); select("conflictAppliesB","yes")
+    assert "Different actions" in result.inner_text()
+    fill("conflictAction","Recover failed payment")
+    select("conflictAppliesA","yes"); select("conflictAppliesB","yes")
+    assert "Conflict ·" in result.inner_text()
     select("conflictAppliesA","no"); select("conflictAppliesB","no")
     assert "No overlap" in result.inner_text()
     # Unknown applicability remains open; a newer request cannot decide it.
     select("conflictAppliesA","")
-    fill("conflictAction","Invite a member")
+    fill("conflictAction","Recover failed payment")
     select("conflictAppliesB","yes")
     assert "Open" in result.inner_text() and "request remains a request" in result.inner_text()
     # A missing source excerpt/reference stays unresolved.
@@ -80,6 +94,7 @@ with sync_playwright() as pw:
     assert "Open" in result.inner_text()
     # Unapproved newer request cannot break the approved tie.
     fill("conflictSourceB","Synthetic fixture B, paragraph 2")
+    fill("conflictRuleActionB","Recover failed payment")
     select("conflictApprovalB","unapproved")
     assert "reported as unapproved" in result.inner_text()
     # Reviewer scope on B differs from case: no conflict for this case.
