@@ -133,6 +133,13 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #selected-edit-fields label span{min-width:0;overflow-wrap:anywhere}
 .selected-edit-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .selected-edit-pair p{margin:0;padding:9px 10px;background:var(--wash);font-size:13px}
+#share-case-picker{border:0;padding:0;margin:0 0 12px}
+.share-case-row{border-top:1px solid var(--line);padding:6px 0}
+.share-case-row label{display:flex;gap:10px;align-items:center;margin:0;min-height:41px;overflow-wrap:anywhere}
+.share-case-row input[type="checkbox"]{width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--iris)}
+.share-case-row label span{min-width:0}
+.share-case-notes{margin-inline-start:28px}
+#share-packet-review{margin-top:12px}
 .selected-edit-value{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:440px){.selected-edit-pair{grid-template-columns:minmax(0,1fr)}}
 .version-context{display:block;color:var(--muted);margin-top:2px}
@@ -212,7 +219,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .brief-cases dl{margin:0 0 12px;display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:4px 10px;font-size:14px}
 .brief-cases dt{color:var(--muted)}
 .brief-cases dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
-#file-preview,#brief-text{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
+#file-preview,#brief-text,#share-packet-text{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
 dialog .toolbar{margin-top:12px}
 @media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
 @container (max-width:750px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
@@ -581,6 +588,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <button class="primary" type="button" id="save">Review and save file</button>
           <div class="toolbar">
             <button class="quiet" type="button" id="brief-preview">Preview brief</button>
+            <button class="quiet" type="button" id="share-preview">Share selected cases</button>
             <button class="quiet" type="button" id="view-versions">Saved versions</button>
           </div>
         </section>
@@ -634,6 +642,22 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       <button type="button" id="keep-version">Keep a version in this tab</button>
     </div>
     <p class="minor" id="revision-save-status" role="status"></p>
+  </dialog>
+  <dialog id="share-packet" aria-labelledby="share-packet-title">
+    <h2 id="share-packet-title">Share selected cases</h2>
+    <p>Choose what leaves this draft. Nothing is sent from ProductBrain.</p>
+    <fieldset id="share-case-picker"><legend class="sr">Cases and optional notes</legend><div id="share-case-options"></div></fieldset>
+    <p class="minor">Evidence, the decision title, and saved history stay in the draft. Selected text may still contain private details.</p>
+    <button type="button" id="build-share-packet" disabled>Preview packet</button>
+    <section id="share-packet-review" hidden>
+      <label for="share-packet-text">Exact packet text</label>
+      <textarea id="share-packet-text" readonly wrap="soft"></textarea>
+    </section>
+    <p id="share-packet-status" role="status"></p>
+    <div class="toolbar">
+      <button type="button" id="close-share-packet">Back</button>
+      <button class="primary" type="button" id="download-share-packet" disabled>Download packet</button>
+    </div>
   </dialog>
   <dialog id="versions" aria-labelledby="versions-title">
     <h2 id="versions-title">Saved versions</h2>
@@ -2182,6 +2206,119 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       if(!brief.open || !briefText.value)return;
       downloadText(briefText.value,"text/markdown","productbrain-decision-brief.md");
       brief.close();
+    });
+    const shareDialog=document.querySelector("#share-packet");
+    const shareCases=document.querySelector("#share-case-options");
+    const shareText=document.querySelector("#share-packet-text");
+    const shareStatus=document.querySelector("#share-packet-status");
+    const shareOpener=document.querySelector("#share-preview");
+    const shareReview=document.querySelector("#share-packet-review");
+    const buildShare=document.querySelector("#build-share-packet");
+    const downloadShare=document.querySelector("#download-share-packet");
+    const shareNoteFields=[
+      ["choice","Selected choice",c=>c.decisionNote.chosen],
+      ["rationale","Choice rationale",c=>c.decisionNote.reason],
+      ["alternative","Rejected alternative",c=>c.decisionNote.rejected],
+      ["reconsiderIf","Reconsider if",c=>c.decisionNote.reconsider],
+      ["openQuestion","Open question",c=>c.question.text],
+      ["keep","What must stay true",c=>c.protection.keep],
+      ["prevent","What must not happen",c=>c.protection.prevent]
+    ];
+    let shareDraft=null, shareScope=null, shareChoices=[], shareBytes="";
+    function resetSharePreview(){
+      shareBytes="";
+      shareText.value="";
+      shareReview.hidden=true;
+      shareStatus.textContent="";
+      downloadShare.disabled=true;
+      buildShare.disabled=!shareChoices.some(choice=>choice.check.checked);
+    }
+    function shareCheck(parent,title){
+      const label=document.createElement("label");
+      const input=document.createElement("input");
+      const name=document.createElement("span");
+      input.type="checkbox";
+      name.textContent=title;
+      label.append(input,name);
+      parent.append(label);
+      return input;
+    }
+    shareOpener.addEventListener("click",()=>{
+      shareDraft=decisionText();
+      shareScope=activeDraftKey();
+      shareChoices=[];
+      shareCases.replaceChildren();
+      for(const [i,item] of draft.cases.entries()){
+        const row=document.createElement("div");
+        row.className="share-case-row";
+        const title=item.actor.trim()||"Case "+(i+1);
+        const check=shareCheck(row,title);
+        const notesArea=document.createElement("div");
+        notesArea.className="share-case-notes";
+        notesArea.hidden=true;
+        const notes=shareNoteFields.flatMap(([key,label,read])=>{
+          const value=read(item);
+          if(!value.trim())return [];
+          const input=shareCheck(notesArea,label+" · "+title);
+          input.addEventListener("change",resetSharePreview);
+          return [{key,input}];
+        });
+        row.append(notesArea);
+        shareCases.append(row);
+        shareChoices.push({check,id:item.id,notes});
+        check.addEventListener("change",()=>{
+          notesArea.hidden=!check.checked;
+          if(!check.checked)for(const {input} of notes)input.checked=false;
+          resetSharePreview();
+        });
+      }
+      resetSharePreview();
+      shareDialog.showModal();
+      shareChoices[0]?.check.focus();
+    });
+    function shareIsCurrent(){
+      return shareDialog.open && shareScope===activeDraftKey() && shareDraft===decisionText();
+    }
+    buildShare.addEventListener("click",()=>{
+      if(!shareIsCurrent()){
+        resetSharePreview();
+        shareStatus.textContent="This draft changed. Close and reopen the packet to review it again.";
+        return;
+      }
+      const chosen=shareChoices.filter(choice=>choice.check.checked);
+      if(!chosen.length)return;
+      const current=new Map(draft.cases.map(item=>[item.id,item]));
+      const cases=chosen.map(({id,notes})=>{
+        const item=current.get(id);
+        const result={audience:item.actor,condition:item.condition,action:item.action,proposedOutcome:item.outcome,
+          outcomeStatus:item.outcome.trim()?"proposed":"open"};
+        const selectedNotes=notes.filter(({input})=>input.checked);
+        if(selectedNotes.length)result.notes=Object.fromEntries(selectedNotes.map(({key})=>
+          [key,shareNoteFields.find(([field])=>field===key)[2](item)]));
+        return result;
+      });
+      shareBytes=JSON.stringify({format:"productbrain.selected-cases",status:"draft-proposal",cases},null,2)+"\n";
+      shareText.value=shareBytes;
+      shareReview.hidden=false;
+      shareText.focus();
+      shareText.scrollTop=0;
+      downloadShare.disabled=false;
+    });
+    downloadShare.addEventListener("click",()=>{
+      if(!shareBytes || downloadShare.disabled)return;
+      if(!shareIsCurrent()){
+        resetSharePreview();
+        shareStatus.textContent="This draft changed. Close and reopen the packet to review it again.";
+        return;
+      }
+      downloadText(shareBytes,"application/json","productbrain-selected-cases.json");
+    });
+    document.querySelector("#close-share-packet").addEventListener("click",()=>shareDialog.close());
+    shareDialog.addEventListener("close",()=>{
+      shareDraft=null;shareScope=null;shareChoices=[];
+      resetSharePreview();
+      shareCases.replaceChildren();
+      shareOpener.focus();
     });
     function fileMessage(message, isError = false) {
       fileStatus.textContent = message;

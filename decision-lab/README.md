@@ -261,3 +261,12 @@ offline guest whose outcome remains open. It verifies the exact selected
 revision, reopens it, downloads the reviewed file, then reopens the downloaded
 bytes in a fresh browser context with networking disabled. A portable card
 currently holds at most two cases; this is not a three-case workspace.
+
+**Share selected cases** creates a local JSON handoff preview, separate from
+the full decision file or Markdown brief. Nothing is preselected. Include
+only the cases and individual notes the recipient needs. The exact packet
+omits the decision title, saved history, case IDs, unselected notes, and
+evidence, but chosen free text can still contain private details. Open
+outcomes remain open, and the packet is a proposal, not approval. No agent
+is invoked and nothing is sent. Run `python decision-lab/test_share_packet.py`
+to verify the local download matches the preview and omits unrelated data.
