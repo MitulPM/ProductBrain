@@ -149,8 +149,9 @@ footer .frame{color:var(--muted);font-size:12px}footer .frame p{color:var(--soft
     }
     const vh=innerHeight, hero=opening.getBoundingClientRect(), bounds=steps.map(el=>el.getBoundingClientRect());
     const travel=clamp(-hero.top/Math.max(1,hero.height))*Math.min(hero.height,800);
-    const phase=clamp((vh*.62-bounds[0].top)/Math.max(1,bounds.at(-1).bottom-bounds[0].top));
-    const beat=Math.max(0,bounds.findLastIndex(box=>box.top<=vh*.62));
+    const phase=clamp((vh*.62-bounds[0].top)/Math.max(1,bounds[bounds.length-1].bottom-bounds[0].top));
+    let beat=0;
+    for(let i=1;i<bounds.length;i++)if(bounds[i].top<=vh*.62)beat=i;
     opening.style.setProperty("--light-y",String(travel*.15)+"px");
     opening.style.setProperty("--orbit-y",String(travel*.31)+"px");
     opening.style.setProperty("--object-y",String(travel*-.12)+"px");
