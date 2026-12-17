@@ -91,7 +91,10 @@ def run():
             p.keyboard.press("Enter")
             assert toggle.get_attribute("aria-expanded") == "true"
             assert region.get_by_role("listitem").count() == 1
+            citation = region.get_by_text("Source · Version 1",exact=True)
+            citation.click()
             assert expected in region.inner_text()
+            citation.click()
             assert region.locator("pre").text_content() == "Condition: Reviewer is outside the company\nPrevent: Allowing access without a named sponsor"
             assert row.get_by_text("Check whether these apply. They don’t override this case.",exact=True).is_visible()
             assert not any(forbidden in row.inner_text() for forbidden in ("UNDATED_EXCLUSION","PAYMENT_EXCLUSION","LATE_EXCLUSION"))
@@ -108,7 +111,10 @@ def run():
             preview = row.locator(".contrast-preview")
             assert "Reviewer is outside the company" in preview.inner_text()
             assert "Invite a reviewer" in preview.inner_text()
+            source = preview.get_by_text("Source · Version 1",exact=True)
+            source.click()
             assert expected in preview.inner_text()
+            source.click()
             assert preview.locator("pre").text_content() == "Prevent: Allowing access without a named sponsor"
             assert "Open. Decide after reviewing the case." in preview.inner_text()
             assert "Reviewer can read the pilot" not in preview.inner_text()
@@ -221,6 +227,7 @@ def run_grouping(capped=False):
             common = groups.filter(has_text="3 references, one recorded origin")
             assert common.count() == 1
             for i in range(3):
+                common.get_by_text(f"Source · Version {i+1}",exact=True).click()
                 assert records[i]["id"] in common.inner_text()
                 assert f"Keep: Exact statement {i+1}" in common.inner_text()
             assert records[3]["id"] not in common.inner_text()

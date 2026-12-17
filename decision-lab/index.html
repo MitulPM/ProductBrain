@@ -152,9 +152,17 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .context-exceptions ul{padding:0;margin:4px 0 0;list-style:none}
 .context-exceptions .origin-evidence{margin-top:8px;padding-inline-start:10px;border-inline-start:1px solid var(--line)}
 .context-exceptions .origin-evidence + .origin-evidence{margin-top:12px}
-.context-exceptions .contrast-preview{margin:12px 0;padding:10px 0 0;border-top:1px solid var(--line)}
+.context-exceptions .contrast-preview{margin:12px 0 18px;padding:12px 0 0;border-top:1px solid var(--line)}
+.context-matches .contrast-preview h4{font:450 clamp(24px,5vw,34px)/1.05 var(--display);letter-spacing:-.03em;margin:8px 4px 16px 0}
+.contrast-preview dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;margin:0 0 16px}
 .contrast-preview dt{font-size:12px;font-weight:650;color:var(--muted)}
-.contrast-preview dd{margin:2px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+.contrast-preview dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.contrast-preview .contrast-outcome{color:var(--ember)}
+.context-matches .contrast-preview pre{background:var(--wash);border-inline-start:2px solid var(--iris);padding:9px 12px;margin:8px 0 0}
+.context-exceptions .source-citation{color:var(--muted);font-size:12px}
+.context-exceptions .source-citation summary{color:var(--muted);cursor:pointer;min-height:32px;align-content:center}
+.context-exceptions .source-citation p{margin:0 0 8px}
+@media(max-width:455px){.contrast-preview dl{grid-template-columns:minmax(0,1fr);gap:10px}}
 .context-matches h4{margin:0;font-size:14px}
 .context-matches p{margin:3px 0;font-size:13px}
 .context-matches pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit;font-size:13px}
@@ -2596,6 +2604,16 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       notice.setAttribute("role","status");
       const list=document.createElement("ul");
       list.setAttribute("aria-label","Related safeguards");
+      const sourceDetails=({reference,versionLabel})=>{
+        const citation=document.createElement("details");
+        citation.className="source-citation";
+        const summary=document.createElement("summary");
+        summary.textContent="Source · "+versionLabel;
+        const identifiers=document.createElement("p");
+        identifiers.textContent=reference;
+        citation.append(summary,identifiers);
+        return citation;
+      };
       const preview=document.createElement("section");
       preview.className="contrast-preview";
       preview.hidden=true;
@@ -2618,31 +2636,36 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           ["Expected outcome","Open. Decide after reviewing the case."]
         ];
         for(const [name,value] of lines){
+          const field=document.createElement("div");
           const key=document.createElement("dt"),detail=document.createElement("dd");
           key.textContent=name;
           detail.textContent=value;
-          records.append(key,detail);
+          if(name==="Expected outcome")detail.className="contrast-outcome";
+          field.append(key,detail);
+          records.append(field);
         }
         const note=document.createElement("p");
         note.textContent=item?
-          "Basis for the comparison, not for the outcome: "+picked.reference:
+          "Saved safeguard for this comparison. It doesn’t set the outcome.":
           "This compares a possible case. No source verifies that it happens.";
         const basis=document.createElement("pre");
         basis.textContent=item?contextSafeguards(item).join("\n"):"";
         const back=document.createElement("button");
         back.type="button";
+        back.className="link";
         back.textContent="Back to related safeguards";
         back.addEventListener("click",()=>{
           preview.hidden=true;
           preview.replaceChildren();
           trigger.focus();
         });
-        preview.replaceChildren(title,records,note,...(item?[basis]:[]),back);
+        preview.replaceChildren(title,records,note,...(item?[basis,sourceDetails(picked)]:[]),back);
         preview.hidden=false;
         title.focus();
       };
       const hypothetical=document.createElement("button");
       hypothetical.type="button";
+      hypothetical.className="link";
       hypothetical.textContent="Explore an unverified contrast";
       hypothetical.addEventListener("click",()=>review(null,hypothetical));
       panel.append(notice,list,hypothetical,preview);
@@ -2669,15 +2692,13 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             groups.push(group);
             if(key)known.set(key,group);
           }
-          group.entries.push({item,reference:"Case "+item.id+" · Version "+(index+1)+" · "+record.id});
+          const versionLabel="Version "+(index+1);
+          group.entries.push({item,versionLabel,reference:"Case "+item.id+" · "+versionLabel+" · "+record.id});
         }
         const renderEntry=(el,entry)=>{
-          const {item,reference}=entry;
+          const {item}=entry;
           const title=document.createElement("strong");
           title.textContent=item.actor.trim()||"Saved case";
-          const citation=document.createElement("p");
-          citation.className="minor";
-          citation.textContent=reference;
           const quote=document.createElement("pre");
           quote.textContent=[
             item.condition.trim()?"Condition: "+item.condition:"",
@@ -2685,10 +2706,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           ].filter(Boolean).join("\n");
           const suggest=document.createElement("button");
           suggest.type="button";
+          suggest.className="link";
           suggest.textContent="Explore this contrast";
           suggest.setAttribute("aria-label","Explore contrast: "+title.textContent);
           suggest.addEventListener("click",()=>review(entry,suggest));
-          el.append(title,citation,quote,suggest);
+          el.append(title,quote,suggest,sourceDetails(entry));
         };
         list.replaceChildren(...groups.slice(0,3).map(group=>{
           const node=document.createElement("li");
