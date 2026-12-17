@@ -66,10 +66,18 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .product-list button span{overflow-wrap:anywhere;min-width:0}
 .product-list button small{white-space:nowrap;color:var(--muted)}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
-.version-list button{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;width:100%;overflow-wrap:anywhere}
+.version-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
+.version-list button{background:transparent;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere}
+.version-list button[data-preview-version]{min-width:0}
+.version-list button[data-open-version]{color:var(--iris)}
+.version-list button[data-preview-version] span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.version-list time{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+@media(max-width:350px){.version-list li{gap:2px}.version-list button{padding-inline:7px}}
 .version-list button[aria-pressed=true]{color:var(--iris);background:var(--wash)}
 #version-payload{height:min(12rem,27vh);font: .825rem/1.38 ui-monospace,monospace}
 #version-title-display{overflow-wrap:anywhere;margin-top:10px}
+.version-cases{padding-left:1.2rem;margin:8px 0;overflow-wrap:anywhere;font-size:14px}
+.version-cases li{margin-bottom:4px}
 .product-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:14px}
 @media(max-width:560px){.product-form{grid-template-columns:minmax(0,1fr)}.product-form button{justify-self:start}}
 .fixture-jump,.row-undo{display:none}
@@ -231,14 +239,17 @@ dialog .toolbar{margin-top:12px}
   </dialog>
   <dialog id="versions" aria-labelledby="versions-title">
     <h2 id="versions-title">Saved versions</h2>
-    <p>Opening a version here won’t change the working draft.</p>
+    <p>Preview a version, or open it to continue where you left off.</p>
     <ul id="version-list" class="version-list"></ul>
     <p class="minor" id="version-status" role="status"></p>
     <section id="version-view" hidden aria-labelledby="version-title-display">
-      <h3 id="version-title-display"></h3>
+      <h3 id="version-title-display" tabindex="-1"></h3>
       <p class="minor" id="version-parent"></p>
-      <label for="version-payload">Exact version contents</label>
-      <textarea id="version-payload" readonly wrap="off"></textarea>
+      <ul class="version-cases" id="version-cases" aria-label="Version cases"></ul>
+      <details class="details" id="version-raw">
+        <summary>Exact version contents</summary>
+        <textarea id="version-payload" aria-label="Exact version contents" readonly wrap="off"></textarea>
+      </details>
       <button type="button" id="continue-version">Use this version as draft</button>
     </section>
     <div class="toolbar"><button type="button" id="close-versions" autofocus>Back</button></div>
@@ -423,7 +434,12 @@ dialog .toolbar{margin-top:12px}
     let pendingFile = null;
     let reviewedText = "";
     let reviewedScope = null;
+    let reviewedCaseId = null;
+    let reviewedParent = null;
     let reviewGeneration = 0;
+    const selectedCases = new Map();
+    let replaceReturnFocus=null;
+    let openedCaseFocus=null;
     const revisionBases = new Map(); // Only revisions explicitly saved or opened in this page.
     const revisionLimit = 12;
     const revisionBytesLimit = 1048576;
@@ -434,6 +450,8 @@ dialog .toolbar{margin-top:12px}
     const versionStatus=document.querySelector("#version-status");
     const versionView=document.querySelector("#version-view");
     const versionPayload=document.querySelector("#version-payload");
+    const versionCases=document.querySelector("#version-cases");
+    const versionRaw=document.querySelector("#version-raw");
     const entryVersions=document.querySelector("#entry-versions");
     const versionTitle=document.querySelector("#version-title-display");
     const versionParent=document.querySelector("#version-parent");
@@ -702,6 +720,8 @@ dialog .toolbar{margin-top:12px}
         title.id = "situation-" + item.id;
         title.textContent = "Situation " + (index + 1);
         card.setAttribute("aria-labelledby",title.id);
+        card.dataset.caseId=item.id;
+        card.addEventListener("focusin",()=>selectedCases.set(activeDraftKey(),item.id));
         const status = card.querySelector(".case-status");
         const outcome = card.querySelector('[data-field="outcome"]');
         status.id = "outcome-status-" + item.id;
@@ -1031,10 +1051,12 @@ dialog .toolbar{margin-top:12px}
       fileStatus.classList.toggle("error", isError);
       fileStatus.hidden = !message;
     }
-    function installDraft(next,base=null) {
+    function installDraft(next,base=null,selectedCase=null) {
       const key=activeDraftKey();
       if(base)revisionBases.set(key,base);
       else revisionBases.delete(key);
+      selectedCases.delete(key);
+      if(selectedCase && next.cases.some(item=>item.id===selectedCase))selectedCases.set(key,selectedCase);
       discardedTrials.clear();
       draft = normalizeDraft(next);
       hideExample();
@@ -1051,6 +1073,9 @@ dialog .toolbar{margin-top:12px}
     function openDecisionReview(event) {
       reviewOpener=event.currentTarget;
       reviewedScope=activeDraftKey();
+      reviewedParent=revisionBases.get(reviewedScope)??null;
+      const lastCase=selectedCases.get(reviewedScope);
+      reviewedCaseId=draft.cases.some(item=>item.id===lastCase)?lastCase:draft.cases[0].id;
       reviewGeneration++;
       reviewedText=decisionText();
       filePreview.value=reviewedText;
@@ -1068,6 +1093,8 @@ dialog .toolbar{margin-top:12px}
     review.addEventListener("close", () => {
       reviewedText = "";
       reviewedScope = null;
+      reviewedCaseId = null;
+      reviewedParent = null;
       reviewGeneration++;
       filePreview.value = "";
       reviewOpener?.focus();
@@ -1110,7 +1137,9 @@ dialog .toolbar{margin-top:12px}
           (raw!==null && utf8.encode(raw).length>revisionBytesLimit))throw new Error("The saved version list could not be read.");
       const prior=new Set();
       for(const item of items){
-        if(!hasKeys(item,["id","parent","created","digest","text"]) || !isId(item.id) || prior.has(item.id) ||
+        const keys=["id","parent","created","digest","text"];
+        if(!hasKeys(item,keys) && (!hasKeys(item,[...keys,"caseId"]) || !isId(item.caseId)))throw new Error("The saved version list could not be read.");
+        if(!isId(item.id) || prior.has(item.id) ||
           (item.parent!==null && !prior.has(item.parent)) || typeof item.digest!=="string" ||
           !/^[0-9a-f]{64}$/.test(item.digest) || !isText(item.text,maxBytes) ||
           typeof item.created!=="number" || !Number.isSafeInteger(item.created) ||
@@ -1128,18 +1157,23 @@ dialog .toolbar{margin-top:12px}
       const scope=reviewedScope;
       const generation=reviewGeneration;
       const bytes=reviewedText;
-      const parent=revisionBases.get(scope)??null;
+      const parent=reviewedParent;
+      const caseId=reviewedCaseId;
       keepVersion.disabled=true;
       try{
         if(products.active!==null && (catalogWarning || !catalogWritable))throw new Error("This product isn’t saved in this tab.");
         const key=revisionStorageKey(scope);
         const {raw,items}=readVersions(scope);
         if(items.length>=revisionLimit)throw new Error("This product has reached its saved version limit.");
+        if(parent){
+          const previous=items.find(item=>item.id===parent);
+          if(!previous || await contentDigest(previous.text)!==previous.digest)
+            throw new Error("The previous saved version can’t be verified.");
+        }
         const digest=await contentDigest(bytes);
         if(!review.open || generation!==reviewGeneration || scope!==activeDraftKey())return;
         if(sessionStorage.getItem(key)!==raw)throw new Error("Saved versions changed. Review this draft and try again.");
-        if(parent && !items.some(item=>item.id===parent))throw new Error("The previous saved version is unavailable.");
-        const record={id:newId(),parent,created:Date.now(),digest,text:bytes};
+        const record={id:newId(),parent,created:Date.now(),digest,text:bytes,caseId};
         const next=JSON.stringify([...items,record]);
         if(utf8.encode(next).length>revisionBytesLimit)throw new Error("There isn’t enough space for another version in this product.");
         sessionStorage.setItem(key,next);
@@ -1157,10 +1191,33 @@ dialog .toolbar{margin-top:12px}
       chosenVersion=value;
       versionView.hidden=!value;
       versionPayload.value=value?.record.text??"";
-      versionTitle.textContent=value?"Version "+(value.index+1):"";
+      versionRaw.open=false;
+      versionCases.replaceChildren();
+      if(value)for(const [i,item] of value.parsed.cases.entries()){
+        const row=document.createElement("li");
+        const label=document.createElement("strong");
+        label.textContent=item.actor.trim()||"Case "+(i+1);
+        row.append(label," · "+(item.outcome.trim()||"No outcome entered"));
+        versionCases.append(row);
+      }
+      versionTitle.textContent=value?versionTitleText(value.index,value.parsed.change):"";
       versionParent.textContent=value ?
         value.parentIndex===-1?"No linked parent":"Based on version "+(value.parentIndex+1) : "";
       reviseFrom.disabled=!value;
+    }
+    const versionDate=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
+    function versionTitleText(index,title) {
+      return "Version "+(index+1)+(title.trim()?" · "+title.trim():"");
+    }
+    function requestVersionDraft({scope,parsed,record,index}) {
+      if(scope!==activeDraftKey())return;
+      const caseId=parsed.cases.some(item=>item.id===record.caseId)?record.caseId:parsed.cases[0].id;
+      importAttempt++;
+      pendingFile={draft:parsed,key:scope,base:record.id,caseId};
+      replaceReturnFocus=versionsOpener;
+      replaceDestination.textContent="Version "+(index+1)+" will replace the working draft. The saved version stays unchanged.";
+      versionsDialog.close();
+      replace.showModal();
     }
     function showVersions(event) {
       versionsOpener=event.currentTarget;
@@ -1172,31 +1229,51 @@ dialog .toolbar{margin-top:12px}
       try{
         const {items}=readVersions(scope);
         if(!items.length)versionStatus.textContent="No saved versions in this product.";
-        for(const [index,record] of items.entries()){
+        for(let index=items.length-1;index>=0;index--){
+          const record=items[index];
           const row=document.createElement("li");
           const button=document.createElement("button");
-          button.textContent="Version "+(index+1);
-          button.type="button";
+          const open=document.createElement("button");
+          const title=document.createElement("span");
+          const date=document.createElement("time");
+          let name="Version "+(index+1);
+          try { name=versionTitleText(index,parsedDecision(record.text).change); }
+          catch { /* Use the number, never show invalid data. */ }
+          title.textContent=name;
+          date.dateTime=new Date(record.created).toISOString();
+          date.textContent=versionDate.format(record.created);
+          button.type=open.type="button";
+          button.dataset.previewVersion="";
+          open.dataset.openVersion="";
+          button.setAttribute("aria-label","Preview "+name);
           button.setAttribute("aria-pressed","false");
-          button.addEventListener("click",async()=>{
+          open.setAttribute("aria-label","Open "+name);
+          open.textContent="Open";
+          button.append(title,date);
+          const select=async(asDraft)=>{
             const request=++versionGeneration;
             setVersionSelection();
-            for(const other of versionList.querySelectorAll("button"))other.setAttribute("aria-pressed","false");
+            for(const other of versionList.querySelectorAll("[data-preview-version]"))other.setAttribute("aria-pressed","false");
             versionStatus.textContent="Checking version…";
             try{
               if(await contentDigest(record.text)!==record.digest)throw new Error("This version’s contents no longer match its saved copy.");
               const parsed=parsedDecision(record.text);
               if(!versionsDialog.open || request!==versionGeneration || scope!==activeDraftKey())return;
-              const parentIndex=items.findIndex(item=>item.id===record.parent);
-              setVersionSelection({scope,index,parentIndex,record,parsed});
-              button.setAttribute("aria-pressed","true");
-              versionStatus.textContent="";
-              versionPayload.focus();
+              const value={scope,index,parentIndex:items.findIndex(item=>item.id===record.parent),record,parsed};
+              if(asDraft)requestVersionDraft(value);
+              else{
+                setVersionSelection(value);
+                button.setAttribute("aria-pressed","true");
+                versionStatus.textContent="";
+                versionTitle.focus();
+              }
             }catch(error){
               if(versionsDialog.open && request===versionGeneration)versionStatus.textContent=error.message;
             }
-          });
-          row.append(button);versionList.append(row);
+          };
+          button.addEventListener("click",()=>select(false));
+          open.addEventListener("click",()=>select(true));
+          row.append(button,open);versionList.append(row);
         }
       }catch{versionStatus.textContent="The saved version list could not be read.";}
       if(opened===versionGeneration)versionsDialog.showModal();
@@ -1211,11 +1288,7 @@ dialog .toolbar{margin-top:12px}
     });
     reviseFrom.addEventListener("click",()=>{
       if(!chosenVersion || chosenVersion.scope!==activeDraftKey())return;
-      const {scope,parsed,record,index}=chosenVersion;
-      pendingFile={draft:parsed,key:scope,base:record.id};
-      replaceDestination.textContent="Version "+(index+1)+" will replace the working draft. The saved version stays unchanged.";
-      versionsDialog.close();
-      replace.showModal();
+      requestVersionDraft(chosenVersion);
     });
     document.querySelector("#open").addEventListener("click", () => file.click());
     file.addEventListener("change", async () => {
@@ -1258,12 +1331,20 @@ dialog .toolbar{margin-top:12px}
     });
     document.querySelector("#cancel-open").addEventListener("click", () => replace.close());
     document.querySelector("#confirm-open").addEventListener("click", () => {
-      if (pendingFile?.key===activeDraftKey()) installDraft(pendingFile.draft,pendingFile.base??null);
+      if (pendingFile?.key===activeDraftKey()){
+        const {draft:next,base,caseId}=pendingFile;
+        installDraft(next,base??null,caseId??null);
+        openedCaseFocus=caseId || null;
+      }
       replace.close();
     });
     replace.addEventListener("close", () => {
       pendingFile = null;
-      document.querySelector("#open").focus();
+      const resume=openedCaseFocus ?
+        Array.from(situations.children).find(card=>card.dataset.caseId===openedCaseFocus)?.querySelector('[data-field="actor"]') : null;
+      (resume??replaceReturnFocus??document.querySelector("#open")).focus();
+      openedCaseFocus=null;
+      replaceReturnFocus=null;
     });
     render();
 

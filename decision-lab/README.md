@@ -99,3 +99,8 @@ The parent is recorded only when you explicitly save or open a version in the
 current page; after a reload, open a saved version again to link a successor.
 A digest checks stored content, not who approved it. History is limited and
 local to this browser tab; keep a separate downloaded decision file for backup.
+
+Saved versions are shown most recent first with the title and save time.
+“Open” confirms that the working draft will be replaced, verifies the original
+content, and returns to the case that was selected when the version was kept.
+Older versions without a saved selection open at the first case.
