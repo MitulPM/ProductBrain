@@ -119,3 +119,11 @@ to that recipient only, not proof of team-wide awareness, understanding or
 policy approval. References are not automatically opened or verified. Earlier
 v9 date-only notes stay visible but do not count as a receipt. Drafts with a
 receipt claim use v10.
+
+A case can attach an exact passage from its original text attachment. Choose
+the first and last line, both inclusive. Opening verifies the original
+source bytes against their stored digest before showing or downloading the
+passage. A revised copy is kept separately and does not change the attached
+passage or inherit the original dates or receipt. Exact file and passage bytes
+preserve line endings. This is integrity checking, not source authentication.
+Drafts with an attached passage use v11; existing drafts remain readable.

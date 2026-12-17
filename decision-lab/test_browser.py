@@ -777,6 +777,62 @@ def run():
                     archive.get_by_text("Date noted in an older draft: 2022-02-02.",exact=False).wait_for()
                     assert archive.get_by_text("Receipt unknown.",exact=True).is_visible()
                     assert not (receipt_requests or receipt_errors or reopened_requests or reopened_errors or archive_requests or archive_errors)
+                    quote, quote_requests, quote_errors=new_page(browser.new_context(accept_downloads=True))
+                    quote.set_viewport_size({"width":390,"height":800})
+                    quote.get_by_role("button",name="Add a case").click()
+                    quote.get_by_text("Add a basis",exact=True).click()
+                    quote.get_by_text("Document dates",exact=True).click()
+                    quote.get_by_label("Document date",exact=True).fill("2021-01-01")
+                    original=b"\xef\xbb\xbfOld policy\r\nGuests can view <em>approved</em> folders.\r\nPaid editors retain access.\r\n"
+                    changed=b"New policy\r\nGuests may comment.\r\nPaid editors retain access.\r\n"
+                    quote.locator("[data-source-file]").set_input_files({"name":"policy.txt","mimeType":"text/plain","buffer":original})
+                    quote.get_by_text("Added to this draft:",exact=False).wait_for()
+                    quote.get_by_text("Attach a passage",exact=True).click()
+                    quote.get_by_label("First line").fill("3")
+                    quote.get_by_label("Last line").fill("2")
+                    quote.get_by_role("button",name="Attach these lines").click()
+                    assert quote.get_by_text("Enter a valid first and last line.",exact=True).is_visible()
+                    quote.get_by_label("First line").fill("2")
+                    quote.get_by_label("Last line").fill("3")
+                    quote.get_by_role("button",name="Attach these lines").click()
+                    opener=quote.get_by_role("button",name="Open original passage")
+                    opener.wait_for()
+                    quote.get_by_role("button",name="Attach a revised copy").wait_for()
+                    quote.locator("[data-source-file]").set_input_files({"name":"policy.txt","mimeType":"text/plain","buffer":changed})
+                    quote.get_by_text("Revised copy (not cited)",exact=True).click()
+                    assert "Guests may comment" in quote.locator("[data-later-bytes]").text_content()
+                    opener.click()
+                    exact=quote.get_by_label("Original passage",exact=True)
+                    assert "Guests can view" in exact.text_content() and "Guests may comment" not in exact.text_content()
+                    assert "Paid editors retain access" in exact.text_content()
+                    assert quote.locator("[data-passage-text] em").count()==0
+                    with quote.expect_download() as passage_file:
+                        quote.get_by_role("button",name="Download exact passage").click()
+                    assert Path(passage_file.value.path()).read_bytes()==original.split(b"\r\n",1)[1]
+                    assert quote.get_by_label("Document date",exact=True).input_value()=="2021-01-01"
+                    assert quote.get_by_label("What should happen?").input_value()==""
+                    quote.get_by_role("button",name="Review and save file").click()
+                    with quote.expect_download() as quote_file:
+                        quote.get_by_role("button",name="Download decision").click()
+                    v11=Path(quote_file.value.path()).read_bytes()
+                    packet=json.loads(v11)
+                    assert packet["schemaVersion"]==11
+                    stored=packet["draft"]["cases"][0]
+                    assert stored["citation"]=={"sourceId":stored["timeline"]["source"]["id"],"start":2,"end":3,"digest":hashlib.sha256(original).hexdigest()}
+                    assert base64.b64decode(stored["timeline"]["source"]["bytes"])==original
+                    assert base64.b64decode(stored["laterSource"]["bytes"])==changed
+                    quoted, quoted_requests, quoted_errors=new_page(browser.new_context())
+                    quoted.locator("#file").set_input_files({"name":"v11.json","mimeType":"application/json","buffer":v11})
+                    quoted.get_by_role("button",name="Open original passage").click()
+                    assert "Guests can view" in quoted.get_by_label("Original passage",exact=True).text_content()
+                    forged=json.loads(v11)
+                    forged["draft"]["cases"][0]["timeline"]["source"]["bytes"]=base64.b64encode(changed).decode()
+                    forged_page, forged_requests, forged_errors=new_page(browser.new_context())
+                    forged_page.locator("#file").set_input_files({"name":"untrusted.json","mimeType":"application/json","buffer":json.dumps(forged).encode()})
+                    forged_page.get_by_role("button",name="Open original passage").click()
+                    forged_page.get_by_text("This copy no longer matches the cited source.",exact=True).wait_for()
+                    assert not forged_page.get_by_role("button",name="Download exact passage").is_visible()
+                    assert not (quote_requests or quote_errors or quoted_requests or quoted_errors or forged_requests or forged_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

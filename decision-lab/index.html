@@ -116,6 +116,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .receipt-note>label{margin-top:8px}
 .receipt-state{overflow-wrap:anywhere}
 .source-label{display:block;margin:6px 0;overflow-wrap:anywhere}
+.passage-picker{margin:6px 0 8px}
+.passage-picker input{max-width:12ch}
+.passage-view{border-left:2px solid var(--iris);margin-top:10px;padding-left:10px}
+.passage-view p{overflow-wrap:anywhere}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
 .open-question>label{max-width:52ch;margin-top:8px}
 .question-actions{margin-top:9px}
@@ -360,8 +364,35 @@ dialog .toolbar{margin-top:12px}
             <details class="details">
               <summary>Show file text</summary>
               <pre class="source-bytes" data-source-bytes></pre>
+              <details class="details">
+                <summary>Show line numbers</summary>
+                <pre class="source-bytes" data-source-numbered></pre>
+              </details>
+            </details>
+            <details class="details passage-picker" data-passage-picker>
+              <summary>Attach a passage</summary>
+              <p class="minor" data-line-count></p>
+              <div class="case-details">
+                <label>First line<input type="number" min="1" step="1" data-line-start></label>
+                <label>Last line<input type="number" min="1" step="1" data-line-end></label>
+              </div>
+              <div class="toolbar"><button type="button" data-keep-passage>Attach these lines</button></div>
             </details>
           </div>
+          <details class="details" data-later-source hidden>
+            <summary>Revised copy (not cited)</summary>
+            <strong class="source-label" data-later-name></strong>
+            <pre class="source-bytes" data-later-bytes></pre>
+          </details>
+          <div class="passage-view" data-passage-view hidden>
+            <button class="quiet" type="button" data-open-passage>Open original passage</button>
+            <p class="minor" data-passage-location></p>
+            <section data-passage-result hidden>
+              <pre class="source-bytes" data-passage-text tabindex="-1" aria-label="Original passage"></pre>
+              <button class="quiet" type="button" data-download-passage>Download exact passage</button>
+            </section>
+          </div>
+          <p class="minor" data-passage-status role="status"></p>
         </details>
       </details>
       <details class="details claim-comparison">
@@ -515,7 +546,7 @@ dialog .toolbar{margin-top:12px}
     const blankChoice = () => ({chosen:"",reason:"",rejected:"",reconsider:""});
     const blankTimeline = ()=>({document:"",effective:"",received:"",source:null});
     const blankReceipt = ()=>({recipient:"",date:"",reference:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt()});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -523,7 +554,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"],10:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"],10:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt"],11:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt","citation","laterSource"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -551,12 +582,12 @@ dialog .toolbar{margin-top:12px}
     const validDay = value => value==="" || (typeof value==="string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) &&
       Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value);
     const validInstant = value => typeof value==="string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
-    function decodeSource(base64) {
+    function decodeSource(base64,includeBOM=false) {
       if(!isText(base64,Math.ceil(sourceLimit/3)*4) || !base64)return null;
       try{
         const bytes=atob(base64);
         if(!bytes.length || bytes.length>sourceLimit || btoa(bytes)!==base64)return null;
-        const text=new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(bytes,char=>char.charCodeAt(0)));
+        const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:includeBOM}).decode(Uint8Array.from(bytes,char=>char.charCodeAt(0)));
         return /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)?null:text;
       }catch{return null;}
     }
@@ -566,21 +597,32 @@ dialog .toolbar{margin-top:12px}
       validDay(value.document) && validDay(value.effective) && validDay(value.received) && isTimeSource(value.source);
     const isReceipt = value => hasKeys(value,["recipient","date","reference"]) && isText(value.recipient,160) &&
       validDay(value.date) && isText(value.reference,500);
+    function sourceLines(source) {
+      const text=decodeSource(source.bytes,true);
+      if(!text)return [];
+      return (text.match(/[^\r\n\u0085\u2028\u2029]*(?:\r\n|[\r\n\u0085\u2028\u2029]|$)/gu)??[]).filter(Boolean);
+    }
+    const validRange = (start,end,total)=>Number.isInteger(start) && Number.isInteger(end) && start>=1 && end>=start && end<=total;
+    const isCitation = (value,source) => value===null || (hasKeys(value,["sourceId","start","end","digest"]) && !!source &&
+      source.id===value.sourceId && typeof value.digest==="string" && /^[0-9a-f]{64}$/.test(value.digest) &&
+      validRange(value.start,value.end,sourceLines(source).length));
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
       (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
-      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline)) && (version<10 || isReceipt(c.receipt));
+      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline)) && (version<10 || isReceipt(c.receipt)) && (version<11 || (isCitation(c.citation,c.timeline.source) && isTimeSource(c.laterSource) &&
+        (!c.laterSource || (!!c.citation && c.laterSource.id!==c.citation.sourceId))));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6,7,8,9,10];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline(),receipt:c.receipt??blankReceipt()}))});
+    const supportedVersions = [1,2,3,4,5,6,7,8,9,10,11];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline(),receipt:c.receipt??blankReceipt(),citation:c.citation??null,laterSource:c.laterSource??null}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasCitation = c=>c.citation!==null;
     const hasReceipt = c=>Object.values(c.receipt).some(Boolean);
     const hasTimeline = c=>Object.values(c.timeline).some(Boolean);
     const hasDecisionNote = c => Object.values(c.decisionNote).some(Boolean);
@@ -613,7 +655,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c) || hasReceipt(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c) || hasReceipt(c) || hasCitation(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -832,7 +874,7 @@ dialog .toolbar{margin-top:12px}
         basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
-        basis.open=hasTimeline(item) || hasReceipt(item);
+        basis.open=hasTimeline(item) || hasReceipt(item) || hasCitation(item);
         mountTimeline(basis,item);
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
@@ -869,10 +911,17 @@ dialog .toolbar{margin-top:12px}
       const attachedText=panel.querySelector("[data-source-time]");
       const importedText=panel.querySelector("[data-current-import]");
       let busy=false;
+      const updatePassage=mountPassage(panel,item);
       const update=()=>{
         const source=dates.source;
-        button.hidden=!!source;
+        button.hidden=!!source && (!item.citation || !!item.laterSource);
+        button.textContent=source?"Attach a revised copy":"Attach a text file";
+        const later=panel.querySelector("[data-later-source]");
+        later.hidden=!item.laterSource;
+        panel.querySelector("[data-later-name]").textContent=item.laterSource?.title??"";
+        panel.querySelector("[data-later-bytes]").textContent=item.laterSource?decodeSource(item.laterSource.bytes):"";
         view.hidden=!source;
+        updatePassage();
         if(!source)return;
         panel.querySelector("[data-source-name]").textContent=source.title;
         const observed=observedSources.has(source);
@@ -882,8 +931,10 @@ dialog .toolbar{margin-top:12px}
         importedText.hidden=!opened;
         showEvidenceTime(importedText,"Imported to this tab: ",opened);
         panel.querySelector("[data-source-bytes]").textContent=decodeSource(source.bytes);
+        panel.querySelector("[data-source-numbered]").textContent=sourceLines(source)
+          .map((line,index)=>(index+1)+"  "+line.replace(/(?:\r\n|[\r\n\u0085\u2028\u2029])$/u,"")).join("\n");
       };
-      panel.open=hasTimeline(item) || hasReceipt(item);
+      panel.open=hasTimeline(item) || hasReceipt(item) || hasCitation(item);
       mountReceipt(panel,item);
       for(const input of panel.querySelectorAll("[data-source-date]")){
         const key=input.dataset.sourceDate;
@@ -897,7 +948,7 @@ dialog .toolbar{margin-top:12px}
       chooser.addEventListener("change",async()=>{
         const selected=chooser.files?.[0];
         chooser.value="";
-        if(!selected || busy || dates.source)return;
+        if(!selected || busy || (dates.source && (!item.citation || item.laterSource)))return;
         const scope=activeDraftKey(),current=draft;
         const validTarget=()=>panel.isConnected && current===draft && scope===activeDraftKey();
         busy=true;
@@ -912,14 +963,90 @@ dialog .toolbar{margin-top:12px}
           if(decodeSource(packed)===null)throw new Error("The file must contain readable UTF-8 text.");
           const source={id:newId(),title:selected.name.slice(0,180),bytes:packed,recordedAt:new Date().toISOString()};
           observedSources.add(source);
-          dates.source=source;
+          const isRevision=!!dates.source;
+          if(isRevision)item.laterSource=source;
+          else dates.source=source;
           update();persist();
-          panel.querySelector("[data-source-name]").setAttribute("tabindex","-1");
-          panel.querySelector("[data-source-name]").focus();
+          const focus=panel.querySelector(isRevision?"[data-later-source] summary":"[data-source-name]");
+          if(!isRevision)focus.setAttribute("tabindex","-1");
+          focus.focus();
         }catch(error){if(validTarget())status.textContent=error.message;}
         finally{busy=false;button.disabled=false;}
       });
       update();
+    }
+    function mountPassage(panel,item) {
+      const picker=panel.querySelector("[data-passage-picker]");
+      const start=panel.querySelector("[data-line-start]");
+      const end=panel.querySelector("[data-line-end]");
+      const keep=panel.querySelector("[data-keep-passage]");
+      const current=panel.querySelector("[data-passage-view]");
+      const open=panel.querySelector("[data-open-passage]");
+      const where=panel.querySelector("[data-passage-location]");
+      const status=panel.querySelector("[data-passage-status]");
+      const result=panel.querySelector("[data-passage-result]");
+      const passage=panel.querySelector("[data-passage-text]");
+      const download=panel.querySelector("[data-download-passage]");
+      const draftAtMount=draft;
+      const scope=activeDraftKey();
+      const isCurrent=()=>panel.isConnected && draftAtMount===draft && scope===activeDraftKey();
+      let exactPassage=null;
+      const update=()=>{
+        const cite=item.citation;
+        picker.hidden=!!cite || !item.timeline.source;
+        current.hidden=!cite;
+        if(cite)where.textContent=item.timeline.source.title+" · Lines "+cite.start+"–"+cite.end;
+        if(!item.timeline.source)return;
+        const total=sourceLines(item.timeline.source).length;
+        start.max=end.max=String(total);
+        panel.querySelector("[data-line-count]").textContent="Choose both endpoints, from line 1 to "+total+".";
+      };
+      keep.addEventListener("click",async()=>{
+        const source=item.timeline.source;
+        if(!source || item.citation || keep.disabled)return;
+        const first=start.valueAsNumber,last=end.valueAsNumber;
+        if(!validRange(first,last,sourceLines(source).length)){
+          status.textContent="Enter a valid first and last line.";
+          return;
+        }
+        keep.disabled=true;
+        try{
+          const digest=await sourceDigest(source);
+          if(!isCurrent() || source!==item.timeline.source || item.citation)return;
+          item.citation={sourceId:source.id,start:first,end:last,digest};
+          status.textContent="Passage attached to this case.";
+          update();
+          const attach=panel.querySelector("[data-attach-source]");
+          attach.hidden=false;
+          attach.textContent="Attach a revised copy";
+          persist();open.focus();
+        }catch{if(isCurrent())status.textContent="This browser couldn’t verify the source bytes.";}
+        finally{keep.disabled=false;}
+      });
+      open.addEventListener("click",async()=>{
+        const cite=item.citation;
+        if(!cite || open.disabled)return;
+        open.disabled=true;
+        exactPassage=null;
+        result.hidden=true;
+        status.textContent="Checking the original source…";
+        try{
+          const origin=item.timeline.source;
+          if(!origin || origin.id!==cite.sourceId || await sourceDigest(origin)!==cite.digest)
+            throw new Error("This copy no longer matches the cited source.");
+          if(!isCurrent() || cite!==item.citation || origin!==item.timeline.source)return;
+          exactPassage=sourceLines(origin).slice(cite.start-1,cite.end).join("");
+          passage.textContent=exactPassage;
+          result.hidden=false;
+          status.textContent="";
+          passage.focus();
+        }catch(error){if(isCurrent())status.textContent=error.message;}
+        finally{open.disabled=false;}
+      });
+      download.addEventListener("click",()=>{
+        if(exactPassage!==null && isCurrent())downloadText(exactPassage,"text/plain","productbrain-original-passage.txt");
+      });
+      return update;
     }
     function mountReceipt(panel,item) {
       const fields=panel.querySelector(".receipt-note");
@@ -1137,7 +1264,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -1234,7 +1361,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     function decisionText() {
-      const version = draft.cases.some(hasReceipt) ? 10 : draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasCitation) ? 11 : draft.cases.some(hasReceipt) ? 10 : draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       return JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
     }
@@ -1286,11 +1413,13 @@ dialog .toolbar{margin-top:12px}
     });
     const utf8=new TextEncoder();
     const revisionStorageKey=scope=>scope+".versions.v1";
-    async function contentDigest(value) {
-      if(!crypto.subtle)throw new Error("This browser can’t check version integrity.");
-      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",utf8.encode(value))),
+    async function bytesDigest(bytes) {
+      if(!crypto.subtle)throw new Error("This browser can’t check the saved bytes.");
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
         byte=>byte.toString(16).padStart(2,"0")).join("");
     }
+    const contentDigest=value=>bytesDigest(utf8.encode(value));
+    const sourceDigest=source=>bytesDigest(Uint8Array.from(atob(source.bytes),char=>char.charCodeAt(0)));
     function parsedDecision(text) {
       const packet=JSON.parse(text);
       if(!hasKeys(packet,["format","schemaVersion","draft"]) ||
