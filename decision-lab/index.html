@@ -76,6 +76,10 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .baseline-outcomes dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0}
 .baseline-outcomes dt{font-size:12px;color:var(--muted);font-weight:620}
 .baseline-outcomes dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.outcome-delta{display:inline-block;font-size:12px;font-weight:680;margin-top:4px;color:var(--muted)}
+.outcome-delta[data-state="changed"],.outcome-delta[data-state="added"]{color:var(--iris)}
+.outcome-delta[data-state="unresolved"],.outcome-delta[data-state="removed"]{color:var(--ember)}
+.outcome-delta[data-state="unchanged"]{color:var(--pine)}
 .baseline-outcomes .former{font-size:12px;margin-top:4px}
 @media(max-width:650px){.baseline-outcomes>li{grid-template-columns:minmax(0,1fr)}}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
@@ -1667,6 +1671,12 @@ dialog .toolbar{margin-top:12px}
       column.append(term,result);
       return column;
     }
+    function outcomeDelta(before,after) {
+      if(!before)return ["added",after.outcome.trim()?"Added":"Added · unresolved"];
+      if(!after)return ["removed","Removed"];
+      if(!before.outcome.trim() || !after.outcome.trim())return ["unresolved","Unresolved"];
+      return before.outcome===after.outcome?["unchanged","Unchanged"]:["changed","Changed"];
+    }
     function renderOutcomes(value) {
       baselineOutcomes.replaceChildren();
       if(!value)return;
@@ -1675,7 +1685,10 @@ dialog .toolbar{margin-top:12px}
         const identity=document.createElement("div");
         const actor=document.createElement("h3");
         actor.textContent=(after??before).actor.trim() || "Case "+(i+1);
-        identity.append(actor);
+        const delta=document.createElement("span");
+        delta.className="outcome-delta";
+        [delta.dataset.state,delta.textContent]=outcomeDelta(before,after);
+        identity.append(actor,delta);
         if(before?.actor.trim() && after && before.actor.trim()!==after.actor.trim()){
           const former=document.createElement("span");
           former.className="minor former";

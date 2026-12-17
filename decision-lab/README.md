@@ -152,3 +152,8 @@ product and lasts until the page reloads.
 The comparison pairs cases by their saved identity, not their name or order.
 It shows the saved and working outcomes as entered. A renamed case keeps its
 pair and shows its saved name; unrelated cases aren’t paired by resemblance.
+
+A case can be added or removed, or its entered outcome can change or stay
+unchanged. If either side of a matched case lacks an outcome, the comparison
+shows “Unresolved,” even if both are empty. An added case can also be
+unresolved. These labels compare draft text, not policy or permission.

@@ -658,7 +658,7 @@ def run():
                     band=versions.get_by_role("region",name="Compare with a saved version")
                     assert band.get_by_text("Baseline: Version 1",exact=False).is_visible()
                     assert band.get_by_text("Alternative: Working draft",exact=True).is_visible()
-                    assert band.get_by_role("heading").evaluate("(el)=>el===document.activeElement")
+                    assert band.get_by_role("heading",name="Compare with a saved version").evaluate("(el)=>el===document.activeElement")
                     assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
                     assert json.loads(versions.evaluate("(key)=>sessionStorage.getItem(key)",storage_name))==updated
                     versions.get_by_role("button",name="Change baseline").click()
@@ -719,6 +719,33 @@ def run():
                     assert outcome_rows()==[["Can choose Friday","Can choose Thursday\n   or Friday"],expected[1]]
                     p_two.get_by_label("What should happen?").fill("")
                     assert outcome_rows()==[["Can choose Friday","No outcome entered"],expected[1]]
+                    def deltas():
+                        return pairing.locator(".outcome-delta").all_text_contents()
+                    assert deltas()==["Unresolved","Unchanged"]
+                    p_two.get_by_label("What should happen?").fill("Can choose Thursday")
+                    assert deltas()==["Changed","Unchanged"]
+                    if os.environ.get("PB_BASELINE_CAPTURE"):
+                        for width in (320, 1440):
+                            pairing.set_viewport_size({"width":width,"height":900})
+                            band=pairing.get_by_role("region",name="Compare with a saved version")
+                            band.scroll_into_view_if_needed()
+                            pairing.screenshot(path=f"{os.environ['PB_BASELINE_CAPTURE']}-{width}.png")
+                    original["draft"]["cases"][1]["id"]="07"*16
+                    original["draft"]["cases"][1]["outcome"]="   "
+                    pairing.locator("#file").set_input_files({"name":"replacement.json","mimeType":"application/json","buffer":json.dumps(original).encode()})
+                    pairing.get_by_role("button",name="Replace draft").click()
+                    assert deltas()==["Removed","Unchanged","Added · unresolved"]
+                    assert outcome_rows()==[["Can choose Friday","No case in this version"],expected[1],["No case in this version","No outcome entered"]]
+                    p_two.get_by_label("What should happen?").fill("Can choose Saturday")
+                    assert deltas()==["Removed","Unchanged","Added"]
+                    for width in (320,390,768,1280,1440):
+                        pairing.set_viewport_size({"width":width,"height":820})
+                        assert pairing.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                    p_two.get_by_label("What should happen?").fill("LongSentenceWithoutSpaces"*44)
+                    for zoom in (2,4):
+                        pairing.locator("html").evaluate("(el,z)=>el.style.zoom=z",zoom)
+                        assert pairing.locator("#baseline-band").evaluate("(el)=>el.scrollWidth<=el.clientWidth")
+                    pairing.locator("html").evaluate("(el)=>el.style.zoom=''")
                     assert not (pairing_requests or pairing_errors)
                     intent_ctx=browser.new_context(accept_downloads=True)
                     intent_ctx.add_init_script("""(()=>{
