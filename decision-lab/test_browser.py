@@ -335,6 +335,32 @@ def run():
                     pin_open.get_by_role("article",name="Situation 1").get_by_label("What should happen?").fill("Retains editing and sharing")
                     assert not pin_open.get_by_text("Pinned to compare · not verified").first.is_visible()
                     assert not (pin_requests or pin_errors or pin_open_requests or pin_open_errors)
+                    sweep, sweep_requests, sweep_errors = new_page(browser.new_context())
+                    sweep.set_viewport_size({"width":390,"height":800})
+                    sweep.get_by_role("button",name="Add a case").click()
+                    sweep.get_by_label("Who is affected?").fill("Subscriber retrying a timed-out upgrade")
+                    sweep.get_by_text("Add an open question",exact=True).click()
+                    sweep.get_by_text("Check for a missing case",exact=True).click()
+                    for category in ("Permissions","Billing","Timing","Repeated actions"):
+                        assert sweep.get_by_role("button",name=category,exact=True).is_enabled()
+                    assert sweep.get_by_label("What needs a decision?").input_value()==""
+                    retry=sweep.get_by_role("button",name="Repeated actions")
+                    retry.focus()
+                    sweep.keyboard.press("Enter")
+                    entry=sweep.get_by_label("What needs a decision?")
+                    assert entry.input_value()=="What should happen if someone retries this action?"
+                    assert entry.evaluate("(element)=>document.activeElement === element")
+                    assert sweep.get_by_label("What should happen?").input_value()==""
+                    assert sweep.get_by_text("No answer chosen.",exact=True).is_visible()
+                    entry.fill("Did the first charge succeed before the upgrade retry?")
+                    sweep.get_by_text("Check for a missing case",exact=True).click()
+                    assert sweep.get_by_role("button",name="Billing",exact=True).is_disabled()
+                    assert entry.input_value()=="Did the first charge succeed before the upgrade retry?"
+                    sweep.reload()
+                    assert entry.input_value()=="Did the first charge succeed before the upgrade retry?"
+                    assert sweep.get_by_label("What should happen?").input_value()==""
+                    assert sweep.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    assert not (sweep_requests or sweep_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

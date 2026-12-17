@@ -56,3 +56,8 @@ When there are two cases, pin one as the unchanged reference. Capture who it
 covers and what they should retain first. A pin describes your comparison;
 it does not verify behavior. Changing that case unpins it. Editing the
 other case leaves the reference intact. Pinned drafts use v6.
+
+Use “Check for a missing case” to turn a concern about permissions, billing,
+timing, or retries into an editable question. It never overwrites a question,
+selects an answer, or assumes a rule for charging. It uses the existing draft
+format for open questions.

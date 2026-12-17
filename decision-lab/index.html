@@ -89,6 +89,9 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
 .open-question>label{max-width:52ch;margin-top:8px}
 .question-actions{margin-top:9px}
+.question-sweep{border-left:2px solid var(--line);margin:5px 0 12px;padding-left:12px}
+.question-sweep .toolbar{margin:5px 0 8px}
+.question-sweep button{font-size:14px}
 .question-actions button[aria-pressed=true]{border-color:var(--iris);color:var(--iris);background:var(--wash)}
 .case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
 .draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
@@ -252,6 +255,16 @@ dialog .toolbar{margin-top:12px}
       </details>
       <details class="details open-question">
         <summary>Add an open question</summary>
+        <details class="question-sweep">
+          <summary>Check for a missing case</summary>
+          <div class="toolbar">
+            <button type="button" data-sweep="permissions">Permissions</button>
+            <button type="button" data-sweep="billing">Billing</button>
+            <button type="button" data-sweep="timing">Timing</button>
+            <button type="button" data-sweep="repeat">Repeated actions</button>
+          </div>
+          <p class="minor" data-sweep-status hidden></p>
+        </details>
         <label>What needs a decision?
           <textarea rows="1" maxlength="500" data-question-text></textarea>
         </label>
@@ -315,6 +328,12 @@ dialog .toolbar{margin-top:12px}
       Array.isArray(cmp.claims) && cmp.claims.length===2 && cmp.claims.every(isClaim) &&
       typeof cmp.incompatible==="boolean" && (!cmp.incompatible || readyForClaimReview(cmp));
     const choiceIndex = {first:0,second:1};
+    const sweepPrompts = {
+      permissions:"Who can do this, and who should be blocked?",
+      billing:"When, if ever, should a charge be created or changed?",
+      timing:"When should this take effect?",
+      repeat:"What should happen if someone retries this action?"
+    };
     const isQuestion = q => hasKeys(q,["text","answers","choice"]) && isText(q.text,500) &&
       Array.isArray(q.answers) && q.answers.length===2 && q.answers.every(value=>isText(value,320)) &&
       ["","open","first","second"].includes(q.choice) &&
@@ -542,7 +561,24 @@ dialog .toolbar{margin-top:12px}
       const choices=panel.querySelectorAll("[data-choose]");
       const status=panel.querySelector("[data-question-status]");
       const q=item.question;
+      const sweep=panel.querySelector(".question-sweep");
+      const sweepStatus=sweep.querySelector("[data-sweep-status]");
+      const sweepButtons=sweep.querySelectorAll("[data-sweep]");
+      for(const button of sweepButtons){
+        button.addEventListener("click",()=>{
+          if(hasQuestion(item))return;
+          q.text=sweepPrompts[button.dataset.sweep];
+          question.value=q.text;
+          sweep.open=false;
+          update();persist();
+          question.focus();
+        });
+      }
       const update=()=>{
+        const occupied=hasQuestion(item);
+        for(const button of sweepButtons)button.disabled=occupied;
+        sweepStatus.hidden=!occupied;
+        sweepStatus.textContent=occupied?"This case already has a question. Edit it below.":"";
         const answered=q.choice==="first"||q.choice==="second";
         const hasText=!!q.text.trim();
         heading.textContent=!hasText?"Add an open question":answered?"Question has a draft answer":"Open question";
