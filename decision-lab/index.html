@@ -656,7 +656,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         </div>
       </div>
       <div class="canvas-editbar" data-canvas-editbar hidden>
-        <p>Editing the working draft</p><button class="quiet" type="button" data-read-case>Back to canvas</button>
+        <p data-edit-note>Editing the working draft</p><button class="quiet" type="button" data-read-case>Back to canvas</button>
       </div>
       <div data-core-field><label>Who is affected?<input data-field="actor" maxlength="400" placeholder="Existing paid editor"></label></div>
       <div class="desk-reference" data-desk-reference hidden>
@@ -1378,6 +1378,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         const canvas=row.querySelector("[data-case-canvas]");
         canvas.hidden=!reading;
         row.querySelector("[data-canvas-editbar]").hidden=part!=="case" || (reading && !direct);
+        const editNote=row.querySelector("[data-edit-note]");
+        editNote.textContent=direct?"Draft updates as you type. Escape closes the editor.":"Editing the working draft";
         const done=row.querySelector("[data-read-case]");
         done.textContent=direct?"Done editing":"Back to canvas";
         for(const control of canvas.querySelectorAll(".canvas-rule button")){

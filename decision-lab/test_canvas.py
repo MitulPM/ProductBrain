@@ -39,6 +39,7 @@ def run():
         assert not get("Who is affected?").is_visible()
         assert canvas.get_by_text("Already holds a paid seat",exact=True).is_visible()
         assert result.get_attribute("aria-expanded")=="true"
+        assert p.get_by_text("Draft updates as you type. Escape closes the editor.",exact=True).is_visible()
 
         get("What should happen?").fill("Keeps editing reports and templates")
         changed=snapshot()
