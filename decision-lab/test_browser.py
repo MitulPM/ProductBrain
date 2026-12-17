@@ -709,6 +709,25 @@ def run():
                     rules.get_by_label("Include cohort",exact=True).fill("Early access")
                     assert rules.get_by_label("In the included cohort?").input_value()==""
                     assert "is unknown" in cohort.inner_text()
+                    rules.get_by_text("Check a time window",exact=True).click()
+                    tm=rules.locator("#rule-time-result")
+                    rules.get_by_label("Check at (UTC)").fill("2026-10-20T08:09:59")
+                    assert "a time limit is unknown" in tm.inner_text()
+                    rules.get_by_label("Start",exact=True).select_option("open")
+                    rules.get_by_label("Expiry",exact=True).select_option("fixed")
+                    rules.get_by_label("Expires at (UTC)").fill("2026-10-20T08:10")
+                    assert tm.inner_text()=="Inside the time window."
+                    for date in ("2026-10-20T08:10","2026-10-20T08:10:01"):
+                        rules.get_by_label("Check at (UTC)").fill(date)
+                        assert tm.inner_text()=="Outside the window · at or after expiry."
+                    rules.get_by_label("Start",exact=True).select_option("fixed")
+                    rules.get_by_label("Starts at (UTC)").fill("2026-10-20T08:10:01")
+                    assert "expiry must be after" in tm.inner_text()
+                    rules.get_by_label("Expiry",exact=True).select_option("open")
+                    rules.get_by_label("Check at (UTC)").fill("2026-10-20T08:10")
+                    assert tm.inner_text()=="Outside the window · before the start."
+                    rules.get_by_label("Check at (UTC)").fill("2026-10-20T08:10:01")
+                    assert tm.inner_text()=="Inside the time window."
                     assert rules.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
                     rules.get_by_role("button",name="Products",exact=True).click()
                     rules.get_by_label("New product name").fill("Separate rule")

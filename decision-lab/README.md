@@ -163,3 +163,8 @@ excluded cohort. Report each membership rather than inferring it from a
 customer label. A known exclusion wins even when the included cohort matches;
 a missing membership or unassessed exclusion stays open where it matters.
 These checks are temporary and don’t change the draft, exports, or permissions.
+
+The temporary time check uses an explicitly entered UTC instant, not the
+browser’s time zone or clock. The start is inclusive and expiry exclusive.
+An intentionally open bound is distinct from an unknown one. The output is
+only a time check and never means that the rule is approved or in force.

@@ -85,6 +85,7 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .rule-check{margin-top:18px;border-top:1px solid var(--line)}
 .rule-check>summary{min-height:44px;align-content:center;color:var(--iris);font-weight:640}
 .rule-check fieldset{margin:10px 0 0;padding:0;min-width:0;border:0}
+.rule-step{margin-top:10px}
 .rule-check legend{font-size:15px;font-weight:680;margin-bottom:8px;padding:0}
 .rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
 .rule-grid label{font-size:13px;min-width:0}
@@ -255,6 +256,25 @@ dialog .toolbar{margin-top:12px}
                 </div>
                 <p class="rule-result" id="rule-cohort-result" role="status"></p>
               </fieldset>
+              <details class="details rule-step">
+                <summary>Check a time window</summary>
+                <fieldset>
+                  <legend class="sr">Time window</legend>
+                  <p class="minor">Use UTC. The start is included; the expiry is not.</p>
+                  <div class="rule-grid">
+                    <div>
+                      <label><span id="rule-label-startKind">Start</span> <select name="startKind" aria-labelledby="rule-label-startKind"><option value="">Unknown</option><option value="open">No start limit</option><option value="fixed">Set start</option></select></label>
+                      <label hidden>Starts at (UTC) <input name="startAt" type="datetime-local" step="1"></label>
+                    </div>
+                    <div>
+                      <label><span id="rule-label-endKind">Expiry</span> <select name="endKind" aria-labelledby="rule-label-endKind"><option value="">Unknown</option><option value="open">No expiry</option><option value="fixed">Set expiry</option></select></label>
+                      <label hidden>Expires at (UTC) <input name="endAt" type="datetime-local" step="1"></label>
+                    </div>
+                    <label>Check at (UTC) <input name="checkAt" type="datetime-local" step="1"></label>
+                  </div>
+                  <p class="rule-result" id="rule-time-result" role="status"></p>
+                </fieldset>
+              </details>
             </form>
           </details>
         </section>
@@ -607,10 +627,38 @@ dialog .toolbar{margin-top:12px}
         return setRuleResult(ruleCohortResult,"unresolved","Open · exclusion hasn’t been ruled out.");
       setRuleResult(ruleCohortResult,"match","In scope for this cohort check · matches "+included+".");
     }
+    function fixedUtc(value) {
+      const match=/^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
+      if(!match || !validDay(match[1]))return null;
+      return Date.parse(match[1]+"T"+match[2]+":"+match[3]+":"+(match[4]??"00")+"Z");
+    }
+    function drawTimeTest() {
+      const output=document.querySelector("#rule-time-result");
+      const startKind=ruleField("startKind").value;
+      const endKind=ruleField("endKind").value;
+      const startInput=ruleField("startAt");
+      const endInput=ruleField("endAt");
+      startInput.closest("label").hidden=startKind!=="fixed";
+      endInput.closest("label").hidden=endKind!=="fixed";
+      // The first paint uses empty fields; no wall clock or local time is consulted.
+      const start=startKind==="fixed"?fixedUtc(startInput.value):null;
+      const end=endKind==="fixed"?fixedUtc(endInput.value):null;
+      const probe=fixedUtc(ruleField("checkAt").value);
+      if(start!==null && end!==null && start>=end)
+        return setRuleResult(output,"unresolved","Check the dates · expiry must be after the start.");
+      if(probe===null)return setRuleResult(output,"unresolved","Open · enter a time to check.");
+      if(start!==null && probe<start)return setRuleResult(output,"outside","Outside the window · before the start.");
+      if(end!==null && probe>=end)return setRuleResult(output,"outside","Outside the window · at or after expiry.");
+      if((startKind!=="open" && start===null) || (endKind!=="open" && end===null))
+        return setRuleResult(output,"unresolved","Open · a time limit is unknown.");
+      setRuleResult(output,"match","Inside the time window.");
+    }
     function resetRuleTest() {
       ruleForm.reset();
       ruleCheck.open=false;
+      for(const section of ruleForm.querySelectorAll("details"))section.open=false;
       drawCohortTest();
+      drawTimeTest();
     }
     ruleForm.addEventListener("submit",event=>event.preventDefault());
     ruleForm.addEventListener("input",event=>{
@@ -618,8 +666,8 @@ dialog .toolbar{margin-top:12px}
       if(event.target===ruleField("excluded") || event.target===ruleField("exclusion"))
         ruleField("excludeMatch").value="";
       drawCohortTest();
+      drawTimeTest();
     });
-    drawCohortTest();
     const storageStatus = document.querySelector("#storage-status");
     const recoveryBlock = document.querySelector("#draft-recovery");
     const recoverySave = document.querySelector("#save-recovery");
@@ -1946,6 +1994,8 @@ dialog .toolbar{margin-top:12px}
       openedCaseFocus=null;
       replaceReturnFocus=null;
     });
+    drawCohortTest();
+    drawTimeTest();
     render();
 
 const specimen = [
