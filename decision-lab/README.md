@@ -287,3 +287,10 @@ in the current workspace session, not a signed or globally persistent
 identity. Use **Check a downloaded packet** to compare the header and payload
 and detect edits. Matching verifies integrity against the included checksum,
 not authorship, trust, or approval. Portable decision files are unchanged.
+
+Choose **Ask for a critique** to include a read-only request for one
+consequential gap and, if supported by the selected cases, one unaffected
+control. A complete case can return no finding. Case text and notes are
+data, not permissions to act. The request is part of the exact reviewed
+packet; changing its purpose clears review. ProductBrain does not invoke an
+agent, open a repository or apply an agent’s suggestions here.
