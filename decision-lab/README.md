@@ -45,3 +45,9 @@ A conflict appears only after a person identifies the shared audience and marks
 the claims incompatible. Changing a claim or its basis clears that assessment;
 changing a condition also clears the audience check. The proposed outcome is
 never filled from either claim. Saved comparisons use v4; v1–v3 remain readable.
+
+An open question may have two possible answers. Nothing is preselected, and
+“Leave open” is stored separately from a draft answer. An edited question or
+edited selected answer asks for a new choice. Choosing an answer does not fill
+the case outcome or approve knowledge. Questions save as v5; v1–v4 remain
+readable.

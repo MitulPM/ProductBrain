@@ -261,6 +261,38 @@ def run():
                     assert restored.get_by_role("group",name="Claim 2").get_by_label("Basis").input_value()=="Free plan trial policy"
                     assert restored.get_by_text("Claims marked in conflict",exact=True).is_visible()
                     assert not (claim_requests or claim_errors or restored_requests or restored_errors)
+                    question, question_requests, question_errors = new_page(browser.new_context(accept_downloads=True))
+                    question.set_viewport_size({"width":390,"height":800})
+                    question.get_by_role("button",name="Add a case").click()
+                    question.get_by_text("Add an open question",exact=True).click()
+                    assert question.get_by_role("button",name="Leave open").is_disabled()
+                    question.get_by_label("What needs a decision?").fill("Should first-time invitees bypass blocked signup?")
+                    question.get_by_label("First possible answer").fill("Allow the invitation to bypass the signup block")
+                    question.get_by_label("Second possible answer").fill("Keep the same signup rule")
+                    assert question.get_by_text("No answer chosen.",exact=True).is_visible()
+                    question.get_by_role("button",name="Leave open").click()
+                    assert question.get_by_text("Left open. No answer chosen.",exact=True).is_visible()
+                    assert question.get_by_label("What should happen?").input_value()==""
+                    choose=question.get_by_role("button",name="Choose first answer")
+                    choose.focus()
+                    question.keyboard.press("Enter")
+                    assert question.get_by_text("Draft answer: Allow the invitation",exact=False).is_visible()
+                    assert question.get_by_label("What should happen?").input_value()==""
+                    question.get_by_label("First possible answer").fill("Allow only verified invitees")
+                    assert question.get_by_text("No answer chosen.",exact=True).is_visible()
+                    question.get_by_role("button",name="Leave open").click()
+                    question.get_by_role("button",name="Review and save file").click()
+                    with question.expect_download() as q_file:
+                        question.get_by_role("button",name="Download decision").click()
+                    v5 = Path(q_file.value.path()).read_bytes()
+                    q_packet = json.loads(v5)
+                    assert q_packet["schemaVersion"]==5 and q_packet["draft"]["cases"][0]["question"]["choice"]=="open"
+                    q_restored, q_requests, q_errors = new_page(browser.new_context())
+                    q_restored.locator("#file").set_input_files({"name":"v5.json","mimeType":"application/json","buffer":v5})
+                    q_restored.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    assert q_restored.get_by_text("Left open. No answer chosen.",exact=True).is_visible()
+                    assert q_restored.get_by_label("What should happen?").input_value()==""
+                    assert not (question_requests or question_errors or q_requests or q_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

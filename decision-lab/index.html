@@ -75,7 +75,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .case-row h3{grid-column:1/-1;color:var(--muted);font-size:13px;font-weight:650}
 .case-row label{margin-bottom:4px;font-size:14px}
 .case-row input,.case-row textarea{font-weight:400}
-.case-row textarea{min-height:52px}
+.case-row textarea{min-height:52px;field-sizing:content;max-height:9lh}
 .case-row .details{grid-column:1/-1;min-width:0}
 .details summary{width:fit-content;cursor:pointer;color:var(--iris);font-weight:620;padding:8px 0}
 .claim-box{margin:0;padding:10px 0 0;border:0;min-width:0}
@@ -84,6 +84,9 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .claim-match{margin-top:12px;max-width:45ch}
 .claim-check{display:flex;align-items:center;gap:8px;margin-top:12px}
 .claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
+.open-question>label{max-width:52ch;margin-top:8px}
+.question-actions{margin-top:9px}
+.question-actions button[aria-pressed=true]{border-color:var(--iris);color:var(--iris);background:var(--wash)}
 .case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
 .draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
 .draft-tools p{margin:8px 0}
@@ -93,7 +96,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 #file-preview{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
 dialog .toolbar{margin-top:12px}
 @media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
-@media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.draft-layout{gap:14px}}
+@media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}}
 
   </style>
 </head>
@@ -243,6 +246,22 @@ dialog .toolbar{margin-top:12px}
           <p class="minor" role="status" data-claim-result></p>
         </div>
       </details>
+      <details class="details open-question">
+        <summary>Add an open question</summary>
+        <label>What needs a decision?
+          <textarea rows="1" maxlength="500" data-question-text></textarea>
+        </label>
+        <div class="case-details">
+          <label>First possible answer<textarea rows="1" maxlength="320" data-answer-option="0"></textarea></label>
+          <label>Second possible answer<textarea rows="1" maxlength="320" data-answer-option="1"></textarea></label>
+        </div>
+        <div class="toolbar question-actions">
+          <button type="button" data-choose="first">Choose first answer</button>
+          <button type="button" data-choose="second">Choose second answer</button>
+          <button type="button" data-choose="open">Leave open</button>
+        </div>
+        <p class="minor" role="status" data-question-status></p>
+      </details>
     </article>
   </template>
   <script>
@@ -270,7 +289,8 @@ dialog .toolbar{margin-top:12px}
     const blankProtection = () => ({keep:"",prevent:""});
     const blankClaim = () => ({scope:"",claim:"",basis:""});
     const blankComparison = () => ({claims:[blankClaim(),blankClaim()],relation:"",overlap:"",incompatible:false});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison()});
+    const blankQuestion = () => ({text:"",answers:["",""],choice:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -278,7 +298,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -290,17 +310,23 @@ dialog .toolbar{margin-top:12px}
       ["","separate","shared"].includes(cmp.relation) && isText(cmp.overlap,320) &&
       Array.isArray(cmp.claims) && cmp.claims.length===2 && cmp.claims.every(isClaim) &&
       typeof cmp.incompatible==="boolean" && (!cmp.incompatible || readyForClaimReview(cmp));
+    const choiceIndex = {first:0,second:1};
+    const isQuestion = q => hasKeys(q,["text","answers","choice"]) && isText(q.text,500) &&
+      Array.isArray(q.answers) && q.answers.length===2 && q.answers.every(value=>isText(value,320)) &&
+      ["","open","first","second"].includes(q.choice) &&
+      (!q.choice || (q.text.trim() && (q.choice==="open" || q.answers[choiceIndex[q.choice]].trim())));
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
-      (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison));
+      (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question));
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
-    const supportedVersions = [1,2,3,4];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison()}))});
+    const supportedVersions = [1,2,3,4,5];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasQuestion = c => !!(c.question.text || c.question.answers.some(Boolean) || c.question.choice);
     let draft = {change:"", cases:[newCase()]};
     const editor = document.querySelector("#editor");
     const workspace = document.querySelector("#draft-workspace");
@@ -320,7 +346,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -418,6 +444,7 @@ dialog .toolbar{margin-top:12px}
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
         mountClaimComparison(card,item);
+        mountOpenQuestion(card,item);
         situations.append(card);
       });
     }
@@ -479,10 +506,55 @@ dialog .toolbar{margin-top:12px}
       review.addEventListener("change",()=>{cmp.incompatible=review.checked&&!!readyForClaimReview(cmp);update();persist();});
       update();
     }
+    function mountOpenQuestion(card,item) {
+      const panel=card.querySelector(".open-question");
+      const heading=panel.querySelector("summary");
+      const question=panel.querySelector("[data-question-text]");
+      const answerFields=panel.querySelectorAll("[data-answer-option]");
+      const choices=panel.querySelectorAll("[data-choose]");
+      const status=panel.querySelector("[data-question-status]");
+      const q=item.question;
+      const update=()=>{
+        const answered=q.choice==="first"||q.choice==="second";
+        const hasText=!!q.text.trim();
+        heading.textContent=!hasText?"Add an open question":answered?"Question has a draft answer":"Open question";
+        for(const button of choices){
+          const value=button.dataset.choose;
+          button.disabled=!hasText || (value!=="open" && !q.answers[choiceIndex[value]].trim());
+          button.setAttribute("aria-pressed",String(q.choice===value));
+        }
+        const message=answered?"Draft answer: "+q.answers[choiceIndex[q.choice]]+". This doesn’t fill the case outcome.":
+          q.choice==="open"?"Left open. No answer chosen.":hasText?"No answer chosen.":"";
+        if(status.textContent!==message)status.textContent=message;
+      };
+      question.value=q.text;
+      panel.open=hasQuestion(item);
+      question.addEventListener("input",()=>{
+        q.text=question.value;
+        q.choice="";
+        update();persist();
+      });
+      for(const [i,input] of answerFields.entries()){
+        input.value=q.answers[i];
+        input.addEventListener("input",()=>{
+          q.answers[i]=input.value;
+          if(choiceIndex[q.choice]===i)q.choice="";
+          update();persist();
+        });
+      }
+      for(const button of choices){
+        button.addEventListener("click",()=>{
+          if(button.disabled)return;
+          q.choice=button.dataset.choose;
+          update();persist();
+        });
+      }
+      update();
+    }
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -503,7 +575,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      const version = draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
