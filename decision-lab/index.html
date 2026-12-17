@@ -239,6 +239,17 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .passage-view{border-left:2px solid var(--iris);margin-top:10px;padding-left:10px}
 .passage-view p{overflow-wrap:anywhere}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
+.source-changes{margin-block:12px}
+.source-change-list{list-style:none;padding:0;margin:8px 0}
+.source-change{padding-block:10px;border-top:1px solid var(--line)}
+.source-change-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.source-change-pair figure{min-width:0;margin:0}
+.source-change-pair figcaption{font-size:13px;font-weight:650}
+.source-change-pair .source-bytes{margin:5px 0 0;font-size:13px}
+.source-change-line{display:block}
+.source-change-line mark{background:var(--wash);color:var(--ink)}
+.source-change-line span:first-child{color:var(--muted);padding-inline-end:7px}
+@media(max-width:540px){.source-change-pair{grid-template-columns:1fr}}
 .open-question>label{max-width:52ch;margin-top:8px}
 .question-actions{margin-top:9px}
 .question-sweep{border-left:2px solid var(--line);margin:5px 0 12px;padding-left:12px}
@@ -982,8 +993,17 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             <summary>Revised copy (not cited)</summary>
             <strong class="source-label" data-later-name></strong>
             <p class="minor" data-later-time></p>
-            <p class="minor">Review this copy against the cited original. The original passage stays attached.</p>
-            <pre class="source-bytes" data-later-bytes></pre>
+            <p class="minor">The original passage stays attached.</p>
+            <button type="button" class="quiet" data-compare-source>Find changed lines</button>
+            <p class="minor" data-comparison-status role="status"></p>
+            <section class="source-changes" data-source-changes hidden>
+              <h4 tabindex="-1">Changed lines</h4>
+              <ol class="source-change-list" aria-label="Changed line ranges"></ol>
+            </section>
+            <details class="details">
+              <summary>Read revised copy</summary>
+              <pre class="source-bytes" data-later-bytes></pre>
+            </details>
           </details>
           <div class="passage-view" data-passage-view hidden>
             <button class="quiet" type="button" data-open-passage>Open original passage</button>
@@ -1908,6 +1928,116 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       time.textContent=evidenceClock.format(new Date(instant))+" UTC";
       node.append(label,time,annotation);
     }
+    const lineEnding=/(?:\r\n|[\r\n\u0085\u2028\u2029])$/u;
+    function locateSourceChanges(oldLines,newLines){
+      const old=oldLines.map(line=>line.replace(lineEnding,""));
+      const next=newLines.map(line=>line.replace(lineEnding,""));
+      const m=old.length,n=next.length;
+      if(m>520 || n>520 || (m+1)*(n+1)>52000)return null;
+      const stride=n+1,table=new Uint16Array((m+1)*stride);
+      for(let i=m-1;i>=0;i--)for(let j=n-1;j>=0;j--){
+        const k=i*stride+j;
+        table[k]=old[i]===next[j]?1+table[k+stride+1]:Math.max(table[k+stride],table[k+1]);
+      }
+      const oldCount=new Map(),nextCount=new Map();
+      for(const v of old)if(v.trim())oldCount.set(v,(oldCount.get(v)??0)+1);
+      for(const v of next)if(v.trim())nextCount.set(v,(nextCount.get(v)??0)+1);
+      const ranges=[];
+      let a=0,b=0,endingChange=false;
+      while(a<m || b<n){
+        if(a<m && b<n && old[a]===next[b]){
+          if(oldLines[a]!==newLines[b])endingChange=true;
+          a++;b++;continue;
+        }
+        const oldStart=a,newStart=b;
+        while(a<m || b<n){
+          if(a<m && b<n && old[a]===next[b])break;
+          if(a<m && (b===n || table[(a+1)*stride+b]>=table[a*stride+b+1]))a++;
+          else b++;
+        }
+        const uncertain=old.slice(oldStart,a).some(line=>line.trim() &&
+          (nextCount.has(line)||oldCount.get(line)>1)) ||
+          next.slice(newStart,b).some(line=>line.trim() &&
+            (oldCount.has(line)||nextCount.get(line)>1));
+        ranges.push({oldStart,oldEnd:a,newStart,newEnd:b,uncertain});
+      }
+      return {old,next,ranges,endingChange};
+    }
+    function sourceRangeFigure(title,lines,from,to){
+      const figure=document.createElement("figure"),caption=document.createElement("figcaption");
+      caption.textContent=title+(from===to?(from===0?" · before line 1":from===lines.length?" · after line "+from:
+        " · between lines "+from+" and "+(from+1)):from+1===to?" · line "+to:" · lines "+(from+1)+"–"+to);
+      figure.append(caption);
+      if(!lines.length)return figure;
+      const rows=document.createElement("pre");rows.className="source-bytes";
+      const first=Math.max(0,from-1),last=Math.min(lines.length,to+1);
+      for(let i=first;i<last;i++){
+        const row=document.createElement("span"),number=document.createElement("span");
+        row.className="source-change-line";
+        number.textContent=(i+1)+" ";
+        const line=document.createElement(i>=from && i<to?"mark":"span");
+        line.textContent=lines[i]||" ";
+        row.append(number,line);
+        rows.append(row);
+      }
+      figure.append(rows);
+      return figure;
+    }
+    function mountSourceComparison(panel,item){
+      const trigger=panel.querySelector("[data-compare-source]");
+      const notice=panel.querySelector("[data-comparison-status]");
+      const result=panel.querySelector("[data-source-changes]");
+      const rows=result.querySelector("ol");
+      const scope=activeDraftKey(),current=draft;
+      trigger.addEventListener("click",async()=>{
+        if(trigger.disabled)return;
+        const {laterSource,citation,timeline:{source}}=item;
+        if(!laterSource || !citation || !source)return;
+        const stillCurrent=()=>panel.isConnected && current===draft && scope===activeDraftKey() &&
+          source===item.timeline.source && laterSource===item.laterSource && citation===item.citation;
+        result.hidden=true;
+        rows.replaceChildren();
+        notice.textContent="";
+        trigger.disabled=true;
+        try{
+          if(source.id!==citation.sourceId || await sourceDigest(source)!==citation.digest)
+            throw new Error("The cited original could not be verified. No comparison shown.");
+          if(!stillCurrent())return;
+          const differences=locateSourceChanges(sourceLines(source),sourceLines(laterSource));
+          if(!differences){
+            notice.textContent="This comparison is too large to align here. Read each copy separately; the citation stays with the original.";
+            return;
+          }
+          const {old,next,ranges,endingChange}=differences;
+          const limit=6;
+          notice.textContent=[
+            !ranges.length?(endingChange?"Only line endings changed. The original quote keeps its exact bytes.":"No changed lines found.") :
+              ranges.length>limit?"Incomplete: showing the first six changed ranges.":ranges.length+" changed "+(ranges.length===1?"range.":"ranges."),
+            ranges.length&&endingChange?"Some aligned lines also have different line endings.":"",
+            ranges.length?"These ranges don’t update the citation.":""
+          ].filter(Boolean).join(" ");
+          if(!ranges.length)return;
+          rows.replaceChildren(...ranges.slice(0,limit).map(({oldStart,oldEnd,newStart,newEnd,uncertain})=>{
+            const item=document.createElement("li");
+            item.className="source-change";
+            if(uncertain){
+              const warning=document.createElement("p");
+              warning.className="minor";
+              warning.textContent="Text may have moved or repeated here. Verify the match by reading both copies.";
+              item.append(warning);
+            }
+            const pair=document.createElement("div");
+            pair.className="source-change-pair";
+            pair.append(sourceRangeFigure("Original",old,oldStart,oldEnd),sourceRangeFigure("Revised",next,newStart,newEnd));
+            item.append(pair);
+            return item;
+          }));
+          result.hidden=false;
+          result.querySelector("h4").focus();
+        }catch(error){if(stillCurrent())notice.textContent=error.message;}
+        finally{trigger.disabled=false;}
+      });
+    }
     function mountTimeline(basis,item) {
       const panel=basis.querySelector(".source-dates");
       const dates=item.timeline;
@@ -1919,6 +2049,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       const importedText=panel.querySelector("[data-current-import]");
       let busy=false;
       const updatePassage=mountPassage(panel,item);
+      mountSourceComparison(panel,item);
       const update=()=>{
         const source=dates.source;
         button.hidden=!!source && (!item.citation || !!item.laterSource);
