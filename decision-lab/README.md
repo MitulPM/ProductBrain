@@ -64,8 +64,8 @@ format for open questions.
 
 “Try two outcomes” keeps a pair of alternatives next to the current draft
 outcome. Typing or discarding a trial never overwrites the current outcome or
-the other trial. The last discard can be undone in the open case until its
-field is edited or the case is rebuilt. Files with trial text use v7.
+the other trial. The last discard can be undone in this tab until its field is edited, the page
+reloads, or another draft is opened. Files with trial text use v7.
 
 Use “Record a choice” to keep a draft choice, why it was made, what was
 ruled out and what could reverse it. It does not change outcomes, approve
@@ -74,4 +74,6 @@ policy or resolve questions on this or another case. Draft notes use v8.
 “Preview brief” shows a readable summary and, on demand, the exact Markdown.
 The table conveys scope, controls and uncertainty without a model or
 account. It omits detailed working notes and is not a restorable draft.
-Pipes, HTML and line breaks in notes cannot create extra table cells or rows.
+The table uses GitHub Flavored Markdown (GFM); literal pipes, HTML and line
+breaks stay inside their cells there. A blank outcome is “No outcome entered,”
+not a decision to leave it open.

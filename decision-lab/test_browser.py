@@ -379,6 +379,13 @@ def run():
                     assert trials.evaluate("document.activeElement.matches('[data-undo-trial]')")
                     trials.keyboard.press("Enter")
                     assert a.input_value()=="Can view right away"
+                    trials.get_by_role("button",name="Discard first trial").click()
+                    trials.get_by_role("button",name="Duplicate case").click()
+                    trial_case=trials.get_by_role("article",name="Situation 1")
+                    trial_case.get_by_role("button",name="Undo discard").click()
+                    assert trial_case.get_by_label("First trial outcome").input_value()=="Can view right away"
+                    assert trials.get_by_role("article",name="Situation 2").locator("[data-trial='0']").input_value()==""
+                    a=trial_case.get_by_label("First trial outcome")
                     trials.get_by_role("button",name="Review and save file").click()
                     with trials.expect_download() as trial_file:
                         trials.get_by_role("button",name="Download decision").click()
@@ -387,9 +394,10 @@ def run():
                     trial_open, trial_open_requests, trial_open_errors = new_page(browser.new_context())
                     trial_open.locator("#file").set_input_files({"name":"v7.json","mimeType":"application/json","buffer":v7})
                     trial_open.get_by_text("Saved draft opened.",exact=False).wait_for()
-                    assert trial_open.get_by_label("First trial outcome").input_value()=="Can view right away"
-                    assert trial_open.get_by_label("Second trial outcome").input_value()=="Can comment right away"
-                    assert trial_open.get_by_label("What should happen?").input_value()=="Can view after a manager approves"
+                    trial_saved=trial_open.get_by_role("article",name="Situation 1")
+                    assert trial_saved.get_by_label("First trial outcome").input_value()=="Can view right away"
+                    assert trial_saved.get_by_label("Second trial outcome").input_value()=="Can comment right away"
+                    assert trial_saved.get_by_label("What should happen?").input_value()=="Can view after a manager approves"
                     assert not (trial_requests or trial_errors or trial_open_requests or trial_open_errors)
                     notes, note_requests, note_errors = new_page(browser.new_context(accept_downloads=True))
                     notes.get_by_role("button",name="Add a case").click()
@@ -446,9 +454,9 @@ def run():
                     brief.get_by_text("Exact Markdown",exact=True).click()
                     reviewed=brief.get_by_label("Exact Markdown").input_value()
                     assert "Guest &#124; External" in reviewed and "View &#124; Comment" in reviewed
-                    assert "First line<br>Second line &#60;script&#62;" in reviewed
-                    assert "Allow links &#124; pins?<br>Unresolved" in reviewed
-                    assert "| Open |" in reviewed and "Pinned reference (not verified)" in reviewed
+                    assert "First line <br> Second line &#60;script&#62;" in reviewed
+                    assert "Allow links &#124; pins? <br> Unresolved" in reviewed
+                    assert "| No outcome entered |" in reviewed and "Pinned reference (not verified)" in reviewed
                     assert all(line.count("|")==7 for line in reviewed.splitlines() if line.startswith("|"))
                     assert brief.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     brief.keyboard.press("Escape")

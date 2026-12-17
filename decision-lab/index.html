@@ -349,6 +349,7 @@ dialog .toolbar{margin-top:12px}
     const maxBytes = 327680;
     let pendingFile = null;
     let reviewedText = "";
+    const discardedTrials=new Map(); // Session-only undo; never exported.
     let draftEdits = 0;
     let importAttempt = 0;
     const fields = {actor:400, condition:2000, action:2000, outcome:2000};
@@ -641,26 +642,31 @@ dialog .toolbar{margin-top:12px}
       const discard=[...panel.querySelectorAll("[data-discard-trial]")];
       const undo=panel.querySelector("[data-undo-trial]");
       const status=panel.querySelector("[data-trial-status]");
-      let discarded=null;
+      let discarded=discardedTrials.get(item.id);
       const refresh=()=>{
         for(const [i,button] of discard.entries())button.hidden=!item.trials[i];
         undo.hidden=!discarded;
       };
       showOriginalOutcome(card,item);
-      panel.open=hasTrials(item);
+      panel.open=hasTrials(item)||!!discarded;
+      if(discarded)status.textContent="Trial discarded. You can undo the last discard unless you edit that trial, reload, or replace this draft.";
       for(const [i,input] of inputs.entries()){
         input.value=item.trials[i];
         input.addEventListener("input",()=>{
           item.trials[i]=input.value;
-          if(discarded?.index===i){discarded=null;status.textContent="";}
+          if(discarded?.index===i){
+            discardedTrials.delete(item.id);
+            discarded=null;status.textContent="";
+          }
           refresh();persist();
         });
         discard[i].addEventListener("click",()=>{
           if(!item.trials[i])return;
           discarded={index:i,value:item.trials[i]};
+          discardedTrials.set(item.id,discarded);
           item.trials[i]="";
           input.value="";
-          status.textContent="Trial discarded. Your current draft outcome is unchanged.";
+          status.textContent="Trial discarded. You can undo the last discard unless you edit that trial, reload, or replace this draft.";
           refresh();persist();undo.focus();
         });
       }
@@ -669,6 +675,7 @@ dialog .toolbar{margin-top:12px}
         const {index,value}=discarded;
         item.trials[index]=value;
         inputs[index].value=value;
+        discardedTrials.delete(item.id);
         discarded=null;
         status.textContent="Trial restored.";
         refresh();persist();inputs[index].focus();
@@ -749,14 +756,14 @@ dialog .toolbar{margin-top:12px}
     });
     // User text is literal; only this formatter may insert table and line-break markup.
     const markdownText = (value,empty) => value.trim() ? value.replace(/[&<>\\|`*_[\]~]/g,
-      char=>"&#"+char.charCodeAt(0)+";").replace(/\r\n?|\n/g,"<br>") : empty;
+      char=>"&#"+char.charCodeAt(0)+";").replace(/\r\n?|\n/g," <br> ") : empty;
     function briefData() {
       return draft.cases.map((c,i)=>({
         title:"Case "+(i+1)+": "+(c.actor.trim()||"Audience not entered"),
         fields:[
           ["Starting condition",c.condition.trim()||"Not entered"],
           ["Action",c.action.trim()||"Not entered"],
-          ["Draft outcome",c.outcome.trim()||"Open"],
+          ["Draft outcome",c.outcome.trim()||"No outcome entered"],
           ["What stays unchanged",[
             c.control?"Pinned reference (not verified)":"",
             c.protection.keep.trim()?"Keep: "+c.protection.keep:"",
@@ -819,6 +826,7 @@ dialog .toolbar{margin-top:12px}
       fileStatus.hidden = !message;
     }
     function installDraft(next) {
+      discardedTrials.clear();
       draft = normalizeDraft(next);
       hideExample();
       showWorking(true);
