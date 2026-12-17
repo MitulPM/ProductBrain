@@ -66,3 +66,7 @@ format for open questions.
 outcome. Typing or discarding a trial never overwrites the current outcome or
 the other trial. The last discard can be undone in the open case until its
 field is edited or the case is rebuilt. Files with trial text use v7.
+
+Use “Record a choice” to keep a draft choice, why it was made, what was
+ruled out and what could reverse it. It does not change outcomes, approve
+policy or resolve questions on this or another case. Draft notes use v8.

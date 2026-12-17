@@ -391,6 +391,38 @@ def run():
                     assert trial_open.get_by_label("Second trial outcome").input_value()=="Can comment right away"
                     assert trial_open.get_by_label("What should happen?").input_value()=="Can view after a manager approves"
                     assert not (trial_requests or trial_errors or trial_open_requests or trial_open_errors)
+                    notes, note_requests, note_errors = new_page(browser.new_context(accept_downloads=True))
+                    notes.get_by_role("button",name="Add a case").click()
+                    notes.get_by_role("button",name="Duplicate case").click()
+                    guest=notes.get_by_role("article",name="Situation 1")
+                    guest.get_by_label("Who is affected?").fill("Guest client")
+                    guest.get_by_text("Record a choice",exact=True).click()
+                    guest.get_by_label("What did you choose?").fill("View only")
+                    guest.get_by_label("Why this approach?").fill("Clients can read updates without seeing internal comments.")
+                    guest.get_by_label("What did you rule out?").fill("Commenting on all visible documents")
+                    guest.get_by_label("What would make you reconsider?").fill("A pilot shows clients need in-context feedback.")
+                    member=notes.get_by_role("article",name="Situation 2")
+                    member.get_by_label("Who is affected?").fill("Paid editor")
+                    member.get_by_text("Add an open question",exact=True).click()
+                    member.get_by_label("What needs a decision?").fill("Can they edit while offline?")
+                    member.get_by_role("button",name="Leave open").click()
+                    assert guest.get_by_label("What should happen?").input_value()==""
+                    notes.get_by_role("button",name="Review and save file").click()
+                    with notes.expect_download() as note_file:
+                        notes.get_by_role("button",name="Download decision").click()
+                    v8=Path(note_file.value.path()).read_bytes()
+                    assert json.loads(v8)["schemaVersion"]==8
+                    note_open, note_open_requests, note_open_errors = new_page(browser.new_context())
+                    note_open.locator("#file").set_input_files({"name":"v8.json","mimeType":"application/json","buffer":v8})
+                    note_open.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    saved_guest=note_open.get_by_role("article",name="Situation 1")
+                    saved_member=note_open.get_by_role("article",name="Situation 2")
+                    assert saved_guest.get_by_text("Choice noted",exact=True).is_visible()
+                    assert saved_guest.get_by_label("What would make you reconsider?").input_value()=="A pilot shows clients need in-context feedback."
+                    assert saved_guest.get_by_label("What should happen?").input_value()==""
+                    assert saved_member.get_by_text("Left open. No answer chosen.",exact=True).is_visible()
+                    assert saved_member.get_by_label("What needs a decision?").input_value()=="Can they edit while offline?"
+                    assert not (note_requests or note_errors or note_open_requests or note_open_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

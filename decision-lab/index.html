@@ -97,6 +97,8 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .trial-original strong{display:block;color:var(--muted);font-size:13px}
 .trial-pair>div{min-width:0}
 .trial-pair button{margin-top:4px}
+.choice-note>label{max-width:64ch;margin:9px 0}
+.choice-note .minor{margin-top:8px}
 .case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
 .draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
 .draft-tools p{margin:8px 0}
@@ -273,6 +275,16 @@ dialog .toolbar{margin-top:12px}
         <div class="toolbar"><button type="button" data-undo-trial hidden>Undo discard</button></div>
         <p class="minor" role="status" data-trial-status></p>
       </details>
+      <details class="details choice-note">
+        <summary>Record a choice</summary>
+        <label>What did you choose?<textarea rows="1" maxlength="1000" data-record-choice="chosen"></textarea></label>
+        <label>Why this approach?<textarea rows="1" maxlength="1000" data-record-choice="reason"></textarea></label>
+        <div class="case-details">
+          <label>What did you rule out?<textarea rows="1" maxlength="1000" data-record-choice="rejected"></textarea></label>
+          <label>What would make you reconsider?<textarea rows="1" maxlength="1000" data-record-choice="reconsider"></textarea></label>
+        </div>
+        <p class="minor">A draft note. This doesn’t change the outcome or answer open questions.</p>
+      </details>
       <details class="details open-question">
         <summary>Add an open question</summary>
         <details class="question-sweep">
@@ -328,7 +340,9 @@ dialog .toolbar{margin-top:12px}
     const blankComparison = () => ({claims:[blankClaim(),blankClaim()],relation:"",overlap:"",incompatible:false});
     const blankQuestion = () => ({text:"",answers:["",""],choice:""});
     const blankTrials = () => ["",""];
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials()});
+    const choiceLimits = {chosen:1000,reason:1000,rejected:1000,reconsider:1000};
+    const blankChoice = () => ({chosen:"",reason:"",rejected:"",reconsider:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -336,7 +350,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -359,21 +373,24 @@ dialog .toolbar{margin-top:12px}
       Array.isArray(q.answers) && q.answers.length===2 && q.answers.every(value=>isText(value,320)) &&
       ["","open","first","second"].includes(q.choice) &&
       (!q.choice || (q.text.trim() && (q.choice==="open" || q.answers[choiceIndex[q.choice]].trim())));
+    const isDecisionNote = note => hasKeys(note,Object.keys(choiceLimits)) &&
+      Object.entries(choiceLimits).every(([key,limit])=>isText(note[key],limit));
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
       (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
-      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000))));
+      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6,7];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials()}))});
+    const supportedVersions = [1,2,3,4,5,6,7,8];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasDecisionNote = c => Object.values(c.decisionNote).some(Boolean);
     const hasTrials = c => c.trials.some(Boolean);
     const hasQuestion = c => !!(c.question.text || c.question.answers.some(Boolean) || c.question.choice);
     let draft = {change:"", cases:[newCase()]};
@@ -395,7 +412,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -509,6 +526,7 @@ dialog .toolbar{margin-top:12px}
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
         mountTrials(card,item);
+        mountDecisionNote(card,item);
         card.querySelector("[data-pin-case]").addEventListener("click",()=>{
           if(draft.cases.length!==2 || !canPin(item))return;
           const next=!item.control;
@@ -577,6 +595,21 @@ dialog .toolbar{margin-top:12px}
       overlap.addEventListener("input",()=>{cmp.overlap=overlap.value;cmp.incompatible=false;update();persist();});
       review.addEventListener("change",()=>{cmp.incompatible=review.checked&&!!readyForClaimReview(cmp);update();persist();});
       update();
+    }
+    function mountDecisionNote(card,item) {
+      const panel=card.querySelector(".choice-note");
+      const heading=panel.querySelector("summary");
+      const note=item.decisionNote;
+      const refresh=()=>{
+        heading.textContent=note.chosen.trim()?"Choice noted":hasDecisionNote(item)?"Draft choice note":"Record a choice";
+      };
+      for(const input of panel.querySelectorAll("[data-record-choice]")){
+        const key=input.dataset.recordChoice;
+        input.value=note[key];
+        input.addEventListener("input",()=>{note[key]=input.value;refresh();persist();});
+      }
+      panel.open=hasDecisionNote(item);
+      refresh();
     }
     function showOriginalOutcome(card,item) {
       const original=card.querySelector("[data-original-outcome]");
@@ -688,7 +721,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -709,7 +742,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      const version = draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
