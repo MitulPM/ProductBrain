@@ -147,6 +147,9 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 @media(max-width:420px){.context-dates{grid-template-columns:minmax(0,1fr)}}
 .context-matches{list-style:none;margin:8px 0;padding:0}
 .context-matches li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.context-exceptions{margin-top:10px;padding:6px 0 0 10px;border-inline-start:2px solid var(--line)}
+.context-exceptions[hidden]{display:none}
+.context-exceptions ul{padding:0;margin:4px 0 0;list-style:none}
 .context-matches h4{margin:0;font-size:14px}
 .context-matches p{margin:3px 0;font-size:13px}
 .context-matches pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit;font-size:13px}
@@ -2503,7 +2506,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }catch{return [];}
     }
     function contextCase(versions,match){
-      return versions.flatMap(({record,index,parsed})=>parsed.cases.filter(match).map((item,i)=>({
+      return versions.flatMap(({record,index,parsed})=>parsed.cases.filter(match).map(item=>({
+        caseId:item.id, action:item.action.trim().toLowerCase(),
         title:item.actor.trim()||"Saved case",
         reference:"Case "+item.id+" · "+versionTitleText(index,parsed.change),
         text:[
@@ -2552,6 +2556,65 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       if(cases.length)return cases;
       return authorizedNotes.filter(note=>note.name.toLowerCase()===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
     }
+    function sameContextRecords(before,after){
+      return before.length===after.length && before.every((item,i)=>item.record.id===after[i].record.id &&
+        item.digest===after[i].digest && item.text===after[i].text);
+    }
+    function contextExceptionActions(row,result,stillCurrent,loadCases){
+      if(!result.caseId || !result.action)return;
+      const toggle=document.createElement("button");
+      toggle.type="button";
+      toggle.textContent="Check related safeguards";
+      toggle.setAttribute("aria-expanded","false");
+      const panel=document.createElement("div");
+      panel.id="related-"+newId();
+      panel.className="context-exceptions";
+      panel.hidden=true;
+      toggle.setAttribute("aria-controls",panel.id);
+      const notice=document.createElement("p");
+      notice.setAttribute("role","status");
+      const list=document.createElement("ul");
+      list.setAttribute("aria-label","Related safeguards");
+      panel.append(notice,list);
+      toggle.addEventListener("click",()=>{
+        if(!stillCurrent()){
+          clearContextMatches();
+          contextMatchStatus.textContent="An allowed version changed. Check your sources and search again.";
+          contextQuery.focus();
+          return;
+        }
+        panel.hidden=!panel.hidden;
+        toggle.setAttribute("aria-expanded",String(!panel.hidden));
+        if(panel.hidden)return;
+        const cards=loadCases(result.action);
+        const candidates=[];
+        for(const {record,index,parsed} of cards)for(const item of parsed.cases){
+          if(item.id===result.caseId || ![item.protection.keep,item.protection.prevent].some(value=>value.trim()))continue;
+          if(candidates.length===4)break;
+          candidates.push({item,reference:"Case "+item.id+" · Version "+(index+1)+" · "+record.id});
+        }
+        list.replaceChildren(...candidates.slice(0,3).map(({item,reference})=>{
+          const entry=document.createElement("li");
+          const title=document.createElement("strong");
+          title.textContent=item.actor.trim()||"Saved case";
+          const citation=document.createElement("p");
+          citation.className="minor";
+          citation.textContent=reference;
+          const quote=document.createElement("pre");
+          quote.textContent=[
+            item.condition.trim()?"Condition: "+item.condition:"",
+            item.protection.keep.trim()?"Keep: "+item.protection.keep:"",
+            item.protection.prevent.trim()?"Prevent: "+item.protection.prevent:""
+          ].filter(Boolean).join("\n");
+          entry.append(title,citation,quote);
+          return entry;
+        }));
+        notice.textContent=!candidates.length?"No recorded safeguards found in other allowed cases for this action. Not a clearance.":
+          (candidates.length>3?"Showing up to three related safeguards. More are available in the allowed cases. ":"")+
+          "Check whether these apply. They don’t override this case.";
+      });
+      row.append(toggle,panel);
+    }
     document.querySelector("#context-search-form").addEventListener("submit",async event=>{
       event.preventDefault();
       clearContextMatches();
@@ -2570,9 +2633,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       try{
         const results=await exactContextMatches(query,dated.cards,dated.notes,dated.inRecorded);
         if(!contextDialog.open || generation!==contextSearchGeneration || selection!==currentContext())return;
-        const now=exactContextCards(selection);
-        if(now.length!==versions.length || now.some((item,i)=>item.record.id!==versions[i].record.id ||
-          item.digest!==versions[i].digest || item.text!==versions[i].text)){
+        const stillCurrent=()=>contextDialog.open && generation===contextSearchGeneration &&
+          selection===currentContext() && sameContextRecords(versions,exactContextCards(selection));
+        if(!stillCurrent()){
           contextMatchStatus.textContent="An allowed version changed. Choose your sources again.";
           return;
         }
@@ -2586,6 +2649,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           const body=document.createElement("pre");
           body.textContent=result.text;
           row.append(title,reference,body);
+          contextExceptionActions(row,result,stillCurrent,exactAction=>contextSourceScope(versions,[],recorded,effective,exactAction).cards);
           return row;
         });
         contextMatches.replaceChildren(...rows);
