@@ -662,6 +662,106 @@ def run():
                     versions.keyboard.press("Escape")
                     assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
                     assert not (version_requests or version_errors)
+                    intent_ctx=browser.new_context(accept_downloads=True)
+                    intent_ctx.add_init_script("""(()=>{
+                      const original=Storage.prototype.setItem;
+                      Storage.prototype.setItem=function(key,value){
+                        if(window.blockIntent && key.includes('.intent.v1.'))
+                          throw new DOMException('write interrupted','QuotaExceededError');
+                        return original.call(this,key,value);
+                      };
+                    })()""")
+                    intent, intent_requests, intent_errors=new_page(intent_ctx)
+                    intent.set_viewport_size({"width":320,"height":780})
+                    intent.get_by_label("What are you changing?").fill("Guest links after a policy change")
+                    intent.get_by_role("button",name="Add a case").click()
+                    i_one=intent.get_by_role("article",name="Situation 1")
+                    i_one.get_by_label("Who is affected?").fill("Existing editors")
+                    i_one.get_by_text("Starting condition and action").click()
+                    i_one.get_by_label("What is already true?").fill("Has a paid editing seat")
+                    i_one.get_by_label("What do they do?").fill("Accepts a guest link")
+                    intent.get_by_role("button",name="Duplicate case").click()
+                    i_two=intent.get_by_role("article",name="Situation 2")
+                    i_two.get_by_label("Who is affected?").fill("Earlier invited guest")
+                    def keep_intent(number, download=False):
+                        intent.get_by_role("button",name="Review and save file").click()
+                        intent.get_by_role("button",name="Keep a version in this tab").click()
+                        intent.get_by_text(f"Version {number} kept in this tab.",exact=True).wait_for()
+                        if download:
+                            with intent.expect_download() as copy:
+                                intent.get_by_role("button",name="Download decision").click()
+                            return Path(copy.value.path()).read_bytes()
+                        intent.keyboard.press("Escape")
+                    def preview_intent(number):
+                        intent.get_by_role("button",name="Saved versions").click()
+                        intent.get_by_role("button",name=f"Preview Version {number} · Guest links after a policy change").click()
+                        intent.locator("#version-view").wait_for()
+                    def confirmations():
+                        return intent.evaluate("Object.keys(sessionStorage).filter(k=>k.includes('.intent.v1.'))")
+                    keep_intent(1)
+                    preview_intent(1)
+                    assert intent.get_by_text("No outcomes to confirm.").is_visible()
+                    intent.keyboard.press("Escape")
+                    i_one.get_by_label("What should happen?").fill("Keeps editing")
+                    i_two.get_by_text("Add an open question",exact=True).click()
+                    i_two.get_by_label("What needs a decision?").fill("Which earlier invites qualify?")
+                    saved=keep_intent(2,download=True)
+                    assert not confirmations()
+                    preview_intent(2)
+                    cases=intent.get_by_role("list",name="Version cases")
+                    assert cases.get_by_text("Has a paid editing seat",exact=False).first.is_visible()
+                    assert cases.get_by_text("No outcome entered",exact=False).is_visible()
+                    assert cases.get_by_text("Question (not confirmed): Which earlier invites qualify?",exact=False).is_visible()
+                    intent.get_by_text("Review intent",exact=True).focus()
+                    intent.keyboard.press("Enter")
+                    assert intent.get_by_role("button",name="Confirm these outcomes").is_visible()
+                    assert intent.locator("#versions").evaluate("(el)=>el.scrollWidth <= el.clientWidth")
+                    intent.keyboard.press("Escape")
+                    assert not confirmations()
+                    if os.environ.get("PB_INTENT_CAPTURE"):
+                        preview_intent(2)
+                        for width in (320, 1440):
+                            intent.set_viewport_size({"width":width,"height":900})
+                            intent.locator("#version-intent").evaluate("(el)=>el.open=true")
+                            intent.screenshot(path=f"{os.environ['PB_INTENT_CAPTURE']}-{width}.png")
+                        intent.keyboard.press("Escape")
+                    before_intent=intent.evaluate("(k)=>sessionStorage.getItem(k)",storage_name)
+                    preview_intent(2)
+                    intent.get_by_text("Review intent",exact=True).click()
+                    intent.evaluate("window.blockIntent=true")
+                    intent.get_by_role("button",name="Confirm these outcomes").click()
+                    assert intent.get_by_text("Couldn’t keep the confirmation in this tab.").is_visible()
+                    assert not confirmations()
+                    intent.evaluate("window.blockIntent=false")
+                    intent.get_by_role("button",name="Confirm these outcomes").focus()
+                    intent.keyboard.press("Enter")
+                    assert intent.get_by_text("Outcomes confirmed for this saved version only.").is_visible()
+                    assert len(confirmations())==1
+                    assert intent.evaluate("(k)=>sessionStorage.getItem(k)",storage_name)==before_intent
+                    intent.keyboard.press("Escape")
+                    assert i_two.get_by_label("What should happen?").input_value()==""
+                    i_one.get_by_label("What should happen?").fill("Working alternative")
+                    intent.reload()
+                    preview_intent(2)
+                    assert intent.get_by_text("Outcomes confirmed for this saved version only.").is_visible()
+                    intent.keyboard.press("Escape")
+                    assert i_one.get_by_label("What should happen?").input_value()=="Working alternative"
+                    intent.locator("#file").set_input_files({"name":"same.json","mimeType":"application/json","buffer":saved})
+                    intent.get_by_role("button",name="Replace draft").click()
+                    assert keep_intent(3,download=True)==saved
+                    preview_intent(3)
+                    assert intent.get_by_text("Outcomes not confirmed.").is_visible()
+                    intent.keyboard.press("Escape")
+                    intent.get_by_role("button",name="Products",exact=True).click()
+                    intent.get_by_label("New product name").fill("Separate review")
+                    intent.get_by_role("button",name="Add product").click()
+                    intent.locator("#file").set_input_files({"name":"same.json","mimeType":"application/json","buffer":saved})
+                    intent.get_by_role("button",name="Replace draft").click()
+                    assert keep_intent(1,download=True)==saved
+                    preview_intent(1)
+                    assert intent.get_by_text("Outcomes not confirmed.").is_visible()
+                    assert len(confirmations())==1
+                    assert not (intent_requests or intent_errors)
                     reopen, reopen_requests, reopen_errors=new_page(browser.new_context())
                     reopen.get_by_label("What are you changing?").fill("Same visible title")
                     reopen.get_by_role("button",name="Add a case").click()

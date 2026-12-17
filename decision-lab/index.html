@@ -77,7 +77,11 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #version-payload{height:min(12rem,27vh);font: .825rem/1.38 ui-monospace,monospace}
 #version-title-display{overflow-wrap:anywhere;margin-top:10px}
 .version-cases{padding-left:1.2rem;margin:8px 0;overflow-wrap:anywhere;font-size:14px}
-.version-cases li{margin-bottom:4px}
+.version-cases li{margin-bottom:9px;white-space:pre-wrap}
+.version-context{display:block;color:var(--muted);margin-top:2px}
+#version-intent{margin-block:12px}
+#version-intent p{margin-block:8px}
+#version-intent-status{color:var(--iris)}
 .product-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:14px}
 @media(max-width:560px){.product-form{grid-template-columns:minmax(0,1fr)}.product-form button{justify-self:start}}
 .fixture-jump,.row-undo{display:none}
@@ -260,6 +264,12 @@ dialog .toolbar{margin-top:12px}
       <h3 id="version-title-display" tabindex="-1"></h3>
       <p class="minor" id="version-parent"></p>
       <ul class="version-cases" id="version-cases" aria-label="Version cases"></ul>
+      <p id="version-intent-status" class="minor" role="status"></p>
+      <details class="details" id="version-intent">
+        <summary>Review intent</summary>
+        <p class="minor">Confirm only the outcomes shown above, for this saved version in this tab. Open items stay open. This doesn’t approve product knowledge or change the working draft.</p>
+        <button class="primary" type="button" id="confirm-intent">Confirm these outcomes</button>
+      </details>
       <details class="details" id="version-raw">
         <summary>Exact version contents</summary>
         <textarea id="version-payload" aria-label="Exact version contents" readonly wrap="off"></textarea>
@@ -543,6 +553,9 @@ dialog .toolbar{margin-top:12px}
     const entryVersions=document.querySelector("#entry-versions");
     const versionTitle=document.querySelector("#version-title-display");
     const versionParent=document.querySelector("#version-parent");
+    const versionIntent=document.querySelector("#version-intent");
+    const intentStatus=document.querySelector("#version-intent-status");
+    const confirmIntent=document.querySelector("#confirm-intent");
     const reviseFrom=document.querySelector("#continue-version");
     let versionGeneration=0;
     let chosenVersion=null;
@@ -1533,6 +1546,45 @@ dialog .toolbar{margin-top:12px}
         if(generation===reviewGeneration)keepVersion.disabled=false;
       }
     });
+    const intentKey=({scope,record})=>scope+".intent.v1."+record.id;
+    function readIntent(value) {
+      const stored=sessionStorage.getItem(intentKey(value));
+      if(stored!==null && stored!==value.record.digest)throw new Error("Local confirmation can’t be verified.");
+      return stored!==null;
+    }
+    function renderIntent(value) {
+      versionIntent.open=false;
+      versionIntent.hidden=true;
+      intentStatus.textContent="";
+      if(!value)return;
+      if(!value.parsed.cases.some(item=>item.outcome.trim())){
+        intentStatus.textContent="No outcomes to confirm.";
+        return;
+      }
+      try{
+        if(readIntent(value)){
+          intentStatus.textContent="Outcomes confirmed for this saved version only.";
+          return;
+        }
+        intentStatus.textContent="Outcomes not confirmed.";
+        versionIntent.hidden=false;
+      }catch{intentStatus.textContent="Local confirmation can’t be verified.";}
+    }
+    confirmIntent.addEventListener("click",()=>{
+      const value=chosenVersion;
+      if(!value || !versionsDialog.open || !versionIntent.open || versionIntent.hidden ||
+          value.scope!==activeDraftKey() || !value.parsed.cases.some(item=>item.outcome.trim()))return;
+      try{
+        const current=readVersions(value.scope).items.find(item=>item.id===value.record.id);
+        if(!current || current.digest!==value.record.digest || current.text!==value.record.text)
+          throw new Error("The saved version changed. Reopen it before confirming.");
+        if(!readIntent(value))sessionStorage.setItem(intentKey(value),current.digest);
+        renderIntent(value);
+        versionTitle.focus();
+      }catch(error){
+        intentStatus.textContent=error instanceof DOMException ? "Couldn’t keep the confirmation in this tab." : error.message;
+      }
+    });
     function setVersionSelection(value=null) {
       chosenVersion=value;
       versionView.hidden=!value;
@@ -1544,12 +1596,21 @@ dialog .toolbar{margin-top:12px}
         const label=document.createElement("strong");
         label.textContent=item.actor.trim()||"Case "+(i+1);
         row.append(label," · "+(item.outcome.trim()||"No outcome entered"));
+        const context=document.createElement("span");
+        context.className="version-context";
+        context.textContent=[
+          item.condition.trim() && "When: "+item.condition.trim(),
+          item.action.trim() && "Action: "+item.action.trim(),
+          item.question?.text.trim() && "Question (not confirmed): "+item.question.text.trim()
+        ].filter(Boolean).join("\n");
+        if(context.textContent)row.append(context);
         versionCases.append(row);
       }
       versionTitle.textContent=value?versionTitleText(value.index,value.parsed.change):"";
       versionParent.textContent=value ?
         value.parentIndex===-1?"No linked parent":"Based on version "+(value.parentIndex+1) : "";
       reviseFrom.disabled=!value;
+      renderIntent(value);
     }
     const versionDate=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
     function versionTitleText(index,title) {

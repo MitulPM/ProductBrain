@@ -134,3 +134,11 @@ case outcome. Identical nonempty references in two cases count as one origin
 Related-but-different references are not merged. The role is reported by the
 draft author, not proof of authority, and a repeated request never grants
 access. Drafts with an origin note use v12.
+
+Preview a saved version to review its intent. “Confirm these outcomes”
+records an explicit local confirmation for that version in the current
+product and browser tab. Blank outcomes and open questions stay open.
+The confirmation does not edit the working draft, identify an account
+owner, or approve any product knowledge. It is not exported: opening a
+file, even an exact copy, starts a working draft, and keeping that draft
+creates a separate unconfirmed version.
