@@ -65,6 +65,11 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .product-list button[aria-current=true]{background:var(--wash);color:var(--iris)}
 .product-list button span{overflow-wrap:anywhere;min-width:0}
 .product-list button small{white-space:nowrap;color:var(--muted)}
+.baseline-band{border-top:2px solid var(--iris);margin:18px 0 24px;padding:12px 0 0}
+.baseline-band h2{font:450 24px/1.12 var(--display);letter-spacing:-.025em}
+.baseline-band .eyeline{gap:4px 12px}
+.baseline-band .minor{overflow-wrap:anywhere}
+#baseline-version{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
 .version-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
 .version-list button{background:transparent;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere}
@@ -187,6 +192,17 @@ dialog .toolbar{margin-top:12px}
           <button class="quiet" type="button" id="entry-versions" hidden>Saved versions</button>
         </div>
       </section>
+      <section id="baseline-band" class="baseline-band" aria-labelledby="baseline-title" hidden>
+        <div class="eyeline">
+          <h2 id="baseline-title" tabindex="-1">Compare with a saved version</h2>
+          <div class="toolbar">
+            <button type="button" class="quiet" id="change-baseline">Change baseline</button>
+            <button type="button" class="quiet" id="clear-baseline">Clear</button>
+          </div>
+        </div>
+        <p class="minor" id="baseline-version"></p>
+        <p class="minor">Alternative: Working draft</p>
+      </section>
       <div id="draft-workspace" class="draft-layout" hidden>
         <section aria-labelledby="situations-title">
           <h2 id="situations-title">Customer cases</h2>
@@ -274,7 +290,10 @@ dialog .toolbar{margin-top:12px}
         <summary>Exact version contents</summary>
         <textarea id="version-payload" aria-label="Exact version contents" readonly wrap="off"></textarea>
       </details>
-      <button type="button" id="continue-version">Use this version as draft</button>
+      <div class="toolbar">
+        <button type="button" id="choose-baseline">Compare with working draft</button>
+        <button type="button" id="continue-version">Use this version as draft</button>
+      </div>
     </section>
     <div class="toolbar"><button type="button" id="close-versions" autofocus>Back</button></div>
   </dialog>
@@ -556,6 +575,12 @@ dialog .toolbar{margin-top:12px}
     const versionIntent=document.querySelector("#version-intent");
     const intentStatus=document.querySelector("#version-intent-status");
     const confirmIntent=document.querySelector("#confirm-intent");
+    const baselineBand=document.querySelector("#baseline-band");
+    const baselineTitle=document.querySelector("#baseline-title");
+    const baselineVersion=document.querySelector("#baseline-version");
+    const chooseBaseline=document.querySelector("#choose-baseline");
+    const compareVersions=new Map();
+    let baselineChosen=false;
     const reviseFrom=document.querySelector("#continue-version");
     let versionGeneration=0;
     let chosenVersion=null;
@@ -850,6 +875,7 @@ dialog .toolbar{margin-top:12px}
     function render() {
       change.value = draft.change;
       updateEntryVersions();
+      renderBaseline();
       situations.replaceChildren();
       contrast.hidden = draft.cases.length >= 2;
       draft.cases.forEach((item,index) => {
@@ -1616,6 +1642,31 @@ dialog .toolbar{margin-top:12px}
     function versionTitleText(index,title) {
       return "Version "+(index+1)+(title.trim()?" · "+title.trim():"");
     }
+    function renderBaseline() {
+      const value=compareVersions.get(activeDraftKey());
+      baselineBand.hidden=!value;
+      baselineVersion.textContent=value ? "Baseline: "+versionTitleText(value.index,value.parsed.change) : "";
+    }
+    chooseBaseline.addEventListener("click",()=>{
+      const value=chosenVersion;
+      if(!versionsDialog.open || !value || value.scope!==activeDraftKey())return;
+      try{
+        const {items}=readVersions(value.scope);
+        const index=items.findIndex(item=>item.id===value.record.id);
+        const current=items[index];
+        if(!current || current.digest!==value.record.digest || current.text!==value.record.text)
+          throw new Error("This saved version changed. Preview it again.");
+        compareVersions.set(value.scope,{...value,index});
+        renderBaseline();
+        baselineChosen=true;
+        versionsDialog.close();
+      }catch(error){versionStatus.textContent=error.message;}
+    });
+    document.querySelector("#clear-baseline").addEventListener("click",()=>{
+      compareVersions.delete(activeDraftKey());
+      renderBaseline();
+      document.querySelector(working?"#view-versions":"#entry-versions").focus();
+    });
     function requestVersionDraft({scope,parsed,record,index}) {
       if(scope!==activeDraftKey())return;
       const caseId=parsed.cases.some(item=>item.id===record.caseId)?record.caseId:parsed.cases[0].id;
@@ -1687,11 +1738,15 @@ dialog .toolbar{margin-top:12px}
     }
     document.querySelector("#view-versions").addEventListener("click",showVersions);
     entryVersions.addEventListener("click",showVersions);
+    document.querySelector("#change-baseline").addEventListener("click",showVersions);
     document.querySelector("#close-versions").addEventListener("click",()=>versionsDialog.close());
     versionsDialog.addEventListener("close",()=>{
       versionGeneration++;
       setVersionSelection();
-      if(!replace.open)versionsOpener?.focus();
+      if(baselineChosen){
+        baselineChosen=false;
+        baselineTitle.focus();
+      }else if(!replace.open)versionsOpener?.focus();
     });
     reviseFrom.addEventListener("click",()=>{
       if(!chosenVersion || chosenVersion.scope!==activeDraftKey())return;

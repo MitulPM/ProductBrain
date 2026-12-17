@@ -652,6 +652,29 @@ def run():
                     keep_revision(3)
                     updated=json.loads(versions.evaluate("(key)=>sessionStorage.getItem(key)",storage_name))
                     assert updated[:2]==history and updated[2]["parent"]==history[0]["id"]
+                    versions.get_by_role("button",name="Saved versions").click()
+                    versions.get_by_role("button",name="Preview Version 1 · Separate access for guests",exact=True).click()
+                    versions.get_by_role("button",name="Compare with working draft").click()
+                    band=versions.get_by_role("region",name="Compare with a saved version")
+                    assert band.get_by_text("Baseline: Version 1",exact=False).is_visible()
+                    assert band.get_by_text("Alternative: Working draft",exact=True).is_visible()
+                    assert band.get_by_role("heading").evaluate("(el)=>el===document.activeElement")
+                    assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
+                    assert json.loads(versions.evaluate("(key)=>sessionStorage.getItem(key)",storage_name))==updated
+                    versions.get_by_role("button",name="Change baseline").click()
+                    versions.get_by_role("button",name="Preview Version 2 · Separate access for guests",exact=True).click()
+                    versions.get_by_role("button",name="Compare with working draft").click()
+                    assert band.get_by_text("Baseline: Version 2",exact=False).is_visible()
+                    versions.get_by_role("button",name="Products",exact=True).click()
+                    versions.get_by_label("New product name").fill("Independent baseline")
+                    versions.get_by_role("button",name="Add product").click()
+                    assert not band.is_visible()
+                    versions.get_by_role("button",name="Products",exact=True).click()
+                    versions.get_by_role("button",name="Ungrouped draft").click()
+                    assert band.get_by_text("Baseline: Version 2",exact=False).is_visible()
+                    band.get_by_role("button",name="Clear",exact=True).click()
+                    assert not band.is_visible()
+                    assert versions.get_by_role("button",name="Saved versions").evaluate("(el)=>el===document.activeElement")
                     tampered=[*updated]
                     tampered[0]=dict(tampered[0],text=tampered[0]["text"].replace("view only","tampered"))
                     versions.evaluate("([key,value])=>sessionStorage.setItem(key,value)",[storage_name,json.dumps(tampered)])
@@ -659,6 +682,7 @@ def run():
                     versions.get_by_role("button",name="Preview Version 1 · Separate access for guests",exact=True).click()
                     assert versions.get_by_text("contents no longer match",exact=False).is_visible()
                     assert not versions.get_by_role("button",name="Use this version as draft").is_visible()
+                    assert not versions.get_by_role("button",name="Compare with working draft").is_visible()
                     versions.keyboard.press("Escape")
                     assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
                     assert not (version_requests or version_errors)

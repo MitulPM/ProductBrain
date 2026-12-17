@@ -142,3 +142,9 @@ The confirmation does not edit the working draft, identify an account
 owner, or approve any product knowledge. It is not exported: opening a
 file, even an exact copy, starts a working draft, and keeping that draft
 creates a separate unconfirmed version.
+
+To use a saved version as a comparison baseline, preview it and choose
+“Compare with working draft.” This doesn’t open it as a draft, change its
+confirmation, or set a parent. Choose another version or clear the comparison
+without changing either copy. The comparison selection belongs to the active
+product and lasts until the page reloads.
