@@ -1,4 +1,5 @@
 """Offline browser regression. Run: python decision-lab/test_browser.py."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -580,6 +581,84 @@ def run():
                     assert recovery.get_by_role("button",name="Save a recovery copy").is_visible()
                     assert recovery.get_by_role("button",name="Add a case").is_visible()
                     assert not (recovery_requests or recovery_errors)
+                    catalog_ctx=browser.new_context(accept_downloads=True)
+                    catalog_ctx.add_init_script("""(()=>{
+                      const original=Storage.prototype.setItem;
+                      Storage.prototype.setItem=function(key,value){
+                        if(window.failCatalog && key==='productbrain.decision-lab.products.v1')
+                          throw new DOMException('Catalog write interrupted','QuotaExceededError');
+                        return original.call(this,key,value);
+                      };
+                    })()""")
+                    catalog, catalog_requests, catalog_errors=new_page(catalog_ctx)
+                    catalog.get_by_label("What are you changing?").fill("Ungrouped persists")
+                    catalog.evaluate("window.failCatalog=true")
+                    catalog.get_by_role("button",name="Products",exact=True).click()
+                    catalog.get_by_label("New product name").fill("Catalog not persisted")
+                    catalog.get_by_role("button",name="Add product").click()
+                    catalog.get_by_label("What are you changing?").fill("New product edits stay here")
+                    fallback=catalog.get_by_role("button",name="Save a recovery copy")
+                    fallback.click()
+                    assert "New product edits stay here" in catalog.get_by_label("Exact file contents").input_value()
+                    catalog.get_by_role("button",name="Keep a version in this tab").click()
+                    assert catalog.get_by_text("This product isn’t saved in this tab.",exact=False).is_visible()
+                    with catalog.expect_download() as copy:
+                        catalog.get_by_role("button",name="Download decision").click()
+                    assert b"New product edits stay here" in Path(copy.value.path()).read_bytes()
+                    catalog.reload()
+                    assert catalog.get_by_label("What are you changing?").input_value()=="Ungrouped persists"
+                    assert not (catalog_requests or catalog_errors)
+                    versions, version_requests, version_errors=new_page(browser.new_context(accept_downloads=True))
+                    versions.set_viewport_size({"width":390,"height":800})
+                    versions.get_by_label("What are you changing?").fill("Separate access for guests")
+                    versions.get_by_role("button",name="Add a case").click()
+                    versions.get_by_label("Who is affected?").fill("New guest")
+                    versions.get_by_label("What should happen?").fill("Version one: view only")
+                    def keep_revision(number):
+                        versions.get_by_role("button",name="Review and save file").click()
+                        reviewed=versions.get_by_label("Exact file contents").input_value()
+                        versions.get_by_role("button",name="Keep a version in this tab").click()
+                        versions.get_by_text(f"Version {number} kept in this tab.",exact=True).wait_for()
+                        versions.keyboard.press("Escape")
+                        return reviewed
+                    v_one=keep_revision(1)
+                    versions.get_by_label("What should happen?").fill("Version two: comment")
+                    v_two=keep_revision(2)
+                    storage_name="productbrain.decision-lab.draft.v1.versions.v1"
+                    history=json.loads(versions.evaluate("(key)=>sessionStorage.getItem(key)",storage_name))
+                    assert len(history)==2 and history[0]["id"]!=history[1]["id"]
+                    assert history[0]["parent"] is None and history[1]["parent"]==history[0]["id"]
+                    for entry, expected in zip(history,(v_one,v_two)):
+                        assert entry["text"]==expected and entry["digest"]==hashlib.sha256(expected.encode()).hexdigest()
+                    versions.reload()
+                    versions.get_by_role("button",name="Saved versions").click()
+                    versions.get_by_role("button",name="Version 2",exact=True).click()
+                    assert versions.get_by_text("Based on version 1",exact=True).is_visible()
+                    versions.get_by_role("button",name="Version 1",exact=True).click()
+                    versions.get_by_label("Exact version contents").wait_for()
+                    assert versions.get_by_label("Exact version contents").input_value()==v_one
+                    versions.keyboard.press("Escape")
+                    assert versions.get_by_label("What should happen?").input_value()=="Version two: comment"
+                    versions.get_by_role("button",name="Saved versions").click()
+                    versions.get_by_role("button",name="Version 1",exact=True).click()
+                    versions.get_by_role("button",name="Use this version as draft").click()
+                    versions.get_by_text("Version 1 will replace the working draft.",exact=False).wait_for()
+                    versions.get_by_role("button",name="Replace draft").click()
+                    assert versions.get_by_label("What should happen?").input_value()=="Version one: view only"
+                    versions.get_by_label("What should happen?").fill("Version three: view after approval")
+                    keep_revision(3)
+                    updated=json.loads(versions.evaluate("(key)=>sessionStorage.getItem(key)",storage_name))
+                    assert updated[:2]==history and updated[2]["parent"]==history[0]["id"]
+                    tampered=[*updated]
+                    tampered[0]=dict(tampered[0],text=tampered[0]["text"].replace("view only","tampered"))
+                    versions.evaluate("([key,value])=>sessionStorage.setItem(key,value)",[storage_name,json.dumps(tampered)])
+                    versions.get_by_role("button",name="Saved versions").click()
+                    versions.get_by_role("button",name="Version 1",exact=True).click()
+                    assert versions.get_by_text("contents no longer match",exact=False).is_visible()
+                    assert not versions.get_by_role("button",name="Use this version as draft").is_visible()
+                    versions.keyboard.press("Escape")
+                    assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
+                    assert not (version_requests or version_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

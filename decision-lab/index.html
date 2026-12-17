@@ -65,6 +65,11 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .product-list button[aria-current=true]{background:var(--wash);color:var(--iris)}
 .product-list button span{overflow-wrap:anywhere;min-width:0}
 .product-list button small{white-space:nowrap;color:var(--muted)}
+.version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
+.version-list button{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;width:100%;overflow-wrap:anywhere}
+.version-list button[aria-pressed=true]{color:var(--iris);background:var(--wash)}
+#version-payload{height:min(12rem,27vh);font: .825rem/1.38 ui-monospace,monospace}
+#version-title-display{overflow-wrap:anywhere;margin-top:10px}
 .product-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:14px}
 @media(max-width:560px){.product-form{grid-template-columns:minmax(0,1fr)}.product-form button{justify-self:start}}
 .fixture-jump,.row-undo{display:none}
@@ -153,6 +158,7 @@ dialog .toolbar{margin-top:12px}
         <div class="toolbar blank-actions" id="blank-actions">
           <button class="primary" type="button" id="start">Add a case</button>
           <button class="quiet" type="button" id="try-example">Try an example</button>
+          <button class="quiet" type="button" id="entry-versions" hidden>Saved versions</button>
         </div>
       </section>
       <div id="draft-workspace" class="draft-layout" hidden>
@@ -166,7 +172,10 @@ dialog .toolbar{margin-top:12px}
           <p class="minor" id="draft-saved" aria-live="polite" hidden>Saved for this tab.</p>
           <p class="minor">Download a private copy to reopen later.</p>
           <button class="primary" type="button" id="save">Review and save file</button>
-          <div><button class="quiet" type="button" id="brief-preview">Preview brief</button></div>
+          <div class="toolbar">
+            <button class="quiet" type="button" id="brief-preview">Preview brief</button>
+            <button class="quiet" type="button" id="view-versions">Saved versions</button>
+          </div>
         </section>
       </div>
     </div>
@@ -216,7 +225,23 @@ dialog .toolbar{margin-top:12px}
     <div class="toolbar">
       <button type="button" id="close-review" autofocus>Back</button>
       <button class="primary" type="button" id="download">Download decision</button>
+      <button type="button" id="keep-version">Keep a version in this tab</button>
     </div>
+    <p class="minor" id="revision-save-status" role="status"></p>
+  </dialog>
+  <dialog id="versions" aria-labelledby="versions-title">
+    <h2 id="versions-title">Saved versions</h2>
+    <p>Opening a version here won’t change the working draft.</p>
+    <ul id="version-list" class="version-list"></ul>
+    <p class="minor" id="version-status" role="status"></p>
+    <section id="version-view" hidden aria-labelledby="version-title-display">
+      <h3 id="version-title-display"></h3>
+      <p class="minor" id="version-parent"></p>
+      <label for="version-payload">Exact version contents</label>
+      <textarea id="version-payload" readonly wrap="off"></textarea>
+      <button type="button" id="continue-version">Use this version as draft</button>
+    </section>
+    <div class="toolbar"><button type="button" id="close-versions" autofocus>Back</button></div>
   </dialog>
   <dialog id="brief" aria-labelledby="brief-title">
     <h2 id="brief-title">Decision brief</h2>
@@ -397,6 +422,25 @@ dialog .toolbar{margin-top:12px}
     const maxBytes = 327680;
     let pendingFile = null;
     let reviewedText = "";
+    let reviewedScope = null;
+    let reviewGeneration = 0;
+    const revisionBases = new Map(); // Only revisions explicitly saved or opened in this page.
+    const revisionLimit = 12;
+    const revisionBytesLimit = 1048576;
+    const revisionSaveStatus=document.querySelector("#revision-save-status");
+    const keepVersion=document.querySelector("#keep-version");
+    const versionsDialog=document.querySelector("#versions");
+    const versionList=document.querySelector("#version-list");
+    const versionStatus=document.querySelector("#version-status");
+    const versionView=document.querySelector("#version-view");
+    const versionPayload=document.querySelector("#version-payload");
+    const entryVersions=document.querySelector("#entry-versions");
+    const versionTitle=document.querySelector("#version-title-display");
+    const versionParent=document.querySelector("#version-parent");
+    const reviseFrom=document.querySelector("#continue-version");
+    let versionGeneration=0;
+    let chosenVersion=null;
+    let versionsOpener=null;
     const discardedTrials=new Map(); // Session-only undo; never exported.
     let draftEdits = 0;
     let importAttempt = 0;
@@ -649,6 +693,7 @@ dialog .toolbar{margin-top:12px}
     }
     function render() {
       change.value = draft.change;
+      updateEntryVersions();
       situations.replaceChildren();
       contrast.hidden = draft.cases.length >= 2;
       draft.cases.forEach((item,index) => {
@@ -986,7 +1031,10 @@ dialog .toolbar{margin-top:12px}
       fileStatus.classList.toggle("error", isError);
       fileStatus.hidden = !message;
     }
-    function installDraft(next) {
+    function installDraft(next,base=null) {
+      const key=activeDraftKey();
+      if(base)revisionBases.set(key,base);
+      else revisionBases.delete(key);
       discardedTrials.clear();
       draft = normalizeDraft(next);
       hideExample();
@@ -995,12 +1043,23 @@ dialog .toolbar{margin-top:12px}
       render();
       fileMessage("Saved draft opened. Nothing was sent.");
     }
-    function openDecisionReview(event) {
-      reviewOpener=event.currentTarget;
+    function decisionText() {
       const version = draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
-      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
-      filePreview.value = reviewedText;
+      return JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
+    }
+    function openDecisionReview(event) {
+      reviewOpener=event.currentTarget;
+      reviewedScope=activeDraftKey();
+      reviewGeneration++;
+      reviewedText=decisionText();
+      filePreview.value=reviewedText;
+      revisionSaveStatus.textContent="";
+      try{
+        if(!revisionBases.has(reviewedScope) && readVersions(reviewedScope).items.length)
+          revisionSaveStatus.textContent="No parent linked. To continue a saved version, open it as a draft first.";
+      }catch{ /* Portable download remains available even if local history is unavailable. */ }
+      keepVersion.disabled=false;
       review.showModal();
     }
     document.querySelector("#save").addEventListener("click",openDecisionReview);
@@ -1008,6 +1067,8 @@ dialog .toolbar{margin-top:12px}
     document.querySelector("#close-review").addEventListener("click", () => review.close());
     review.addEventListener("close", () => {
       reviewedText = "";
+      reviewedScope = null;
+      reviewGeneration++;
       filePreview.value = "";
       reviewOpener?.focus();
       reviewOpener=null;
@@ -1027,6 +1088,134 @@ dialog .toolbar{margin-top:12px}
       if (!review.open || !reviewedText) return;
       downloadText(reviewedText,"application/json","productbrain-decision.json");
       review.close();
+    });
+    const utf8=new TextEncoder();
+    const revisionStorageKey=scope=>scope+".versions.v1";
+    async function contentDigest(value) {
+      if(!crypto.subtle)throw new Error("This browser can’t check version integrity.");
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",utf8.encode(value))),
+        byte=>byte.toString(16).padStart(2,"0")).join("");
+    }
+    function parsedDecision(text) {
+      const packet=JSON.parse(text);
+      if(!hasKeys(packet,["format","schemaVersion","draft"]) ||
+        packet.format!==fileFormat || !supportedVersions.includes(packet.schemaVersion) ||
+        !validDraft(packet.draft,packet.schemaVersion)) throw new Error("This file doesn’t match the Decision Lab file format.");
+      return packet.draft;
+    }
+    function readVersions(scope) {
+      const raw=sessionStorage.getItem(revisionStorageKey(scope));
+      const items=raw===null?[]:JSON.parse(raw);
+      if(!Array.isArray(items) || items.length>revisionLimit ||
+          (raw!==null && utf8.encode(raw).length>revisionBytesLimit))throw new Error("The saved version list could not be read.");
+      const prior=new Set();
+      for(const item of items){
+        if(!hasKeys(item,["id","parent","created","digest","text"]) || !isId(item.id) || prior.has(item.id) ||
+          (item.parent!==null && !prior.has(item.parent)) || typeof item.digest!=="string" ||
+          !/^[0-9a-f]{64}$/.test(item.digest) || !isText(item.text,maxBytes) ||
+          typeof item.created!=="number" || !Number.isSafeInteger(item.created) ||
+          item.created<0 || item.created>8640000000000000)throw new Error("The saved version list could not be read.");
+        prior.add(item.id);
+      }
+      return {raw,items};
+    }
+    function updateEntryVersions() {
+      try{entryVersions.hidden=readVersions(activeDraftKey()).items.length===0;}
+      catch{entryVersions.hidden=true;}
+    }
+    keepVersion.addEventListener("click",async()=>{
+      if(!review.open || !reviewedText || keepVersion.disabled)return;
+      const scope=reviewedScope;
+      const generation=reviewGeneration;
+      const bytes=reviewedText;
+      const parent=revisionBases.get(scope)??null;
+      keepVersion.disabled=true;
+      try{
+        if(products.active!==null && (catalogWarning || !catalogWritable))throw new Error("This product isn’t saved in this tab.");
+        const key=revisionStorageKey(scope);
+        const {raw,items}=readVersions(scope);
+        if(items.length>=revisionLimit)throw new Error("This product has reached its saved version limit.");
+        const digest=await contentDigest(bytes);
+        if(!review.open || generation!==reviewGeneration || scope!==activeDraftKey())return;
+        if(sessionStorage.getItem(key)!==raw)throw new Error("Saved versions changed. Review this draft and try again.");
+        if(parent && !items.some(item=>item.id===parent))throw new Error("The previous saved version is unavailable.");
+        const record={id:newId(),parent,created:Date.now(),digest,text:bytes};
+        const next=JSON.stringify([...items,record]);
+        if(utf8.encode(next).length>revisionBytesLimit)throw new Error("There isn’t enough space for another version in this product.");
+        sessionStorage.setItem(key,next);
+        revisionBases.set(scope,record.id);
+        revisionSaveStatus.textContent="Version "+(items.length+1)+" kept in this tab.";
+        updateEntryVersions();
+      }catch(error){
+        if(generation===reviewGeneration)revisionSaveStatus.textContent=
+          (error instanceof DOMException || error instanceof SyntaxError ? "Couldn’t keep a version in this browser." : error.message)+
+          " You can still download the reviewed decision.";
+        if(generation===reviewGeneration)keepVersion.disabled=false;
+      }
+    });
+    function setVersionSelection(value=null) {
+      chosenVersion=value;
+      versionView.hidden=!value;
+      versionPayload.value=value?.record.text??"";
+      versionTitle.textContent=value?"Version "+(value.index+1):"";
+      versionParent.textContent=value ?
+        value.parentIndex===-1?"No linked parent":"Based on version "+(value.parentIndex+1) : "";
+      reviseFrom.disabled=!value;
+    }
+    function showVersions(event) {
+      versionsOpener=event.currentTarget;
+      const scope=activeDraftKey();
+      const opened=++versionGeneration;
+      setVersionSelection();
+      versionList.replaceChildren();
+      versionStatus.textContent="";
+      try{
+        const {items}=readVersions(scope);
+        if(!items.length)versionStatus.textContent="No saved versions in this product.";
+        for(const [index,record] of items.entries()){
+          const row=document.createElement("li");
+          const button=document.createElement("button");
+          button.textContent="Version "+(index+1);
+          button.type="button";
+          button.setAttribute("aria-pressed","false");
+          button.addEventListener("click",async()=>{
+            const request=++versionGeneration;
+            setVersionSelection();
+            for(const other of versionList.querySelectorAll("button"))other.setAttribute("aria-pressed","false");
+            versionStatus.textContent="Checking version…";
+            try{
+              if(await contentDigest(record.text)!==record.digest)throw new Error("This version’s contents no longer match its saved copy.");
+              const parsed=parsedDecision(record.text);
+              if(!versionsDialog.open || request!==versionGeneration || scope!==activeDraftKey())return;
+              const parentIndex=items.findIndex(item=>item.id===record.parent);
+              setVersionSelection({scope,index,parentIndex,record,parsed});
+              button.setAttribute("aria-pressed","true");
+              versionStatus.textContent="";
+              versionPayload.focus();
+            }catch(error){
+              if(versionsDialog.open && request===versionGeneration)versionStatus.textContent=error.message;
+            }
+          });
+          row.append(button);versionList.append(row);
+        }
+      }catch{versionStatus.textContent="The saved version list could not be read.";}
+      if(opened===versionGeneration)versionsDialog.showModal();
+    }
+    document.querySelector("#view-versions").addEventListener("click",showVersions);
+    entryVersions.addEventListener("click",showVersions);
+    document.querySelector("#close-versions").addEventListener("click",()=>versionsDialog.close());
+    versionsDialog.addEventListener("close",()=>{
+      versionGeneration++;
+      setVersionSelection();
+      if(!replace.open)versionsOpener?.focus();
+    });
+    reviseFrom.addEventListener("click",()=>{
+      if(!chosenVersion || chosenVersion.scope!==activeDraftKey())return;
+      const {scope,parsed,record,index}=chosenVersion;
+      pendingFile={draft:parsed,key:scope,base:record.id};
+      replaceDestination.textContent="Version "+(index+1)+" will replace the working draft. The saved version stays unchanged.";
+      versionsDialog.close();
+      replace.showModal();
     });
     document.querySelector("#open").addEventListener("click", () => file.click());
     file.addEventListener("change", async () => {
@@ -1069,7 +1258,7 @@ dialog .toolbar{margin-top:12px}
     });
     document.querySelector("#cancel-open").addEventListener("click", () => replace.close());
     document.querySelector("#confirm-open").addEventListener("click", () => {
-      if (pendingFile?.key===activeDraftKey()) installDraft(pendingFile.draft);
+      if (pendingFile?.key===activeDraftKey()) installDraft(pendingFile.draft,pendingFile.base??null);
       replace.close();
     });
     replace.addEventListener("close", () => {

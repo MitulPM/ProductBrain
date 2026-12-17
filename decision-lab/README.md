@@ -90,3 +90,12 @@ If storage is blocked or a write fails, edits stay available in the current
 page and you can review and download a recovery copy without creating a case.
 A failed write does not erase the previous saved draft; a reload restores
 that copy when storage is readable. Files still use the same portable format.
+
+From the private file review, you can keep a version in the active product’s
+tab history without downloading anything. The history stores exact bytes and
+checks their digest before opening. A version can be inspected without replacing
+your working draft. To continue from a specific version, open it as a draft.
+The parent is recorded only when you explicitly save or open a version in the
+current page; after a reload, open a saved version again to link a successor.
+A digest checks stored content, not who approved it. History is limited and
+local to this browser tab; keep a separate downloaded decision file for backup.
