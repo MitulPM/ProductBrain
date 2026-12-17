@@ -277,3 +277,13 @@ it doesn’t scan for unknown sensitive information. If a selected note
 contains an identifier, uncheck the note and build a new preview. Any
 selection or rebuilt preview clears the previous review. A no-match result
 does not establish that a file is safe to share.
+
+A handoff is a UTF-8 text file: a JSON manifest, one blank line, then the
+exact selected JSON payload. Its SHA-256 checksum covers every UTF-8 payload
+byte, including the final newline. The manifest and payload repeat the
+opaque revision reference and selected case IDs; omitted IDs and full draft
+contents are not included. The reference identifies an exact draft snapshot
+in the current workspace session, not a signed or globally persistent
+identity. Use **Check a downloaded packet** to compare the header and payload
+and detect edits. Matching verifies integrity against the included checksum,
+not authorship, trust, or approval. Portable decision files are unchanged.

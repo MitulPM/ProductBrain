@@ -1,4 +1,5 @@
 """Check the exact local bytes from an explicitly selected handoff."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -51,13 +52,19 @@ def run():
             button("Preview packet").click()
             exact=d.locator("#share-packet-text")
             assert exact.evaluate("el=>el===document.activeElement")
+            exact.wait_for()
             payload=exact.input_value()
-            assert json.loads(payload)=={
-                "format":"productbrain.selected-cases","status":"draft-proposal","cases":[
-                    {"audience":"Invited guest","condition":"Has a verified link\n   but no seat",
+            header,body=payload.split("\n\n",1)
+            manifest=json.loads(header)
+            assert manifest["format"]=="productbrain.handoff.v1"
+            assert manifest["payloadSha256"]==sha256(body.encode()).hexdigest()
+            assert manifest["includedCaseIds"]==[ids[0]]
+            assert json.loads(body)=={
+                "format":"productbrain.selected-cases","status":"draft-proposal","revision":manifest["revision"],"cases":[
+                    {"id":ids[0],"audience":"Invited guest","condition":"Has a verified link\n   but no seat",
                      "action":"Opens the report","proposedOutcome":"","outcomeStatus":"open",
                      "notes":{"rationale":"Trial data only. Internal case RQT-42-INTERNAL was reviewed."}}]}
-            for token in (*ids, "PRIVATE_TITLE_SENTINEL", "OMITTED_CASE_SENTINEL",
+            for token in (ids[1], "PRIVATE_TITLE_SENTINEL", "OMITTED_CASE_SENTINEL",
                           "OMITTED_OUTCOME_SENTINEL", "OMITTED_NOTE_SENTINEL", "OTHER_CASE_NOTE_SENTINEL",
                           "OMITTED_SOURCE_SENTINEL","T01JVFRFRF9TT1VSQ0VfQ09OVEVOVA=="):
                 assert token not in payload,token
@@ -74,8 +81,17 @@ def run():
             with page.expect_download() as download:
                 button("Download packet").click()
             f=download.value
-            assert f.suggested_filename=="productbrain-selected-cases.json"
+            assert f.suggested_filename=="productbrain-selected-cases.txt"
             assert Path(f.path()).read_bytes()==payload.encode()
+            d.get_by_text("Check a downloaded packet",exact=True).click()
+            file=d.locator("#share-verify-file")
+            def check(text,message):
+                file.set_input_files({"name":"handoff.txt","mimeType":"text/plain","buffer":text.encode()})
+                d.get_by_text(message,exact=False).wait_for()
+            check(payload,"Packet matches its checksum and header")
+            check(payload.replace("Opens the report","opens the report",1),"doesn’t match its checksum")
+            check(payload.replace(manifest["revision"],"cd"*16,1),"revision or included cases don’t match")
+            assert draft()==before
             if os.environ.get("PB_HANDOFF_CAPTURE"):
                 for width in (390,1440):
                     page.set_viewport_size({"width":width,"height":900})
@@ -87,7 +103,10 @@ def run():
             guest.check()
             assert not d.get_by_role("checkbox",name="Choice rationale · Invited guest",exact=True).is_checked()
             button("Preview packet").click()
-            assert "notes" not in json.loads(exact.input_value())["cases"][0]
+            exact.wait_for()
+            clean_header,clean_body=exact.input_value().split("\n\n",1)
+            assert "notes" not in json.loads(clean_body)["cases"][0]
+            assert json.loads(clean_header)["revision"]==manifest["revision"]
             assert not confirm.is_checked() and button("Download packet").is_disabled()
             assert "RQT-42-INTERNAL" not in exact.input_value()
             d.get_by_text("Find in packet",exact=True).click()
@@ -100,7 +119,7 @@ def run():
                 button("Download packet").click()
             assert Path(clean_download.value.path()).read_bytes()==sanitized.encode()
             if os.environ.get("PB_HANDOFF_CAPTURE"):
-                Path(os.environ["PB_HANDOFF_CAPTURE"]+"-sanitized.json").write_bytes(sanitized.encode())
+                Path(os.environ["PB_HANDOFF_CAPTURE"]+"-sanitized.txt").write_bytes(sanitized.encode())
             for width in (320,390,1280,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("(el)=>el.scrollWidth<=el.clientWidth"),width
@@ -109,6 +128,29 @@ def run():
             assert draft()==before
             button("Share selected cases").click()
             assert d.locator("input:checked").count()==0
+            guest.check()
+            page.evaluate("""()=>{
+              const digest=crypto.subtle.digest.bind(crypto.subtle);
+              crypto.subtle.digest=(...args)=>new Promise(resolve=>{
+                window.releasePacketDigest=()=>{crypto.subtle.digest=digest;resolve(digest(...args));};
+              });
+            }""")
+            button("Preview packet").click()
+            page.wait_for_function("()=>Boolean(window.releasePacketDigest)")
+            page.keyboard.press("Escape")
+            page.evaluate("async()=>{window.releasePacketDigest();await crypto.subtle.digest('SHA-256',new Uint8Array());}")
+            button("Share selected cases").click()
+            assert exact.input_value()=="" and not exact.is_visible()
+            assert button("Download packet").is_disabled()
+            page.keyboard.press("Escape")
+            first.get_by_label("What should happen?").fill("Can view the report")
+            button("Share selected cases").click()
+            guest.check()
+            button("Preview packet").click()
+            exact.wait_for()
+            revised=json.loads(exact.input_value().split("\n\n",1)[0])
+            assert revised["revision"]!=manifest["revision"]
+            assert revised["includedCaseIds"]==manifest["includedCaseIds"]
             assert not external and not errors,(external,errors)
         browser.close()
     print("PASS: selection and note scope, no hidden draft or source, exact offline download, cleared consent and mobile reflow")
