@@ -231,3 +231,14 @@ the saved outcome in place and puts this detail under **Show all outcomes**;
 **All cases** shows the full comparison. Inspection never changes either
 version. Run `python decision-lab/test_comparison.py` for both layouts,
 exact wording, keyboard use and narrow reflow.
+
+Under **Try a rule**, **Compare two rules** is an offline check for explicit
+allow/block disagreements about one case, action, and resource. Only two rules
+both reported as approved and applicable can yield a conflict; a later request
+does not pick a winner. Load the fictional example to see this with two
+quoted rules, or enter your own exact excerpts and source references. This
+tool does not verify approval, save rules, or execute anything. Changing the
+scope clears applicability; replacing an excerpt or its reference clears the
+affected rule’s previous classifications. Run
+`python decision-lab/test_conflicts.py` for the matched, unaffected, and
+unresolved controls.

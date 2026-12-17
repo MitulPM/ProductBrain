@@ -95,6 +95,9 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .rule-check>summary{min-height:44px;align-content:center;color:var(--iris);font-weight:640}
 .rule-check fieldset{margin:10px 0 0;padding:0;min-width:0;border:0}
 .rule-step{margin-top:10px}
+.conflict-actions{margin-top:10px}
+#rule-conflict-evidence blockquote{margin:10px 0 0;padding:12px 14px;font:inherit;overflow-wrap:anywhere}
+#rule-conflict-evidence blockquote p{margin:5px 0;white-space:pre-wrap}
 .rule-recurrence{margin:4px 0 0;font-size:14px}
 .rule-recurrence>div{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:7px 0}
 .rule-recurrence dd{margin:0;color:var(--muted)}
@@ -513,6 +516,50 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
                   <p id="rule-recurrence-status" class="sr" role="status"></p>
                 </fieldset>
               </details>
+              <details class="details rule-step" id="rule-conflict">
+                <summary>Compare two rules</summary>
+                <div class="eyeline conflict-actions">
+                  <p class="minor">Compare what two rules say about the same action.</p>
+                  <button class="quiet" type="button" id="load-conflict-example">Load fictional example</button>
+                </div>
+                <p id="rule-conflict-scope" class="minor" hidden></p>
+                <p class="rule-result" id="rule-conflict-result" role="status" aria-live="polite" tabindex="-1">Open · add two rule excerpts and report their scope.</p>
+                <details class="details" id="rule-conflict-evidence" hidden>
+                  <summary>Show both exact excerpts and references</summary>
+                  <div class="rule-grid"><blockquote><p>Rule A · <span data-excerpt-label="A"></span></p><p data-excerpt="A"></p><p>Reference: <span data-source="A"></span></p></blockquote><blockquote><p>Rule B · <span data-excerpt-label="B"></span></p><p data-excerpt="B"></p><p>Reference: <span data-source="B"></span></p></blockquote></div>
+                </details>
+                <details class="details rule-step" id="rule-conflict-inputs">
+                  <summary>Enter or edit rules</summary>
+                  <p class="minor">You report approval and scope. ProductBrain doesn’t verify or save either. The example uses fictional approvals.</p>
+                <fieldset>
+                  <legend>Same decision scope</legend>
+                  <div class="rule-grid">
+                    <label>Case <input name="conflictCase" maxlength="100" placeholder="For example, new workspace admins"></label>
+                    <label>Action <input name="conflictAction" maxlength="100" placeholder="For example, invite a member"></label>
+                    <label>Resource <input name="conflictResource" maxlength="100" placeholder="For example, a workspace"></label>
+                  </div>
+                </fieldset>
+                <div class="rule-grid">
+                  <fieldset>
+                    <legend>Rule A</legend>
+                    <label>Approval <select name="conflictApprovalA"><option value="">Unknown</option><option value="approved">Approved</option><option value="unapproved">Not approved</option></select></label>
+                    <label>Applies to this case? <select name="conflictAppliesA"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                    <label>Effect <select name="conflictEffectA"><option value="">Unknown</option><option value="allow">Allow</option><option value="block">Block</option></select></label>
+                    <label>Exact excerpt <textarea name="conflictExcerptA" maxlength="1200" rows="3" placeholder="Paste the exact rule passage"></textarea></label>
+                    <label>Source reference <input name="conflictSourceA" maxlength="200" placeholder="Reviewer supplied reference"></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Rule B</legend>
+                    <label>Approval <select name="conflictApprovalB"><option value="">Unknown</option><option value="approved">Approved</option><option value="unapproved">Not approved</option></select></label>
+                    <label>Applies to this case? <select name="conflictAppliesB"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+                    <label>Effect <select name="conflictEffectB"><option value="">Unknown</option><option value="allow">Allow</option><option value="block">Block</option></select></label>
+                    <label>Exact excerpt <textarea name="conflictExcerptB" maxlength="1200" rows="3" placeholder="Paste the exact rule passage"></textarea></label>
+                    <label>Source reference <input name="conflictSourceB" maxlength="200" placeholder="Reviewer supplied reference"></label>
+                  </fieldset>
+                </div>
+                <label>Newer request <textarea name="conflictRequest" maxlength="1200" rows="2" placeholder="Optional request; it does not select a rule"></textarea></label>
+                </details>
+              </details>
             </form>
           </details>
         </section>
@@ -910,9 +957,55 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const ruleForm=document.querySelector("#rule-check-form");
     const ruleField=name=>ruleForm.elements.namedItem(name);
     const ruleCohortResult=document.querySelector("#rule-cohort-result");
+    const conflictResult=document.querySelector("#rule-conflict-result");
+    const conflictScope=document.querySelector("#rule-conflict-scope");
+    const conflictEvidence=document.querySelector("#rule-conflict-evidence");
     function setRuleResult(output,state,text) {
       output.dataset.state=state;
       if(output.textContent!==text)output.textContent=text;
+    }
+    function drawConflictComparison() {
+      const value=name=>ruleField(name).value.trim();
+      const scope=[value("conflictCase"),value("conflictAction"),value("conflictResource")];
+      const approvalA=value("conflictApprovalA"), approvalB=value("conflictApprovalB");
+      const appliesA=value("conflictAppliesA"), appliesB=value("conflictAppliesB");
+      const effectA=value("conflictEffectA"), effectB=value("conflictEffectB");
+      const exact=name=>ruleField(name).value;
+      const excerptA=exact("conflictExcerptA"), excerptB=exact("conflictExcerptB");
+      const sourceA=exact("conflictSourceA"), sourceB=exact("conflictSourceB");
+      const request=value("conflictRequest");
+      const knownScope=scope.every(Boolean);
+      conflictScope.hidden=!knownScope;
+      conflictScope.textContent=knownScope?scope.join(" · "):"";
+      const bothSources=[excerptA,excerptB,sourceA,sourceB].every(text=>text.trim());
+      const evidenceReady=knownScope&&bothSources;
+      const wasConflict=conflictResult.dataset.conflict==="yes";
+      const isConflict=approvalA==="approved"&&approvalB==="approved"&&appliesA==="yes"&&appliesB==="yes"&&effectA&&effectB&&effectA!==effectB&&evidenceReady;
+      conflictResult.dataset.conflict=isConflict?"yes":"no";
+      conflictEvidence.hidden=!evidenceReady;
+      if(!evidenceReady)conflictEvidence.open=false;
+      for(const [id,excerpt,source,approval,effect] of [["A",excerptA,sourceA,approvalA,effectA],["B",excerptB,sourceB,approvalB,effectB]]){
+        const authority=approval==="approved"?"Approval reported":approval==="unapproved"?"Reported unapproved":"Approval unknown";
+        const classification=effect==="allow"?"Allows · ":effect==="block"?"Blocks · ":"";
+        conflictEvidence.querySelector('[data-excerpt-label="'+id+'"]').textContent=classification+authority;
+        conflictEvidence.querySelector('[data-excerpt="'+id+'"]').textContent=evidenceReady?excerpt:"";
+        conflictEvidence.querySelector('[data-source="'+id+'"]').textContent=evidenceReady?source:"";
+      }
+      const sameScope=appliesA==="yes"&&appliesB==="yes";
+      if(isConflict){
+        if(!wasConflict)conflictEvidence.open=true;
+        setRuleResult(conflictResult,"unresolved","Conflict · the two rules give opposite answers for this case. No winner selected."+(request?" The newer request remains a request.":""));
+      }else if(approvalA==="approved"&&approvalB==="approved"&&sameScope&&effectA&&effectA===effectB&&evidenceReady){
+        setRuleResult(conflictResult,"match","Agreement · both reviewer-reported approved rules apply here and name the same effect. This does not verify approval."+(request?" The newer request remains a request.":""));
+      }else if(knownScope&&appliesA==="no"&&appliesB==="no"){
+        setRuleResult(conflictResult,"outside","No overlap · reviewer reports that neither rule applies to this case.");
+      }else if(knownScope&&(appliesA==="no"||appliesB==="no")){
+        setRuleResult(conflictResult,"outside","No conflict for this case · at least one reviewer-reported rule is outside scope.");
+      }else if(approvalA==="unapproved"||approvalB==="unapproved"){
+        setRuleResult(conflictResult,"unresolved","Open · one of these rules is reported as unapproved."+(request?" The newer request remains a request.":""));
+      }else{
+        setRuleResult(conflictResult,"unresolved","Open · approval, applicability, matching scope, effects, or exact cited excerpts are missing or unknown."+(request?" The newer request remains a request.":""));
+      }
     }
     function drawCohortTest() {
       const included=ruleField("included").value.trim();
@@ -984,15 +1077,33 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       drawCohortTest();
       drawTimeTest();
       drawRecurrenceTest();
+      drawConflictComparison();
     }
     ruleForm.addEventListener("submit",event=>event.preventDefault());
+    document.querySelector("#load-conflict-example").addEventListener("click",()=>{
+      const sample={conflictCase:"Fictional workspace admins",conflictAction:"Invite a member",conflictResource:"Workspace",conflictApprovalA:"approved",conflictAppliesA:"yes",conflictEffectA:"allow",conflictExcerptA:"Fictional Rule A: Workspace admins may invite members.",conflictSourceA:"Sample-only fixture A, paragraph 1",conflictApprovalB:"approved",conflictAppliesB:"yes",conflictEffectB:"block",conflictExcerptB:"Fictional Rule B: Workspace admins may not invite members.",conflictSourceB:"Sample-only fixture B, paragraph 2",conflictRequest:""};
+      for(const [name,value] of Object.entries(sample))ruleField(name).value=value;
+      drawConflictComparison();
+      conflictEvidence.open=true;
+      document.querySelector("#rule-conflict-inputs").open=false;
+      conflictResult.focus();
+    });
     ruleForm.addEventListener("input",event=>{
+      const name=event.target.name;
+      if(["conflictCase","conflictAction","conflictResource"].includes(name)){
+        for(const id of ["A","B"])ruleField("conflictApplies"+id).value="";
+      }
+      if(/^conflict(Excerpt|Source)[AB]$/.test(name)){
+        const id=name.at(-1);
+        for(const field of ["Approval","Applies","Effect"])ruleField("conflict"+field+id).value="";
+      }
       if(event.target===ruleField("included"))ruleField("includeMatch").value="";
       if(event.target===ruleField("excluded") || event.target===ruleField("exclusion"))
         ruleField("excludeMatch").value="";
       drawCohortTest();
       drawTimeTest();
       drawRecurrenceTest();
+      drawConflictComparison();
     });
     const storageStatus = document.querySelector("#storage-status");
     const recoveryBlock = document.querySelector("#draft-recovery");
@@ -2547,6 +2658,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     drawCohortTest();
     drawTimeTest();
     drawRecurrenceTest();
+      drawConflictComparison();
     render();
 
 const specimen = [
