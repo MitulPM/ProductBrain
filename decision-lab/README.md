@@ -28,3 +28,9 @@ use system fallbacks.
 
 Run the regression with `python decision-lab/test_browser.py` using Playwright
 and installed Chromium. Set `CHROMIUM_PATH` for a non-default executable.
+
+A case may have a private, typed basis note. Recording observed behavior, a
+reported rule, a request, or a suggestion never fills the proposed outcome.
+Case duplication does not copy the basis to a new audience. Drafts with a basis
+save as v2; drafts without one still use v1. The current app can reopen both.
+The earlier v1-only build cannot open a v2 file.

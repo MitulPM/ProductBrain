@@ -159,6 +159,37 @@ def run():
                     assert blocked.get_by_role("textbox",name="Who is affected?").input_value()=="Guest <em>plain</em>"
                     assert not blocked.locator("em").count()
                     assert not blocked_requests and not blocked_errors
+                    basis_page, basis_requests, basis_errors = new_page(browser.new_context(accept_downloads=True))
+                    basis_page.get_by_role("textbox",name="What are you changing?").fill("Should invitees bypass disabled signup?")
+                    basis_page.get_by_role("button",name="Add a case").click()
+                    first = basis_page.get_by_role("article",name="Situation 1")
+                    first.get_by_role("textbox",name="Who is affected?").fill("First-time invitee")
+                    first.get_by_text("Add a basis",exact=True).click()
+                    first.get_by_label("What is it?").select_option("observed")
+                    first.get_by_label("What supports this case?").fill("Observed: signup off blocks first-time invited guests.")
+                    assert first.get_by_role("textbox",name="What should happen?").input_value()==""
+                    assert first.get_by_text("Outcome still open").is_visible()
+                    basis_page.get_by_role("button",name="Duplicate case").click()
+                    second = basis_page.get_by_role("article",name="Situation 2")
+                    assert second.get_by_text("Add a basis",exact=True).is_visible()
+                    second.get_by_role("textbox",name="What should happen?").fill("Existing member can sign in")
+                    basis_page.get_by_role("button",name="Review and save file").click()
+                    with basis_page.expect_download() as basis_info:
+                        basis_page.get_by_role("button",name="Download decision").click()
+                    v2 = Path(basis_info.value.path()).read_bytes()
+                    packet = json.loads(v2)
+                    assert packet["schemaVersion"]==2
+                    assert packet["draft"]["cases"][0]["basis"]["kind"]=="observed"
+                    assert packet["draft"]["cases"][0]["outcome"]==""
+                    assert packet["draft"]["cases"][1]["basis"]["note"]==""
+                    reopened, reopened_requests, reopened_errors = new_page(browser.new_context())
+                    reopened.locator("#file").set_input_files({"name":"v2.json","mimeType":"application/json","buffer":v2})
+                    reopened.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    first = reopened.get_by_role("article",name="Situation 1")
+                    first.locator("summary").filter(has_text="Observed behavior").click()
+                    assert first.get_by_label("What supports this case?").input_value().startswith("Observed:")
+                    assert first.get_by_role("textbox",name="What should happen?").input_value()==""
+                    assert not (basis_requests or basis_errors or reopened_requests or reopened_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

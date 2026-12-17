@@ -190,6 +190,24 @@ dialog .toolbar{margin-top:12px}
           <label>What do they do?<textarea data-field="action" rows="1" maxlength="2000"></textarea></label>
         </div>
       </details>
+      <details class="details basis-note">
+        <summary>Add a basis</summary>
+        <div class="case-details">
+          <label>What is it?
+            <select data-basis-kind>
+              <option value="">Not categorized</option>
+              <option value="observed">Observed behavior</option>
+              <option value="reported-rule">Existing rule (as reported)</option>
+              <option value="request">Customer request</option>
+              <option value="suggestion">Suggestion</option>
+            </select>
+          </label>
+          <label>What supports this case?
+            <textarea data-basis-note rows="2" maxlength="1000"></textarea>
+          </label>
+        </div>
+        <p class="minor">This note doesn’t set the proposed outcome.</p>
+      </details>
     </article>
   </template>
   <script>
@@ -213,15 +231,22 @@ dialog .toolbar{margin-top:12px}
     let importAttempt = 0;
     const fields = {actor:400, condition:2000, action:2000, outcome:2000};
     const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:""});
+    const blankBasis = () => ({kind:"",note:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
       Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
-    const isCase = c => hasKeys(c,["id",...Object.keys(fields)]) && isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max));
-    const validDraft = d => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
-      d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(isCase) &&
+    const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
+    const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
+    const caseKeys = ["id",...Object.keys(fields)];
+    const isCase = (c,version) => hasKeys(c,version===2?[...caseKeys,"basis"]:caseKeys) &&
+      isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
+      (version===1 || isBasis(c.basis));
+    const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
+      d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
+    const withBasis = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis()}))});
     let draft = {change:"", cases:[newCase()]};
     const editor = document.querySelector("#editor");
     const workspace = document.querySelector("#draft-workspace");
@@ -241,7 +266,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note);
     }
     function hideExample() {
       fixture.hidden=true;
@@ -268,8 +293,8 @@ dialog .toolbar{margin-top:12px}
       const saved = sessionStorage.getItem(storageKey);
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (!validDraft(parsed)) throw new Error("Invalid draft");
-        draft = parsed;
+        if (!validDraft(parsed,1) && !validDraft(parsed,2)) throw new Error("Invalid draft");
+        draft = withBasis(parsed);
         showWorking(hasCases());
       }
     } catch {
@@ -314,13 +339,25 @@ dialog .toolbar{margin-top:12px}
         }
         showStatus();
         card.querySelector("details").open = !!(item.condition || item.action);
+        const basis = card.querySelector(".basis-note");
+        const basisSummary = basis.querySelector("summary");
+        const basisKind = basis.querySelector("[data-basis-kind]");
+        const basisNote = basis.querySelector("[data-basis-note]");
+        basisKind.value = item.basis.kind;
+        basisNote.value = item.basis.note;
+        function showBasis() {
+          basisSummary.textContent = item.basis.kind ? basisKind.options[basisKind.selectedIndex].text : item.basis.note ? "Basis note" : "Add a basis";
+        }
+        basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
+        basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
+        showBasis();
         situations.append(card);
       });
     }
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -333,7 +370,7 @@ dialog .toolbar{margin-top:12px}
       fileStatus.hidden = !message;
     }
     function installDraft(next) {
-      draft = next;
+      draft = withBasis(next);
       hideExample();
       showWorking(true);
       persist();
@@ -341,7 +378,9 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:1,draft},null,2) + "\n";
+      const hasBasis = draft.cases.some(c => c.basis.kind || c.basis.note);
+      const portable = hasBasis ? draft : {change:draft.change,cases:draft.cases.map(({basis,...c})=>c)};
+      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:hasBasis?2:1,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
       review.showModal();
     });
@@ -385,11 +424,10 @@ dialog .toolbar{margin-top:12px}
         }
         if (attempt !== importAttempt) return;
         if (!hasKeys(packet,["format","schemaVersion","draft"]) ||
-            packet.format !== fileFormat || packet.schemaVersion !== 1 || !validDraft(packet.draft)) {
+            packet.format !== fileFormat || ![1,2].includes(packet.schemaVersion) || !validDraft(packet.draft,packet.schemaVersion)) {
           throw new Error("This file doesn’t match the Decision Lab file format.");
         }
-        if (draftEdits !== startingEdits || draft.change || draft.cases.length > 1 ||
-            draft.cases.some(c => Object.keys(fields).some(k => c[k]))) {
+        if (draftEdits !== startingEdits || draft.change || hasCases()) {
           pendingFile = packet.draft;
           replace.showModal();
         } else {
