@@ -1,5 +1,6 @@
 """Selecting a later source never replaces the exact cited original."""
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -149,6 +150,69 @@ def run_compare():
         browser.close()
     print("PASS: changed spans and moved/duplicate uncertainty, capped work/output, exact historical download")
 
+def run_dependencies():
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
+        with browser.new_context(offline=True,accept_downloads=True,viewport={"width":390,"height":880}) as ctx:
+            setup=ctx.new_page()
+            setup.goto(ENTRY)
+            def button(page,name):return page.get_by_role("button",name=name,exact=True)
+            button(setup,"Add a case").click()
+            setup.get_by_label("Who is affected?").fill("Reviewer who cites the changed line")
+            setup.get_by_label("What should happen?").fill("Preserve reviewed behavior")
+            setup.get_by_text("Add a basis",exact=True).click()
+            setup.get_by_text("Document dates",exact=True).click()
+            upload(setup,ORIGINAL)
+            setup.get_by_text("Attach a passage",exact=True).click()
+            setup.get_by_label("First line").fill("2")
+            setup.get_by_label("Last line").fill("2")
+            button(setup,"Attach these lines").click()
+            button(setup,"Attach a revised copy").wait_for()
+            edited=b"Release control\r\nPreserve serial and checksum.\r\nOther notes.\r\n"
+            upload(setup,edited)
+            setup.get_by_text("Revised copy (not cited)",exact=True).wait_for()
+            button(setup,"Review and save file").click()
+            with setup.expect_download() as event:
+                button(setup,"Download decision").click()
+            reference=json.loads(Path(event.value.path()).read_bytes())
+            for variant,expected in (("overlap",1),("different-source",1),("both-overlap",2),("nearby-only",0)):
+                p=ctx.new_page()
+                p.set_default_timeout(8000)
+                p.goto(ENTRY)
+                data=copy.deepcopy(reference)
+                first=data["draft"]["cases"][0]
+                second=copy.deepcopy(first)
+                data["draft"]["cases"].append(second)
+                second["id"]="acd035f099a6bf25ba289759a370721e"
+                second["actor"]="Independent control case"
+                second["laterSource"]=None
+                if variant in ("overlap","nearby-only"):
+                    second["citation"]["start"]=second["citation"]["end"]=3
+                if variant=="different-source":
+                    second["citation"]["sourceId"]=second["timeline"]["source"]["id"]="19704bea43c4f18f4c8a4e6c5fd67223"
+                if variant=="nearby-only":
+                    first["citation"]["start"]=first["citation"]["end"]=1
+                p.locator("#file").set_input_files({"name":"overlap-fixture.json","mimeType":"application/json","buffer":json.dumps(data).encode()})
+                if p.locator("#replace").is_visible():p.locator("#confirm-open").click()
+                focal=p.get_by_role("article",name="Situation 1",exact=True)
+                focal.get_by_text("Revised copy (not cited)",exact=True).click()
+                before=p.evaluate("JSON.stringify(sessionStorage)")
+                focal.get_by_role("button",name="Find changed lines",exact=True).click()
+                listing=focal.get_by_role("list",name="Cases citing changed lines")
+                if expected:
+                    assert listing.get_by_role("listitem").count()==expected
+                    assert "Reviewer who cites the changed line" in listing.inner_text()
+                    assert ("Independent control case" in listing.inner_text())==(expected==2)
+                else:
+                    assert not listing.is_visible()
+                    p.get_by_text("No confirmed citation overlaps in this decision.",exact=False).wait_for()
+                assert p.evaluate("JSON.stringify(sessionStorage)")==before
+                assert p.get_by_label("What should happen?").first.input_value()=="Preserve reviewed behavior"
+                p.close()
+        browser.close()
+    print("PASS: only exact source/digest and intersecting original citation lines show a direct overlap; nearby/different-source controls do not")
+
 if __name__=="__main__":
     run()
     run_compare()
+    run_dependencies()

@@ -240,6 +240,11 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .passage-view p{overflow-wrap:anywhere}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
 .source-changes{margin-block:12px}
+.source-changes>h4{font:450 23px/1.1 var(--display);margin:10px 3px 14px 0}
+.source-citations{margin:8px 0 16px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
+.source-citations h5{font-size:13px;margin:0 0 4px}
+.source-citations ul{margin:4px 0 0;padding-inline-start:18px}
+.source-citations ul:empty{display:none}
 .source-change-list{list-style:none;padding:0;margin:8px 0}
 .source-change{padding-block:10px;border-top:1px solid var(--line)}
 .source-change-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -998,6 +1003,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             <p class="minor" data-comparison-status role="status"></p>
             <section class="source-changes" data-source-changes hidden>
               <h4 tabindex="-1">Changed lines</h4>
+              <div class="source-citations" data-affected-citations>
+                <h5>Cases citing changed lines</h5>
+                <p class="minor" data-citation-overlap-note></p>
+                <ul aria-label="Cases citing changed lines"></ul>
+              </div>
               <ol class="source-change-list" aria-label="Changed line ranges"></ol>
             </section>
             <details class="details">
@@ -1983,6 +1993,33 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       figure.append(rows);
       return figure;
     }
+    function citeOverlap(report,snapshot,selectedOriginal,digest,ranges){
+      const list=report.querySelector("ul"),notice=report.querySelector("[data-citation-overlap-note]");
+      let ambiguous=false;
+      const matches=[];
+      for(const [position,candidate] of snapshot.cases.entries()){
+        const citation=candidate.citation,source=candidate.timeline.source;
+        if(!citation||!source||source.id!==selectedOriginal.id||citation.sourceId!==source.id||
+            citation.digest!==digest||source.bytes!==selectedOriginal.bytes)continue;
+        const hits=ranges.filter(span=>span.oldEnd>span.oldStart &&
+          span.oldStart<citation.end && span.oldEnd>=citation.start);
+        if(hits.some(span=>!span.uncertain)){
+          const row=document.createElement("li"),title=document.createElement("strong"),scope=document.createElement("p");
+          title.textContent=candidate.actor.trim()||"Case "+(position+1);
+          scope.className="minor";
+          scope.textContent=(citation.start===citation.end?"Original line "+citation.start:"Original lines "+citation.start+"–"+citation.end)+
+            " · Case "+candidate.id;
+          row.append(title,scope);
+          matches.push(row);
+        }else if(hits.length)ambiguous=true;
+      }
+      list.replaceChildren(...matches);
+      notice.textContent=[
+        !matches.length?"No confirmed citation overlaps in this decision.":"Only direct citation overlaps in this decision are shown.",
+        ambiguous?"Repeated or moved text leaves some matches uncertain.":"",
+        "Nearby changes may still matter. This doesn’t determine the product outcome."
+      ].filter(Boolean).join(" ");
+    }
     function mountSourceComparison(panel,item){
       const trigger=panel.querySelector("[data-compare-source]");
       const notice=panel.querySelector("[data-comparison-status]");
@@ -2017,6 +2054,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             ranges.length?"These ranges don’t update the citation.":""
           ].filter(Boolean).join(" ");
           if(!ranges.length)return;
+          citeOverlap(result.querySelector("[data-affected-citations]"),current,source,citation.digest,ranges);
           rows.replaceChildren(...ranges.slice(0,limit).map(({oldStart,oldEnd,newStart,newEnd,uncertain})=>{
             const item=document.createElement("li");
             item.className="source-change";
