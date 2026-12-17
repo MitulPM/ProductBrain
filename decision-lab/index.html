@@ -24,6 +24,7 @@
     .example{background:var(--hint);border-left:.2rem solid var(--green);padding:.6rem .9rem;margin-top:1rem}
     .example p{margin:.15rem 0 .35rem}summary{cursor:pointer;font-weight:650;padding:.2rem 0}
     .situations{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+    @media (min-width:48rem){.situations:has(> article + article){grid-template-columns:repeat(2,minmax(0,1fr))}}
     .card{border:1px solid var(--edge);border-radius:.55rem;background:#fff;padding:clamp(.75rem,3vw,1.25rem)}
     .case-status{color:var(--muted);font-size:.925rem;margin:.35rem 0}
     [hidden]{display:none!important}
@@ -48,6 +49,7 @@
       <h2 id="situations-title">Customer situations</h2>
       <p class="hint">Start with a concrete example. An empty outcome stays open.</p>
       <div id="situations" class="situations"></div>
+      <div class="toolbar"><button type="button" id="contrast">Copy situation to contrast</button></div>
       <p id="storage-status" class="hint" role="status" hidden></p>
     </section>
   </main>
@@ -66,6 +68,7 @@
     const storageKey = "productbrain.decision-lab.draft.v1";
     const change = document.querySelector("#change");
     const situations = document.querySelector("#situations");
+    const contrast = document.querySelector("#contrast");
     const storageStatus = document.querySelector("#storage-status");
     const template = document.querySelector("#situation-template");
     const fields = {actor:400, condition:2000, action:2000, outcome:2000};
@@ -75,7 +78,8 @@
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const isCase = c => c && isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max));
     const validDraft = d => d && isText(d.change,4000) && Array.isArray(d.cases) &&
-      d.cases.length === 1 && d.cases.every(isCase);
+      d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(isCase) &&
+      new Set(d.cases.map(c => c.id)).size === d.cases.length;
     let draft = {change:"", cases:[newCase()]};
     function storageWarning(message) {
       storageStatus.textContent = message;
@@ -102,6 +106,7 @@
     function render() {
       change.value = draft.change;
       situations.replaceChildren();
+      contrast.hidden = draft.cases.length >= 2;
       draft.cases.forEach((item,index) => {
         const card = template.content.firstElementChild.cloneNode(true);
         const title = card.querySelector("h3");
@@ -130,6 +135,13 @@
       });
     }
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
+    contrast.addEventListener("click",() => {
+      if (draft.cases.length !== 1) return;
+      draft.cases.push({...draft.cases[0], id:newId()});
+      persist();
+      render();
+      situations.lastElementChild.querySelector('[data-field="condition"]').focus();
+    });
     render();
   </script>
 </body>
