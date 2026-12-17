@@ -721,6 +721,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       </form>
       <p class="minor" id="context-search-status" role="status"></p>
       <ul id="context-matches" class="context-matches" aria-label="Exact matches"></ul>
+      <details class="details" id="context-coverage" hidden>
+        <summary>What was searched</summary>
+        <p class="minor" id="context-coverage-scope"></p>
+        <p class="minor" id="context-coverage-limits"></p>
+      </details>
     </details>
     <div class="toolbar"><button type="button" id="close-context" autofocus>Done</button></div>
   </dialog>
@@ -2345,11 +2350,18 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const contextRecorded=document.querySelector("#context-recorded-by");
     const contextEffective=document.querySelector("#context-effective-by");
     const contextAction=document.querySelector("#context-action");
+    const contextCoverage=document.querySelector("#context-coverage");
+    const coverageScope=document.querySelector("#context-coverage-scope");
+    const coverageLimits=document.querySelector("#context-coverage-limits");
     let contextSelection=null, contextOperation=0, contextSearchGeneration=0;
     function clearContextMatches(){
       contextSearchGeneration++;
       contextMatches.replaceChildren();
       contextMatchStatus.textContent="";
+      contextCoverage.hidden=true;
+      contextCoverage.open=false;
+      coverageScope.textContent="";
+      coverageLimits.textContent="";
     }
     function currentContext(){
       if(!contextSelection || contextSelection.scope!==activeDraftKey() || contextSelection.draft!==draft)
@@ -2699,10 +2711,24 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           return node;
         }));
         notice.textContent=!groups.length?"No recorded safeguards found in other allowed cases for this action. Not a clearance.":
-          (groups.length>3?"Showing up to three groups. More safeguards are available in the allowed cases. ":"")+
+          (groups.length>3?"Incomplete: only the first three groups are shown. More safeguards are available in allowed cases. ":"")+
           "Check whether these apply. They don’t override this case.";
       });
       row.append(toggle,panel);
+    }
+    function showContextCoverage(scope,recorded,effective,action){
+      const counted=(n,singular,plural)=>n+" "+(n===1?singular:plural);
+      coverageScope.textContent="Exact search checked "+counted(scope.cards.length,"saved version","saved versions")+
+        " and "+counted(scope.notes.length,"attached note","attached notes")+
+        " after filters. Only selected sources in this product were eligible.";
+      coverageLimits.textContent=[
+        "Other sources were not searched. No exact match does not mean no relevant evidence exists.",
+        recorded?"Records after "+recorded+" UTC or without a known recorded time were left out.":"",
+        effective?"Cases effective after "+effective+" or without a known effective date were left out.":"",
+        action?"Cases with a different action were left out.":"",
+        action||effective?"Free-text notes were not searched with these case filters.":""
+      ].filter(Boolean).join(" ");
+      contextCoverage.hidden=false;
     }
     document.querySelector("#context-search-form").addEventListener("submit",async event=>{
       event.preventDefault();
@@ -2742,6 +2768,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           return row;
         });
         contextMatches.replaceChildren(...rows);
+        showContextCoverage(dated,recorded,effective,action);
         contextMatchStatus.textContent=!rows.length?"No exact match among allowed sources.":rows.length===1?"1 exact match.":rows.length+" exact matches. Choose the relevant version.";
       }catch{
         if(generation===contextSearchGeneration&&contextDialog.open)contextMatchStatus.textContent="Couldn’t verify an exact source match.";

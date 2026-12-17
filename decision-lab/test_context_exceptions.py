@@ -112,6 +112,11 @@ def run():
             assert preview.locator("pre").text_content() == "Prevent: Allowing access without a named sponsor"
             assert "Open. Decide after reviewing the case." in preview.inner_text()
             assert "Reviewer can read the pilot" not in preview.inner_text()
+            if os.environ.get("PB_EXCEPTION_CAPTURE"):
+                for width in (390,1440):
+                    p.set_viewport_size({"width":width,"height":900})
+                    preview.evaluate("el=>el.scrollIntoView({block:'center'})")
+                    d.screenshot(path=f"{os.environ['PB_EXCEPTION_CAPTURE']}-contrast-{width}.png")
             close = row.get_by_role("button",name="Back to related safeguards")
             close.click()
             assert trigger.evaluate("el => el === document.activeElement")
@@ -135,7 +140,7 @@ def run():
         browser.close()
     print("PASS: explicit same-action exception check, exact quoted safeguard and IDs, date/action/removal gates and keyboard")
 
-def run_grouping():
+def run_grouping(capped=False):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
         with browser.new_context(offline=True, viewport={"width":390,"height":900}) as ctx:
@@ -168,7 +173,7 @@ def run_grouping():
                 case.get_by_label("Who is affected?").fill(title)
                 case.get_by_label("Keep this",exact=True).fill("Exact statement "+str(i))
                 case.get_by_label("Evidence role").select_option(role)
-                case.get_by_label("Origin reference").fill(ref)
+                case.get_by_label("Origin reference").fill(ref if not capped else f"Distinct origin {i}")
                 button("Review and save file").click()
                 button("Keep a version in this tab").click()
                 p.get_by_text(f"Version {i} kept in this tab.",exact=True).wait_for()
@@ -186,6 +191,32 @@ def run_grouping():
             direct = d.locator("#context-matches > li").first
             direct.get_by_role("button",name="Check related safeguards").click()
             groups = direct.get_by_role("list",name="Related safeguards").get_by_role("listitem")
+            if capped:
+                coverage = d.locator("#context-coverage")
+                coverage.get_by_text("What was searched",exact=True).click()
+                assert "4 saved versions and 0 attached notes" in coverage.inner_text()
+                assert "Other sources were not searched" in coverage.inner_text()
+                assert groups.count() == 3
+                assert "Incomplete: only the first three groups are shown." in direct.inner_text()
+                assert "Different record" not in direct.inner_text()
+                assert records[3]["id"] not in groups.last.inner_text()
+                if os.environ.get("PB_EXCEPTION_CAPTURE"):
+                    for width in (390,1440):
+                        p.set_viewport_size({"width":width,"height":900})
+                        direct.evaluate("el=>el.scrollIntoView({block:'start'})")
+                        d.screenshot(path=f"{os.environ['PB_EXCEPTION_CAPTURE']}-coverage-{width}.png")
+                button("Remove Version 4 · Different record").click()
+                assert not coverage.is_visible()
+                search.press("Enter")
+                coverage.get_by_text("What was searched",exact=True).click()
+                assert "3 saved versions and 0 attached notes" in coverage.inner_text()
+                direct.get_by_role("button",name="Check related safeguards").click()
+                assert "Incomplete:" not in direct.inner_text()
+                assert "Different record" not in d.locator("#context-matches").inner_text()
+                assert "Different record" not in coverage.inner_text()
+                assert not d.evaluate("el=>el.scrollWidth>el.clientWidth")
+                print("PASS: bounded adjacent query reports incomplete coverage; denied names do not surface in results/coverage")
+                return
             assert groups.count() == 2
             common = groups.filter(has_text="3 references, one recorded origin")
             assert common.count() == 1
@@ -211,3 +242,4 @@ def run_grouping():
 if __name__ == "__main__":
     run()
     run_grouping()
+    run_grouping(capped=True)
