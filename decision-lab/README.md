@@ -251,3 +251,13 @@ scope clears applicability; replacing an excerpt or its reference clears the
 affected rule’s previous classifications. Run
 `python decision-lab/test_conflicts.py` for the matched, unaffected, and
 unresolved controls.
+
+### Replay the what-if workflow
+
+Run `python decision-lab/test_what_if.py` with Playwright and Chromium (set
+`CHROMIUM_PATH` if needed). This uses two fictional two-case decisions:
+guest commenting paired first with a protected paid editor and then with an
+offline guest whose outcome remains open. It verifies the exact selected
+revision, reopens it, downloads the reviewed file, then reopens the downloaded
+bytes in a fresh browser context with networking disabled. A portable card
+currently holds at most two cases; this is not a three-case workspace.
