@@ -51,3 +51,8 @@ An open question may have two possible answers. Nothing is preselected, and
 edited selected answer asks for a new choice. Choosing an answer does not fill
 the case outcome or approve knowledge. Questions save as v5; v1–v4 remain
 readable.
+
+When there are two cases, pin one as the unchanged reference. Capture who it
+covers and what they should retain first. A pin describes your comparison;
+it does not verify behavior. Changing that case unpins it. Editing the
+other case leaves the reference intact. Pinned drafts use v6.
