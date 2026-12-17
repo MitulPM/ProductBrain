@@ -243,6 +243,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-changes>h4{font:450 23px/1.1 var(--display);margin:10px 3px 14px 0}
 .source-citations{margin:8px 0 16px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
 .source-citations h5{font-size:13px;margin:0 0 4px}
+.source-support{font-size:13px;margin:4px 0 0;color:var(--ember);font-weight:600}
 .source-citations ul{margin:4px 0 0;padding-inline-start:18px}
 .source-citations ul:empty{display:none}
 .source-change-list{list-style:none;padding:0;margin:8px 0}
@@ -1644,8 +1645,16 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     loadCurrentDraft();
     showWorking(hasCases());
     updateProductCaption();
+    function clearSourceComparisons(){
+      for(const result of situations.querySelectorAll("[data-source-changes]:not([hidden])")){
+        result.hidden=true;
+        const status=result.parentElement.querySelector("[data-comparison-status]");
+        status.textContent="The draft changed. Compare again for current evidence review.";
+      }
+    }
     function persist() {
       draftEdits++;
+      clearSourceComparisons();
       const key=activeDraftKey();
       try {
         // In-memory editing is always possible even when the browser rejects storage.
@@ -1993,7 +2002,22 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       figure.append(rows);
       return figure;
     }
-    function citeOverlap(report,snapshot,selectedOriginal,digest,ranges){
+    async function confirmedSourceBaseline(scope){
+      try{
+        const id=revisionBases.get(scope);
+        if(!id)return null;
+        const records=readVersions(scope).items;
+        const index=records.findIndex(record=>record.id===id);
+        if(index<0)return null;
+        const record=records[index];
+        if(!readIntent({scope,record}) || await contentDigest(record.text)!==record.digest)return null;
+        const saved=readVersions(scope).items[index];
+        if(id!==revisionBases.get(scope)||saved?.id!==id||saved?.text!==record.text||
+          saved?.digest!==record.digest||!readIntent({scope,record}))return null;
+        return {number:index+1,cases:parsedDecision(record.text).cases};
+      }catch{return null;}
+    }
+    function citeOverlap(report,snapshot,selectedOriginal,digest,ranges,confirmed){
       const list=report.querySelector("ul"),notice=report.querySelector("[data-citation-overlap-note]");
       let ambiguous=false;
       const matches=[];
@@ -2009,7 +2033,17 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           scope.className="minor";
           scope.textContent=(citation.start===citation.end?"Original line "+citation.start:"Original lines "+citation.start+"–"+citation.end)+
             " · Case "+candidate.id;
-          row.append(title,scope);
+          const evidence=document.createElement("p"), intent=document.createElement("p");
+          evidence.className="source-support";
+          evidence.textContent="Supporting evidence needs review.";
+          intent.className="minor";
+          const prior=confirmed?.cases.find(item=>item.id===candidate.id);
+          const sameOutcome=prior?.outcome.trim() && ["actor","condition","action","outcome"].every(key=>prior[key]===candidate[key]);
+          const samePassage=prior?.citation && ["sourceId","digest","start","end"].every(key=>prior.citation[key]===citation[key]);
+          intent.textContent=sameOutcome && samePassage?
+            "Outcome remains confirmed for saved Version "+confirmed.number+" only.":
+            "No confirmation carries over to this working outcome.";
+          row.append(title,scope,evidence,intent);
           matches.push(row);
         }else if(hits.length)ambiguous=true;
       }
@@ -2028,10 +2062,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       const scope=activeDraftKey(),current=draft;
       trigger.addEventListener("click",async()=>{
         if(trigger.disabled)return;
+        const edits=draftEdits, baseline=revisionBases.get(scope);
         const {laterSource,citation,timeline:{source}}=item;
         if(!laterSource || !citation || !source)return;
         const stillCurrent=()=>panel.isConnected && current===draft && scope===activeDraftKey() &&
-          source===item.timeline.source && laterSource===item.laterSource && citation===item.citation;
+          edits===draftEdits && baseline===revisionBases.get(scope) && source===item.timeline.source && laterSource===item.laterSource && citation===item.citation;
         result.hidden=true;
         rows.replaceChildren();
         notice.textContent="";
@@ -2054,7 +2089,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             ranges.length?"These ranges don’t update the citation.":""
           ].filter(Boolean).join(" ");
           if(!ranges.length)return;
-          citeOverlap(result.querySelector("[data-affected-citations]"),current,source,citation.digest,ranges);
+          const confirmed=await confirmedSourceBaseline(scope);
+          if(!stillCurrent())return;
+          citeOverlap(result.querySelector("[data-affected-citations]"),current,source,citation.digest,ranges,confirmed);
           rows.replaceChildren(...ranges.slice(0,limit).map(({oldStart,oldEnd,newStart,newEnd,uncertain})=>{
             const item=document.createElement("li");
             item.className="source-change";
@@ -3449,6 +3486,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         if(utf8.encode(next).length>revisionBytesLimit)throw new Error("There isn’t enough space for another version in this product.");
         sessionStorage.setItem(key,next);
         revisionBases.set(scope,record.id);
+        clearSourceComparisons();
         revisionSaveStatus.textContent="Version "+(items.length+1)+" kept in this tab.";
         updateEntryVersions();
       }catch(error){

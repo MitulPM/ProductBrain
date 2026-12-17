@@ -212,7 +212,61 @@ def run_dependencies():
         browser.close()
     print("PASS: only exact source/digest and intersecting original citation lines show a direct overlap; nearby/different-source controls do not")
 
+def run_support_and_intent():
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
+        with browser.new_context(offline=True,viewport={"width":390,"height":880}) as ctx:
+            p=ctx.new_page()
+            p.set_default_timeout(8000)
+            p.goto(ENTRY)
+            def button(name):return p.get_by_role("button",name=name,exact=True)
+            p.locator("#change").fill("File release intent")
+            button("Add a case").click()
+            p.get_by_label("Who is affected?").fill("Release reviewer")
+            outcome=p.get_by_label("What should happen?")
+            outcome.fill("Retain the published identifier")
+            p.get_by_text("Add a basis",exact=True).click()
+            p.get_by_text("Document dates",exact=True).click()
+            upload(p,ORIGINAL)
+            p.get_by_text("Attach a passage",exact=True).click()
+            p.get_by_label("First line").fill("2")
+            p.get_by_label("Last line").fill("2")
+            button("Attach these lines").click()
+            button("Review and save file").click()
+            button("Keep a version in this tab").click()
+            p.get_by_text("Version 1 kept in this tab.",exact=True).wait_for()
+            p.keyboard.press("Escape")
+            def preview():
+                button("Saved versions").click()
+                button("Preview Version 1 · File release intent").click()
+                p.locator("#version-view").wait_for()
+            preview()
+            p.get_by_text("Review intent",exact=True).click()
+            button("Confirm these outcomes").click()
+            p.get_by_text("Outcomes confirmed for this saved version only.",exact=True).wait_for()
+            history=p.evaluate("JSON.stringify(Object.fromEntries(Object.entries(sessionStorage).filter(([k])=>k.includes('.intent.v1.')||k.endsWith('.versions.v1'))))")
+            assert ".intent.v1." in history
+            p.keyboard.press("Escape")
+            upload(p,b"Release control\r\nOther notes.\r\n")
+            p.get_by_text("Revised copy (not cited)",exact=True).click()
+            button("Find changed lines").click()
+            p.get_by_text("Supporting evidence needs review.",exact=True).wait_for()
+            p.get_by_text("Outcome remains confirmed for saved Version 1 only.",exact=True).wait_for()
+            assert outcome.input_value()=="Retain the published identifier"
+            outcome.fill("Propose a different identifier")
+            assert not p.get_by_text("Outcome remains confirmed for saved Version 1 only.",exact=True).is_visible()
+            button("Find changed lines").click()
+            p.get_by_text("No confirmation carries over to this working outcome.",exact=True).wait_for()
+            assert outcome.input_value()=="Propose a different identifier"
+            preview()
+            p.get_by_text("Outcomes confirmed for this saved version only.",exact=True).wait_for()
+            assert "Retain the published identifier" in p.get_by_role("list",name="Version cases").inner_text()
+            assert p.evaluate("JSON.stringify(Object.fromEntries(Object.entries(sessionStorage).filter(([k])=>k.includes('.intent.v1.')||k.endsWith('.versions.v1'))))")==history
+        browser.close()
+    print("PASS: removing supporting evidence flags review without erasing exact saved confirmation; edited outcome never inherits it")
+
 if __name__=="__main__":
     run()
     run_compare()
     run_dependencies()
+    run_support_and_intent()
