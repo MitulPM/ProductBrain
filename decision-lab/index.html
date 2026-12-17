@@ -152,6 +152,9 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .context-exceptions ul{padding:0;margin:4px 0 0;list-style:none}
 .context-exceptions .origin-evidence{margin-top:8px;padding-inline-start:10px;border-inline-start:1px solid var(--line)}
 .context-exceptions .origin-evidence + .origin-evidence{margin-top:12px}
+.context-exceptions .contrast-preview{margin:12px 0;padding:10px 0 0;border-top:1px solid var(--line)}
+.contrast-preview dt{font-size:12px;font-weight:650;color:var(--muted)}
+.contrast-preview dd{margin:2px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
 .context-matches h4{margin:0;font-size:14px}
 .context-matches p{margin:3px 0;font-size:13px}
 .context-matches pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit;font-size:13px}
@@ -2507,9 +2510,13 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         });
       }catch{return [];}
     }
+    const contextSafeguards=item=>[
+      item.protection.keep.trim()?"Keep: "+item.protection.keep:"",
+      item.protection.prevent.trim()?"Prevent: "+item.protection.prevent:""
+    ].filter(Boolean);
     function contextCase(versions,match){
       return versions.flatMap(({record,index,parsed})=>parsed.cases.filter(match).map(item=>({
-        caseId:item.id, action:item.action.trim().toLowerCase(),
+        caseId:item.id, action:item.action.trim().toLowerCase(), actionText:item.action,
         title:item.actor.trim()||"Saved case",
         reference:"Case "+item.id+" · "+versionTitleText(index,parsed.change),
         text:[
@@ -2577,7 +2584,56 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       notice.setAttribute("role","status");
       const list=document.createElement("ul");
       list.setAttribute("aria-label","Related safeguards");
-      panel.append(notice,list);
+      const preview=document.createElement("section");
+      preview.className="contrast-preview";
+      preview.hidden=true;
+      const review=(picked,trigger)=>{
+        if(!stillCurrent()){
+          clearContextMatches();
+          contextMatchStatus.textContent="An allowed version changed. Check your sources and search again.";
+          contextQuery.focus();
+          return;
+        }
+        const title=document.createElement("h4");
+        title.tabIndex=-1;
+        title.textContent=picked?"Proposed contrast":"Hypothesis · not evidence";
+        const records=document.createElement("dl");
+        const item=picked?.item;
+        const lines=[
+          ["Who",item?.actor.trim()?item.actor:"Choose who to compare"],
+          ["Starting condition",item?.condition.trim()?item.condition:"Choose a different starting condition"],
+          ["Action",item?.action??result.actionText],
+          ["Expected outcome","Open. Decide after reviewing the case."]
+        ];
+        for(const [name,value] of lines){
+          const key=document.createElement("dt"),detail=document.createElement("dd");
+          key.textContent=name;
+          detail.textContent=value;
+          records.append(key,detail);
+        }
+        const note=document.createElement("p");
+        note.textContent=item?
+          "Basis for the comparison, not for the outcome: "+picked.reference:
+          "This compares a possible case. No source verifies that it happens.";
+        const basis=document.createElement("pre");
+        basis.textContent=item?contextSafeguards(item).join("\n"):"";
+        const back=document.createElement("button");
+        back.type="button";
+        back.textContent="Back to related safeguards";
+        back.addEventListener("click",()=>{
+          preview.hidden=true;
+          preview.replaceChildren();
+          trigger.focus();
+        });
+        preview.replaceChildren(title,records,note,...(item?[basis]:[]),back);
+        preview.hidden=false;
+        title.focus();
+      };
+      const hypothetical=document.createElement("button");
+      hypothetical.type="button";
+      hypothetical.textContent="Explore an unverified contrast";
+      hypothetical.addEventListener("click",()=>review(null,hypothetical));
+      panel.append(notice,list,hypothetical,preview);
       toggle.addEventListener("click",()=>{
         if(!stillCurrent()){
           clearContextMatches();
@@ -2586,6 +2642,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           return;
         }
         panel.hidden=!panel.hidden;
+        preview.hidden=true;
+        preview.replaceChildren();
         toggle.setAttribute("aria-expanded",String(!panel.hidden));
         if(panel.hidden)return;
         const cards=loadCases(result.action);
@@ -2601,7 +2659,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           }
           group.entries.push({item,reference:"Case "+item.id+" · Version "+(index+1)+" · "+record.id});
         }
-        const renderEntry=(el,{item,reference})=>{
+        const renderEntry=(el,entry)=>{
+          const {item,reference}=entry;
           const title=document.createElement("strong");
           title.textContent=item.actor.trim()||"Saved case";
           const citation=document.createElement("p");
@@ -2610,10 +2669,14 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           const quote=document.createElement("pre");
           quote.textContent=[
             item.condition.trim()?"Condition: "+item.condition:"",
-            item.protection.keep.trim()?"Keep: "+item.protection.keep:"",
-            item.protection.prevent.trim()?"Prevent: "+item.protection.prevent:""
+            ...contextSafeguards(item)
           ].filter(Boolean).join("\n");
-          el.append(title,citation,quote);
+          const suggest=document.createElement("button");
+          suggest.type="button";
+          suggest.textContent="Explore this contrast";
+          suggest.setAttribute("aria-label","Explore contrast: "+title.textContent);
+          suggest.addEventListener("click",()=>review(entry,suggest));
+          el.append(title,citation,quote,suggest);
         };
         list.replaceChildren(...groups.slice(0,3).map(group=>{
           const node=document.createElement("li");
