@@ -23,6 +23,9 @@
     section{margin-top:2rem}.toolbar{display:flex;gap:.6rem;flex-wrap:wrap;margin:.75rem 0}
     .example{background:var(--hint);border-left:.2rem solid var(--green);padding:.6rem .9rem;margin-top:1rem}
     .example p{margin:.15rem 0 .35rem}summary{cursor:pointer;font-weight:650;padding:.2rem 0}
+    .situations{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
+    .card{border:1px solid var(--edge);border-radius:.55rem;background:#fff;padding:clamp(.75rem,3vw,1.25rem)}
+    .case-status{color:var(--muted);font-size:.925rem;margin:.35rem 0}
     [hidden]{display:none!important}
   </style>
 </head>
@@ -41,6 +44,93 @@
         <p>Still open: What happens when a guest loses access while offline?</p>
       </details>
     </section>
+    <section aria-labelledby="situations-title">
+      <h2 id="situations-title">Customer situations</h2>
+      <p class="hint">Start with a concrete example. An empty outcome stays open.</p>
+      <div id="situations" class="situations"></div>
+      <p id="storage-status" class="hint" role="status" hidden></p>
+    </section>
   </main>
+  <template id="situation-template">
+    <article class="card">
+      <h3></h3>
+      <label>Who is affected?<input data-field="actor" maxlength="400"></label>
+      <label>What is already true?<textarea data-field="condition" maxlength="2000"></textarea></label>
+      <label>What do they do?<textarea data-field="action" maxlength="2000"></textarea></label>
+      <label>What should happen?<textarea data-field="outcome" maxlength="2000"></textarea></label>
+      <p class="case-status" role="status"></p>
+    </article>
+  </template>
+  <script>
+    "use strict";
+    const storageKey = "productbrain.decision-lab.draft.v1";
+    const change = document.querySelector("#change");
+    const situations = document.querySelector("#situations");
+    const storageStatus = document.querySelector("#storage-status");
+    const template = document.querySelector("#situation-template");
+    const fields = {actor:400, condition:2000, action:2000, outcome:2000};
+    const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:""});
+    const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
+    const isText = (value, max) => typeof value === "string" && value.length <= max;
+    const isCase = c => c && isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max));
+    const validDraft = d => d && isText(d.change,4000) && Array.isArray(d.cases) &&
+      d.cases.length === 1 && d.cases.every(isCase);
+    let draft = {change:"", cases:[newCase()]};
+    function storageWarning(message) {
+      storageStatus.textContent = message;
+      storageStatus.hidden = !message;
+    }
+    try {
+      const saved = sessionStorage.getItem(storageKey);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (!validDraft(parsed)) throw new Error("Invalid draft");
+        draft = parsed;
+      }
+    } catch {
+      storageWarning("This browser could not restore the tab draft. You can still edit it here.");
+    }
+    function persist() {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(draft));
+        storageWarning("");
+      } catch {
+        storageWarning("This browser couldn’t keep the draft across reloads. Your edits are still here in this tab.");
+      }
+    }
+    function render() {
+      change.value = draft.change;
+      situations.replaceChildren();
+      draft.cases.forEach((item,index) => {
+        const card = template.content.firstElementChild.cloneNode(true);
+        const title = card.querySelector("h3");
+        title.id = "situation-" + item.id;
+        title.textContent = "Situation " + (index + 1);
+        card.setAttribute("aria-labelledby",title.id);
+        const status = card.querySelector(".case-status");
+        const outcome = card.querySelector('[data-field="outcome"]');
+        status.id = "outcome-status-" + item.id;
+        outcome.setAttribute("aria-describedby",status.id);
+        function showStatus() {
+          const message = item.outcome.trim() ? "Outcome entered · not approved" : "Outcome still open";
+          if (status.textContent !== message) status.textContent = message;
+        }
+        for (const input of card.querySelectorAll("[data-field]")) {
+          const field = input.dataset.field;
+          input.value = item[field];
+          input.addEventListener("input", () => {
+            item[field] = input.value;
+            showStatus();
+            persist();
+          });
+        }
+        showStatus();
+        situations.append(card);
+      });
+    }
+    change.addEventListener("input",() => { draft.change = change.value; persist(); });
+    render();
+  </script>
 </body>
 </html>
