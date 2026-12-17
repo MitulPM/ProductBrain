@@ -112,3 +112,10 @@ draft. Reopened portable copies distinguish their original timestamp
 (unverified here) from the actual time the decision file is opened in this
 tab. The dates don’t imply delivery, policy approval or historical system
 knowledge. Drafts using document dates or an attachment use v9.
+
+A dated document alone leaves receipt unknown. A receipt claim needs a named
+recipient, a date and a delivery-record reference. This is reported delivery
+to that recipient only, not proof of team-wide awareness, understanding or
+policy approval. References are not automatically opened or verified. Earlier
+v9 date-only notes stay visible but do not count as a receipt. Drafts with a
+receipt claim use v10.

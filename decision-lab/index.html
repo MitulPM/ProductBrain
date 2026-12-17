@@ -112,6 +112,9 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
 .source-dates{border-left:2px solid var(--line);padding-left:12px;margin-top:8px}
 .source-dates .toolbar{margin-top:9px}
+.receipt-note{border-top:1px solid var(--line);margin-top:12px;padding-top:5px}
+.receipt-note>label{margin-top:8px}
+.receipt-state{overflow-wrap:anywhere}
 .source-label{display:block;margin:6px 0;overflow-wrap:anywhere}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
 .open-question>label{max-width:52ch;margin-top:8px}
@@ -334,8 +337,17 @@ dialog .toolbar{margin-top:12px}
           <div class="case-details">
             <label>Document date<input type="date" data-source-date="document"></label>
             <label>Effective from<input type="date" data-source-date="effective"></label>
-            <label>Documented receipt date<input type="date" data-source-date="received"></label>
           </div>
+          <p class="minor" data-old-receipt hidden></p>
+          <details class="receipt-note details">
+            <summary>Document a receipt</summary>
+            <div class="case-details">
+              <label>Named recipient<input maxlength="160" data-receipt="recipient"></label>
+              <label>Receipt date<input type="date" data-receipt="date"></label>
+            </div>
+            <label>Delivery record reference<textarea maxlength="500" rows="1" data-receipt="reference" placeholder="For example, delivery email and message ID"></textarea></label>
+          </details>
+          <p class="minor receipt-state" data-receipt-status role="status">Receipt unknown.</p>
           <div class="toolbar">
             <button class="quiet" type="button" data-attach-source>Attach a text file</button>
             <input type="file" accept=".txt,.md,text/plain,text/markdown" data-source-file hidden>
@@ -502,7 +514,8 @@ dialog .toolbar{margin-top:12px}
     const choiceLimits = {chosen:1000,reason:1000,rejected:1000,reconsider:1000};
     const blankChoice = () => ({chosen:"",reason:"",rejected:"",reconsider:""});
     const blankTimeline = ()=>({document:"",effective:"",received:"",source:null});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline()});
+    const blankReceipt = ()=>({recipient:"",date:"",reference:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -510,7 +523,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"],10:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -551,21 +564,24 @@ dialog .toolbar{margin-top:12px}
       isId(value.id) && isText(value.title,180) && !!value.title.trim() && validInstant(value.recordedAt) && decodeSource(value.bytes)!==null);
     const isTimeline = value => hasKeys(value,["document","effective","received","source"]) &&
       validDay(value.document) && validDay(value.effective) && validDay(value.received) && isTimeSource(value.source);
+    const isReceipt = value => hasKeys(value,["recipient","date","reference"]) && isText(value.recipient,160) &&
+      validDay(value.date) && isText(value.reference,500);
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
       (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
-      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline));
+      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline)) && (version<10 || isReceipt(c.receipt));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6,7,8,9];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline()}))});
+    const supportedVersions = [1,2,3,4,5,6,7,8,9,10];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline(),receipt:c.receipt??blankReceipt()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasReceipt = c=>Object.values(c.receipt).some(Boolean);
     const hasTimeline = c=>Object.values(c.timeline).some(Boolean);
     const hasDecisionNote = c => Object.values(c.decisionNote).some(Boolean);
     const hasTrials = c => c.trials.some(Boolean);
@@ -597,7 +613,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c) || hasReceipt(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -816,7 +832,7 @@ dialog .toolbar{margin-top:12px}
         basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
-        basis.open=hasTimeline(item);
+        basis.open=hasTimeline(item) || hasReceipt(item);
         mountTimeline(basis,item);
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
@@ -832,6 +848,16 @@ dialog .toolbar{margin-top:12px}
         situations.append(card);
       });
       refreshControls();
+    }
+    const evidenceClock=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",timeZone:"UTC"});
+    function showEvidenceTime(node,label,instant,annotation="") {
+      node.replaceChildren();
+      if(!instant)return;
+      const time=document.createElement("time");
+      time.dateTime=instant;
+      time.title=instant;
+      time.textContent=evidenceClock.format(new Date(instant))+" UTC";
+      node.append(label,time,annotation);
     }
     function mountTimeline(basis,item) {
       const panel=basis.querySelector(".source-dates");
@@ -849,14 +875,16 @@ dialog .toolbar{margin-top:12px}
         view.hidden=!source;
         if(!source)return;
         panel.querySelector("[data-source-name]").textContent=source.title;
-        attachedText.textContent=observedSources.has(source)?"Added to this draft: "+source.recordedAt :
-          "Attachment time from saved copy: "+source.recordedAt+" (not verified here)";
+        const observed=observedSources.has(source);
+        showEvidenceTime(attachedText,observed?"Added to this draft: ":"Attachment time from saved copy: ",
+          source.recordedAt,observed?"":" (not verified here)");
         const opened=openedSourceTimes.get(source);
         importedText.hidden=!opened;
-        importedText.textContent=opened?"Imported to this tab: "+opened:"";
+        showEvidenceTime(importedText,"Imported to this tab: ",opened);
         panel.querySelector("[data-source-bytes]").textContent=decodeSource(source.bytes);
       };
-      panel.open=hasTimeline(item);
+      panel.open=hasTimeline(item) || hasReceipt(item);
+      mountReceipt(panel,item);
       for(const input of panel.querySelectorAll("[data-source-date]")){
         const key=input.dataset.sourceDate;
         input.value=dates[key];
@@ -892,6 +920,33 @@ dialog .toolbar{margin-top:12px}
         finally{busy=false;button.disabled=false;}
       });
       update();
+    }
+    function mountReceipt(panel,item) {
+      const fields=panel.querySelector(".receipt-note");
+      const heading=fields.querySelector("summary");
+      const status=panel.querySelector("[data-receipt-status]");
+      const prior=panel.querySelector("[data-old-receipt]");
+      const entry=item.receipt;
+      const refresh=()=>{
+        const sourced=!!(entry.recipient.trim() && entry.date && entry.reference.trim());
+        heading.textContent=sourced?"Receipt claim":"Document a receipt";
+        const message=sourced ?
+          "Reported delivered to "+entry.recipient.trim()+" on "+entry.date+". This only concerns that recipient." :
+          hasReceipt(item)?"Receipt unknown. Add a named recipient, date and delivery record reference." : "Receipt unknown.";
+        if(status.textContent!==message)status.textContent=message;
+      };
+      prior.hidden=!item.timeline.received;
+      prior.textContent=item.timeline.received?"Date noted in an older draft: "+item.timeline.received+". This does not establish receipt.":"";
+      fields.open=hasReceipt(item);
+      for(const input of fields.querySelectorAll("[data-receipt]")){
+        const key=input.dataset.receipt;
+        input.value=entry[key];
+        input.addEventListener(key==="date"?"change":"input",()=>{
+          if(key==="date" && !validDay(input.value)){input.value=entry.date;return;}
+          entry[key]=input.value;refresh();persist();
+        });
+      }
+      refresh();
     }
     function mountClaimComparison(card,item) {
       const panel=card.querySelector(".claim-comparison");
@@ -1082,7 +1137,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -1179,7 +1234,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     function decisionText() {
-      const version = draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasReceipt) ? 10 : draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       return JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
     }

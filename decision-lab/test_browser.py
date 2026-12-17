@@ -703,7 +703,7 @@ def run():
                     dates.get_by_text("Document dates",exact=True).click()
                     dates.get_by_label("Document date",exact=True).fill("2020-02-28")
                     dates.get_by_label("Effective from",exact=True).fill("2021-03-01")
-                    assert dates.get_by_label("Documented receipt date").input_value()==""
+                    assert dates.get_by_label("Receipt date").input_value()==""
                     assert not dates.locator("[data-source-time]").is_visible()
                     dates.locator("[data-source-file]").set_input_files({"name":"bad.txt","mimeType":"text/plain","buffer":b"not utf8 \xff"})
                     dates.get_by_text("must contain readable UTF-8 text",exact=False).wait_for()
@@ -714,7 +714,7 @@ def run():
                     dates.get_by_text("Show file text",exact=True).click()
                     assert "literal <em>draft</em>" in dates.locator("[data-source-bytes]").text_content()
                     assert dates.locator("[data-source-bytes] em").count()==0
-                    assert dates.get_by_label("Documented receipt date").input_value()==""
+                    assert dates.get_by_label("Receipt date").input_value()==""
                     assert dates.get_by_label("What should happen?").input_value()==""
                     dates.get_by_role("button",name="Review and save file").click()
                     with dates.expect_download() as time_file:
@@ -729,14 +729,54 @@ def run():
                     timeline["source"]["recordedAt"]="2020-03-02T09:00:00.000Z"
                     past, past_requests, past_errors=new_page(browser.new_context())
                     past.locator("#file").set_input_files({"name":"older.json","mimeType":"application/json","buffer":json.dumps(time_packet).encode()})
-                    past.get_by_text("Attachment time from saved copy: 2020-03-02",exact=False).wait_for()
-                    present=past.locator("[data-current-import]").text_content().removeprefix("Imported to this tab: ")
+                    past.get_by_text("Attachment time from saved copy:",exact=False).wait_for()
+                    assert past.locator("[data-source-time] time").get_attribute("datetime")=="2020-03-02T09:00:00.000Z"
+                    present=past.locator("[data-current-import] time").get_attribute("datetime")
                     assert abs(datetime.fromisoformat(present).timestamp()-time.time())<10
                     assert past.get_by_label("Document date",exact=True).input_value()=="2020-02-28"
-                    assert past.get_by_label("Documented receipt date").input_value()==""
+                    assert past.get_by_label("Receipt date").input_value()==""
                     assert past.get_by_label("Effective from").input_value()=="2021-03-01"
                     assert past.get_by_label("What should happen?").input_value()==""
                     assert not (dates_requests or dates_errors or past_requests or past_errors)
+                    receipt, receipt_requests, receipt_errors=new_page(browser.new_context(accept_downloads=True))
+                    receipt.get_by_role("button",name="Add a case").click()
+                    receipt.get_by_text("Add a basis",exact=True).click()
+                    receipt.get_by_text("Document dates",exact=True).click()
+                    receipt.get_by_label("Document date",exact=True).fill("2021-04-16")
+                    assert receipt.get_by_text("Receipt unknown.",exact=True).is_visible()
+                    receipt.get_by_text("Document a receipt",exact=True).click()
+                    receipt.get_by_label("Named recipient").fill("Release manager")
+                    receipt.get_by_label("Receipt date").fill("2021-05-01")
+                    assert receipt.get_by_text("Receipt unknown. Add",exact=False).is_visible()
+                    receipt.get_by_label("Delivery record reference").fill("Delivery log, message 4401, row 8")
+                    claim="Reported delivered to Release manager on 2021-05-01. This only concerns that recipient."
+                    assert receipt.get_by_text(claim,exact=True).is_visible()
+                    assert receipt.get_by_label("What should happen?").input_value()==""
+                    receipt.get_by_role("button",name="Duplicate case").click()
+                    one=receipt.get_by_role("article",name="Situation 1")
+                    two=receipt.get_by_role("article",name="Situation 2")
+                    assert one.get_by_text(claim,exact=True).is_visible()
+                    assert two.get_by_label("Named recipient").input_value()==""
+                    assert two.get_by_label("Delivery record reference").input_value()==""
+                    receipt.get_by_role("button",name="Review and save file").click()
+                    with receipt.expect_download() as rc:
+                        receipt.get_by_role("button",name="Download decision").click()
+                    v10=Path(rc.value.path()).read_bytes()
+                    assert json.loads(v10)["schemaVersion"]==10
+                    reopened, reopened_requests, reopened_errors=new_page(browser.new_context())
+                    reopened.locator("#file").set_input_files({"name":"receipt.json","mimeType":"application/json","buffer":v10})
+                    reopened.get_by_text(claim,exact=True).wait_for()
+                    r1=reopened.get_by_role("article",name="Situation 1")
+                    r1.get_by_label("Delivery record reference").fill("")
+                    assert r1.get_by_text("Receipt unknown. Add",exact=False).is_visible()
+                    # A pre-v10 date note survives an open but is not treated as sourced delivery.
+                    old_note=json.loads(json.dumps(time_packet))
+                    old_note["draft"]["cases"][0]["timeline"]["received"]="2022-02-02"
+                    archive, archive_requests, archive_errors=new_page(browser.new_context())
+                    archive.locator("#file").set_input_files({"name":"older.json","mimeType":"application/json","buffer":json.dumps(old_note).encode()})
+                    archive.get_by_text("Date noted in an older draft: 2022-02-02.",exact=False).wait_for()
+                    assert archive.get_by_text("Receipt unknown.",exact=True).is_visible()
+                    assert not (receipt_requests or receipt_errors or reopened_requests or reopened_errors or archive_requests or archive_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()
