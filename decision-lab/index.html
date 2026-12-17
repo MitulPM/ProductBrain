@@ -57,6 +57,15 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 @font-face{font-family:Geist;src:url("./fonts/geist-latin.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
 @font-face{font-family:Newsreader;src:url("./fonts/newsreader-latin.woff2") format("woff2");font-style:normal;font-weight:200 800;font-display:swap}
 .bar button{white-space:nowrap}
+.bar-actions{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
+.product-caption{color:var(--muted);font-size:13px;font-weight:600;overflow-wrap:anywhere;margin:0 0 8px}
+.product-list{list-style:none;margin:14px 0;padding:0;max-height:40vh;overflow:auto}
+.product-list button{display:flex;align-items:center;text-align:left;justify-content:space-between;gap:10px;width:100%;border:0;border-radius:0;border-bottom:1px solid var(--line);background:transparent}
+.product-list button[aria-current=true]{background:var(--wash);color:var(--iris)}
+.product-list button span{overflow-wrap:anywhere;min-width:0}
+.product-list button small{white-space:nowrap;color:var(--muted)}
+.product-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-top:14px}
+@media(max-width:560px){.product-form{grid-template-columns:minmax(0,1fr)}.product-form button{justify-self:start}}
 .fixture-jump,.row-undo{display:none}
 @media(max-width:760px){.fixture-jump,.row-undo{display:inline-flex;align-items:center}.fixture .eyeline #undo-example{display:none}}
 .fixture-jump{color:var(--iris);text-underline-offset:4px;min-height:44px}
@@ -120,12 +129,16 @@ dialog .toolbar{margin-top:12px}
 <body>
   <header class="bar"><div class="bar-inner">
     <div class="brand"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#333bc5"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="white" stroke-width="4.3"/><path d="M9 17h4v13H9z" fill="#f9c595"/></svg><span>ProductBrain</span></div>
-    <button class="quiet" type="button" id="open">Open decision</button>
+    <div class="bar-actions">
+      <button class="quiet" type="button" id="choose-product" aria-haspopup="dialog">Products</button>
+      <button class="quiet" type="button" id="open">Open decision</button>
+    </div>
     <input id="file" type="file" accept=".json,application/json" hidden>
   </div></header>
   <main class="wrap">
     <div class="editor" id="editor">
       <section class="intro">
+        <p class="product-caption" id="active-product" hidden></p>
         <h1 class="display" id="change-title"><label for="change" id="change-label">What are you changing?</label></h1>
         <textarea id="change" class="change" maxlength="4000" rows="2" placeholder="Let clients comment without buying a seat."></textarea>
         <div class="toolbar blank-actions" id="blank-actions">
@@ -209,9 +222,20 @@ dialog .toolbar{margin-top:12px}
       <button class="primary" type="button" id="download-brief">Download Markdown</button>
     </div>
   </dialog>
+  <dialog id="products" aria-labelledby="products-title">
+    <h2 id="products-title">Products</h2>
+    <p>Keep one draft per product in this tab. Save a decision file to keep a copy.</p>
+    <ul class="product-list" id="product-list" aria-label="Your products"></ul>
+    <form class="product-form" id="product-form">
+      <label>New product name<input type="text" maxlength="80" required id="product-name"></label>
+      <button type="submit" id="new-product">Add product</button>
+    </form>
+    <p class="minor" id="product-status" role="status"></p>
+    <div class="toolbar"><button type="button" id="close-products" autofocus>Back</button></div>
+  </dialog>
   <dialog id="replace" aria-labelledby="replace-title">
     <h2 id="replace-title">Replace this tab’s draft?</h2>
-    <p>The saved file will replace your current draft in this tab. Save a copy first if you want to keep it.</p>
+    <p id="replace-destination">The saved file will replace your current draft in this tab. Save a copy first if you want to keep it.</p>
     <div class="toolbar">
       <button type="button" id="cancel-open" autofocus>Keep current draft</button>
       <button class="primary" type="button" id="confirm-open">Replace draft</button>
@@ -335,6 +359,16 @@ dialog .toolbar{margin-top:12px}
   <script>
     "use strict";
     const storageKey = "productbrain.decision-lab.draft.v1";
+    const productCatalogKey = "productbrain.decision-lab.products.v1";
+    const productCatalogLimit = 24;
+    const draftCache=new Map();
+    let products={active:null,items:[]};
+    let catalogWritable=true;
+    let catalogWarning="";
+    const activeSection = ()=>products.items.find(item=>item.id===products.active)??null;
+    const activeDraftKey = ()=>products.active ? storageKey+"."+products.active : storageKey;
+    const productNumber = item=>products.items.indexOf(item)+1;
+    const productLabel = item=>item.title+" · Product "+productNumber(item);
     const change = document.querySelector("#change");
     const situations = document.querySelector("#situations");
     const contrast = document.querySelector("#contrast");
@@ -342,6 +376,7 @@ dialog .toolbar{margin-top:12px}
     const template = document.querySelector("#situation-template");
     const review = document.querySelector("#review");
     const replace = document.querySelector("#replace");
+    const replaceDestination = document.querySelector("#replace-destination");
     const file = document.querySelector("#file");
     const fileStatus = document.querySelector("#file-status");
     const filePreview = document.querySelector("#file-preview");
@@ -413,7 +448,15 @@ dialog .toolbar{margin-top:12px}
     const hasDecisionNote = c => Object.values(c.decisionNote).some(Boolean);
     const hasTrials = c => c.trials.some(Boolean);
     const hasQuestion = c => !!(c.question.text || c.question.answers.some(Boolean) || c.question.choice);
-    let draft = {change:"", cases:[newCase()]};
+    const blankDraft = ()=>({change:"",cases:[newCase()]});
+    let draft = blankDraft();
+    const productDialog=document.querySelector("#products");
+    const productButton=document.querySelector("#choose-product");
+    const productList=document.querySelector("#product-list");
+    const productCaption=document.querySelector("#active-product");
+    const productForm=document.querySelector("#product-form");
+    const productName=document.querySelector("#product-name");
+    const productStatus=document.querySelector("#product-status");
     const editor = document.querySelector("#editor");
     const workspace = document.querySelector("#draft-workspace");
     const blankActions = document.querySelector("#blank-actions");
@@ -455,25 +498,127 @@ dialog .toolbar{margin-top:12px}
       storageStatus.textContent = message;
       storageStatus.hidden = !message;
     }
+    function validCatalog(value) {
+      if(!hasKeys(value,["active","items"]) || !Array.isArray(value.items) || value.items.length>productCatalogLimit)return false;
+      if(!value.items.every(item=>hasKeys(item,["id","title"]) && isId(item.id) && isText(item.title,80) && item.title.trim()))return false;
+      const ids=new Set(value.items.map(item=>item.id));
+      return ids.size===value.items.length && (value.active===null || ids.has(value.active));
+    }
+    function loadCurrentDraft() {
+      const key=activeDraftKey();
+      const cached=draftCache.get(key);
+      if(cached){
+        draft=cached.draft;
+        storageWarning(cached.warning);
+        return;
+      }
+      try{
+        const saved=sessionStorage.getItem(key);
+        const parsed=saved===null ? null : JSON.parse(saved);
+        if(saved!==null && !supportedVersions.some(v=>validDraft(parsed,v)))throw new Error("Invalid draft");
+        draft=parsed===null ? blankDraft() : normalizeDraft(parsed);
+        storageWarning("");
+      }catch{
+        draft=blankDraft();
+        storageWarning("This browser could not restore the tab draft. You can still edit here or open a decision file.");
+      }
+      draftCache.set(key,{draft,warning:storageStatus.textContent});
+    }
     try {
-      const saved = sessionStorage.getItem(storageKey);
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (!supportedVersions.some(v=>validDraft(parsed,v))) throw new Error("Invalid draft");
-        draft = normalizeDraft(parsed);
-        showWorking(hasCases());
+      const saved=sessionStorage.getItem(productCatalogKey);
+      if(saved!==null){
+        const parsed=JSON.parse(saved);
+        if(!validCatalog(parsed))throw new Error("Invalid product list");
+        products=parsed;
       }
     } catch {
-      storageWarning("This browser could not restore the tab draft. You can still edit it here.");
+      catalogWritable=false;
+      catalogWarning="The saved product list isn’t available. New products will stay in this tab until you reload.";
     }
+    function rememberProducts(){
+      if(!catalogWritable)return;
+      try{
+        sessionStorage.setItem(productCatalogKey,JSON.stringify(products));
+        catalogWarning="";
+      }catch{
+        catalogWarning="This browser couldn’t save the product list. It is still available in this tab.";
+      }
+    }
+    function updateProductCaption() {
+      const item=activeSection();
+      productCaption.hidden=!item;
+      productCaption.textContent=item?productLabel(item):"";
+    }
+    function renderProducts() {
+      productList.replaceChildren();
+      for(const item of [null,...products.items]){
+        const row=document.createElement("li");
+        const button=document.createElement("button");
+        const name=document.createElement("span");
+        const detail=document.createElement("small");
+        const selected=(item?.id??null)===products.active;
+        button.type="button";
+        name.textContent=item?.title??"Ungrouped draft";
+        detail.textContent=item?"Product "+productNumber(item):"";
+        button.setAttribute("aria-current",String(selected));
+        button.append(name,detail);
+        row.append(button);
+        productList.append(row);
+        button.addEventListener("click",()=>selectProduct(item?.id??null));
+      }
+      const limitReached=products.items.length>=productCatalogLimit;
+      productStatus.textContent=limitReached?"This tab has reached its product limit.":catalogWarning;
+      productForm.hidden=limitReached;
+    }
+    function selectProduct(next) {
+      if(next!==null && !products.items.some(item=>item.id===next))return;
+      if(next!==products.active){
+        importAttempt++; // An asynchronous file read belongs to the initiating product only.
+        pendingFile=null;
+        discardedTrials.clear();
+        products.active=next;
+        rememberProducts();
+        loadCurrentDraft();
+        hideExample();
+        showWorking(hasCases());
+        updateProductCaption();
+        fileMessage("");
+        render();
+      }
+      productDialog.close();
+    }
+    productButton.addEventListener("click",()=>{
+      renderProducts();productDialog.showModal();
+    });
+    document.querySelector("#close-products").addEventListener("click",()=>productDialog.close());
+    productDialog.addEventListener("close",()=>{productName.value="";productButton.focus();});
+    productForm.addEventListener("submit",event=>{
+      event.preventDefault();
+      const title=productName.value.trim();
+      if(!title || !isText(title,80) || products.items.length>=productCatalogLimit){
+        productStatus.textContent="Enter a product name.";
+        productName.focus();
+        return;
+      }
+      const item={id:newId(),title};
+      products.items.push(item);
+      selectProduct(item.id);
+    });
+    loadCurrentDraft();
+    showWorking(hasCases());
+    updateProductCaption();
     function persist() {
       draftEdits++;
+      const key=activeDraftKey();
       try {
-        sessionStorage.setItem(storageKey, JSON.stringify(draft));
+        // In-memory editing is always possible even when the browser rejects storage.
+        if(products.active!==null && (catalogWarning || !catalogWritable))throw new Error("Product list not saved");
+        sessionStorage.setItem(key, JSON.stringify(draft));
         storageWarning("");
       } catch {
-        storageWarning("This browser couldn’t keep the draft across reloads. Your edits are still here in this tab.");
+        storageWarning("This browser couldn’t keep the draft across reloads. Save a decision file to keep it.");
       }
+      draftCache.set(key,{draft,warning:storageStatus.textContent});
     }
     function refreshControls() {
       for (const [index,card] of Array.from(situations.children).entries()) {
@@ -649,7 +794,7 @@ dialog .toolbar{margin-top:12px}
       };
       showOriginalOutcome(card,item);
       panel.open=hasTrials(item)||!!discarded;
-      if(discarded)status.textContent="Trial discarded. You can undo the last discard unless you edit that trial, reload, or replace this draft.";
+      if(discarded)status.textContent="Trial discarded. Undo stays available until you edit this trial or leave this draft.";
       for(const [i,input] of inputs.entries()){
         input.value=item.trials[i];
         input.addEventListener("input",()=>{
@@ -666,7 +811,7 @@ dialog .toolbar{margin-top:12px}
           discardedTrials.set(item.id,discarded);
           item.trials[i]="";
           input.value="";
-          status.textContent="Trial discarded. You can undo the last discard unless you edit that trial, reload, or replace this draft.";
+          status.textContent="Trial discarded. Undo stays available until you edit this trial or leave this draft.";
           refresh();persist();undo.focus();
         });
       }
@@ -870,6 +1015,7 @@ dialog .toolbar{margin-top:12px}
       if (!selected) return;
       const attempt = ++importAttempt;
       const startingEdits = draftEdits;
+      const readKey = activeDraftKey();
       fileMessage("");
       try {
         if (selected.size === 0 || selected.size > maxBytes) {
@@ -882,13 +1028,17 @@ dialog .toolbar{margin-top:12px}
         } catch {
           throw new Error("Couldn’t read this decision file.");
         }
-        if (attempt !== importAttempt) return;
+        if (attempt !== importAttempt || readKey!==activeDraftKey()) return;
         if (!hasKeys(packet,["format","schemaVersion","draft"]) ||
             packet.format !== fileFormat || !supportedVersions.includes(packet.schemaVersion) || !validDraft(packet.draft,packet.schemaVersion)) {
           throw new Error("This file doesn’t match the Decision Lab file format.");
         }
-        if (draftEdits !== startingEdits || draft.change || hasCases()) {
-          pendingFile = packet.draft;
+        if (products.active!==null || draftEdits !== startingEdits || draft.change || hasCases()) {
+          const item=activeSection();
+          pendingFile = {draft:packet.draft,key:readKey};
+          replaceDestination.textContent=item ?
+            "Open this file in "+productLabel(item)+"? It will replace only that product’s current draft." :
+            "The saved file will replace your current draft in this tab. Save a copy first if you want to keep it.";
           replace.showModal();
         } else {
           installDraft(packet.draft);
@@ -899,7 +1049,7 @@ dialog .toolbar{margin-top:12px}
     });
     document.querySelector("#cancel-open").addEventListener("click", () => replace.close());
     document.querySelector("#confirm-open").addEventListener("click", () => {
-      if (pendingFile) installDraft(pendingFile);
+      if (pendingFile?.key===activeDraftKey()) installDraft(pendingFile.draft);
       replace.close();
     });
     replace.addEventListener("close", () => {

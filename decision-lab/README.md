@@ -77,3 +77,10 @@ account. It omits detailed working notes and is not a restorable draft.
 The table uses GitHub Flavored Markdown (GFM); literal pipes, HTML and line
 breaks stay inside their cells there. A blank outcome is “No outcome entered,”
 not a decision to leave it open.
+
+Products are optional. The original ungrouped draft is kept separately.
+Each product gets its own local draft, even if two products have the same
+name. The chooser shows distinct product numbers. Opening a file explicitly
+confirms the destination when a product is active. Both downloads include
+only the current draft, not the product list. This tab is not a backup;
+download a decision file to keep a copy.

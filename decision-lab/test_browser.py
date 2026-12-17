@@ -469,6 +469,70 @@ def run():
                     assert path.read_bytes()==reviewed.encode("utf-8")
                     assert "Keeps ⌘ editing" in path.read_text(encoding="utf-8")
                     assert not (brief_requests or brief_errors)
+                    products, products_requests, products_errors = new_page(browser.new_context(accept_downloads=True))
+                    products.set_viewport_size({"width":320,"height":800})
+                    assert products.get_by_label("What are you changing?").is_visible()
+                    products.get_by_label("What are you changing?").fill("UNGROUPED-BASELINE")
+                    products.get_by_role("button",name="Add a case").click()
+                    products.get_by_label("Who is affected?").fill("Ungrouped audience")
+                    def choose_product(label):
+                        products.get_by_role("button",name="Products",exact=True).click()
+                        products.get_by_role("button",name=label,exact=True).click()
+                    def create_product(title):
+                        products.get_by_role("button",name="Products",exact=True).click()
+                        products.get_by_label("New product name").fill(title)
+                        products.get_by_role("button",name="Add product").click()
+                    def read_exports():
+                        products.get_by_role("button",name="Review and save file").click()
+                        with products.expect_download() as decision:
+                            products.get_by_role("button",name="Download decision").click()
+                        json_bytes=Path(decision.value.path()).read_bytes()
+                        products.get_by_role("button",name="Preview brief").click()
+                        with products.expect_download() as human:
+                            products.get_by_role("button",name="Download Markdown").click()
+                        return json_bytes,Path(human.value.path()).read_bytes()
+                    create_product("Client access")
+                    assert products.get_by_label("What are you changing?").input_value()==""
+                    products.get_by_label("What are you changing?").fill("PROD-ONE-CANARY")
+                    products.get_by_role("button",name="Add a case").click()
+                    products.get_by_label("What should happen?").fill("Trial guests can view")
+                    create_product("Client access")
+                    assert products.get_by_label("What are you changing?").input_value()==""
+                    products.get_by_label("What are you changing?").fill("PROD-TWO-CANARY")
+                    products.get_by_role("button",name="Add a case").click()
+                    products.get_by_label("What should happen?").fill("Paid editors keep editing")
+                    assert products.locator("#active-product").text_content()=="Client access · Product 2"
+                    for result in read_exports():
+                        assert b"PROD-TWO-CANARY" in result and b"PROD-ONE-CANARY" not in result and b"UNGROUPED-BASELINE" not in result
+                    products.reload()
+                    assert products.get_by_label("Working decision").input_value()=="PROD-TWO-CANARY"
+                    choose_product("Client access Product 1")
+                    assert products.get_by_label("Working decision").input_value()=="PROD-ONE-CANARY"
+                    one_json,one_brief=read_exports()
+                    for result in (one_json,one_brief):
+                        assert b"PROD-ONE-CANARY" in result and b"PROD-TWO-CANARY" not in result
+                    # Hold a file read open while changing scopes; it must not install in either product.
+                    products.evaluate("""()=>{const native=File.prototype.arrayBuffer;
+                      File.prototype.arrayBuffer=function(){
+                        return new Promise(resolve=>{window.finishRead=()=>resolve(native.call(this));});
+                      };
+                    }""")
+                    products.locator("#file").set_input_files({"name":"old.json","mimeType":"application/json","buffer":v7})
+                    products.wait_for_function("typeof window.finishRead === 'function'")
+                    choose_product("Client access Product 2")
+                    products.evaluate("window.finishRead()")
+                    assert not products.get_by_role("dialog",name="Replace this tab’s draft?").is_visible()
+                    assert products.get_by_label("Working decision").input_value()=="PROD-TWO-CANARY"
+                    products.reload()
+                    # Import explicitly names the active product; cancelling preserves the active draft.
+                    products.locator("#file").set_input_files({"name":"one.json","mimeType":"application/json","buffer":one_json})
+                    products.get_by_text("Open this file in Client access · Product 2?",exact=False).wait_for()
+                    products.get_by_role("button",name="Keep current draft").click()
+                    assert products.get_by_label("Working decision").input_value()=="PROD-TWO-CANARY"
+                    choose_product("Ungrouped draft")
+                    assert products.get_by_label("Working decision").input_value()=="UNGROUPED-BASELINE"
+                    assert products.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                    assert not (products_requests or products_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()
