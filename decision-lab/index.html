@@ -981,6 +981,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <details class="details" data-later-source hidden>
             <summary>Revised copy (not cited)</summary>
             <strong class="source-label" data-later-name></strong>
+            <p class="minor" data-later-time></p>
+            <p class="minor">Review this copy against the cited original. The original passage stays attached.</p>
             <pre class="source-bytes" data-later-bytes></pre>
           </details>
           <div class="passage-view" data-passage-view hidden>
@@ -1922,9 +1924,13 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         button.hidden=!!source && (!item.citation || !!item.laterSource);
         button.textContent=source?"Attach a revised copy":"Attach a text file";
         const later=panel.querySelector("[data-later-source]");
-        later.hidden=!item.laterSource;
-        panel.querySelector("[data-later-name]").textContent=item.laterSource?.title??"";
-        panel.querySelector("[data-later-bytes]").textContent=item.laterSource?decodeSource(item.laterSource.bytes):"";
+        const newer=item.laterSource;
+        later.hidden=!newer;
+        panel.querySelector("[data-later-name]").textContent=newer?.title??"";
+        panel.querySelector("[data-later-bytes]").textContent=newer?decodeSource(newer.bytes):"";
+        const local=!!newer && observedSources.has(newer);
+        showEvidenceTime(panel.querySelector("[data-later-time]"),local?"Copy chosen: ":"Copy time from saved file: ",
+          newer?.recordedAt,local?"":" (not verified here)");
         view.hidden=!source;
         updatePassage();
         if(!source)return;
@@ -1955,25 +1961,36 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         chooser.value="";
         if(!selected || busy || (dates.source && (!item.citation || item.laterSource)))return;
         const scope=activeDraftKey(),current=draft;
-        const validTarget=()=>panel.isConnected && current===draft && scope===activeDraftKey();
+        const original=dates.source, citation=item.citation, priorCopy=item.laterSource;
+        const validTarget=()=>panel.isConnected && current===draft && scope===activeDraftKey() &&
+          dates.source===original && item.citation===citation && item.laterSource===priorCopy;
         busy=true;
         button.disabled=true;
         status.textContent="";
         try{
           if(!selected.size || selected.size>sourceLimit || !/\.(txt|md)$/i.test(selected.name))
             throw new Error("Choose a UTF-8 text or Markdown file no larger than 8 KiB.");
-          const bytes=await selected.arrayBuffer();
+          const bytes=new Uint8Array(await selected.arrayBuffer());
           if(!validTarget())return;
-          const packed=btoa(String.fromCharCode(...new Uint8Array(bytes)));
+          const packed=btoa(String.fromCharCode(...bytes));
           if(decodeSource(packed)===null)throw new Error("The file must contain readable UTF-8 text.");
+          if(original){
+            if(!citation || original.id!==citation.sourceId || await sourceDigest(original)!==citation.digest)
+              throw new Error("The cited original could not be verified. No copy was added.");
+            if(!validTarget())return;
+            if(await bytesDigest(bytes)===citation.digest){
+              if(validTarget())status.textContent="These bytes match the cited original. No new copy was added.";
+              return;
+            }
+            if(!validTarget())return;
+          }
           const source={id:newId(),title:selected.name.slice(0,180),bytes:packed,recordedAt:new Date().toISOString()};
           observedSources.add(source);
-          const isRevision=!!dates.source;
-          if(isRevision)item.laterSource=source;
+          if(original)item.laterSource=source;
           else dates.source=source;
           update();persist();
-          const focus=panel.querySelector(isRevision?"[data-later-source] summary":"[data-source-name]");
-          if(!isRevision)focus.setAttribute("tabindex","-1");
+          const focus=panel.querySelector(original?"[data-later-source] summary":"[data-source-name]");
+          if(!original)focus.setAttribute("tabindex","-1");
           focus.focus();
         }catch(error){if(validTarget())status.textContent=error.message;}
         finally{busy=false;button.disabled=false;}
