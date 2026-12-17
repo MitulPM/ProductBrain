@@ -104,3 +104,11 @@ Saved versions are shown most recent first with the title and save time.
 “Open” confirms that the working draft will be replaced, verifies the original
 content, and returns to the case that was selected when the version was kept.
 Older versions without a saved selection open at the first case.
+
+Under a case’s basis, “Document dates” keeps the document, effective and
+claimed receipt dates separate. Attaching a UTF-8 text or Markdown file adds
+its exact bytes (up to 8 KiB) and the current attachment time to the private
+draft. Reopened portable copies distinguish their original timestamp
+(unverified here) from the actual time the decision file is opened in this
+tab. The dates don’t imply delivery, policy approval or historical system
+knowledge. Drafts using document dates or an attachment use v9.

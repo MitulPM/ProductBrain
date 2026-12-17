@@ -1,4 +1,6 @@
 """Offline browser regression. Run: python decision-lab/test_browser.py."""
+import base64
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -694,6 +696,47 @@ def run():
                     assert one.get_by_label("What should happen?").input_value()=="View only"
                     assert one.get_by_label("Who is affected?").evaluate("(el)=>el===document.activeElement")
                     assert not (reopen_requests or reopen_errors)
+                    dates, dates_requests, dates_errors=new_page(browser.new_context(accept_downloads=True))
+                    dates.set_viewport_size({"width":390,"height":800})
+                    dates.get_by_role("button",name="Add a case").click()
+                    dates.get_by_text("Add a basis",exact=True).click()
+                    dates.get_by_text("Document dates",exact=True).click()
+                    dates.get_by_label("Document date",exact=True).fill("2020-02-28")
+                    dates.get_by_label("Effective from",exact=True).fill("2021-03-01")
+                    assert dates.get_by_label("Documented receipt date").input_value()==""
+                    assert not dates.locator("[data-source-time]").is_visible()
+                    dates.locator("[data-source-file]").set_input_files({"name":"bad.txt","mimeType":"text/plain","buffer":b"not utf8 \xff"})
+                    dates.get_by_text("must contain readable UTF-8 text",exact=False).wait_for()
+                    before_attach=time.time()
+                    contents=b"\xef\xbb\xbfOld policy | literal <em>draft</em>\r\nNot evidence of receipt.\r\n"
+                    dates.locator("[data-source-file]").set_input_files({"name":"old-policy.txt","mimeType":"text/plain","buffer":contents})
+                    dates.get_by_text("Added to this draft:",exact=False).wait_for()
+                    dates.get_by_text("Show file text",exact=True).click()
+                    assert "literal <em>draft</em>" in dates.locator("[data-source-bytes]").text_content()
+                    assert dates.locator("[data-source-bytes] em").count()==0
+                    assert dates.get_by_label("Documented receipt date").input_value()==""
+                    assert dates.get_by_label("What should happen?").input_value()==""
+                    dates.get_by_role("button",name="Review and save file").click()
+                    with dates.expect_download() as time_file:
+                        dates.get_by_role("button",name="Download decision").click()
+                    time_packet=json.loads(Path(time_file.value.path()).read_bytes())
+                    assert time_packet["schemaVersion"]==9
+                    timeline=time_packet["draft"]["cases"][0]["timeline"]
+                    assert timeline["document"]=="2020-02-28" and timeline["received"]=="" and timeline["effective"]=="2021-03-01"
+                    assert base64.b64decode(timeline["source"]["bytes"])==contents
+                    stamp=datetime.fromisoformat(timeline["source"]["recordedAt"]).timestamp()
+                    assert before_attach-1 <= stamp <= time.time()+1
+                    timeline["source"]["recordedAt"]="2020-03-02T09:00:00.000Z"
+                    past, past_requests, past_errors=new_page(browser.new_context())
+                    past.locator("#file").set_input_files({"name":"older.json","mimeType":"application/json","buffer":json.dumps(time_packet).encode()})
+                    past.get_by_text("Attachment time from saved copy: 2020-03-02",exact=False).wait_for()
+                    present=past.locator("[data-current-import]").text_content().removeprefix("Imported to this tab: ")
+                    assert abs(datetime.fromisoformat(present).timestamp()-time.time())<10
+                    assert past.get_by_label("Document date",exact=True).input_value()=="2020-02-28"
+                    assert past.get_by_label("Documented receipt date").input_value()==""
+                    assert past.get_by_label("Effective from").input_value()=="2021-03-01"
+                    assert past.get_by_label("What should happen?").input_value()==""
+                    assert not (dates_requests or dates_errors or past_requests or past_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

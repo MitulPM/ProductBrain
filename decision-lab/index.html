@@ -110,6 +110,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .claim-match{margin-top:12px;max-width:45ch}
 .claim-check{display:flex;align-items:center;gap:8px;margin-top:12px}
 .claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
+.source-dates{border-left:2px solid var(--line);padding-left:12px;margin-top:8px}
+.source-dates .toolbar{margin-top:9px}
+.source-label{display:block;margin:6px 0;overflow-wrap:anywhere}
+.source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
 .open-question>label{max-width:52ch;margin-top:8px}
 .question-actions{margin-top:9px}
 .question-sweep{border-left:2px solid var(--line);margin:5px 0 12px;padding-left:12px}
@@ -325,6 +329,28 @@ dialog .toolbar{margin-top:12px}
           </label>
         </div>
         <p class="minor">This note doesn’t set the proposed outcome.</p>
+        <details class="source-dates">
+          <summary>Document dates</summary>
+          <div class="case-details">
+            <label>Document date<input type="date" data-source-date="document"></label>
+            <label>Effective from<input type="date" data-source-date="effective"></label>
+            <label>Documented receipt date<input type="date" data-source-date="received"></label>
+          </div>
+          <div class="toolbar">
+            <button class="quiet" type="button" data-attach-source>Attach a text file</button>
+            <input type="file" accept=".txt,.md,text/plain,text/markdown" data-source-file hidden>
+          </div>
+          <p class="minor" data-source-status role="status"></p>
+          <div data-source-info hidden>
+            <strong class="source-label" data-source-name></strong>
+            <p class="minor" data-source-time></p>
+            <p class="minor" data-current-import hidden></p>
+            <details class="details">
+              <summary>Show file text</summary>
+              <pre class="source-bytes" data-source-bytes></pre>
+            </details>
+          </div>
+        </details>
       </details>
       <details class="details claim-comparison">
         <summary>Compare claims</summary>
@@ -431,6 +457,9 @@ dialog .toolbar{margin-top:12px}
     const filePreview = document.querySelector("#file-preview");
     const fileFormat = "productbrain.decision-lab";
     const maxBytes = 327680;
+    const sourceLimit=8192;
+    const observedSources=new WeakSet();
+    const openedSourceTimes=new WeakMap();
     let pendingFile = null;
     let reviewedText = "";
     let reviewedScope = null;
@@ -472,7 +501,8 @@ dialog .toolbar{margin-top:12px}
     const blankTrials = () => ["",""];
     const choiceLimits = {chosen:1000,reason:1000,rejected:1000,reconsider:1000};
     const blankChoice = () => ({chosen:"",reason:"",rejected:"",reconsider:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice()});
+    const blankTimeline = ()=>({document:"",effective:"",received:"",source:null});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -480,7 +510,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -505,21 +535,38 @@ dialog .toolbar{margin-top:12px}
       (!q.choice || (q.text.trim() && (q.choice==="open" || q.answers[choiceIndex[q.choice]].trim())));
     const isDecisionNote = note => hasKeys(note,Object.keys(choiceLimits)) &&
       Object.entries(choiceLimits).every(([key,limit])=>isText(note[key],limit));
+    const validDay = value => value==="" || (typeof value==="string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10)===value);
+    const validInstant = value => typeof value==="string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString()===value;
+    function decodeSource(base64) {
+      if(!isText(base64,Math.ceil(sourceLimit/3)*4) || !base64)return null;
+      try{
+        const bytes=atob(base64);
+        if(!bytes.length || bytes.length>sourceLimit || btoa(bytes)!==base64)return null;
+        const text=new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(bytes,char=>char.charCodeAt(0)));
+        return /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)?null:text;
+      }catch{return null;}
+    }
+    const isTimeSource = value => value===null || (hasKeys(value,["id","title","bytes","recordedAt"]) &&
+      isId(value.id) && isText(value.title,180) && !!value.title.trim() && validInstant(value.recordedAt) && decodeSource(value.bytes)!==null);
+    const isTimeline = value => hasKeys(value,["document","effective","received","source"]) &&
+      validDay(value.document) && validDay(value.effective) && validDay(value.received) && isTimeSource(value.source);
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
       (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
-      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote));
+      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6,7,8];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice()}))});
+    const supportedVersions = [1,2,3,4,5,6,7,8,9];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasTimeline = c=>Object.values(c.timeline).some(Boolean);
     const hasDecisionNote = c => Object.values(c.decisionNote).some(Boolean);
     const hasTrials = c => c.trials.some(Boolean);
     const hasQuestion = c => !!(c.question.text || c.question.answers.some(Boolean) || c.question.choice);
@@ -550,7 +597,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -769,6 +816,8 @@ dialog .toolbar{margin-top:12px}
         basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
+        basis.open=hasTimeline(item);
+        mountTimeline(basis,item);
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
         mountTrials(card,item);
@@ -783,6 +832,66 @@ dialog .toolbar{margin-top:12px}
         situations.append(card);
       });
       refreshControls();
+    }
+    function mountTimeline(basis,item) {
+      const panel=basis.querySelector(".source-dates");
+      const dates=item.timeline;
+      const button=panel.querySelector("[data-attach-source]");
+      const chooser=panel.querySelector("[data-source-file]");
+      const status=panel.querySelector("[data-source-status]");
+      const view=panel.querySelector("[data-source-info]");
+      const attachedText=panel.querySelector("[data-source-time]");
+      const importedText=panel.querySelector("[data-current-import]");
+      let busy=false;
+      const update=()=>{
+        const source=dates.source;
+        button.hidden=!!source;
+        view.hidden=!source;
+        if(!source)return;
+        panel.querySelector("[data-source-name]").textContent=source.title;
+        attachedText.textContent=observedSources.has(source)?"Added to this draft: "+source.recordedAt :
+          "Attachment time from saved copy: "+source.recordedAt+" (not verified here)";
+        const opened=openedSourceTimes.get(source);
+        importedText.hidden=!opened;
+        importedText.textContent=opened?"Imported to this tab: "+opened:"";
+        panel.querySelector("[data-source-bytes]").textContent=decodeSource(source.bytes);
+      };
+      panel.open=hasTimeline(item);
+      for(const input of panel.querySelectorAll("[data-source-date]")){
+        const key=input.dataset.sourceDate;
+        input.value=dates[key];
+        input.addEventListener("change",()=>{
+          if(!validDay(input.value)){input.value=dates[key];return;}
+          dates[key]=input.value;persist();
+        });
+      }
+      button.addEventListener("click",()=>chooser.click());
+      chooser.addEventListener("change",async()=>{
+        const selected=chooser.files?.[0];
+        chooser.value="";
+        if(!selected || busy || dates.source)return;
+        const scope=activeDraftKey(),current=draft;
+        const validTarget=()=>panel.isConnected && current===draft && scope===activeDraftKey();
+        busy=true;
+        button.disabled=true;
+        status.textContent="";
+        try{
+          if(!selected.size || selected.size>sourceLimit || !/\.(txt|md)$/i.test(selected.name))
+            throw new Error("Choose a UTF-8 text or Markdown file no larger than 8 KiB.");
+          const bytes=await selected.arrayBuffer();
+          if(!validTarget())return;
+          const packed=btoa(String.fromCharCode(...new Uint8Array(bytes)));
+          if(decodeSource(packed)===null)throw new Error("The file must contain readable UTF-8 text.");
+          const source={id:newId(),title:selected.name.slice(0,180),bytes:packed,recordedAt:new Date().toISOString()};
+          observedSources.add(source);
+          dates.source=source;
+          update();persist();
+          panel.querySelector("[data-source-name]").setAttribute("tabindex","-1");
+          panel.querySelector("[data-source-name]").focus();
+        }catch(error){if(validTarget())status.textContent=error.message;}
+        finally{busy=false;button.disabled=false;}
+      });
+      update();
     }
     function mountClaimComparison(card,item) {
       const panel=card.querySelector(".claim-comparison");
@@ -973,7 +1082,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -1059,6 +1168,10 @@ dialog .toolbar{margin-top:12px}
       if(selectedCase && next.cases.some(item=>item.id===selectedCase))selectedCases.set(key,selectedCase);
       discardedTrials.clear();
       draft = normalizeDraft(next);
+      if(!base){
+        const actual=new Date().toISOString();
+        for(const item of draft.cases)if(item.timeline.source)openedSourceTimes.set(item.timeline.source,actual);
+      }
       hideExample();
       showWorking(true);
       persist();
@@ -1066,7 +1179,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     function decisionText() {
-      const version = draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       return JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
     }
