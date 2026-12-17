@@ -686,6 +686,40 @@ def run():
                     versions.keyboard.press("Escape")
                     assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
                     assert not (version_requests or version_errors)
+                    pairing, pairing_requests, pairing_errors=new_page(browser.new_context(accept_downloads=True))
+                    pairing.get_by_label("What are you changing?").fill("Delivery windows")
+                    pairing.get_by_role("button",name="Add a case").click()
+                    p_one=pairing.get_by_role("article",name="Situation 1")
+                    p_one.get_by_label("Who is affected?").fill("Trial accounts")
+                    p_one.get_by_label("What should happen?").fill("Can choose Friday")
+                    pairing.get_by_role("button",name="Duplicate case").click()
+                    p_two=pairing.get_by_role("article",name="Situation 2")
+                    p_two.get_by_label("Who is affected?").fill("Paid accounts")
+                    p_two.get_by_label("What should happen?").fill("Can choose any weekday")
+                    pairing.get_by_role("button",name="Review and save file").click()
+                    pairing.get_by_role("button",name="Keep a version in this tab").click()
+                    pairing.get_by_text("Version 1 kept in this tab.",exact=True).wait_for()
+                    original=json.loads(pairing.get_by_label("Exact file contents").input_value())
+                    pairing.keyboard.press("Escape")
+                    pairing.get_by_role("button",name="Saved versions").click()
+                    pairing.get_by_role("button",name="Preview Version 1 · Delivery windows").click()
+                    pairing.get_by_role("button",name="Compare with working draft").click()
+                    out_rows=pairing.get_by_role("list",name="Outcomes by case").get_by_role("listitem")
+                    def outcome_rows():
+                        return [row.locator("dd").all_text_contents() for row in out_rows.all()]
+                    expected=[["Can choose Friday"]*2,["Can choose any weekday"]*2]
+                    assert outcome_rows()==expected
+                    original["draft"]["cases"].reverse()
+                    pairing.locator("#file").set_input_files({"name":"reordered.json","mimeType":"application/json","buffer":json.dumps(original).encode()})
+                    pairing.get_by_role("button",name="Replace draft").click()
+                    assert outcome_rows()==expected
+                    p_two.get_by_label("Who is affected?").fill("Trial workspaces")
+                    p_two.get_by_label("What should happen?").fill("Can choose Thursday\n   or Friday")
+                    assert out_rows.first.get_by_text("Saved as Trial accounts",exact=True).is_visible()
+                    assert outcome_rows()==[["Can choose Friday","Can choose Thursday\n   or Friday"],expected[1]]
+                    p_two.get_by_label("What should happen?").fill("")
+                    assert outcome_rows()==[["Can choose Friday","No outcome entered"],expected[1]]
+                    assert not (pairing_requests or pairing_errors)
                     intent_ctx=browser.new_context(accept_downloads=True)
                     intent_ctx.add_init_script("""(()=>{
                       const original=Storage.prototype.setItem;

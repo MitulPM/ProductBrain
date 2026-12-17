@@ -70,6 +70,14 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .baseline-band .eyeline{gap:4px 12px}
 .baseline-band .minor{overflow-wrap:anywhere}
 #baseline-version{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.baseline-outcomes{list-style:none;margin:10px 0 0;padding:0;background:var(--sheet);border-block-start:1px solid var(--ink)}
+.baseline-outcomes>li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:6px 18px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.baseline-outcomes h3{font-size:14px;overflow-wrap:anywhere;white-space:pre-wrap}
+.baseline-outcomes dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin:0}
+.baseline-outcomes dt{font-size:12px;color:var(--muted);font-weight:620}
+.baseline-outcomes dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.baseline-outcomes .former{font-size:12px;margin-top:4px}
+@media(max-width:650px){.baseline-outcomes>li{grid-template-columns:minmax(0,1fr)}}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
 .version-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
 .version-list button{background:transparent;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere}
@@ -202,6 +210,7 @@ dialog .toolbar{margin-top:12px}
         </div>
         <p class="minor" id="baseline-version"></p>
         <p class="minor">Alternative: Working draft</p>
+        <ul class="baseline-outcomes" id="baseline-outcomes" aria-label="Outcomes by case"></ul>
       </section>
       <div id="draft-workspace" class="draft-layout" hidden>
         <section aria-labelledby="situations-title">
@@ -577,6 +586,7 @@ dialog .toolbar{margin-top:12px}
     const confirmIntent=document.querySelector("#confirm-intent");
     const baselineBand=document.querySelector("#baseline-band");
     const baselineTitle=document.querySelector("#baseline-title");
+    const baselineOutcomes=document.querySelector("#baseline-outcomes");
     const baselineVersion=document.querySelector("#baseline-version");
     const chooseBaseline=document.querySelector("#choose-baseline");
     const compareVersions=new Map();
@@ -860,6 +870,7 @@ dialog .toolbar{margin-top:12px}
         showStorageState("This browser couldn’t keep the draft across reloads. Your edits are still here.");
       }
       draftCache.set(key,{draft,warning:storageStatus.textContent,saved:!draftSaved.hidden});
+      renderBaseline();
     }
     function refreshControls() {
       for (const [index,card] of Array.from(situations.children).entries()) {
@@ -1642,10 +1653,46 @@ dialog .toolbar{margin-top:12px}
     function versionTitleText(index,title) {
       return "Version "+(index+1)+(title.trim()?" · "+title.trim():"");
     }
+    function pairedOutcomes(saved,working) {
+      const prior=new Map(saved.map(item=>[item.id,item]));
+      const next=new Map(working.map(item=>[item.id,item]));
+      return [...new Set([...prior.keys(),...next.keys()])].map(id=>({before:prior.get(id),after:next.get(id)}));
+    }
+    function outcomeCell(label,item) {
+      const column=document.createElement("div");
+      const term=document.createElement("dt");
+      const result=document.createElement("dd");
+      term.textContent=label;
+      result.textContent=item ? (item.outcome.trim()?item.outcome:"No outcome entered") : "No case in this version";
+      column.append(term,result);
+      return column;
+    }
+    function renderOutcomes(value) {
+      baselineOutcomes.replaceChildren();
+      if(!value)return;
+      for(const [i,{before,after}] of pairedOutcomes(value.parsed.cases,draft.cases).entries()){
+        const row=document.createElement("li");
+        const identity=document.createElement("div");
+        const actor=document.createElement("h3");
+        actor.textContent=(after??before).actor.trim() || "Case "+(i+1);
+        identity.append(actor);
+        if(before?.actor.trim() && after && before.actor.trim()!==after.actor.trim()){
+          const former=document.createElement("span");
+          former.className="minor former";
+          former.textContent="Saved as "+before.actor.trim();
+          identity.append(former);
+        }
+        const pair=document.createElement("dl");
+        pair.append(outcomeCell("Saved outcome",before),outcomeCell("Working outcome",after));
+        row.append(identity,pair);
+        baselineOutcomes.append(row);
+      }
+    }
     function renderBaseline() {
       const value=compareVersions.get(activeDraftKey());
       baselineBand.hidden=!value;
       baselineVersion.textContent=value ? "Baseline: "+versionTitleText(value.index,value.parsed.change) : "";
+      renderOutcomes(value);
     }
     chooseBaseline.addEventListener("click",()=>{
       const value=chosenVersion;

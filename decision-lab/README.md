@@ -148,3 +148,7 @@ To use a saved version as a comparison baseline, preview it and choose
 confirmation, or set a parent. Choose another version or clear the comparison
 without changing either copy. The comparison selection belongs to the active
 product and lasts until the page reloads.
+
+The comparison pairs cases by their saved identity, not their name or order.
+It shows the saved and working outcomes as entered. A renamed case keeps its
+pair and shows its saved name; unrelated cases aren’t paired by resemblance.
