@@ -93,6 +93,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .question-sweep .toolbar{margin:5px 0 8px}
 .question-sweep button{font-size:14px}
 .question-actions button[aria-pressed=true]{border-color:var(--iris);color:var(--iris);background:var(--wash)}
+.trial-original{margin:4px 0 12px;padding:6px 12px;border-left:2px solid var(--edge);overflow-wrap:anywhere;white-space:pre-wrap}
+.trial-original strong{display:block;color:var(--muted);font-size:13px}
+.trial-pair>div{min-width:0}
+.trial-pair button{margin-top:4px}
 .case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
 .draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
 .draft-tools p{margin:8px 0}
@@ -253,6 +257,22 @@ dialog .toolbar{margin-top:12px}
           <p class="minor" role="status" data-claim-result></p>
         </div>
       </details>
+      <details class="details trial-options">
+        <summary>Try two outcomes</summary>
+        <div class="trial-original"><strong>Current draft outcome</strong><span data-original-outcome></span></div>
+        <div class="case-details trial-pair">
+          <div>
+            <label>First trial outcome<textarea rows="1" maxlength="2000" data-trial="0"></textarea></label>
+            <button type="button" class="quiet" data-discard-trial="0" hidden>Discard first trial</button>
+          </div>
+          <div>
+            <label>Second trial outcome<textarea rows="1" maxlength="2000" data-trial="1"></textarea></label>
+            <button type="button" class="quiet" data-discard-trial="1" hidden>Discard second trial</button>
+          </div>
+        </div>
+        <div class="toolbar"><button type="button" data-undo-trial hidden>Undo discard</button></div>
+        <p class="minor" role="status" data-trial-status></p>
+      </details>
       <details class="details open-question">
         <summary>Add an open question</summary>
         <details class="question-sweep">
@@ -307,7 +327,8 @@ dialog .toolbar{margin-top:12px}
     const blankClaim = () => ({scope:"",claim:"",basis:""});
     const blankComparison = () => ({claims:[blankClaim(),blankClaim()],relation:"",overlap:"",incompatible:false});
     const blankQuestion = () => ({text:"",answers:["",""],choice:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false});
+    const blankTrials = () => ["",""];
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -315,7 +336,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -341,17 +362,19 @@ dialog .toolbar{margin-top:12px}
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
-      (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c))));
+      (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
+      (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000))));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false}))});
+    const supportedVersions = [1,2,3,4,5,6,7];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasTrials = c => c.trials.some(Boolean);
     const hasQuestion = c => !!(c.question.text || c.question.answers.some(Boolean) || c.question.choice);
     let draft = {change:"", cases:[newCase()]};
     const editor = document.querySelector("#editor");
@@ -372,7 +395,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -452,6 +475,7 @@ dialog .toolbar{margin-top:12px}
             if (item[field] !== input.value) item.control=false;
             item[field] = input.value;
             showStatus();
+            showOriginalOutcome(card,item);
             refreshControls();
             persist();
           });
@@ -484,6 +508,7 @@ dialog .toolbar{margin-top:12px}
         showBasis();
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
+        mountTrials(card,item);
         card.querySelector("[data-pin-case]").addEventListener("click",()=>{
           if(draft.cases.length!==2 || !canPin(item))return;
           const next=!item.control;
@@ -553,6 +578,51 @@ dialog .toolbar{margin-top:12px}
       review.addEventListener("change",()=>{cmp.incompatible=review.checked&&!!readyForClaimReview(cmp);update();persist();});
       update();
     }
+    function showOriginalOutcome(card,item) {
+      const original=card.querySelector("[data-original-outcome]");
+      const value=item.outcome.trim()?item.outcome:"Still open";
+      if(original.textContent!==value)original.textContent=value;
+    }
+    function mountTrials(card,item) {
+      const panel=card.querySelector(".trial-options");
+      const inputs=[...panel.querySelectorAll("[data-trial]")];
+      const discard=[...panel.querySelectorAll("[data-discard-trial]")];
+      const undo=panel.querySelector("[data-undo-trial]");
+      const status=panel.querySelector("[data-trial-status]");
+      let discarded=null;
+      const refresh=()=>{
+        for(const [i,button] of discard.entries())button.hidden=!item.trials[i];
+        undo.hidden=!discarded;
+      };
+      showOriginalOutcome(card,item);
+      panel.open=hasTrials(item);
+      for(const [i,input] of inputs.entries()){
+        input.value=item.trials[i];
+        input.addEventListener("input",()=>{
+          item.trials[i]=input.value;
+          if(discarded?.index===i){discarded=null;status.textContent="";}
+          refresh();persist();
+        });
+        discard[i].addEventListener("click",()=>{
+          if(!item.trials[i])return;
+          discarded={index:i,value:item.trials[i]};
+          item.trials[i]="";
+          input.value="";
+          status.textContent="Trial discarded. Your current draft outcome is unchanged.";
+          refresh();persist();undo.focus();
+        });
+      }
+      undo.addEventListener("click",()=>{
+        if(!discarded)return;
+        const {index,value}=discarded;
+        item.trials[index]=value;
+        inputs[index].value=value;
+        discarded=null;
+        status.textContent="Trial restored.";
+        refresh();persist();inputs[index].focus();
+      });
+      refresh();
+    }
     function mountOpenQuestion(card,item) {
       const panel=card.querySelector(".open-question");
       const heading=panel.querySelector("summary");
@@ -618,7 +688,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -639,7 +709,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      const version = draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;

@@ -361,6 +361,36 @@ def run():
                     assert sweep.get_by_label("What should happen?").input_value()==""
                     assert sweep.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     assert not (sweep_requests or sweep_errors)
+                    trials, trial_requests, trial_errors = new_page(browser.new_context(accept_downloads=True))
+                    trials.set_viewport_size({"width":390,"height":800})
+                    trials.get_by_role("button",name="Add a case").click()
+                    trials.get_by_label("Who is affected?").fill("Invited contractor")
+                    trials.get_by_label("What should happen?").fill("Can view after a manager approves")
+                    trials.get_by_text("Try two outcomes",exact=True).click()
+                    assert trials.locator("[data-original-outcome]").text_content()=="Can view after a manager approves"
+                    a=trials.get_by_label("First trial outcome")
+                    b=trials.get_by_label("Second trial outcome")
+                    a.fill("Can view right away")
+                    b.fill("Can comment right away")
+                    trials.get_by_role("button",name="Discard first trial").click()
+                    assert a.input_value()=="" and b.input_value()=="Can comment right away"
+                    assert trials.get_by_label("Who is affected?").input_value()=="Invited contractor"
+                    assert trials.get_by_label("What should happen?").input_value()=="Can view after a manager approves"
+                    assert trials.evaluate("document.activeElement.matches('[data-undo-trial]')")
+                    trials.keyboard.press("Enter")
+                    assert a.input_value()=="Can view right away"
+                    trials.get_by_role("button",name="Review and save file").click()
+                    with trials.expect_download() as trial_file:
+                        trials.get_by_role("button",name="Download decision").click()
+                    v7=Path(trial_file.value.path()).read_bytes()
+                    assert json.loads(v7)["schemaVersion"]==7
+                    trial_open, trial_open_requests, trial_open_errors = new_page(browser.new_context())
+                    trial_open.locator("#file").set_input_files({"name":"v7.json","mimeType":"application/json","buffer":v7})
+                    trial_open.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    assert trial_open.get_by_label("First trial outcome").input_value()=="Can view right away"
+                    assert trial_open.get_by_label("Second trial outcome").input_value()=="Can comment right away"
+                    assert trial_open.get_by_label("What should happen?").input_value()=="Can view after a manager approves"
+                    assert not (trial_requests or trial_errors or trial_open_requests or trial_open_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

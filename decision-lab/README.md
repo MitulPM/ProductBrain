@@ -61,3 +61,8 @@ Use “Check for a missing case” to turn a concern about permissions, billing,
 timing, or retries into an editable question. It never overwrites a question,
 selects an answer, or assumes a rule for charging. It uses the existing draft
 format for open questions.
+
+“Try two outcomes” keeps a pair of alternatives next to the current draft
+outcome. Typing or discarding a trial never overwrites the current outcome or
+the other trial. The last discard can be undone in the open case until its
+field is edited or the case is rebuilt. Files with trial text use v7.
