@@ -185,6 +185,36 @@ def run():
             assert Path(critique_download.value.path()).read_bytes()==critique_text.encode()
             if os.environ.get("PB_HANDOFF_CAPTURE"):
                 Path(os.environ["PB_HANDOFF_CAPTURE"]+"-critique.txt").write_bytes(critique_text.encode())
+            d.get_by_text("Read an agent reply",exact=True).click()
+            reply_box=d.get_by_role("textbox",name="Paste reply",exact=True)
+            reply_view=d.get_by_role("list",name="Draft reply",exact=True)
+            critique_manifest=json.loads(critique_text.split("\n\n",1)[0])
+            candidate={"format":"productbrain.handoff-reply.v1","revision":critique_manifest["revision"],
+                       "packetSha256":critique_manifest["payloadSha256"],
+                       "findings":[{"caseId":ids[0],"text":"Check existing access <Draft only>."},
+                                   {"caseId":ids[1],"text":"This case was not included."}],
+                       "controlCaseId":None}
+            before_reply=draft()
+            reply_box.fill(json.dumps(candidate))
+            button("Review reply").click()
+            assert reply_view.get_by_text("Invited guest · Reported",exact=True).is_visible()
+            assert reply_view.get_by_text(ids[1]+" · Unmatched",exact=True).is_visible()
+            assert reply_view.get_by_text("Check existing access <Draft only>.",exact=True).is_visible()
+            earlier=reply_view.inner_text()
+            if os.environ.get("PB_HANDOFF_CAPTURE"):
+                for width in (390,1440):
+                    page.set_viewport_size({"width":width,"height":900})
+                    reply_view.evaluate("el=>el.scrollIntoView({block:'center'})")
+                    d.screenshot(path=f"{os.environ['PB_HANDOFF_CAPTURE']}-reply-{width}.png")
+            reply_box.fill('{"format":')
+            button("Review reply").click()
+            assert d.get_by_text("Couldn’t read this structured reply.",exact=False).is_visible()
+            assert reply_view.inner_text()==earlier
+            reply_box.fill("Unstructured note about case "+ids[0])
+            button("Review reply").click()
+            assert reply_view.get_by_text("Unlinked reply",exact=True).is_visible()
+            assert not reply_view.get_by_text("Invited guest · Reported",exact=True).is_visible()
+            assert draft()==before_reply
             page.keyboard.press("Escape")
             second.get_by_label("Who is affected?").fill("Offline guest")
             second.get_by_label("What should happen?").fill("")

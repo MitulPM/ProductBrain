@@ -302,3 +302,12 @@ together. Missing safeguards remain unknown. Open or incomplete cases are
 listed outside the plan, not substituted with implementation defaults.
 Preview and review the exact packet before downloading. It remains a draft
 proposal, not approval to implement.
+
+With a packet preview open, **Read an agent reply** lets you paste text for
+local review. Structured reply JSON uses `productbrain.handoff-reply.v1`,
+the packet revision and checksum, `findings` of `{caseId,text}`, and an
+optional control represented by a case ID or null. Only cases included in
+the packet can match. Unknown IDs and plain prose remain unlinked; a
+malformed replacement does not remove the previous review. No reply
+changes the decision, confirms intent, starts a provider, or grants
+permission to act. Closing the preview clears the local review view.
