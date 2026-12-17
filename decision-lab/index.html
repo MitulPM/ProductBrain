@@ -110,6 +110,8 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .claim-match{margin-top:12px;max-width:45ch}
 .claim-check{display:flex;align-items:center;gap:8px;margin-top:12px}
 .claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
+.origin-note{border-left:2px solid var(--line);padding-left:12px;margin-top:8px}
+.origin-note p{overflow-wrap:anywhere}
 .source-dates{border-left:2px solid var(--line);padding-left:12px;margin-top:8px}
 .source-dates .toolbar{margin-top:9px}
 .receipt-note{border-top:1px solid var(--line);margin-top:12px;padding-top:5px}
@@ -117,7 +119,8 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .receipt-state{overflow-wrap:anywhere}
 .source-label{display:block;margin:6px 0;overflow-wrap:anywhere}
 .passage-picker{margin:6px 0 8px}
-.passage-picker input{max-width:12ch}
+.passage-range{grid-template-columns:repeat(2,minmax(0,1fr));max-width:24rem}
+.passage-range input{display:block;max-width:none}
 .passage-view{border-left:2px solid var(--iris);margin-top:10px;padding-left:10px}
 .passage-view p{overflow-wrap:anywhere}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
@@ -151,7 +154,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 #file-preview,#brief-text{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
 dialog .toolbar{margin-top:12px}
 @media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
-@media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}}
+@media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}.passage-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
   </style>
 </head>
@@ -336,6 +339,22 @@ dialog .toolbar{margin-top:12px}
           </label>
         </div>
         <p class="minor">This note doesn’t set the proposed outcome.</p>
+        <details class="origin-note details">
+          <summary>Record the origin</summary>
+          <div class="case-details">
+            <label>Evidence role
+              <select data-origin="role">
+                <option value="">Not entered</option>
+                <option value="request">Customer or sales request</option>
+                <option value="observation">Observed behavior</option>
+                <option value="reported-policy">Reported policy</option>
+                <option value="proposal">Internal proposal</option>
+              </select>
+            </label>
+            <label>Origin reference<input data-origin="reference" maxlength="240" placeholder="For example, customer request CR-42"></label>
+          </div>
+          <p class="minor" data-origin-status role="status"></p>
+        </details>
         <details class="source-dates">
           <summary>Document dates</summary>
           <div class="case-details">
@@ -364,15 +383,12 @@ dialog .toolbar{margin-top:12px}
             <details class="details">
               <summary>Show file text</summary>
               <pre class="source-bytes" data-source-bytes></pre>
-              <details class="details">
-                <summary>Show line numbers</summary>
-                <pre class="source-bytes" data-source-numbered></pre>
-              </details>
             </details>
             <details class="details passage-picker" data-passage-picker>
               <summary>Attach a passage</summary>
+              <pre class="source-bytes" data-source-numbered tabindex="0" aria-label="Original file with line numbers"></pre>
               <p class="minor" data-line-count></p>
-              <div class="case-details">
+              <div class="case-details passage-range">
                 <label>First line<input type="number" min="1" step="1" data-line-start></label>
                 <label>Last line<input type="number" min="1" step="1" data-line-end></label>
               </div>
@@ -546,7 +562,8 @@ dialog .toolbar{margin-top:12px}
     const blankChoice = () => ({chosen:"",reason:"",rejected:"",reconsider:""});
     const blankTimeline = ()=>({document:"",effective:"",received:"",source:null});
     const blankReceipt = ()=>({recipient:"",date:"",reference:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null});
+    const blankOrigin = ()=>({role:"",reference:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null,origin:blankOrigin()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -554,7 +571,7 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"],10:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt"],11:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt","citation","laterSource"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"],5:[...caseKeys,"basis","protection","comparison","question"],6:[...caseKeys,"basis","protection","comparison","question","control"],7:[...caseKeys,"basis","protection","comparison","question","control","trials"],8:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote"],9:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline"],10:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt"],11:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt","citation","laterSource"],12:[...caseKeys,"basis","protection","comparison","question","control","trials","decisionNote","timeline","receipt","citation","laterSource","origin"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
     const claimLimits = {scope:320,claim:400,basis:400};
     const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
@@ -606,22 +623,25 @@ dialog .toolbar{margin-top:12px}
     const isCitation = (value,source) => value===null || (hasKeys(value,["sourceId","start","end","digest"]) && !!source &&
       source.id===value.sourceId && typeof value.digest==="string" && /^[0-9a-f]{64}$/.test(value.digest) &&
       validRange(value.start,value.end,sourceLines(source).length));
+    const originRoles=new Set(["","request","observation","reported-policy","proposal"]);
+    const isOrigin = value=>hasKeys(value,["role","reference"]) && originRoles.has(value.role) && isText(value.reference,240);
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
       (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison)) && (version<5 || isQuestion(c.question)) &&
       (version<6 || (typeof c.control==="boolean" && (!c.control || canPin(c)))) &&
       (version<7 || (Array.isArray(c.trials) && c.trials.length===2 && c.trials.every(value=>isText(value,2000)))) && (version<8 || isDecisionNote(c.decisionNote)) && (version<9 || isTimeline(c.timeline)) && (version<10 || isReceipt(c.receipt)) && (version<11 || (isCitation(c.citation,c.timeline.source) && isTimeSource(c.laterSource) &&
-        (!c.laterSource || (!!c.citation && c.laterSource.id!==c.citation.sourceId))));
+        (!c.laterSource || (!!c.citation && c.laterSource.id!==c.citation.sourceId)))) && (version<12 || isOrigin(c.origin));
     const canPin = c => !!(c.actor.trim() && c.outcome.trim());
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length &&
       (version<6 || (d.cases.length===2 ? d.cases.filter(c=>c.control).length<=1 : !d.cases[0].control));
-    const supportedVersions = [1,2,3,4,5,6,7,8,9,10,11];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline(),receipt:c.receipt??blankReceipt(),citation:c.citation??null,laterSource:c.laterSource??null}))});
+    const supportedVersions = [1,2,3,4,5,6,7,8,9,10,11,12];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison(),question:c.question??blankQuestion(),control:c.control??false,trials:c.trials??blankTrials(),decisionNote:c.decisionNote??blankChoice(),timeline:c.timeline??blankTimeline(),receipt:c.receipt??blankReceipt(),citation:c.citation??null,laterSource:c.laterSource??null,origin:c.origin??blankOrigin()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
       c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
+    const hasOrigin = c=>Object.values(c.origin).some(Boolean);
     const hasCitation = c=>c.citation!==null;
     const hasReceipt = c=>Object.values(c.receipt).some(Boolean);
     const hasTimeline = c=>Object.values(c.timeline).some(Boolean);
@@ -655,7 +675,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c) || hasReceipt(c) || hasCitation(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c) || hasQuestion(c) || hasTrials(c) || hasDecisionNote(c) || hasTimeline(c) || hasReceipt(c) || hasCitation(c) || hasOrigin(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -874,7 +894,8 @@ dialog .toolbar{margin-top:12px}
         basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
-        basis.open=hasTimeline(item) || hasReceipt(item) || hasCitation(item);
+        basis.open=hasTimeline(item) || hasReceipt(item) || hasCitation(item) || hasOrigin(item);
+        mountOrigin(basis,item);
         mountTimeline(basis,item);
         mountClaimComparison(card,item);
         mountOpenQuestion(card,item);
@@ -890,6 +911,34 @@ dialog .toolbar{margin-top:12px}
         situations.append(card);
       });
       refreshControls();
+      updateOriginSignals();
+    }
+    function mountOrigin(basis,item) {
+      const panel=basis.querySelector(".origin-note");
+      const summary=panel.querySelector("summary");
+      const note=item.origin;
+      const refresh=()=>{summary.textContent=hasOrigin(item)?"Evidence origin":"Record the origin";};
+      panel.open=hasOrigin(item);
+      for(const input of panel.querySelectorAll("[data-origin]")){
+        const key=input.dataset.origin;
+        input.value=note[key];
+        input.addEventListener(key==="role"?"change":"input",()=>{
+          note[key]=input.value;refresh();updateOriginSignals();persist();
+        });
+      }
+      refresh();
+    }
+    function updateOriginSignals() {
+      const keys=draft.cases.map(item=>item.origin.reference.trim().normalize("NFC"));
+      for(const [i,card] of Array.from(situations.children).entries()){
+        const output=card.querySelector("[data-origin-status]");
+        const note=draft.cases[i].origin;
+        const repeated=keys[i] && keys.filter(key=>key===keys[i]).length>1;
+        const summary=[repeated?"Also listed in the other case. This counts as one origin.":"",
+          note.role==="request"?"A request does not authorize access.":note.role ? "Origin describes the evidence, not an approved rule.":""]
+          .filter(Boolean).join(" ");
+        if(output.textContent!==summary)output.textContent=summary;
+      }
     }
     const evidenceClock=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short",timeZone:"UTC"});
     function showEvidenceTime(node,label,instant,annotation="") {
@@ -1264,7 +1313,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null,origin:blankOrigin()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -1361,7 +1410,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     function decisionText() {
-      const version = draft.cases.some(hasCitation) ? 11 : draft.cases.some(hasReceipt) ? 10 : draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasOrigin) ? 12 : draft.cases.some(hasCitation) ? 11 : draft.cases.some(hasReceipt) ? 10 : draft.cases.some(hasTimeline) ? 9 : draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       return JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
     }

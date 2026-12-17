@@ -127,3 +127,10 @@ passage. A revised copy is kept separately and does not change the attached
 passage or inherit the original dates or receipt. Exact file and passage bytes
 preserve line endings. This is integrity checking, not source authentication.
 Drafts with an attached passage use v11; existing drafts remain readable.
+
+Record an evidence role and an optional origin reference independently of the
+case outcome. Identical nonempty references in two cases count as one origin
+(outer whitespace and Unicode canonical spelling differences are ignored).
+Related-but-different references are not merged. The role is reported by the
+draft author, not proof of authority, and a repeated request never grants
+access. Drafts with an origin note use v12.

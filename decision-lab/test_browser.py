@@ -833,6 +833,37 @@ def run():
                     forged_page.get_by_text("This copy no longer matches the cited source.",exact=True).wait_for()
                     assert not forged_page.get_by_role("button",name="Download exact passage").is_visible()
                     assert not (quote_requests or quote_errors or quoted_requests or quoted_errors or forged_requests or forged_errors)
+                    origins, origin_requests, origin_errors=new_page(browser.new_context(accept_downloads=True))
+                    origins.get_by_role("button",name="Add a case").click()
+                    origins.get_by_role("button",name="Duplicate case").click()
+                    first=origins.get_by_role("article",name="Situation 1")
+                    other=origins.get_by_role("article",name="Situation 2")
+                    for card,label in ((first,"Sales trial"),(other,"Paid project")):
+                        card.get_by_label("Who is affected?").fill(label)
+                        card.get_by_text("Add a basis",exact=True).click()
+                        card.get_by_text("Record the origin",exact=True).click()
+                        card.get_by_label("Evidence role").select_option("request")
+                        card.get_by_label("Origin reference").fill("Sales request CR-42")
+                    for card in (first,other):
+                        assert card.get_by_text("This counts as one origin.",exact=False).is_visible()
+                        assert card.get_by_text("A request does not authorize access.",exact=False).is_visible()
+                        assert card.get_by_label("What should happen?").input_value()==""
+                    other.get_by_label("Origin reference").fill("Sales request CR-43")
+                    assert not origins.get_by_text("This counts as one origin.",exact=False).count()
+                    other.get_by_label("Origin reference").fill("Sales request CR-42 ")
+                    assert other.get_by_text("This counts as one origin.",exact=False).is_visible()
+                    origins.get_by_role("button",name="Review and save file").click()
+                    with origins.expect_download() as orig:
+                        origins.get_by_role("button",name="Download decision").click()
+                    v12=Path(orig.value.path()).read_bytes()
+                    assert json.loads(v12)["schemaVersion"]==12
+                    restored_origin, restored_origin_requests, restored_origin_errors=new_page(browser.new_context())
+                    restored_origin.locator("#file").set_input_files({"name":"v12.json","mimeType":"application/json","buffer":v12})
+                    saved_first=restored_origin.get_by_role("article",name="Situation 1")
+                    assert saved_first.get_by_label("Evidence role").input_value()=="request"
+                    assert saved_first.get_by_text("This counts as one origin.",exact=False).is_visible()
+                    assert saved_first.get_by_label("What should happen?").input_value()==""
+                    assert not (origin_requests or origin_errors or restored_origin_requests or restored_origin_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()
