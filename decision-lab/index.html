@@ -27,6 +27,10 @@
     @media (min-width:48rem){.situations:has(> article + article){grid-template-columns:repeat(2,minmax(0,1fr))}}
     .card{border:1px solid var(--edge);border-radius:.55rem;background:#fff;padding:clamp(.75rem,3vw,1.25rem)}
     .case-status{color:var(--muted);font-size:.925rem;margin:.35rem 0}
+    dialog{width:min(42rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:clamp(.7rem,4vw,1.4rem);border:1px solid var(--edge);border-radius:.6rem;background:var(--paper);color:var(--ink)}
+    dialog::backdrop{background:#20282280}
+    #file-preview{height:min(20rem,45vh);font: .875rem/1.35 ui-monospace,monospace}
+    .error{color:#85271e}
     [hidden]{display:none!important}
   </style>
 </head>
@@ -52,7 +56,35 @@
       <div class="toolbar"><button type="button" id="contrast">Copy situation to contrast</button></div>
       <p id="storage-status" class="hint" role="status" hidden></p>
     </section>
+    <section aria-labelledby="keep-title">
+      <h2 id="keep-title">Keep this decision</h2>
+      <p class="hint">Save a private file to reopen later. Your draft is not approved policy.</p>
+      <div class="toolbar">
+        <button class="primary" type="button" id="save">Review and save file</button>
+        <button type="button" id="open">Open saved file</button>
+        <input id="file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="file-status" role="status" hidden></p>
+    </section>
   </main>
+  <dialog id="review" aria-labelledby="review-title">
+    <h2 id="review-title">Review your private file</h2>
+    <p>This file includes everything entered in this draft. Nothing is sent. Anyone you give the file to can read it.</p>
+    <label for="file-preview">Exact file contents</label>
+    <textarea id="file-preview" readonly wrap="off"></textarea>
+    <div class="toolbar">
+      <button type="button" id="close-review" autofocus>Back</button>
+      <button class="primary" type="button" id="download">Download JSON</button>
+    </div>
+  </dialog>
+  <dialog id="replace" aria-labelledby="replace-title">
+    <h2 id="replace-title">Replace this tab’s draft?</h2>
+    <p>The saved file will replace your current draft in this tab. Save a copy first if you want to keep it.</p>
+    <div class="toolbar">
+      <button type="button" id="cancel-open" autofocus>Keep current draft</button>
+      <button class="primary" type="button" id="confirm-open">Replace draft</button>
+    </div>
+  </dialog>
   <template id="situation-template">
     <article class="card">
       <h3></h3>
@@ -71,13 +103,26 @@
     const contrast = document.querySelector("#contrast");
     const storageStatus = document.querySelector("#storage-status");
     const template = document.querySelector("#situation-template");
+    const review = document.querySelector("#review");
+    const replace = document.querySelector("#replace");
+    const file = document.querySelector("#file");
+    const fileStatus = document.querySelector("#file-status");
+    const filePreview = document.querySelector("#file-preview");
+    const fileFormat = "productbrain.decision-lab";
+    const maxBytes = 131072;
+    let pendingFile = null;
+    let reviewedText = "";
+    let draftEdits = 0;
+    let importAttempt = 0;
     const fields = {actor:400, condition:2000, action:2000, outcome:2000};
     const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
     const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:""});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
-    const isCase = c => c && isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max));
-    const validDraft = d => d && isText(d.change,4000) && Array.isArray(d.cases) &&
+    const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
+      Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k));
+    const isCase = c => hasKeys(c,["id",...Object.keys(fields)]) && isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max));
+    const validDraft = d => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(isCase) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
     let draft = {change:"", cases:[newCase()]};
@@ -96,6 +141,7 @@
       storageWarning("This browser could not restore the tab draft. You can still edit it here.");
     }
     function persist() {
+      draftEdits++;
       try {
         sessionStorage.setItem(storageKey, JSON.stringify(draft));
         storageWarning("");
@@ -141,6 +187,85 @@
       persist();
       render();
       situations.lastElementChild.querySelector('[data-field="condition"]').focus();
+    });
+    function fileMessage(message, isError = false) {
+      fileStatus.textContent = message;
+      fileStatus.classList.toggle("error", isError);
+      fileStatus.hidden = !message;
+    }
+    function installDraft(next) {
+      draft = next;
+      persist();
+      render();
+      fileMessage("Saved draft opened. Nothing was sent.");
+    }
+    document.querySelector("#save").addEventListener("click", () => {
+      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:1,draft},null,2) + "\n";
+      filePreview.value = reviewedText;
+      review.showModal();
+    });
+    document.querySelector("#close-review").addEventListener("click", () => review.close());
+    review.addEventListener("close", () => {
+      reviewedText = "";
+      filePreview.value = "";
+      document.querySelector("#save").focus();
+    });
+    document.querySelector("#download").addEventListener("click", () => {
+      if (!review.open || !reviewedText) return;
+      const url = URL.createObjectURL(new Blob([reviewedText],{type:"application/json;charset=utf-8"}));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "productbrain-decision.json";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      fileMessage("Download requested. Check your browser’s downloads.");
+      review.close();
+    });
+    document.querySelector("#open").addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const selected = file.files?.[0];
+      file.value = "";
+      if (!selected) return;
+      const attempt = ++importAttempt;
+      const startingEdits = draftEdits;
+      fileMessage("");
+      try {
+        if (selected.size === 0 || selected.size > maxBytes) {
+          throw new Error("Choose a nonempty Decision Lab file no larger than 128 KB.");
+        }
+        let packet;
+        try {
+          const bytes = await selected.arrayBuffer();
+          packet = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
+        } catch {
+          throw new Error("This file isn’t readable UTF-8 JSON.");
+        }
+        if (attempt !== importAttempt) return;
+        if (!hasKeys(packet,["format","schemaVersion","draft"]) ||
+            packet.format !== fileFormat || packet.schemaVersion !== 1 || !validDraft(packet.draft)) {
+          throw new Error("This file doesn’t match the Decision Lab file format.");
+        }
+        if (draftEdits !== startingEdits || draft.change || draft.cases.length > 1 ||
+            draft.cases.some(c => Object.keys(fields).some(k => c[k]))) {
+          pendingFile = packet.draft;
+          replace.showModal();
+        } else {
+          installDraft(packet.draft);
+        }
+      } catch (error) {
+        if (attempt === importAttempt) fileMessage(error.message + " Your current draft is unchanged.", true);
+      }
+    });
+    document.querySelector("#cancel-open").addEventListener("click", () => replace.close());
+    document.querySelector("#confirm-open").addEventListener("click", () => {
+      if (pendingFile) installDraft(pendingFile);
+      replace.close();
+    });
+    replace.addEventListener("close", () => {
+      pendingFile = null;
+      document.querySelector("#open").focus();
     });
     render();
   </script>
