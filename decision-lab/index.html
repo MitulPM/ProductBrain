@@ -2316,7 +2316,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareReplyText=document.querySelector("#share-reply-text");
     const shareReplyStatus=document.querySelector("#share-reply-status");
     const shareReplyResults=document.querySelector("#share-reply-results");
-    let sharePacket=null;
+    let sharePacket=null, shareReplyRecord=null;
     let shareDraft=null, shareScope=null, shareChoices=[], shareBytes="", shareGeneration=0, shareVerifyGeneration=0;
     function resetSharePreview(){
       shareGeneration++;
@@ -2326,7 +2326,6 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       sharePacket=null;
       shareReply.hidden=true;
       shareReply.open=false;
-      shareReplyText.value="";
       shareReplyResults.replaceChildren();
       shareReplyStatus.textContent="";
       shareReviewed.checked=false;
@@ -2435,6 +2434,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareText.value=shareBytes;
       shareReview.hidden=false;
       shareReply.hidden=false;
+      renderShareReply();
       shareText.focus();
       shareText.scrollTop=0;
     });
@@ -2466,38 +2466,29 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       downloadText(shareBytes,"text/plain","productbrain-selected-cases.txt");
     });
-    document.querySelector("#share-read-reply").addEventListener("click",()=>{
-      if(!sharePacket || !shareIsCurrent())return;
-      const input=shareReplyText.value;
-      if(!input.trim() || utf8.encode(input).length>24576){
-        shareReplyStatus.textContent="Paste a reply under 24 KB. The previous review stays here.";
-        return;
-      }
+    function renderShareReply(){
+      const reply=shareReplyRecord;
+      if(!reply || !sharePacket)return;
       const rows=[];
-      if(/^[\s]*[\[{]/.test(input)){
-        try{
-          const reply=JSON.parse(input);
-          if(!hasKeys(reply,["format","revision","packetSha256","findings","controlCaseId"]) ||
-              reply.format!=="productbrain.handoff-reply.v1" || !isId(reply.revision) ||
-              typeof reply.packetSha256!=="string" || !/^[0-9a-f]{64}$/.test(reply.packetSha256) ||
-              !Array.isArray(reply.findings) || reply.findings.length>8 ||
-              !reply.findings.every(item=>hasKeys(item,["caseId","text"])&&isId(item.caseId)&&isText(item.text,2300)&&item.text.trim()) ||
-              (reply.controlCaseId!==null&&!isId(reply.controlCaseId)))
-            throw new Error("Invalid reply.");
-          const sameRevision=reply.revision===sharePacket.revision;
-          const label=id=>sameRevision&&sharePacket.byId.has(id)?(sharePacket.byId.get(id).trim()||"Included case")+" · Reported":id+" · Unmatched";
-          for(const item of reply.findings)rows.push([label(item.caseId),item.text]);
-          if(reply.controlCaseId)rows.push([label(reply.controlCaseId),"Reported unaffected control"]);
-          if(!rows.length)rows.push(["No finding reported","This is not product verification."]);
-          shareReplyStatus.textContent=sameRevision?"Structured reply opened for review.":"Reply revision differs; no cases matched.";
-        }catch{
-          shareReplyStatus.textContent="Couldn’t read this structured reply. The previous review stays here.";
-          return;
-        }
-      }else{
-        rows.push(["Unlinked reply",input]);
+      if(reply.kind==="plain"){
+        rows.push(["Unlinked reply",reply.text]);
         shareReplyStatus.textContent="Plain text isn’t matched to any case.";
+      }else{
+        const sameRevision=reply.revision===sharePacket.revision;
+        const samePacket=reply.packetSha256===sharePacket.digest;
+        const current=sameRevision&&samePacket;
+        const label=id=>!current?id+" · Historical":
+          sharePacket.byId.has(id)?(sharePacket.byId.get(id).trim()||"Included case")+" · Reported":id+" · Unmatched";
+        for(const item of reply.findings)rows.push([label(item.caseId),item.text]);
+        if(reply.controlCaseId)rows.push([label(reply.controlCaseId),"Reported unaffected control"]);
+        if(!rows.length)rows.push([current?"No finding reported":"Historical reply · no finding reported",
+          current?"This is not product verification.":"This doesn’t clear the current decision."]);
+        shareReplyStatus.textContent=current?"Reply matches this packet. Review only; nothing is approved.":
+          !sameRevision?"Historical reply · it refers to a different revision. Ask for a fresh review.":
+          "Historical reply · the selected packet differs. Ask for a fresh review.";
       }
+      shareReplyResults.dataset.state=reply.kind==="plain"?"unlinked":
+        reply.revision===sharePacket.revision&&reply.packetSha256===sharePacket.digest?"current":"historical";
       const rendered=rows.map(([label,text])=>{
         const item=document.createElement("li");
         const title=document.createElement("strong");
@@ -2508,6 +2499,31 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         return item;
       });
       shareReplyResults.replaceChildren(...rendered);
+    }
+    document.querySelector("#share-read-reply").addEventListener("click",()=>{
+      if(!sharePacket || !shareIsCurrent())return;
+      const input=shareReplyText.value;
+      if(!input.trim() || utf8.encode(input).length>24576){
+        shareReplyStatus.textContent="Paste a reply under 24 KB. The previous review stays here.";
+        return;
+      }
+      if(/^[\s]*[\[{]/.test(input)){
+        try{
+          const reply=JSON.parse(input);
+          if(!hasKeys(reply,["format","revision","packetSha256","findings","controlCaseId"]) ||
+              reply.format!=="productbrain.handoff-reply.v1" || !isId(reply.revision) ||
+              typeof reply.packetSha256!=="string" || !/^[0-9a-f]{64}$/.test(reply.packetSha256) ||
+              !Array.isArray(reply.findings) || reply.findings.length>8 ||
+              !reply.findings.every(item=>hasKeys(item,["caseId","text"])&&isId(item.caseId)&&isText(item.text,2300)&&item.text.trim()) ||
+              (reply.controlCaseId!==null&&!isId(reply.controlCaseId)))
+            throw new Error("Invalid reply.");
+          shareReplyRecord={...reply,kind:"structured"};
+        }catch{
+          shareReplyStatus.textContent="Couldn’t read this structured reply. The previous review stays here.";
+          return;
+        }
+      }else shareReplyRecord={kind:"plain",text:input};
+      renderShareReply();
     });
     shareVerifier.addEventListener("change",async()=>{
       const generation=++shareVerifyGeneration;
@@ -2544,7 +2560,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     });
     document.querySelector("#close-share-packet").addEventListener("click",()=>shareDialog.close());
     shareDialog.addEventListener("close",()=>{
-      shareDraft=null;shareScope=null;shareChoices=[];
+      shareDraft=null;shareScope=null;shareChoices=[];shareReplyRecord=null;
+      shareReplyText.value="";
       shareVerifyGeneration++;
       shareVerifyStatus.textContent="";
       document.querySelector("#share-verify").open=false;

@@ -311,3 +311,10 @@ the packet can match. Unknown IDs and plain prose remain unlinked; a
 malformed replacement does not remove the previous review. No reply
 changes the decision, confirms intent, starts a provider, or grants
 permission to act. Closing the preview clears the local review view.
+
+A structured reply must repeat both the exact packet’s revision and its
+selected payload checksum to match. The same case ID is not enough: a reply
+for a different revision or different selection remains visible as history
+and cannot clear the current decision. Changing packet purpose or notes
+can make an old reply historical even when the revision reference stays the
+same. Matching still does not verify evidence, identity, or approval.
