@@ -168,3 +168,8 @@ The temporary time check uses an explicitly entered UTC instant, not the
 browser’s time zone or clock. The start is inclusive and expiry exclusive.
 An intentionally open bound is distinct from an unknown one. The output is
 only a time check and never means that the rule is approved or in force.
+
+Recurring cancellation previews keep the next occurrence, later occurrences,
+and a separate one-off event distinct. “Not decided” previews no cancellation;
+“Only the next occurrence” leaves later occurrences scheduled. The preview
+does not contact or modify a scheduler.

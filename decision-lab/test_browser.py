@@ -728,6 +728,33 @@ def run():
                     assert tm.inner_text()=="Outside the window · before the start."
                     rules.get_by_label("Check at (UTC)").fill("2026-10-20T08:10:01")
                     assert tm.inner_text()=="Inside the time window."
+                    rules.get_by_text("Preview a recurring cancellation",exact=True).click()
+                    extent=rules.get_by_label("What would be cancelled?")
+                    preview=rules.locator("#rule-recurrence")
+                    assert preview.locator("dd").all_text_contents()==["Unresolved","Unresolved","Unchanged"]
+                    extent.select_option("next")
+                    assert preview.locator("dd").all_text_contents()==["Would be cancelled","Stays scheduled","Unchanged"]
+                    extent.select_option("future")
+                    assert preview.locator("dd").all_text_contents()==["Would be cancelled","Would be cancelled","Unchanged"]
+                    extent.select_option("")
+                    assert preview.locator("dd").all_text_contents()==["Unresolved","Unresolved","Unchanged"]
+                    if os.environ.get("PB_RULE_CAPTURE"):
+                        rules.get_by_label("Include cohort",exact=True).fill("Pilot accounts")
+                        rules.get_by_label("In the included cohort?").select_option("yes")
+                        rules.get_by_label("In the excluded cohort?").select_option("yes")
+                        extent.select_option("next")
+                        for width in (320,1440):
+                            rules.set_viewport_size({"width":width,"height":900})
+                            rules.get_by_text("Try a rule",exact=True).evaluate("(el)=>el.scrollIntoView({block:'start'})")
+                            rules.screenshot(path=f"{os.environ['PB_RULE_CAPTURE']}-{width}.png")
+                    for width in (320,390,768,1280,1440):
+                        rules.set_viewport_size({"width":width,"height":900})
+                        assert rules.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                    for zoom in (2,4):
+                        rules.locator("html").evaluate("(el,z)=>el.style.zoom=z",zoom)
+                        assert rules.locator("#rule-check").evaluate("(el)=>el.scrollWidth<=el.clientWidth")
+                    rules.locator("html").evaluate("(el)=>el.style.zoom=''")
+                    assert rules.get_by_label("What should happen?").input_value()=="Keep existing permission"
                     assert rules.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
                     rules.get_by_role("button",name="Products",exact=True).click()
                     rules.get_by_label("New product name").fill("Separate rule")

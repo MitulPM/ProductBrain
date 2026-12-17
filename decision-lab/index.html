@@ -82,10 +82,16 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .outcome-delta[data-state="unchanged"]{color:var(--pine)}
 .baseline-outcomes .former{font-size:12px;margin-top:4px}
 @media(max-width:650px){.baseline-outcomes>li{grid-template-columns:minmax(0,1fr)}}
-.rule-check{margin-top:18px;border-top:1px solid var(--line)}
+.editor{container-type:inline-size}
+.rule-check{container-type:inline-size;margin-top:18px;border-top:1px solid var(--line)}
 .rule-check>summary{min-height:44px;align-content:center;color:var(--iris);font-weight:640}
 .rule-check fieldset{margin:10px 0 0;padding:0;min-width:0;border:0}
 .rule-step{margin-top:10px}
+.rule-recurrence{margin:4px 0 0;font-size:14px}
+.rule-recurrence>div{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:10px;border-bottom:1px solid var(--line);padding:7px 0}
+.rule-recurrence dd{margin:0;color:var(--muted)}
+.rule-recurrence dd[data-state="changed"]{color:var(--iris)}
+.rule-recurrence dd[data-state="unresolved"]{color:var(--ember)}
 .rule-check legend{font-size:15px;font-weight:680;margin-bottom:8px;padding:0}
 .rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
 .rule-grid label{font-size:13px;min-width:0}
@@ -94,6 +100,7 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .rule-result[data-state="unresolved"]{border-color:var(--ember)}
 .rule-result[data-state="match"]{border-color:var(--iris)}
 @media(max-width:480px){.rule-grid{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:440px){.rule-grid{grid-template-columns:minmax(0,1fr)}}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
 .version-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
 .version-list button{background:transparent;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere}
@@ -187,6 +194,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 #file-preview,#brief-text{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
 dialog .toolbar{margin-top:12px}
 @media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
+@container (max-width:750px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
 @media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}.passage-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
   </style>
@@ -273,6 +281,25 @@ dialog .toolbar{margin-top:12px}
                     <label>Check at (UTC) <input name="checkAt" type="datetime-local" step="1"></label>
                   </div>
                   <p class="rule-result" id="rule-time-result" role="status"></p>
+                </fieldset>
+              </details>
+              <details class="details rule-step">
+                <summary>Preview a recurring cancellation</summary>
+                <fieldset>
+                  <legend class="sr">Recurring cancellation</legend>
+                  <label><span id="rule-label-cancelExtent">What would be cancelled?</span>
+                    <select name="cancelExtent" aria-labelledby="rule-label-cancelExtent">
+                      <option value="">Not decided</option>
+                      <option value="next">Only the next occurrence</option>
+                      <option value="future">All future occurrences</option>
+                    </select>
+                  </label>
+                  <dl id="rule-recurrence" class="rule-recurrence" aria-label="Cancellation preview">
+                    <div><dt>Next in the series</dt><dd data-occurrence="next"></dd></div>
+                    <div><dt>Later in the series</dt><dd data-occurrence="later"></dd></div>
+                    <div><dt>A separate one-off event</dt><dd>Unchanged</dd></div>
+                  </dl>
+                  <p id="rule-recurrence-status" class="sr" role="status"></p>
                 </fieldset>
               </details>
             </form>
@@ -653,12 +680,31 @@ dialog .toolbar{margin-top:12px}
         return setRuleResult(output,"unresolved","Open · a time limit is unknown.");
       setRuleResult(output,"match","Inside the time window.");
     }
+    function drawRecurrenceTest() {
+      const extent=ruleField("cancelExtent").value;
+      const next=extent==="next" || extent==="future";
+      const later=extent==="future";
+      const set=(name,cancelled)=>{
+        const item=document.querySelector('[data-occurrence="'+name+'"]');
+        const state=!next?"unresolved":cancelled?"changed":"unchanged";
+        item.dataset.state=state;
+        const text=!next?"Unresolved":cancelled?"Would be cancelled":"Stays scheduled";
+        if(item.textContent!==text)item.textContent=text;
+      };
+      set("next",next);
+      set("later",later);
+      const announce=document.querySelector("#rule-recurrence-status");
+      const result=!next?"Cancellation scope is unresolved.":
+        later?"The next and later occurrences would be cancelled.":"Only the next occurrence would be cancelled. Later occurrences stay scheduled.";
+      if(announce.textContent!==result)announce.textContent=result;
+    }
     function resetRuleTest() {
       ruleForm.reset();
       ruleCheck.open=false;
       for(const section of ruleForm.querySelectorAll("details"))section.open=false;
       drawCohortTest();
       drawTimeTest();
+      drawRecurrenceTest();
     }
     ruleForm.addEventListener("submit",event=>event.preventDefault());
     ruleForm.addEventListener("input",event=>{
@@ -667,6 +713,7 @@ dialog .toolbar{margin-top:12px}
         ruleField("excludeMatch").value="";
       drawCohortTest();
       drawTimeTest();
+      drawRecurrenceTest();
     });
     const storageStatus = document.querySelector("#storage-status");
     const recoveryBlock = document.querySelector("#draft-recovery");
@@ -1996,6 +2043,7 @@ dialog .toolbar{margin-top:12px}
     });
     drawCohortTest();
     drawTimeTest();
+    drawRecurrenceTest();
     render();
 
 const specimen = [
