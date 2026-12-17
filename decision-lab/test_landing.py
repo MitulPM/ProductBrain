@@ -52,6 +52,23 @@ def run():
         image=page.locator(".product-proof img")
         image.scroll_into_view_if_needed()
         assert image.evaluate("el=>el.decode().then(()=>el.naturalWidth)")>=390
+        nav=page.get_by_role("navigation",name="Main")
+        nav.get_by_role("link",name="FAQ",exact=True).click()
+        assert page.evaluate("location.hash")=="#faq"
+        question=page.get_by_text("Where are my drafts stored?",exact=True)
+        question.focus()
+        page.keyboard.press("Enter")
+        assert page.get_by_text("Drafts stay in this browser tab.",exact=False).is_visible()
+        assert page.get_by_text("Not in this preview.",exact=False).is_hidden()
+        page.get_by_role("navigation",name="Footer").get_by_role("link",name="Sample brief").click()
+        assert page.evaluate("location.hash")=="#sample"
+        with page.expect_download() as downloaded:
+            page.get_by_role("link",name="Download sample Markdown").click()
+        expected=Path(__file__).with_name("media").joinpath("sample-decision-brief.md").read_bytes()
+        actual=Path(downloaded.value.path()).read_bytes()
+        assert actual==expected and b"Draft only. Outcomes are not approved." in actual
+        assert b"No outcome entered" in actual and b"Unresolved" in actual
+
         page.get_by_role("link",name="Try the offline example",exact=True).focus()
         page.keyboard.press("Enter")
         page.get_by_role("heading",name="Guest access",exact=True).wait_for()
@@ -65,7 +82,7 @@ def run():
         assert static.get_by_role("heading",name="One decision, from intent to proof.").is_visible()
         assert static.get_by_role("heading",name="A green test isn’t a product decision.").is_visible()
         assert static.get_by_role("link",name="Open the Decision Lab",exact=True).is_visible()
-    print("PASS: landing 320–1920, fonts, true parallax, all cinematic beats, live reduced-motion change, keyboard, both links, no-JS content, zero outbound")
+    print("PASS: landing 320–1920, fonts, true parallax, all cinematic beats, live reduced-motion change, keyboard, both links, no-JS content, FAQ navigation, exact sample download, zero outbound")
 
 
 if __name__=="__main__":

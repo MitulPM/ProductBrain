@@ -202,3 +202,14 @@ and a changing decision annotation with no CDN or added runtime dependencies.
 The prototype proof uses actual browser captures with disposable data.
 Verify opening, midpoint, exit, mobile, and reduced motion when editing it. Run `python decision-lab/test_desk.py`
 for default-workspace keyboard, comparison, and preservation checks.
+
+
+The landing page includes fit examples and answers about prototype availability,
+local storage, and approval. `media/sample-decision-brief.md` is a real
+Decision Lab Markdown export using fictional cases. Its illustrated excerpt
+is for reading; the download is the exact Markdown file, not a restorable or
+approved decision. Keep the video-first landing story separate from workspace
+changes when updating it.
+The sample download embeds that exact file because a relative attachment link
+opens as text (rather than downloading) in Chromium's `file:` preview.
+The browser test checks the download against the tracked source byte for byte.

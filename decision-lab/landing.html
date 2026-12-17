@@ -56,6 +56,29 @@
 .product-proof img{display:block;width:100%;height:auto;border:1px solid #b9a8c6;border-radius:9px;box-shadow:0 13px 45px #4d356223;background:#f2efe6}
 .product-proof figcaption{color:#61546c;font:590 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;margin-top:10px}
 footer .frame{color:var(--muted);font-size:12px}footer .frame p{color:var(--soft)}
+footer nav{display:flex;flex-wrap:wrap;gap:8px 20px}
+.fit{background:#1d1625;border-top:1px solid #584761;padding:clamp(48px,8vw,108px) 0}
+.fit-grid,.faq-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(19px,6vw,100px);align-items:start}
+.fit h2,.brief-band h2,.faq h2{font:470 clamp(35px,5.3vw,75px)/.96 var(--serif);letter-spacing:-.045em;margin:10px 0 14px;max-width:17ch;text-wrap:balance}
+.fit .fit-copy,.faq .faq-copy{color:var(--soft);max-width:41ch}
+.fit-list{margin:0;padding:0;border-top:1px solid #6a5377}.fit-list>div{display:grid;grid-template-columns:29px minmax(0,1fr);gap:2px 13px;border-bottom:1px solid #5b4a67;padding:13px 0}
+.fit-list dt{font-weight:680;grid-column:1/-1;display:grid;grid-template-columns:29px minmax(0,1fr);gap:13px}.fit-list dt span{display:block;color:var(--iris);font:580 11px/1.7 var(--mono);letter-spacing:.06em}
+.fit-list dd{margin:0;color:var(--soft);font-size:14px;grid-column:2;max-width:42ch}
+.brief-band{background:#e9ddf0;color:#291e36;border-top:1px solid #c9b6d4;padding:clamp(44px,7vw,96px) 0}
+.brief-band .frame{display:grid;grid-template-columns:minmax(0,.86fr) minmax(0,1.14fr);gap:clamp(16px,5vw,70px);align-items:start}
+.brief-band .stamp{color:#5d328a}.brief-band p:not(.stamp){max-width:40ch;color:#574863}
+.brief-band .button{background:#4929bd;border-color:#4929bd;color:#fff;margin-top:15px}.brief-band .button:hover{background:#372095}
+.brief-sample{background:#fcf6ef;border:1px solid #bbaaC6;border-radius:10px;box-shadow:0 12px 30px #4f35631c;min-width:0}
+.brief-sample figcaption{border-bottom:1px solid #d8ccdd;padding:10px 14px;color:#614674;font:650 11px/1.5 var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.brief-sample h3{font:510 clamp(24px,3.3vw,43px)/1.02 var(--serif);letter-spacing:-.036em;padding:14px 14px 5px}
+.brief-sample dl{margin:0;padding:3px 14px 15px}.brief-sample dl>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:7px 0;border-bottom:1px solid #ded3e0}
+.brief-sample dt{font-size:13px;font-weight:680}.brief-sample dd{margin:0;font-size:13px;color:#564861}
+.faq{border-block:1px solid #4e3d59;padding:clamp(48px,8vw,106px) 0}.questions{border-top:1px solid #6a5377}.questions details{border-bottom:1px solid #5b4a67;padding:0 0 0 2px}
+.questions summary{min-height:48px;padding:12px 0;cursor:pointer;color:var(--paper);font-weight:630}.questions summary::marker{color:var(--iris)}
+.questions details[open]>summary{color:var(--iris)}.questions details p{color:var(--soft);max-width:58ch;padding:0 0 14px 16px;font-size:14px}
+.questions a{color:var(--iris)}
+@media(max-width:760px){.fit-grid,.brief-band .frame,.faq-grid{grid-template-columns:minmax(0,1fr)}.fit-list>div{padding:10px 0}.brief-band h2,.faq h2{margin:6px 0 10px}}
+
 @media(max-width:880px){.opening .frame{grid-template-columns:minmax(0,1fr);gap:25px}.hero-object{margin:0 auto 7px;width:min(100% - 22px,490px);transform:rotate(-3deg)}}
 @media(max-width:760px){.top nav>a:not(.button){display:none}.dossier{padding:16px 13px}.dossier h2{font-size:clamp(28px,8vw,43px)}.dossier li{padding-block:6px}.dossier-top,.dossier-tail{font-size:9px}.opening{min-block-size:calc(100svh - 73px);padding:clamp(45px,10vw,84px) 0}.intro h1{font-size:clamp(65px,13vw,102px);margin:18px 0;max-width:8ch}.opening .orbit{width:104vw;right:-28%;top:13%;opacity:.5}.nearline,.marker{display:none}.story-grid,.end .frame{grid-template-columns:minmax(0,1fr);gap:25px}.film{position:static}.chapter{min-block-size:auto;padding:17px 0 24px}.chapter h3{text-wrap:wrap}.film-title{margin-bottom:11px}.lane{font-size:13px}.hero-actions{gap:7px}}
 @media(max-width:380px){.hero-actions .button{padding-inline:10px}.hero-actions .button.secondary{border-color:transparent;padding-left:4px}.film-head{font-size:10px}.top .brand{font-size:15px}}
@@ -66,7 +89,7 @@ footer .frame{color:var(--muted);font-size:12px}footer .frame p{color:var(--soft
 <a class="skip" href="#main">Skip to content</a>
 <header class="top"><div class="frame">
 <a class="brand" href="landing.html" aria-label="ProductBrain home"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#d5baff"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="#261936" stroke-width="4.3" fill="none"/><path d="M9 17h4v13H9z" fill="#6947b0"/></svg>ProductBrain</a>
-<nav aria-label="Main"><a href="#workflow">The workflow</a><a class="button secondary" href="index.html">Open the prototype</a></nav>
+<nav aria-label="Main"><a href="#workflow">Workflow</a><a href="#fit">When to use it</a><a href="#faq">FAQ</a><a class="button secondary" href="index.html">Open the prototype</a></nav>
 </div></header>
 <main id="main">
 <section class="opening" aria-labelledby="title">
@@ -123,13 +146,35 @@ footer .frame{color:var(--muted);font-size:12px}footer .frame p{color:var(--soft
 <section class="chapter" aria-labelledby="review-title"><p class="stamp">03 / Review</p><h3 id="review-title">A green test isn’t a product decision.</h3><p>Compare the evidence from the build with the version you approved. See what is verified, what disagrees, and what still needs checking before you ship.</p><p class="receipt-example">Earlier invitations still need a decision.</p></section>
 </div></div></div>
 </section>
-<section class="end" aria-labelledby="end-title"><div class="frame">
+<section class="fit" id="fit" aria-labelledby="fit-title"><div class="frame fit-grid">
+<div><p class="stamp">When to use it</p><h2 id="fit-title">Use it where the exception matters.</h2><p class="fit-copy">Keep your roadmap in your tracker and your implementation in your repo. Bring ProductBrain the decisions where getting one customer case wrong would change what should ship.</p></div>
+<dl class="fit-list">
+<div><dt><span aria-hidden="true">01</span>Access and permissions</dt><dd>New guests get view access. Existing editors should not lose theirs.</dd></div>
+<div><dt><span aria-hidden="true">02</span>Rollouts and earlier customers</dt><dd>A new rule starts Tuesday. Decide what happens to customers already in the old flow.</dd></div>
+<div><dt><span aria-hidden="true">03</span>Recurring actions</dt><dd>Cancel the next reminder without silently cancelling the series.</dd></div>
+</dl></div></section>
+<section class="end" id="prototype" aria-labelledby="end-title"><div class="frame">
 <div><p class="stamp">Available now / Offline prototype</p><h2 id="end-title">Bring one decision.</h2></div>
 <div><p>Draft the cases, compare a saved version, and keep the evidence in a private file. Agent handoff and build review above are part of the planned product, not capabilities of this preview.</p><a class="button" href="index.html">Open the Decision Lab</a></div>
 <figure class="product-proof"><picture><source media="(max-width:760px)" srcset="media/desk-phone.webp" width="390" height="802"><img src="media/desk-wide.webp" width="1200" height="750" loading="lazy" alt="Current offline Decision Lab showing a selected customer case, the case index, and the draft outcome."></picture><figcaption>Current Decision Lab / Fictional example</figcaption></figure>
 </div></section>
+<section class="brief-band" id="sample" aria-labelledby="sample-title"><div class="frame">
+<div><p class="stamp">What you can take with you</p><h2 id="sample-title">A decision you can hand off.</h2><p>See what a draft brief looks like in plain Markdown. Share it when you choose, or keep it alongside a ticket. The brief isn’t the editable decision file.</p><a class="button" href="data:text/markdown;base64,IyBEZWNpc2lvbiBicmllZgoKRHJhZnQgb25seS4gT3V0Y29tZXMgYXJlIG5vdCBhcHByb3ZlZC4KCkNoYW5nZTogRmljdGlvbmFsIGV4YW1wbGU6IGxldCBpbnZpdGVkIGNsaWVudHMgdmlldyB0aGVpciByZXBvcnRzCgp8IENhc2UgfCBTdGFydGluZyBjb25kaXRpb24gfCBBY3Rpb24gfCBEcmFmdCBvdXRjb21lIHwgV2hhdCBzdGF5cyB1bmNoYW5nZWQgfCBPcGVuIHF1ZXN0aW9uIHwKfCAtLS0gfCAtLS0gfCAtLS0gfCAtLS0gfCAtLS0gfCAtLS0gfAp8IENhc2UgMTogTmV3IGNsaWVudCB3aXRob3V0IGEgcGFpZCBzZWF0IHwgRmlyc3QgaW52aXRhdGlvbiB0byB0aGUgd29ya3NwYWNlIHwgT3BlbiB0aGUgcmVwb3J0IGZyb20gdGhlIGludml0YXRpb24gfCBDYW4gdmlldyB0aGUgcmVwb3J0IHwgS2VlcDogRXhpc3RpbmcgcGFpZCBlZGl0b3JzIGtlZXAgdGhlaXIgZWRpdGluZyByaWdodHMgfCBOb25lIHJlY29yZGVkIHwKfCBDYXNlIDI6IENsaWVudCB3aXRoIGFuIGVhcmxpZXIgaW52aXRhdGlvbiB8IEludml0YXRpb24gd2FzIHNlbnQgYmVmb3JlIHRoZSBydWxlIGNoYW5nZWQgfCBPcGVuIHRoZSByZXBvcnQgZnJvbSB0aGUgaW52aXRhdGlvbiB8IE5vIG91dGNvbWUgZW50ZXJlZCB8IE5vbmUgcmVjb3JkZWQgfCBXaGljaCBydWxlIGFwcGxpZXMgdG8gZWFybGllciBpbnZpdGF0aW9ucz8gPGJyPiBVbnJlc29sdmVkIHwK" download="productbrain-sample-brief.md">Download sample Markdown</a></div>
+<figure class="brief-sample"><figcaption>From the Decision Lab / Fictional example</figcaption><h3>Let invited clients view their reports.</h3><dl>
+<div><dt>New client without a paid seat</dt><dd>Can view the report</dd></div>
+<div><dt>Existing paid editors</dt><dd>Keep editing rights</dd></div>
+<div><dt>Client with an earlier invitation</dt><dd>Outcome not entered</dd></div>
+</dl></figure></div></section>
+<section class="faq" id="faq" aria-labelledby="faq-title"><div class="frame faq-grid">
+<div><p class="stamp">Practical questions</p><h2 id="faq-title">Before you try it.</h2><p class="faq-copy">Start with fictional data or one low-risk decision. You don’t need to connect an account.</p></div>
+<div class="questions">
+<details><summary>Can I connect my coding agent today?</summary><p>Not in this preview. You can download Markdown and share it yourself. The direct handoff and build-review workflow above is planned.</p></details>
+<details><summary>Where are my drafts stored?</summary><p>Drafts stay in this browser tab. They are not a backup. Download a private decision file if you want to keep or reopen a draft later.</p></details>
+<details><summary>Does ProductBrain replace my tracker or PRD?</summary><p>No. Keep the plan in your tracker or PRD. Use the Decision Lab when a specific change needs customer cases, evidence, and an explicit open question.</p></details>
+<details><summary>Does a draft approve a product change?</summary><p>No. A local confirmation applies only to the saved version you reviewed. Downloading, sharing, or opening a file does not approve product knowledge.</p></details>
+</div></div></section>
 </main>
-<footer><div class="frame"><p>ProductBrain</p><span>Decision workspace for product teams building with agents</span></div></footer>
+<footer><div class="frame"><p>ProductBrain / Decision workspace</p><nav aria-label="Footer"><a href="#workflow">Workflow</a><a href="#fit">Use cases</a><a href="#sample">Sample brief</a><a href="#faq">FAQ</a><a href="index.html">Decision Lab</a></nav></div></footer>
 <script>
 (() => {
   const opening=document.querySelector(".opening"),film=document.querySelector(".film"),trace=document.querySelector(".impact");
