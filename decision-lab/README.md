@@ -335,3 +335,11 @@ the dialog defines the source boundary; no ranking or model runs. Removals,
 product and draft changes, and a page reload clear the applicable scope.
 Run `python decision-lab/test_source_scope.py` for the offline authorization,
 isolation, keyboard, and reflow checks.
+
+**Find an exact reference** searches only allowed sources. Use a version
+or case ID, an exact case or note name, or a link such as
+`Policy.md#L2-L3`. A saved case ID stays stable when its label changes.
+An allowed saved version exposes only the exact cited passage, after the
+source digest matches; it does not expose neighboring uncited lines through
+the link. Notes retain their line endings. Exact results don’t imply that
+a source is current policy or approved. No fuzzy matching runs here.

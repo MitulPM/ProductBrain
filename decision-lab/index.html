@@ -138,7 +138,15 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .context-roster li{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;padding:7px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .context-roster li button{flex:none}
 .context-roster li:only-child:empty{display:none}
-#context-status:empty{display:none}
+#context-status:empty,#context-search-status:empty,.context-matches:empty{display:none}
+#context-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:end;margin-top:8px}
+#context-search-form label{grid-column:1/-1;margin:0}
+.context-matches{list-style:none;margin:8px 0;padding:0}
+.context-matches li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+.context-matches h4{margin:0;font-size:14px}
+.context-matches p{margin:3px 0;font-size:13px}
+.context-matches pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit;font-size:13px}
+
 #share-purpose{margin-bottom:12px}
 #share-case-picker{border:0;padding:0;margin:0 0 12px}
 .share-case-row{border-top:1px solid var(--line);padding:6px 0}
@@ -674,6 +682,16 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     <h3>Versions in this product</h3>
     <ul id="context-versions" class="context-roster" aria-label="Available saved versions"></ul>
     <p class="minor" id="context-status" role="status"></p>
+    <details class="details" id="context-search">
+      <summary>Find an exact reference</summary>
+      <form id="context-search-form">
+        <label for="context-query">Case name, ID, or source link</label>
+        <input type="search" id="context-query" maxlength="240" autocomplete="off" placeholder="Example: Policy.md#L2-L3">
+        <button type="submit" class="quiet">Find</button>
+      </form>
+      <p class="minor" id="context-search-status" role="status"></p>
+      <ul id="context-matches" class="context-matches" aria-label="Exact matches"></ul>
+    </details>
     <div class="toolbar"><button type="button" id="close-context" autofocus>Done</button></div>
   </dialog>
   <dialog id="share-packet" aria-labelledby="share-packet-title">
@@ -1343,10 +1361,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       validDay(value.document) && validDay(value.effective) && validDay(value.received) && isTimeSource(value.source);
     const isReceipt = value => hasKeys(value,["recipient","date","reference"]) && isText(value.recipient,160) &&
       validDay(value.date) && isText(value.reference,500);
+    function exactLines(text){
+      return (text.match(/[^\r\n\u0085\u2028\u2029]*(?:\r\n|[\r\n\u0085\u2028\u2029]|$)/gu)??[]).filter(Boolean);
+    }
     function sourceLines(source) {
       const text=decodeSource(source.bytes,true);
-      if(!text)return [];
-      return (text.match(/[^\r\n\u0085\u2028\u2029]*(?:\r\n|[\r\n\u0085\u2028\u2029]|$)/gu)??[]).filter(Boolean);
+      return text?exactLines(text):[];
     }
     const validRange = (start,end,total)=>Number.isInteger(start) && Number.isInteger(end) && start>=1 && end>=start && end<=total;
     const isCitation = (value,source) => value===null || (hasKeys(value,["sourceId","start","end","digest"]) && !!source &&
@@ -2281,7 +2301,15 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const contextStatus=document.querySelector("#context-status");
     const chooseContextFile=document.querySelector("#context-pick-file");
     const contextLimit=4;
-    let contextSelection=null, contextOperation=0;
+    const contextQuery=document.querySelector("#context-query");
+    const contextMatchStatus=document.querySelector("#context-search-status");
+    const contextMatches=document.querySelector("#context-matches");
+    let contextSelection=null, contextOperation=0, contextSearchGeneration=0;
+    function clearContextMatches(){
+      contextSearchGeneration++;
+      contextMatches.replaceChildren();
+      contextMatchStatus.textContent="";
+    }
     function currentContext(){
       if(!contextSelection || contextSelection.scope!==activeDraftKey() || contextSelection.draft!==draft)
         contextSelection={scope:activeDraftKey(),draft,notes:[],versions:new Map()};
@@ -2291,6 +2319,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       contextOperation++;
       contextSelection=null;
       contextFile.value="";
+      contextQuery.value="";
+      clearContextMatches();
+      document.querySelector("#context-search").open=false;
       contextNotes.replaceChildren();
       contextVersions.replaceChildren();
       contextStatus.textContent="";
@@ -2315,6 +2346,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       return row;
     }
     function renderContext(restore=null){
+      clearContextMatches();
       const selection=currentContext();
       const readCount=selection.notes.length;
       chooseContextFile.disabled=readCount>=contextLimit;
@@ -2404,7 +2436,101 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
     });
     document.querySelector("#close-context").addEventListener("click",()=>contextDialog.close());
-    contextDialog.addEventListener("close",()=>{contextOperation++;contextOpener.focus();});
+    contextDialog.addEventListener("close",()=>{contextOperation++;clearContextMatches();contextQuery.value="";contextOpener.focus();});
+    contextQuery.addEventListener("input",clearContextMatches);
+    function exactContextCards(selection){
+      try{
+        return readVersions(selection.scope).items.flatMap((record,index)=>{
+          const allowed=selection.versions.get(record.id);
+          return allowed && allowed.digest===record.digest && allowed.text===record.text ?
+            [{record,index,...allowed}] : [];
+        });
+      }catch{return [];}
+    }
+    function contextCase(versions,match){
+      return versions.flatMap(({record,index,parsed})=>parsed.cases.filter(match).map((item,i)=>({
+        title:item.actor.trim()||"Saved case",
+        reference:"Case "+item.id+" · "+versionTitleText(index,parsed.change),
+        text:[
+          item.condition.trim()?"Condition: "+item.condition:"",
+          item.action.trim()?"Action: "+item.action:"",
+          item.outcome.trim()?"Proposed: "+item.outcome:"Outcome open."
+        ].filter(Boolean).join("\n")
+      })));
+    }
+    async function exactContextMatches(selection,query,versions){
+      const lower=query.toLowerCase();
+      if(isId(lower)){
+        const decision=versions.filter(item=>item.record.id===lower);
+        if(decision.length)return decision.map(({record,index,parsed})=>({
+          title:versionTitleText(index,parsed.change),reference:"Version "+record.id,
+          text:parsed.cases.map(item=>(item.actor.trim()||"Saved case")+" · "+item.id).join("\n")
+        }));
+        const cases=contextCase(versions,item=>item.id===lower);
+        if(cases.length)return cases;
+        return selection.notes.filter(note=>note.id===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+      }
+      const line=query.match(/^(.{1,180})#L([1-9]\d{0,4})(?:-L([1-9]\d{0,4}))?$/i);
+      if(line){
+        const [,token,first,last]=line;
+        const name=token.toLowerCase(), start=Number(first),end=Number(last??first);
+        const locator=start===end?"Line "+start:"Lines "+start+"–"+end;
+        const notes=selection.notes.filter(note=>note.name.toLowerCase()===name || note.id===name);
+        if(notes.length){
+          return notes.flatMap(note=>{
+            const lines=exactLines(note.body);
+            return validRange(start,end,lines.length)?[{title:note.name,reference:locator+" · Note "+note.id,
+              text:lines.slice(start-1,end).join("")}]:[];
+          });
+        }
+        const matches=[];
+        for(const version of versions)for(const item of version.parsed.cases){
+          const source=item.timeline?.source,cite=item.citation;
+          if(!source || !cite || (source.title.toLowerCase()!==name && source.id!==name) || cite.start!==start || cite.end!==end)continue;
+          if(await sourceDigest(source)!==cite.digest)continue;
+          matches.push({title:source.title,reference:locator+" · "+versionTitleText(version.index,version.parsed.change),
+            text:sourceLines(source).slice(start-1,end).join("")});
+        }
+        return matches;
+      }
+      const cases=contextCase(versions,item=>item.actor.trim().toLowerCase()===lower);
+      if(cases.length)return cases;
+      return selection.notes.filter(note=>note.name.toLowerCase()===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+    }
+    document.querySelector("#context-search-form").addEventListener("submit",async event=>{
+      event.preventDefault();
+      clearContextMatches();
+      const query=contextQuery.value.trim();
+      if(!query){contextMatchStatus.textContent="Enter an exact name, ID, or passage link.";return;}
+      const selection=currentContext(),generation=contextSearchGeneration;
+      const versions=exactContextCards(selection);
+      try{
+        const results=await exactContextMatches(selection,query,versions);
+        if(!contextDialog.open || generation!==contextSearchGeneration || selection!==currentContext())return;
+        const now=exactContextCards(selection);
+        if(now.length!==versions.length || now.some((item,i)=>item.record.id!==versions[i].record.id ||
+          item.digest!==versions[i].digest || item.text!==versions[i].text)){
+          contextMatchStatus.textContent="An allowed version changed. Choose your sources again.";
+          return;
+        }
+        const rows=results.map(result=>{
+          const row=document.createElement("li");
+          const title=document.createElement("h4");
+          title.textContent=result.title;
+          const reference=document.createElement("p");
+          reference.className="minor";
+          reference.textContent=result.reference;
+          const body=document.createElement("pre");
+          body.textContent=result.text;
+          row.append(title,reference,body);
+          return row;
+        });
+        contextMatches.replaceChildren(...rows);
+        contextMatchStatus.textContent=!rows.length?"No exact match among allowed sources.":rows.length===1?"1 exact match.":rows.length+" exact matches. Choose the relevant version.";
+      }catch{
+        if(generation===contextSearchGeneration&&contextDialog.open)contextMatchStatus.textContent="Couldn’t verify an exact source match.";
+      }
+    });
     const shareDialog=document.querySelector("#share-packet");
     const shareCases=document.querySelector("#share-case-options");
     const sharePurpose=document.querySelector("#share-purpose");
