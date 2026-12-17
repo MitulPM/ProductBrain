@@ -318,3 +318,10 @@ for a different revision or different selection remains visible as history
 and cannot clear the current decision. Changing packet purpose or notes
 can make an old reply historical even when the revision reference stays the
 same. Matching still does not verify evidence, identity, or approval.
+
+`python decision-lab/test_retrieval_replay.py` freezes two development-only
+failure shapes: a payment-recovery conflict must not block renewal
+cancellation, and retrieving the right reminder policy does not guarantee
+the correct next-versus-series verdict. The real recovery conflict is a
+positive control. These tests describe recorded failure modes using fictional
+fixtures; they do not rerun a model, change ranking, or score a holdout.
