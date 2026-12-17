@@ -125,6 +125,16 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #version-title-display{overflow-wrap:anywhere;margin-top:10px}
 .version-cases{padding-left:1.2rem;margin:8px 0;overflow-wrap:anywhere;font-size:14px}
 .version-cases li{margin-bottom:9px;white-space:pre-wrap}
+#selected-edits{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#selected-edits h3{font:460 24px/1.15 var(--display);margin:0 0 7px}
+#selected-edit-fields fieldset{border:0;border-block-start:1px solid var(--line);padding:9px 0;margin:0}
+#selected-edit-fields label{display:flex;align-items:center;gap:8px;margin:0 0 7px;min-height:36px}
+#selected-edit-fields input[type="checkbox"]{inline-size:18px;block-size:18px;min-block-size:0;width:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--iris)}
+#selected-edit-fields label span{min-width:0;overflow-wrap:anywhere}
+.selected-edit-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+.selected-edit-pair p{margin:0;padding:9px 10px;background:var(--wash);font-size:13px}
+.selected-edit-value{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:440px){.selected-edit-pair{grid-template-columns:minmax(0,1fr)}}
 .version-context{display:block;color:var(--muted);margin-top:2px}
 #version-intent{margin-block:12px}
 #version-intent p{margin-block:8px}
@@ -646,8 +656,18 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       </details>
       <div class="toolbar">
         <button type="button" id="choose-baseline">Compare with working draft</button>
+        <button type="button" id="apply-selected-edits">Apply selected edits</button>
         <button type="button" id="continue-version">Use this version as draft</button>
       </div>
+      <section id="selected-edits" hidden aria-labelledby="selected-edits-title">
+        <h3 id="selected-edits-title" tabindex="-1">Choose edits for a new version</h3>
+        <p>Start from this saved version. Pick what to carry over from the working draft. The draft and original stay intact.</p>
+        <div id="selected-edit-fields"></div>
+        <p id="selected-edit-controls" class="minor"></p>
+        <p id="selected-edit-status" role="status" aria-live="polite"></p>
+        <div class="toolbar"><button type="button" class="primary" id="save-selected-edits" disabled>Save as new version</button>
+          <button type="button" id="cancel-selected-edits">Cancel</button></div>
+      </section>
     </section>
     <div class="toolbar"><button type="button" id="close-versions" autofocus>Back</button></div>
   </dialog>
@@ -1154,6 +1174,13 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const baselineOutcomes=document.querySelector("#baseline-outcomes");
     const baselineVersion=document.querySelector("#baseline-version");
     const chooseBaseline=document.querySelector("#choose-baseline");
+    const applySelectedEdits=document.querySelector("#apply-selected-edits");
+    const selectedEdits=document.querySelector("#selected-edits");
+    const selectedEditFields=document.querySelector("#selected-edit-fields");
+    const selectedEditControls=document.querySelector("#selected-edit-controls");
+    const selectedEditStatus=document.querySelector("#selected-edit-status");
+    const saveSelectedEdits=document.querySelector("#save-selected-edits");
+    let selectedPreview=null;
     const compareVersions=new Map();
     let baselineChosen=false;
     const reviseFrom=document.querySelector("#continue-version");
@@ -2354,6 +2381,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
     });
     function setVersionSelection(value=null) {
+      clearSelectedEdits();
       chosenVersion=value;
       versionView.hidden=!value;
       versionPayload.value=value?.record.text??"";
@@ -2506,6 +2534,136 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         baselineChosen=true;
         versionsDialog.close();
       }catch(error){versionStatus.textContent=error.message;}
+    });
+    const selectedLabels={condition:"Condition",action:"Action",outcome:"Expectation"};
+    function clearSelectedEdits() {
+      selectedPreview=null;
+      selectedEditFields.replaceChildren();
+      selectedEditControls.textContent="";
+      selectedEdits.hidden=true;
+      selectedEditStatus.textContent="";
+      saveSelectedEdits.disabled=true;
+    }
+    function selectedFieldValue(label,text,field) {
+      const row=document.createElement("p");
+      const title=document.createElement("strong");
+      title.textContent=label;
+      const value=document.createElement("span");
+      value.className="selected-edit-value";
+      value.textContent=text.trim()?text:field==="outcome"?"No expectation entered":"No text entered";
+      row.append(title,document.createElement("br"),value);
+      return row;
+    }
+    function previewSelectedEdits() {
+      const value=chosenVersion;
+      clearSelectedEdits();
+      if(!value || value.scope!==activeDraftKey() || !versionsDialog.open)return;
+      selectedEdits.hidden=false;
+      try{
+        const snapshot=readVersions(value.scope);
+        const entry=snapshot.items.find(item=>item.id===value.record.id);
+        if(!entry || entry.digest!==value.record.digest || entry.text!==value.record.text)
+          throw new Error("This saved version changed. Close Saved versions and choose it again.");
+        const preview={value,scope:value.scope,draftText:decisionText(),draftStorage:sessionStorage.getItem(value.scope),
+          catalog:sessionStorage.getItem(productCatalogKey),versions:snapshot.raw,choices:[],saving:false};
+        selectedPreview=preview;
+        const working=new Map(draft.cases.map(item=>[item.id,item]));
+        const savedIds=new Set(value.parsed.cases.map(item=>item.id));
+        let hasUnmatched=draft.cases.some(item=>!savedIds.has(item.id));
+        for(const [i,prior] of value.parsed.cases.entries()){
+          const current=working.get(prior.id);
+          const actor=prior.actor.trim()||"Saved case "+(i+1);
+          if(!current)hasUnmatched=true;
+          if(!current)continue;
+          for(const [field,label] of Object.entries(selectedLabels)){
+            if(prior[field]===current[field])continue;
+            const fieldset=document.createElement("fieldset");
+            const caption=document.createElement("label");
+            const checkbox=document.createElement("input");
+            checkbox.type="checkbox";checkbox.dataset.selectedEdit="";checkbox.dataset.field=field;
+            const captionText=document.createElement("span");
+            captionText.textContent="Include "+label+" · "+actor;
+            caption.append(checkbox,captionText);
+            const pair=document.createElement("div");
+            pair.className="selected-edit-pair";
+            pair.append(selectedFieldValue("Saved",prior[field],field),selectedFieldValue("If included",current[field],field));
+            fieldset.append(caption,pair);
+            selectedEditFields.append(fieldset);
+            preview.choices.push({checkbox,id:prior.id,field,text:current[field]});
+          }
+        }
+        const showControls=()=>{
+          const included=preview.choices.filter(choice=>choice.checkbox.checked);
+          const outcomes=value.parsed.cases.map((item,i)=>{
+            const changed=included.filter(choice=>choice.id===item.id);
+            const outcome=changed.find(choice=>choice.field==="outcome")?.text??item.outcome;
+            const actor=item.actor.trim()||"Saved case "+(i+1);
+            return actor+" · "+(!outcome.trim()?"outcome open":changed.length?"included edits only":"unchanged");
+          });
+          selectedEditControls.textContent=outcomes.join("; ")+
+            (hasUnmatched?". Added or removed cases aren’t carried over.":".");
+          saveSelectedEdits.disabled=preview.saving || !included.length;
+        };
+        for(const choice of preview.choices)choice.checkbox.addEventListener("change",showControls);
+        showControls();
+        if(!preview.choices.length)selectedEditStatus.textContent="Nothing to carry over for matching cases.";
+      }catch(error){
+        clearSelectedEdits();
+        selectedEdits.hidden=false;
+        selectedEditStatus.textContent=error instanceof SyntaxError?"Saved versions can’t be read.":error.message;
+      }
+      selectedEdits.querySelector("h3").focus();
+    }
+    applySelectedEdits.addEventListener("click",previewSelectedEdits);
+    document.querySelector("#cancel-selected-edits").addEventListener("click",()=>{
+      clearSelectedEdits();
+      applySelectedEdits.focus();
+    });
+    saveSelectedEdits.addEventListener("click",async()=>{
+      const preview=selectedPreview;
+      if(!preview || preview.saving || !versionsDialog.open || selectedEdits.hidden)return;
+      const chosen=preview.choices.filter(choice=>choice.checkbox.checked);
+      if(!chosen.length)return;
+      preview.saving=true;
+      saveSelectedEdits.disabled=true;
+      for(const choice of preview.choices)choice.checkbox.disabled=true;
+      const scope=preview.scope,key=revisionStorageKey(scope),baselineRecord=preview.value.record;
+      const stillOpen=()=>versionsDialog.open && !selectedEdits.hidden && selectedPreview===preview && chosenVersion===preview.value;
+      const checkSnapshot=()=>{
+        if(scope!==activeDraftKey() || decisionText()!==preview.draftText ||
+            sessionStorage.getItem(scope)!==preview.draftStorage ||
+            sessionStorage.getItem(productCatalogKey)!==preview.catalog || sessionStorage.getItem(key)!==preview.versions)
+          throw new Error("The baseline, working draft, product, or saved versions changed after preview. Refresh the preview.");
+      };
+      try{
+        checkSnapshot();
+        if(products.active!==null && (catalogWarning || !catalogWritable))throw new Error("This product isn’t saved in this tab.");
+        if(await contentDigest(baselineRecord.text)!==baselineRecord.digest)
+          throw new Error("The selected saved version can’t be verified. Preview it again.");
+        if(!stillOpen())return;
+        const packet=JSON.parse(baselineRecord.text);
+        for(const change of chosen)packet.draft.cases.find(item=>item.id===change.id)[change.field]=change.text;
+        const text=JSON.stringify(packet,null,2)+"\n";
+        if(utf8.encode(text).length>maxBytes)throw new Error("The selected version is too large to reopen.");
+        parsedDecision(text);
+        const digest=await contentDigest(text);
+        if(!stillOpen())return;
+        checkSnapshot();
+        const latest=readVersions(scope);
+        if(latest.items.length>=revisionLimit)throw new Error("This product has reached its saved version limit.");
+        const record={id:newId(),parent:baselineRecord.id,created:Date.now(),digest,text,caseId:baselineRecord.caseId};
+        const next=JSON.stringify([...latest.items,record]);
+        if(utf8.encode(next).length>revisionBytesLimit)throw new Error("There isn’t enough space for another version in this product.");
+        sessionStorage.setItem(key,next);
+        selectedEditStatus.textContent="New version saved from the selected baseline. Working draft unchanged; reopen it from Saved versions when ready.";
+        updateEntryVersions();
+      }catch(error){
+        if(!stillOpen())return;
+        selectedEditStatus.textContent=(error instanceof DOMException?"Couldn’t save a new version in this browser. ":"")+error.message;
+        preview.saving=false;
+        for(const choice of preview.choices)choice.checkbox.disabled=false;
+        saveSelectedEdits.disabled=false;
+      }
     });
     document.querySelector("#clear-baseline").addEventListener("click",()=>{
       compareVersions.delete(activeDraftKey());

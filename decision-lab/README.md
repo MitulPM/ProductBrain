@@ -158,6 +158,15 @@ unchanged. If either side of a matched case lacks an outcome, the comparison
 shows “Unresolved,” even if both are empty. An added case can also be
 unresolved. These labels compare draft text, not policy or permission.
 
+From a saved-version comparison, “Apply selected edits” can create a separate
+local revision. It offers only changed condition, action, and expectation
+fields for cases matched by saved identity. Review exact before and resulting
+text, then explicitly select fields to keep. Other fields and unmatched cases
+come from the immutable selected version; open outcomes remain unresolved.
+Saving appends one revision based on that saved version and does not alter the
+working draft or imply adoption. Cancel and stale or failed saves leave history
+and the draft unchanged. Reopen the new revision later from Saved versions.
+
 “Try a rule” tests one explicitly named included cohort and an optional
 excluded cohort. Report each membership rather than inferring it from a
 customer label. A known exclusion wins even when the included cohort matches;
