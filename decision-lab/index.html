@@ -82,6 +82,17 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .outcome-delta[data-state="unchanged"]{color:var(--pine)}
 .baseline-outcomes .former{font-size:12px;margin-top:4px}
 @media(max-width:650px){.baseline-outcomes>li{grid-template-columns:minmax(0,1fr)}}
+.rule-check{margin-top:18px;border-top:1px solid var(--line)}
+.rule-check>summary{min-height:44px;align-content:center;color:var(--iris);font-weight:640}
+.rule-check fieldset{margin:10px 0 0;padding:0;min-width:0;border:0}
+.rule-check legend{font-size:15px;font-weight:680;margin-bottom:8px;padding:0}
+.rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.rule-grid label{font-size:13px;min-width:0}
+.rule-grid label>:is(input,select){margin-top:4px}
+.rule-result{margin:4px 0 0;padding:8px 10px;border-inline-start:2px solid var(--line);overflow-wrap:anywhere}
+.rule-result[data-state="unresolved"]{border-color:var(--ember)}
+.rule-result[data-state="match"]{border-color:var(--iris)}
+@media(max-width:480px){.rule-grid{grid-template-columns:minmax(0,1fr)}}
 .version-list{list-style:none;padding:0;max-height:27vh;overflow:auto;margin:12px 0}
 .version-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:4px 0}
 .version-list button{background:transparent;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere}
@@ -221,6 +232,31 @@ dialog .toolbar{margin-top:12px}
           <h2 id="situations-title">Customer cases</h2>
           <div id="situations" class="sheet"></div>
           <div class="toolbar"><button class="quiet" type="button" id="contrast">Duplicate case</button></div>
+          <details id="rule-check" class="rule-check">
+            <summary>Try a rule</summary>
+            <p class="minor">A temporary check. It doesn’t change the draft or run anything.</p>
+            <form id="rule-check-form">
+              <fieldset>
+                <legend>Who does it apply to?</legend>
+                <div class="rule-grid">
+                  <label>Include cohort <input name="included" maxlength="80" placeholder="For example, pilot accounts"></label>
+                  <label><span id="rule-label-includeMatch">In the included cohort?</span>
+                    <select name="includeMatch" aria-labelledby="rule-label-includeMatch"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+                  </label>
+                  <label><span id="rule-label-exclusion">Exclusions</span>
+                    <select name="exclusion" aria-labelledby="rule-label-exclusion"><option value="">Unknown</option><option value="none">No exclusion</option><option value="named">Exclude a cohort</option></select>
+                  </label>
+                </div>
+                <div class="rule-grid" id="rule-exclusion" hidden>
+                  <label>Exclude cohort <input name="excluded" maxlength="80" placeholder="For example, enterprise accounts"></label>
+                  <label><span id="rule-label-excludeMatch">In the excluded cohort?</span>
+                    <select name="excludeMatch" aria-labelledby="rule-label-excludeMatch"><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select>
+                  </label>
+                </div>
+                <p class="rule-result" id="rule-cohort-result" role="status"></p>
+              </fieldset>
+            </form>
+          </details>
         </section>
         <section class="draft-tools" aria-labelledby="keep-title">
           <h2 id="keep-title">Keep this decision</h2>
@@ -544,6 +580,46 @@ dialog .toolbar{margin-top:12px}
     const change = document.querySelector("#change");
     const situations = document.querySelector("#situations");
     const contrast = document.querySelector("#contrast");
+    const ruleCheck=document.querySelector("#rule-check");
+    const ruleForm=document.querySelector("#rule-check-form");
+    const ruleField=name=>ruleForm.elements.namedItem(name);
+    const ruleCohortResult=document.querySelector("#rule-cohort-result");
+    function setRuleResult(output,state,text) {
+      output.dataset.state=state;
+      if(output.textContent!==text)output.textContent=text;
+    }
+    function drawCohortTest() {
+      const included=ruleField("included").value.trim();
+      const excluded=ruleField("excluded").value.trim();
+      const includeMatch=ruleField("includeMatch").value;
+      const excludeMatch=ruleField("excludeMatch").value;
+      const exclusion=ruleField("exclusion").value;
+      document.querySelector("#rule-exclusion").hidden=exclusion!=="named";
+      ruleField("includeMatch").disabled=!included;
+      ruleField("excludeMatch").disabled=!excluded || exclusion!=="named";
+      if(exclusion==="named" && excluded && excludeMatch==="yes")
+        return setRuleResult(ruleCohortResult,"outside","Excluded · matches "+excluded+".");
+      if(included && includeMatch==="no")
+        return setRuleResult(ruleCohortResult,"outside","Outside scope · doesn’t match "+included+".");
+      if(!included || includeMatch!=="yes")
+        return setRuleResult(ruleCohortResult,"unresolved","Open · included cohort match is unknown.");
+      if(exclusion!=="none" && !(exclusion==="named" && excluded && excludeMatch==="no"))
+        return setRuleResult(ruleCohortResult,"unresolved","Open · exclusion hasn’t been ruled out.");
+      setRuleResult(ruleCohortResult,"match","In scope for this cohort check · matches "+included+".");
+    }
+    function resetRuleTest() {
+      ruleForm.reset();
+      ruleCheck.open=false;
+      drawCohortTest();
+    }
+    ruleForm.addEventListener("submit",event=>event.preventDefault());
+    ruleForm.addEventListener("input",event=>{
+      if(event.target===ruleField("included"))ruleField("includeMatch").value="";
+      if(event.target===ruleField("excluded") || event.target===ruleField("exclusion"))
+        ruleField("excludeMatch").value="";
+      drawCohortTest();
+    });
+    drawCohortTest();
     const storageStatus = document.querySelector("#storage-status");
     const recoveryBlock = document.querySelector("#draft-recovery");
     const recoverySave = document.querySelector("#save-recovery");
@@ -832,6 +908,7 @@ dialog .toolbar{margin-top:12px}
         pendingFile=null;
         discardedTrials.clear();
         products.active=next;
+        resetRuleTest();
         rememberProducts();
         loadCurrentDraft();
         hideExample();
@@ -1446,6 +1523,7 @@ dialog .toolbar{margin-top:12px}
       fileStatus.hidden = !message;
     }
     function installDraft(next,base=null,selectedCase=null) {
+      resetRuleTest();
       const key=activeDraftKey();
       if(base)revisionBases.set(key,base);
       else revisionBases.delete(key);

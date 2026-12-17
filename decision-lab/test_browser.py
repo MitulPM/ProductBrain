@@ -686,6 +686,38 @@ def run():
                     versions.keyboard.press("Escape")
                     assert versions.get_by_label("What should happen?").input_value()=="Version three: view after approval"
                     assert not (version_requests or version_errors)
+                    rules, rule_requests, rule_errors=new_page(browser.new_context(accept_downloads=True))
+                    rules.get_by_role("button",name="Add a case").click()
+                    rules.get_by_label("Who is affected?").fill("Existing paid user")
+                    rules.get_by_label("What should happen?").fill("Keep existing permission")
+                    draft_before=rules.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")
+                    rules.get_by_text("Try a rule",exact=True).focus()
+                    rules.keyboard.press("Enter")
+                    cohort=rules.locator("#rule-cohort-result")
+                    assert "is unknown" in cohort.inner_text()
+                    rules.get_by_label("Include cohort",exact=True).fill("Pilot accounts")
+                    rules.get_by_label("In the included cohort?").select_option("yes")
+                    assert "hasn’t been ruled out" in cohort.inner_text()
+                    rules.get_by_label("Exclusions",exact=True).select_option("named")
+                    rules.get_by_label("Exclude cohort",exact=True).fill("Enterprise accounts")
+                    rules.get_by_label("In the excluded cohort?").select_option("yes")
+                    assert cohort.inner_text()=="Excluded · matches Enterprise accounts."
+                    rules.get_by_label("In the excluded cohort?").select_option("no")
+                    assert cohort.inner_text()=="In scope for this cohort check · matches Pilot accounts."
+                    rules.get_by_label("In the included cohort?").select_option("no")
+                    assert cohort.inner_text()=="Outside scope · doesn’t match Pilot accounts."
+                    rules.get_by_label("Include cohort",exact=True).fill("Early access")
+                    assert rules.get_by_label("In the included cohort?").input_value()==""
+                    assert "is unknown" in cohort.inner_text()
+                    assert rules.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
+                    rules.get_by_role("button",name="Products",exact=True).click()
+                    rules.get_by_label("New product name").fill("Separate rule")
+                    rules.get_by_role("button",name="Add product").click()
+                    rules.get_by_role("button",name="Products",exact=True).click()
+                    rules.get_by_role("button",name="Ungrouped draft").click()
+                    rules.get_by_text("Try a rule",exact=True).click()
+                    assert rules.get_by_label("Include cohort",exact=True).input_value()==""
+                    assert not (rule_requests or rule_errors)
                     pairing, pairing_requests, pairing_errors=new_page(browser.new_context(accept_downloads=True))
                     pairing.get_by_label("What are you changing?").fill("Delivery windows")
                     pairing.get_by_role("button",name="Add a case").click()

@@ -157,3 +157,9 @@ A case can be added or removed, or its entered outcome can change or stay
 unchanged. If either side of a matched case lacks an outcome, the comparison
 shows “Unresolved,” even if both are empty. An added case can also be
 unresolved. These labels compare draft text, not policy or permission.
+
+“Try a rule” tests one explicitly named included cohort and an optional
+excluded cohort. Report each membership rather than inferring it from a
+customer label. A known exclusion wins even when the included cohort matches;
+a missing membership or unassessed exclusion stays open where it matters.
+These checks are temporary and don’t change the draft, exports, or permissions.
