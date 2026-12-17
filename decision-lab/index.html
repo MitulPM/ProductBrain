@@ -139,7 +139,14 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .share-case-row input[type="checkbox"]{width:18px;height:18px;min-height:0;padding:0;margin:0;flex:0 0 18px;accent-color:var(--iris)}
 .share-case-row label span{min-width:0}
 .share-case-notes{margin-inline-start:28px}
-#share-packet-review{margin-top:12px}
+#share-packet-review{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+#share-packet-review>p{margin-bottom:9px}
+.share-find{margin-top:10px}
+.share-find label{margin-bottom:4px}
+.share-find input{min-width:0}
+.share-find .toolbar{margin-top:4px}
+.share-find [role="status"]:empty{display:none}
+.share-review-confirm{border-top:1px solid var(--line);margin-top:10px;padding-top:6px}
 .selected-edit-value{white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:440px){.selected-edit-pair{grid-template-columns:minmax(0,1fr)}}
 .version-context{display:block;color:var(--muted);margin-top:2px}
@@ -651,7 +658,17 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     <button type="button" id="build-share-packet" disabled>Preview packet</button>
     <section id="share-packet-review" hidden>
       <label for="share-packet-text">Exact packet text</label>
-      <textarea id="share-packet-text" readonly wrap="soft"></textarea>
+      <p class="minor" id="share-visibility">Anyone who gets this file can read every line. Check names, links, and internal IDs in the selected cases and notes.</p>
+      <textarea id="share-packet-text" readonly wrap="soft" aria-describedby="share-visibility"></textarea>
+      <details class="details share-find" id="share-find">
+        <summary>Find in packet</summary>
+        <label for="share-find-text">Text to find</label>
+        <input id="share-find-text" type="search" maxlength="200" autocomplete="off">
+        <div class="toolbar"><button type="button" id="share-find-button">Find first match</button><p id="share-find-status" class="minor" role="status"></p></div>
+      </details>
+      <div class="share-case-row share-review-confirm">
+        <label><input type="checkbox" id="share-reviewed"><span>I’ve checked the exact text for private details</span></label>
+      </div>
     </section>
     <p id="share-packet-status" role="status"></p>
     <div class="toolbar">
@@ -2215,6 +2232,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareReview=document.querySelector("#share-packet-review");
     const buildShare=document.querySelector("#build-share-packet");
     const downloadShare=document.querySelector("#download-share-packet");
+    const shareReviewed=document.querySelector("#share-reviewed");
+    const shareFind=document.querySelector("#share-find");
+    const shareFindText=document.querySelector("#share-find-text");
+    const shareFindStatus=document.querySelector("#share-find-status");
     const shareNoteFields=[
       ["choice","Selected choice",c=>c.decisionNote.chosen],
       ["rationale","Choice rationale",c=>c.decisionNote.reason],
@@ -2229,6 +2250,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareBytes="";
       shareText.value="";
       shareReview.hidden=true;
+      shareReviewed.checked=false;
+      shareFind.open=false;
+      shareFindText.value="";
+      shareFindStatus.textContent="";
       shareStatus.textContent="";
       downloadShare.disabled=true;
       buildShare.disabled=!shareChoices.some(choice=>choice.check.checked);
@@ -2287,6 +2312,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       const chosen=shareChoices.filter(choice=>choice.check.checked);
       if(!chosen.length)return;
+      resetSharePreview();
       const current=new Map(draft.cases.map(item=>[item.id,item]));
       const cases=chosen.map(({id,notes})=>{
         const item=current.get(id);
@@ -2302,10 +2328,28 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareReview.hidden=false;
       shareText.focus();
       shareText.scrollTop=0;
-      downloadShare.disabled=false;
     });
+    shareReviewed.addEventListener("change",()=>{
+      downloadShare.disabled=!shareBytes || !shareReviewed.checked;
+    });
+    shareFindText.addEventListener("input",()=>{shareFindStatus.textContent="";});
+    document.querySelector("#share-find-button").addEventListener("click",findShareText);
+    shareFindText.addEventListener("keydown",event=>{
+      if(event.key==="Enter"){event.preventDefault();findShareText();}
+    });
+    function findShareText(){
+      if(!shareBytes || shareReview.hidden)return;
+      const needle=shareFindText.value;
+      if(!needle){shareFindStatus.textContent="Enter a name, link, or exact text.";return;}
+      const from=shareBytes.indexOf(needle);
+      if(from===-1){shareFindStatus.textContent="No exact match. Keep reviewing the rest of the packet.";return;}
+      const line=shareBytes.slice(0,from).split("\n").length;
+      shareFindStatus.textContent="First exact match on line "+line+".";
+      shareText.focus();
+      shareText.setSelectionRange(from,from+needle.length);
+    }
     downloadShare.addEventListener("click",()=>{
-      if(!shareBytes || downloadShare.disabled)return;
+      if(!shareBytes || !shareReviewed.checked || downloadShare.disabled)return;
       if(!shareIsCurrent()){
         resetSharePreview();
         shareStatus.textContent="This draft changed. Close and reopen the packet to review it again.";

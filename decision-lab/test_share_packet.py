@@ -30,7 +30,7 @@ def run():
             page.evaluate("""key=>{
               const draft=JSON.parse(sessionStorage.getItem(key));
               Object.assign(draft.cases[0],{condition:"Has a verified link\\n   but no seat",action:"Opens the report",outcome:""});
-              draft.cases[0].decisionNote.reason="SELECTED_NOTE_SENTINEL";
+              draft.cases[0].decisionNote.reason="Trial data only. Internal case RQT-42-INTERNAL was reviewed.";
               draft.cases[0].decisionNote.rejected="OMITTED_NOTE_SENTINEL";
               draft.cases[0].timeline.source={id:'ab'.repeat(16),title:'OMITTED_SOURCE_SENTINEL',bytes:btoa('OMITTED_SOURCE_CONTENT'),recordedAt:'2026-01-01T12:00:00.000Z'};
               draft.cases[1].decisionNote.reason="OTHER_CASE_NOTE_SENTINEL";
@@ -56,11 +56,21 @@ def run():
                 "format":"productbrain.selected-cases","status":"draft-proposal","cases":[
                     {"audience":"Invited guest","condition":"Has a verified link\n   but no seat",
                      "action":"Opens the report","proposedOutcome":"","outcomeStatus":"open",
-                     "notes":{"rationale":"SELECTED_NOTE_SENTINEL"}}]}
+                     "notes":{"rationale":"Trial data only. Internal case RQT-42-INTERNAL was reviewed."}}]}
             for token in (*ids, "PRIVATE_TITLE_SENTINEL", "OMITTED_CASE_SENTINEL",
                           "OMITTED_OUTCOME_SENTINEL", "OMITTED_NOTE_SENTINEL", "OTHER_CASE_NOTE_SENTINEL",
                           "OMITTED_SOURCE_SENTINEL","T01JVFRFRF9TT1VSQ0VfQ09OVEVOVA=="):
                 assert token not in payload,token
+            assert button("Download packet").is_disabled()
+            assert d.get_by_text("Anyone who gets this file can read every line.",exact=False).is_visible()
+            d.get_by_text("Find in packet",exact=True).click()
+            d.get_by_label("Text to find",exact=True).fill("RQT-42-INTERNAL")
+            d.get_by_label("Text to find",exact=True).press("Enter")
+            assert d.get_by_text("First exact match on line",exact=False).is_visible()
+            assert exact.evaluate("(el)=>el.value.slice(el.selectionStart,el.selectionEnd)")=="RQT-42-INTERNAL"
+            assert button("Download packet").is_disabled()
+            confirm=d.get_by_role("checkbox",name="I’ve checked the exact text for private details")
+            confirm.check()
             with page.expect_download() as download:
                 button("Download packet").click()
             f=download.value
@@ -70,7 +80,7 @@ def run():
                 for width in (390,1440):
                     page.set_viewport_size({"width":width,"height":900})
                     d.screenshot(path=f"{os.environ['PB_HANDOFF_CAPTURE']}-{width}.png")
-                Path(os.environ["PB_HANDOFF_CAPTURE"]+"-sample.json").write_bytes(payload.encode())
+
             guest.uncheck()
             assert not exact.is_visible() and exact.input_value()==""
             assert button("Download packet").is_disabled()
@@ -78,6 +88,19 @@ def run():
             assert not d.get_by_role("checkbox",name="Choice rationale · Invited guest",exact=True).is_checked()
             button("Preview packet").click()
             assert "notes" not in json.loads(exact.input_value())["cases"][0]
+            assert not confirm.is_checked() and button("Download packet").is_disabled()
+            assert "RQT-42-INTERNAL" not in exact.input_value()
+            d.get_by_text("Find in packet",exact=True).click()
+            d.get_by_label("Text to find",exact=True).fill("RQT-42-INTERNAL")
+            button("Find first match").click()
+            assert d.get_by_text("No exact match.",exact=False).is_visible()
+            sanitized=exact.input_value()
+            confirm.check()
+            with page.expect_download() as clean_download:
+                button("Download packet").click()
+            assert Path(clean_download.value.path()).read_bytes()==sanitized.encode()
+            if os.environ.get("PB_HANDOFF_CAPTURE"):
+                Path(os.environ["PB_HANDOFF_CAPTURE"]+"-sanitized.json").write_bytes(sanitized.encode())
             for width in (320,390,1280,1440):
                 page.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("(el)=>el.scrollWidth<=el.clientWidth"),width

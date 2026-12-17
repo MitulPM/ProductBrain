@@ -270,3 +270,10 @@ evidence, but chosen free text can still contain private details. Open
 outcomes remain open, and the packet is a proposal, not approval. No agent
 is invoked and nothing is sent. Run `python decision-lab/test_share_packet.py`
 to verify the local download matches the preview and omits unrelated data.
+
+The handoff download now requires a check of the exact outgoing text. Use
+**Find in packet** for an exact string, such as a known internal identifier;
+it doesn’t scan for unknown sensitive information. If a selected note
+contains an identifier, uncheck the note and build a new preview. Any
+selection or rebuilt preview clears the previous review. A no-match result
+does not establish that a file is safe to share.
