@@ -559,6 +559,9 @@ def run():
                     assert recovery.get_by_text("Your edits are still here.",exact=False).is_visible()
                     assert recovery.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==backup
                     rescue=recovery.get_by_role("button",name="Save a recovery copy")
+                    recovery.get_by_role("link",name="ProductBrain home").click()
+                    assert recovery.get_by_text("Save a recovery copy before leaving this draft.").is_visible()
+                    assert rescue.evaluate("(el)=>el===document.activeElement")
                     rescue.focus()
                     recovery.keyboard.press("Enter")
                     packet=recovery.get_by_label("Exact file contents").input_value()
@@ -785,6 +788,8 @@ def run():
                     out_rows=pairing.get_by_role("list",name="Outcomes by case").get_by_role("listitem")
                     def outcome_rows():
                         return [row.locator("dd").all_text_contents() for row in out_rows.all()]
+                    pairing.get_by_role("button",name="See comparison",exact=True).first.click()
+                    assert pairing.get_by_role("heading",name="Compare with a saved version").evaluate("(el)=>el===document.activeElement")
                     expected=[["Can choose Friday"]*2,["Can choose any weekday"]*2]
                     assert outcome_rows()==expected
                     original["draft"]["cases"].reverse()

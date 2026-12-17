@@ -7,7 +7,7 @@
   <title>ProductBrain · Decision Lab</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2040%2040%22%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2211%22%20fill%3D%22%23333bc5%22/%3E%3Cpath%20d%3D%22M9%2010h12a10%2010%200%200%201%200%2020h-3V19h4%22%20stroke%3D%22white%22%20stroke-width%3D%224.3%22%20fill%3D%22none%22/%3E%3Cpath%20d%3D%22M9%2017h4v13H9z%22%20fill%3D%22%23f9c595%22/%3E%3C/svg%3E">
   <style>
-:root{color-scheme:light;--paper:#f7f6f1;--sheet:#fff;--ink:#20212a;--muted:#5c5c69;--line:#dedee5;--edge:#777789;--iris:#333bc5;--wash:#efeeff;--ember:#8b400f;--apricot:#ffead5;--pine:#216049;--display:Newsreader,Georgia,serif;--ui:Geist,system-ui,sans-serif;--snap:130ms}
+:root{color-scheme:light;--paper:#f7f5ee;--sheet:#fffcf6;--ink:#252339;--muted:#5d596c;--line:#dcd6e4;--edge:#777189;--iris:#3d39b9;--wash:#eeecfb;--ember:#8b400f;--apricot:#ffead5;--pine:#216049;--display:Newsreader,Georgia,serif;--ui:Geist,system-ui,sans-serif;--snap:130ms}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--ui);overflow-wrap:anywhere}
 [hidden]{display:none!important}:focus-visible{outline:3px solid var(--iris);outline-offset:3px}
 h1,h2,h3,p{margin:0}button,input,textarea,select{font:inherit;color:inherit}
@@ -197,22 +197,90 @@ dialog .toolbar{margin-top:12px}
 @container (max-width:750px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
 @media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.question-actions{display:grid;grid-template-columns:minmax(0,1fr)}.question-actions button{text-align:left}.draft-layout{gap:14px}.passage-range{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+
+/* Paper & Iris shared product surfaces. No motion on working input. */
+.brand{color:var(--ink);text-decoration:none}
+.bar{background:var(--sheet)}
+#file-status{margin:0 0 14px;padding:8px 12px;border-inline-start:2px solid var(--iris);background:var(--sheet)}
+#file-status.error{border-color:var(--ember);background:#fff4ea}
+.editor:not(.working){max-width:760px}
+.editor:not(.working) .intro{border-top:1px solid var(--iris);padding-top:clamp(20px,4vw,42px)}
+.entry-kicker{color:var(--iris);font-size:12px;letter-spacing:.11em;text-transform:uppercase;font-weight:700}
+.entry-deck{max-width:45ch;color:var(--muted);font-size:clamp(15px,2vw,17px)}
+.editor:not(.working) .display{font-size:clamp(42px,7vw,74px);margin-block:10px 10px}
+.editor:not(.working) .change{min-height:132px;box-shadow:0 7px 16px #2d1f5610;padding:14px 16px}
+.editor.working :is(.entry-kicker,.entry-deck){display:none}
+.editor.working .intro{border-bottom:1px solid var(--line)}
+.editor.working .change{background:none;border-color:transparent;padding-inline:0;min-height:3.3rem;border-radius:0}
+.editor.working .change:focus{background:var(--sheet);padding-inline:7px}
+button.primary{border-radius:999px;padding-inline:17px}
+.case-row{padding:clamp(12px,2.6vw,23px);border:1px solid var(--line);border-top:0;gap:12px 24px}
+.case-row+.case-row{border-top:1px solid var(--line);margin-top:13px}
+#situations.sheet{background:none}
+.case-row{background:var(--sheet)}
+.case-head{border-bottom:1px solid var(--line);min-height:48px}
+.case-row h3{color:var(--iris);font-size:12px;letter-spacing:.10em;text-transform:uppercase}
+.case-row [data-field="outcome"]{border-inline-start:3px solid var(--iris)}
+.case-row [data-state="open"] [data-field="outcome"]{border-inline-start-color:var(--ember);background:#fff8ee}
+.jump-comparison{padding-inline:0;text-decoration:underline;text-underline-offset:3px;font-size:13px}
+.case-folio{grid-column:1/-1;min-width:0;border-top:1px solid var(--line)}
+.case-folio>details{border-bottom:1px solid var(--line)}
+.case-folio>details:last-child{border:0}
+.case-folio>details>summary{width:auto;min-height:42px;padding:10px 3px;color:var(--ink);font-size:14px}
+.case-folio>details>summary::marker{color:var(--iris)}
+.case-folio>details[open]{padding-bottom:12px}
+.case-folio>details[open]>summary{color:var(--iris)}
+.draft-tools{border:1px solid var(--line);border-top:2px solid var(--iris);padding:14px;background:var(--sheet)}
+.draft-tools .toolbar{gap:0}
+.draft-tools .quiet{text-align:left;padding-inline:8px}
+.rule-check{padding:0 12px 12px;background:var(--sheet);border:1px solid var(--line);border-top-color:var(--iris)}
+.rule-check:not([open]){padding-bottom:0}
+.baseline-band{background:var(--wash);padding:14px 14px 0;margin-top:16px}
+.baseline-outcomes{margin-inline:-14px}
+dialog{border-radius:16px;box-shadow:0 24px 80px #26204436;border-color:#c9bfd6}
+dialog::backdrop{background:#2e234b63}
+dialog h2{font-size:clamp(27px,4vw,38px);letter-spacing:-.045em}
+dialog .toolbar{border-top:1px solid var(--line);padding-top:10px}
+dialog #version-view .toolbar{border:0;padding-top:0}
+dialog output,dialog textarea[readonly]{background:#f3eff7;border-color:#bdb4ca}
+#version-view{border-top:1px solid var(--line);padding-top:9px}
+.version-list button[aria-pressed=true]{box-shadow:inset 2px 0 var(--iris)}
+.version-cases{list-style:none;padding-left:0}
+.version-cases li{border-bottom:1px solid var(--line);padding:5px 0 8px}
+.brief-cases{border-top:1px solid var(--line)}
+dialog.evidence{border-radius:0;border-left:3px solid var(--iris);padding-top:18px}
+dialog.evidence>.section-label{margin-top:16px}
+dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color:var(--ink)}
+.source-bytes{border:1px solid var(--line);border-inline-start:2px solid var(--iris)}
+.fixture>.layout>.margin{background:var(--sheet);border:1px solid var(--line);border-top:2px solid var(--ember);padding:16px}
+.fixture .display{font-size:clamp(43px,7vw,76px)}
+.fixture .choices button{text-align:left}
+@media(max-width:520px){
+ .bar .brand{font-size:15px;gap:6px}.bar .brand svg{width:26px;height:26px}
+ .bar-actions{gap:0}.bar-actions .quiet{font-size:13px}
+ .draft-tools .toolbar{margin-top:8px}.case-row{gap:10px}
+ dialog{border-radius:12px}
+}
+
   </style>
 </head>
 <body>
   <header class="bar"><div class="bar-inner">
-    <div class="brand"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#333bc5"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="white" stroke-width="4.3"/><path d="M9 17h4v13H9z" fill="#f9c595"/></svg><span>ProductBrain</span></div>
+    <a class="brand" id="home-link" href="landing.html" aria-label="ProductBrain home"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#333bc5"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="white" stroke-width="4.3"/><path d="M9 17h4v13H9z" fill="#f9c595"/></svg><span>ProductBrain</span></a>
     <div class="bar-actions">
       <button class="quiet" type="button" id="choose-product" aria-haspopup="dialog">Products</button>
       <button class="quiet" type="button" id="open">Open decision</button>
     </div>
     <input id="file" type="file" accept=".json,application/json" hidden>
   </div></header>
-  <main class="wrap">
+  <main class="wrap" id="decision-lab">
+    <p id="file-status" class="file-notice" role="status" hidden></p>
     <div class="editor" id="editor">
       <section class="intro">
         <p class="product-caption" id="active-product" hidden></p>
+        <p class="section-label entry-kicker">Decision Lab</p>
         <h1 class="display" id="change-title"><label for="change" id="change-label">What are you changing?</label></h1>
+        <p class="entry-deck">Start with one product change. Break it into customer cases before it becomes an instruction.</p>
         <textarea id="change" class="change" maxlength="4000" rows="2" placeholder="Let clients comment without buying a seat."></textarea>
         <div class="recovery-note" id="draft-recovery" hidden>
           <p id="storage-status" class="file-notice" role="status"></p>
@@ -308,7 +376,7 @@ dialog .toolbar{margin-top:12px}
         <section class="draft-tools" aria-labelledby="keep-title">
           <h2 id="keep-title">Keep this decision</h2>
           <p class="minor" id="draft-saved" aria-live="polite" hidden>Saved for this tab.</p>
-          <p class="minor">Download a private copy to reopen later.</p>
+          <p class="minor">Download a private copy to keep it beyond this tab.</p>
           <button class="primary" type="button" id="save">Review and save file</button>
           <div class="toolbar">
             <button class="quiet" type="button" id="brief-preview">Preview brief</button>
@@ -317,7 +385,6 @@ dialog .toolbar{margin-top:12px}
         </section>
       </div>
     </div>
-    <p id="file-status" class="file-notice" role="status" hidden></p>
 <section class="fixture" id="fixture" hidden aria-labelledby="example-title">
   <div class="eyeline">
     <p class="section-label">Worked example · fictional workspace</p>
@@ -431,7 +498,8 @@ dialog .toolbar{margin-top:12px}
       <div class="case-head"><h3></h3><button class="quiet" type="button" data-pin-case hidden>Pin as unchanged</button></div>
       <p class="minor reference-note" data-reference-note role="status" hidden>Pinned to compare · not verified</p>
       <div><label>Who is affected?<input data-field="actor" maxlength="400" placeholder="Existing paid editor"></label></div>
-      <div data-state="open"><label>What should happen?<textarea data-field="outcome" rows="1" maxlength="2000" placeholder="Leave open if undecided"></textarea></label><p class="meaning case-status" role="status"></p></div>
+      <div data-state="open"><label>What should happen?<textarea data-field="outcome" rows="1" maxlength="2000" placeholder="Leave open if undecided"></textarea></label><p class="meaning case-status" role="status"></p><button class="quiet jump-comparison" type="button" data-jump-comparison hidden>See comparison</button></div>
+      <div class="case-folio">
       <details class="details">
         <summary>Starting condition and action</summary>
         <div class="case-details">
@@ -609,6 +677,7 @@ dialog .toolbar{margin-top:12px}
         </div>
         <p class="minor" role="status" data-question-status></p>
       </details>
+      </div>
     </article>
   </template>
   <script>
@@ -1072,6 +1141,9 @@ dialog .toolbar{margin-top:12px}
         title.textContent = "Situation " + (index + 1);
         card.setAttribute("aria-labelledby",title.id);
         card.dataset.caseId=item.id;
+        const jump=card.querySelector("[data-jump-comparison]");
+        jump.hidden=baselineBand.hidden;
+        jump.addEventListener("click",()=>baselineTitle.focus());
         card.addEventListener("focusin",()=>selectedCases.set(activeDraftKey(),item.id));
         const status = card.querySelector(".case-status");
         const outcome = card.querySelector('[data-field="outcome"]');
@@ -1617,6 +1689,13 @@ dialog .toolbar{margin-top:12px}
       fileStatus.classList.toggle("error", isError);
       fileStatus.hidden = !message;
     }
+    document.querySelector("#home-link").addEventListener("click",event=>{
+      if(recoverySave.hidden)return;
+      event.preventDefault();
+      hideExample();
+      fileMessage("Save a recovery copy before leaving this draft.",true);
+      recoverySave.focus();
+    });
     function installDraft(next,base=null,selectedCase=null) {
       resetRuleTest();
       const key=activeDraftKey();
@@ -1877,6 +1956,7 @@ dialog .toolbar{margin-top:12px}
     function renderBaseline() {
       const value=compareVersions.get(activeDraftKey());
       baselineBand.hidden=!value;
+      for(const jump of situations.querySelectorAll("[data-jump-comparison]"))jump.hidden=!value;
       baselineVersion.textContent=value ? "Baseline: "+versionTitleText(value.index,value.parsed.change) : "";
       renderOutcomes(value);
     }
@@ -2166,6 +2246,7 @@ undoExample.addEventListener("click",undoLatest);
 document.querySelector("#close-source").addEventListener("click",() => sourceDialog.close());
 sourceDialog.addEventListener("close",() => evidenceTrigger?.focus({preventScroll:true}));
 drawExample();
+if(new URLSearchParams(location.search).get("view")==="example")exampleButton.click();
   </script>
 </body>
 </html>

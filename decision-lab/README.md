@@ -173,3 +173,20 @@ Recurring cancellation previews keep the next occurrence, later occurrences,
 and a separate one-off event distinct. “Not decided” previews no cancellation;
 “Only the next occurrence” leaves later occurrences scheduled. The preview
 does not contact or modify a scheduler.
+
+## Frontend and landing page
+
+Open [landing.html](landing.html) for the brand page or [index.html](index.html)
+to go directly to the offline workspace. Keep both HTML files and the
+`fonts/` folder together if sharing the full preview. The landing link to the
+worked example does not replace a draft. Run `python decision-lab/test_landing.py`
+with Playwright and Chromium alongside the workspace regression.
+
+Use [Scrolltide AI Studio](https://github.com/scrolltide/ai-studio-skill) as
+ongoing frontend guidance (reviewed source: `c8f31ea93ee21ffc1531f7acdcc9a76d9775f062`).
+Keep the Paper & Iris identity; use its single-scroll-moment and checkpoint
+method where the content benefits. The landing page uses the drawn-path idea
+with original ProductBrain markup and native scrolling. In the decision editor
+prioritize legible state, fast direct manipulation, and stable keyboard focus
+over animation. Check desktop and phone at each meaningful state, not just the
+top. Preserve a static/reduced-motion rendering and the no-network workspace.
