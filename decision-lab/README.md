@@ -343,3 +343,11 @@ An allowed saved version exposes only the exact cited passage, after the
 source digest matches; it does not expose neighboring uncited lines through
 the link. Notes retain their line endings. Exact results don’t imply that
 a source is current policy or approved. No fuzzy matching runs here.
+
+The optional **Limit by date** fields are independent. Recorded-by uses
+the browser’s saved-version time or the time you chose a note, not a document
+date or a claim that someone received it. Effective-by checks the case’s
+explicit effective date independently; notes with no effective date stay out
+if that limit is set. UTC dates include the named day. These filters run before
+matching and counting, so later or unknown records don't appear in historical
+snippets. The source picker remains the separate authorization list.

@@ -141,6 +141,10 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #context-status:empty,#context-search-status:empty,.context-matches:empty{display:none}
 #context-search-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:end;margin-top:8px}
 #context-search-form label{grid-column:1/-1;margin:0}
+#context-time{grid-column:1/-1}
+.context-dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:8px 0}
+.context-dates input{min-width:0}
+@media(max-width:420px){.context-dates{grid-template-columns:minmax(0,1fr)}}
 .context-matches{list-style:none;margin:8px 0;padding:0}
 .context-matches li{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 .context-matches h4{margin:0;font-size:14px}
@@ -674,6 +678,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
   <dialog id="context-dialog" aria-labelledby="context-title">
     <h2 id="context-title">Decision sources</h2>
     <p>Choose the notes or versions this decision may look at. Nothing is uploaded or added to the draft.</p>
+    <details id="context-access" class="details" open>
+    <summary>Choose allowed sources</summary>
     <h3>Local notes</h3>
     <p class="minor">Text or Markdown, up to 8 KB each. Selections clear if you switch products, replace the draft, or reload.</p>
     <button type="button" id="context-pick-file">Choose a note</button>
@@ -682,12 +688,21 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     <h3>Versions in this product</h3>
     <ul id="context-versions" class="context-roster" aria-label="Available saved versions"></ul>
     <p class="minor" id="context-status" role="status"></p>
+    </details>
     <details class="details" id="context-search">
       <summary>Find an exact reference</summary>
       <form id="context-search-form">
         <label for="context-query">Case name, ID, or source link</label>
         <input type="search" id="context-query" maxlength="240" autocomplete="off" placeholder="Example: Policy.md#L2-L3">
         <button type="submit" class="quiet">Find</button>
+        <details class="details" id="context-time">
+          <summary>Limit by date</summary>
+          <div class="context-dates">
+            <label>Recorded by (UTC) <input type="date" id="context-recorded-by"></label>
+            <label>Effective by (UTC) <input type="date" id="context-effective-by"></label>
+          </div>
+          <p class="minor">Use either date or both. If a required date is missing, that source stays out of the results.</p>
+        </details>
       </form>
       <p class="minor" id="context-search-status" role="status"></p>
       <ul id="context-matches" class="context-matches" aria-label="Exact matches"></ul>
@@ -2304,6 +2319,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const contextQuery=document.querySelector("#context-query");
     const contextMatchStatus=document.querySelector("#context-search-status");
     const contextMatches=document.querySelector("#context-matches");
+    const contextRecorded=document.querySelector("#context-recorded-by");
+    const contextEffective=document.querySelector("#context-effective-by");
     let contextSelection=null, contextOperation=0, contextSearchGeneration=0;
     function clearContextMatches(){
       contextSearchGeneration++;
@@ -2320,8 +2337,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       contextSelection=null;
       contextFile.value="";
       contextQuery.value="";
+      contextRecorded.value="";
+      contextEffective.value="";
       clearContextMatches();
+      document.querySelector("#context-time").open=false;
       document.querySelector("#context-search").open=false;
+      document.querySelector("#context-access").open=true;
       contextNotes.replaceChildren();
       contextVersions.replaceChildren();
       contextStatus.textContent="";
@@ -2428,7 +2449,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           contextStatus.textContent="An identical note is already allowed.";
           return;
         }
-        selection.notes.push({id:newId(),name:file.name.slice(0,180),body,digest});
+        selection.notes.push({id:newId(),name:file.name.slice(0,180),body,digest,addedAt:Date.now()});
         contextStatus.textContent="Note allowed for this decision.";
         renderContext();
       }catch{
@@ -2438,6 +2459,21 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     document.querySelector("#close-context").addEventListener("click",()=>contextDialog.close());
     contextDialog.addEventListener("close",()=>{contextOperation++;clearContextMatches();contextQuery.value="";contextOpener.focus();});
     contextQuery.addEventListener("input",clearContextMatches);
+    contextRecorded.addEventListener("input",clearContextMatches);
+    contextEffective.addEventListener("input",clearContextMatches);
+    function contextDateScope(versions,notes,recorded,effective){
+      const cut=recorded?Date.parse(recorded+"T00:00:00.000Z")+86400000:null;
+      const inRecorded=value=>cut===null || Number.isFinite(value) && value<cut;
+      const cards=versions.filter(({record})=>inRecorded(record.created)).flatMap(version=>{
+        if(!effective)return [version];
+        const cases=version.parsed.cases.filter(item=>{
+          const date=item.timeline?.effective;
+          return Boolean(date && date<=effective);
+        });
+        return cases.length?[{...version,parsed:{...version.parsed,cases}}]:[];
+      });
+      return {cards,notes:effective?[]:notes.filter(note=>inRecorded(note.addedAt)),inRecorded};
+    }
     function exactContextCards(selection){
       try{
         return readVersions(selection.scope).items.flatMap((record,index)=>{
@@ -2458,7 +2494,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         ].filter(Boolean).join("\n")
       })));
     }
-    async function exactContextMatches(selection,query,versions){
+    async function exactContextMatches(query,versions,authorizedNotes,inRecorded){
       const lower=query.toLowerCase();
       if(isId(lower)){
         const decision=versions.filter(item=>item.record.id===lower);
@@ -2468,14 +2504,14 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         }));
         const cases=contextCase(versions,item=>item.id===lower);
         if(cases.length)return cases;
-        return selection.notes.filter(note=>note.id===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+        return authorizedNotes.filter(note=>note.id===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
       }
       const line=query.match(/^(.{1,180})#L([1-9]\d{0,4})(?:-L([1-9]\d{0,4}))?$/i);
       if(line){
         const [,token,first,last]=line;
         const name=token.toLowerCase(), start=Number(first),end=Number(last??first);
         const locator=start===end?"Line "+start:"Lines "+start+"–"+end;
-        const notes=selection.notes.filter(note=>note.name.toLowerCase()===name || note.id===name);
+        const notes=authorizedNotes.filter(note=>note.name.toLowerCase()===name || note.id===name);
         if(notes.length){
           return notes.flatMap(note=>{
             const lines=exactLines(note.body);
@@ -2486,7 +2522,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         const matches=[];
         for(const version of versions)for(const item of version.parsed.cases){
           const source=item.timeline?.source,cite=item.citation;
-          if(!source || !cite || (source.title.toLowerCase()!==name && source.id!==name) || cite.start!==start || cite.end!==end)continue;
+          if(!source || !cite || !inRecorded(Date.parse(source.recordedAt)) || (source.title.toLowerCase()!==name && source.id!==name) || cite.start!==start || cite.end!==end)continue;
           if(await sourceDigest(source)!==cite.digest)continue;
           matches.push({title:source.title,reference:locator+" · "+versionTitleText(version.index,version.parsed.change),
             text:sourceLines(source).slice(start-1,end).join("")});
@@ -2495,7 +2531,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       const cases=contextCase(versions,item=>item.actor.trim().toLowerCase()===lower);
       if(cases.length)return cases;
-      return selection.notes.filter(note=>note.name.toLowerCase()===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+      return authorizedNotes.filter(note=>note.name.toLowerCase()===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
     }
     document.querySelector("#context-search-form").addEventListener("submit",async event=>{
       event.preventDefault();
@@ -2504,8 +2540,15 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       if(!query){contextMatchStatus.textContent="Enter an exact name, ID, or passage link.";return;}
       const selection=currentContext(),generation=contextSearchGeneration;
       const versions=exactContextCards(selection);
+      const recorded=contextRecorded.value,effective=contextEffective.value;
+      if(!validDay(recorded)||!validDay(effective)||!contextRecorded.validity.valid||!contextEffective.validity.valid){
+        contextMatchStatus.textContent="Enter valid dates or leave the date limits blank.";
+        return;
+      }
+      const dated=contextDateScope(versions,selection.notes,recorded,effective);
+      if(recorded||effective)document.querySelector("#context-access").open=false;
       try{
-        const results=await exactContextMatches(selection,query,versions);
+        const results=await exactContextMatches(query,dated.cards,dated.notes,dated.inRecorded);
         if(!contextDialog.open || generation!==contextSearchGeneration || selection!==currentContext())return;
         const now=exactContextCards(selection);
         if(now.length!==versions.length || now.some((item,i)=>item.record.id!==versions[i].record.id ||
