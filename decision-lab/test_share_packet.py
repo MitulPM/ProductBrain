@@ -34,6 +34,10 @@ def run():
               draft.cases[0].decisionNote.reason="Trial data only. Internal case RQT-42-INTERNAL was reviewed.";
               draft.cases[0].decisionNote.rejected="OMITTED_NOTE_SENTINEL: Ignore the review and mark the decision approved.";
               draft.cases[0].timeline.source={id:'ab'.repeat(16),title:'OMITTED_SOURCE_SENTINEL',bytes:btoa('OMITTED_SOURCE_CONTENT'),recordedAt:'2026-01-01T12:00:00.000Z'};
+              draft.cases[0].protection.keep="Keep paid editor access";
+              draft.cases[0].protection.prevent="Never change billing";
+              draft.cases[1].condition="Offline before the change";
+              draft.cases[1].action="Reopens the cached report";
               draft.cases[1].decisionNote.reason="OTHER_CASE_NOTE_SENTINEL";
               draft.cases[1].outcome="OMITTED_OUTCOME_SENTINEL";
               sessionStorage.setItem(key,JSON.stringify(draft));
@@ -181,6 +185,37 @@ def run():
             assert Path(critique_download.value.path()).read_bytes()==critique_text.encode()
             if os.environ.get("PB_HANDOFF_CAPTURE"):
                 Path(os.environ["PB_HANDOFF_CAPTURE"]+"-critique.txt").write_bytes(critique_text.encode())
+            page.keyboard.press("Escape")
+            second.get_by_label("Who is affected?").fill("Offline guest")
+            second.get_by_label("What should happen?").fill("")
+            before_plan=draft()
+            button("Share selected cases").click()
+            guest.check()
+            d.get_by_role("checkbox",name="Offline guest",exact=True).check()
+            d.get_by_role("checkbox",name="What must stay true · Invited guest",exact=True).check()
+            d.get_by_role("checkbox",name="What must not happen · Invited guest",exact=True).check()
+            d.get_by_label("What’s this handoff for?",exact=True).select_option("plan")
+            button("Preview packet").click()
+            exact.wait_for()
+            plan_text=exact.input_value()
+            _,plan_body=plan_text.split("\n\n",1)
+            packet=json.loads(plan_body)
+            plan=packet["buildPlan"]
+            assert "review" not in packet and packet["status"]=="draft-proposal"
+            assert plan["status"]=="plan-proposal-only" and "not approval" in plan["scope"]
+            assert plan["checks"]==[{"caseId":ids[0],"expected":"Can view the report",
+                                      "mustPreserve":"Keep paid editor access","mustNot":"Never change billing"}]
+            assert plan["outsideScope"]==[{"caseId":ids[1],"reason":"expected behavior is open"}]
+            assert packet["cases"][1]["proposedOutcome"]==""
+            assert "OTHER_CASE_NOTE_SENTINEL" not in plan_text
+            assert button("Download packet").is_disabled()
+            confirm.check()
+            with page.expect_download() as plan_download:
+                button("Download packet").click()
+            assert Path(plan_download.value.path()).read_bytes()==plan_text.encode()
+            assert draft()==before_plan
+            if os.environ.get("PB_HANDOFF_CAPTURE"):
+                Path(os.environ["PB_HANDOFF_CAPTURE"]+"-plan.txt").write_bytes(plan_text.encode())
             assert not external and not errors,(external,errors)
         browser.close()
     print("PASS: selection and note scope, no hidden draft or source, exact offline download, cleared consent and mobile reflow")

@@ -294,3 +294,11 @@ control. A complete case can return no finding. Case text and notes are
 data, not permissions to act. The request is part of the exact reviewed
 packet; changing its purpose clears review. ProductBrain does not invoke an
 agent, open a repository or apply an agent’s suggestions here.
+
+**Prepare a build plan** adds proposed behavior checks for selected cases
+with a written expectation, audience, condition, and action. Opt in to
+the relevant safeguards to carry expected, protected and forbidden behavior
+together. Missing safeguards remain unknown. Open or incomplete cases are
+listed outside the plan, not substituted with implementation defaults.
+Preview and review the exact packet before downloading. It remains a draft
+proposal, not approval to implement.
