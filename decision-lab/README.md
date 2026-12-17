@@ -190,3 +190,11 @@ with original ProductBrain markup and native scrolling. In the decision editor
 prioritize legible state, fast direct manipulation, and stable keyboard focus
 over animation. Check desktop and phone at each meaningful state, not just the
 top. Preserve a static/reduced-motion rendering and the no-network workspace.
+
+The default **Focus** view keeps the case index next to one editable case.
+**Case**, **Evidence**, and **Choices** only change what is shown. **All cases**
+keeps both cases on the same page. With a baseline selected, the editor shows
+that case's saved outcome beside the working outcome; this doesn't change either
+version. The landing page's earlier-invitation selector is a disposable example,
+not a saved decision or a permission change. Run `python decision-lab/test_desk.py`
+for default-workspace keyboard, comparison, and preservation checks.

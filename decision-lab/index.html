@@ -262,6 +262,57 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
  dialog{border-radius:12px}
 }
 
+
+/* Decision Desk: the case index and working surface share the same data. */
+:root{--paper:#f2efe6;--sheet:#fffdf8;--ink:#242039;--line:#d9d1df;--iris:#4929bd;--wash:#eee7fd;--edge:#7b7188}
+.bar{border-top:3px solid var(--iris);background:var(--paper)}
+.bar-inner{max-width:1530px;min-height:66px}
+.wrap{max-width:1440px;padding-top:clamp(22px,4vw,48px)}
+.editor.working .intro{padding-bottom:12px}
+.editor.working .change{font-weight:470;font-size:clamp(29px,4vw,56px);max-width:100%;resize:vertical}
+.draft-layout[data-mode="focus"]{grid-template-columns:minmax(160px,.62fr) minmax(0,2.35fr) minmax(174px,.68fr);gap:clamp(15px,2.5vw,34px);margin-top:28px}
+.case-navigator{min-width:0;border-top:1px solid var(--ink);padding:13px 0 0;position:sticky;top:14px}
+.desk-index{font-size:11px;font-weight:730;letter-spacing:.12em;color:var(--muted)}
+.case-buttons{border-top:1px solid var(--line);margin-top:11px}
+.case-nav{display:grid;grid-template-columns:28px minmax(0,1fr);gap:6px;align-items:baseline;text-align:left;width:100%;padding:11px 8px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;overflow-wrap:anywhere}
+.case-nav[aria-current="true"]{background:var(--wash);box-shadow:inset 2px 0 var(--iris)}
+.case-nav[aria-current="true"] .desk-num{color:var(--iris)}
+.desk-num{font-variant-numeric:tabular-nums;font-size:11px;color:var(--muted)}
+.desk-name{display:block;min-width:0}
+.desk-name strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:13px;line-height:1.35}
+.desk-name small{display:block;margin-top:3px;color:var(--muted);font-size:11px;font-weight:530}
+.case-nav-note{font-size:12px;color:var(--muted);padding:9px 8px}
+.desk-main{min-width:0}
+.desk-heading{display:flex;align-items:start;justify-content:space-between;gap:6px 10px;flex-wrap:wrap}
+.draft-layout .desk-heading h2{font-size:clamp(26px,3vw,34px);margin:0 0 10px}
+.desk-switch{display:flex;align-items:center;gap:2px;padding:3px;background:#e9e2ed;border-radius:8px;margin-bottom:10px}
+.desk-switch button{min-height:44px;padding:4px 9px;font-size:12px;border:0;border-radius:5px;background:transparent;color:var(--muted)}
+.desk-switch button[aria-pressed=true]{background:var(--sheet);color:var(--ink);box-shadow:0 1px 3px #221a3818}
+.case-direct{grid-column:1/-1;display:flex;gap:4px;flex-wrap:wrap}
+.case-direct button{min-height:44px;padding:4px 10px;border-color:var(--line);font-size:12px;color:var(--iris);background:var(--sheet)}
+.desk-reference{align-self:start;background:var(--wash);padding:10px 12px;border-left:2px solid var(--iris);overflow-wrap:anywhere}
+.case-row:has(.desk-reference:not([hidden])) [data-core-field]:has([data-field="actor"]){grid-column:1/-1}
+.desk-reference [data-desk-before]{white-space:pre-wrap}
+.desk-reference .desk-index{color:var(--iris)}
+.desk-reference p+p{margin-top:3px;font-size:14px}
+.case-direct button[aria-pressed=true]{background:var(--wash);border-color:var(--iris)}
+.case-row:not([data-desk-part="all"]) .case-number{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.case-row[data-desk-part="all"] [data-visual-case]{display:none}
+.case-row:not([data-desk-part="case"]):not([data-desk-part="all"]) :is([data-core-field],.reference-note){display:none}
+.editor.working .change{field-sizing:content;min-height:1.4em;max-height:4.2em}
+.draft-layout[data-mode="focus"] .case-folio:has(.details[open]){border-top:0}
+.draft-layout[data-mode="focus"] .case-row h3{overflow-wrap:anywhere}
+.draft-layout[data-mode="all"] .case-navigator,.draft-layout[data-mode="all"] .case-direct{display:none}
+.draft-layout[data-mode="focus"] .case-row{margin-top:0}
+.draft-layout[data-mode="focus"] .draft-tools{background:none;position:sticky;top:14px;border-inline:0;border-bottom:0;padding-inline:0}
+.draft-layout[data-mode="focus"] .draft-tools h2{font-size:26px}
+.draft-layout[data-mode="focus"] .case-head{border:0}
+.draft-layout[data-mode="focus"] .case-row h3{font:480 clamp(22px,3.2vw,37px)/1.03 var(--display);letter-spacing:-.035em;text-transform:none;color:var(--ink)}
+.draft-layout[data-mode="focus"] .case-row [data-field="outcome"]{background:#f4effd}
+.draft-layout[data-mode="focus"] .case-row [data-state="open"] [data-field="outcome"]{background:#fff5e7}
+@container (max-width:1000px){.draft-layout[data-mode="focus"]{grid-template-columns:minmax(145px,.7fr) minmax(0,2.3fr)}.draft-layout[data-mode="focus"] .draft-tools{grid-column:2;position:static}}
+@container (max-width:720px){.draft-layout[data-mode="focus"]{grid-template-columns:minmax(0,1fr);gap:15px}.case-navigator{position:static;border-top:0;padding:0}.case-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:6px;gap:5px}.case-nav{border:1px solid var(--line)}.case-nav-note{display:none}.draft-layout[data-mode="focus"] .draft-tools{grid-column:auto}}
+
   </style>
 </head>
 <body>
@@ -305,8 +356,20 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <ul class="baseline-outcomes" id="baseline-outcomes" aria-label="Outcomes by case"></ul>
       </section>
       <div id="draft-workspace" class="draft-layout" hidden>
-        <section aria-labelledby="situations-title">
-          <h2 id="situations-title">Customer cases</h2>
+        <nav id="case-navigator" class="case-navigator" aria-label="Navigate customer cases">
+          <p class="desk-index">CASE INDEX</p>
+          <div id="case-buttons" class="case-buttons"></div>
+          <button type="button" id="case-add" class="quiet">+ Duplicate case</button>
+          <p class="case-nav-note" id="case-nav-note"></p>
+        </nav>
+        <section class="desk-main" aria-labelledby="situations-title">
+          <div class="desk-heading">
+            <h2 id="situations-title">Customer cases</h2>
+            <div class="desk-switch" aria-label="Case layout">
+              <button type="button" id="focus-layout" aria-pressed="true">Focus</button>
+              <button type="button" id="all-layout" aria-pressed="false">All cases</button>
+            </div>
+          </div>
           <div id="situations" class="sheet"></div>
           <div class="toolbar"><button class="quiet" type="button" id="contrast">Duplicate case</button></div>
           <details id="rule-check" class="rule-check">
@@ -495,19 +558,28 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
 
   <template id="situation-template">
     <article class="case-row">
-      <div class="case-head"><h3></h3><button class="quiet" type="button" data-pin-case hidden>Pin as unchanged</button></div>
+      <div class="case-head"><h3 tabindex="-1"></h3><button class="quiet" type="button" data-pin-case hidden>Pin as unchanged</button></div>
+      <div class="case-direct" data-case-direct aria-label="Go to case details">
+        <button type="button" data-case-part="case" aria-pressed="true">Case</button>
+        <button type="button" data-case-part="evidence" aria-pressed="false">Evidence</button>
+        <button type="button" data-case-part="notes" aria-pressed="false">Choices</button>
+      </div>
       <p class="minor reference-note" data-reference-note role="status" hidden>Pinned to compare · not verified</p>
-      <div><label>Who is affected?<input data-field="actor" maxlength="400" placeholder="Existing paid editor"></label></div>
-      <div data-state="open"><label>What should happen?<textarea data-field="outcome" rows="1" maxlength="2000" placeholder="Leave open if undecided"></textarea></label><p class="meaning case-status" role="status"></p><button class="quiet jump-comparison" type="button" data-jump-comparison hidden>See comparison</button></div>
+      <div data-core-field><label>Who is affected?<input data-field="actor" maxlength="400" placeholder="Existing paid editor"></label></div>
+      <div class="desk-reference" data-desk-reference hidden>
+        <p class="desk-index">SAVED OUTCOME</p>
+        <p data-desk-before></p>
+      </div>
+      <div data-core-field data-state="open"><label>What should happen?<textarea data-field="outcome" rows="1" maxlength="2000" placeholder="Leave open if undecided"></textarea></label><p class="meaning case-status" role="status"></p><button class="quiet jump-comparison" type="button" data-jump-comparison hidden>See comparison</button></div>
       <div class="case-folio">
-      <details class="details">
+      <details class="details" data-desk-part="case">
         <summary>Starting condition and action</summary>
         <div class="case-details">
           <label>What is already true?<textarea data-field="condition" rows="1" maxlength="2000"></textarea></label>
           <label>What do they do?<textarea data-field="action" rows="1" maxlength="2000"></textarea></label>
         </div>
       </details>
-      <details class="details protection">
+      <details class="details protection" data-desk-part="case">
         <summary>What must stay true?</summary>
         <div class="case-details">
           <label>Keep this<textarea data-protection="keep" rows="1" maxlength="400"></textarea></label>
@@ -515,7 +587,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         </div>
         <p class="minor">A safeguard for this case, not an approved rule.</p>
       </details>
-      <details class="details basis-note">
+      <details class="details basis-note" data-desk-part="evidence">
         <summary>Add a basis</summary>
         <div class="case-details">
           <label>What is it?
@@ -604,7 +676,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <p class="minor" data-passage-status role="status"></p>
         </details>
       </details>
-      <details class="details claim-comparison">
+      <details class="details claim-comparison" data-desk-part="evidence">
         <summary>Compare claims</summary>
         <div class="case-details claim-pair"></div>
         <div class="claim-match">
@@ -625,7 +697,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <p class="minor" role="status" data-claim-result></p>
         </div>
       </details>
-      <details class="details trial-options">
+      <details class="details trial-options" data-desk-part="notes">
         <summary>Try two outcomes</summary>
         <div class="trial-original"><strong>Current draft outcome</strong><span data-original-outcome></span></div>
         <div class="case-details trial-pair">
@@ -641,7 +713,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <div class="toolbar"><button type="button" data-undo-trial hidden>Undo discard</button></div>
         <p class="minor" role="status" data-trial-status></p>
       </details>
-      <details class="details choice-note">
+      <details class="details choice-note" data-desk-part="notes">
         <summary>Record a choice</summary>
         <label>What did you choose?<textarea rows="1" maxlength="1000" data-record-choice="chosen"></textarea></label>
         <label>Why this approach?<textarea rows="1" maxlength="1000" data-record-choice="reason"></textarea></label>
@@ -651,7 +723,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         </div>
         <p class="minor">A draft note. This doesn’t change the outcome or answer open questions.</p>
       </details>
-      <details class="details open-question">
+      <details class="details open-question" data-desk-part="notes">
         <summary>Add an open question</summary>
         <details class="question-sweep">
           <summary>Check for a missing case</summary>
@@ -696,6 +768,20 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const change = document.querySelector("#change");
     const situations = document.querySelector("#situations");
     const contrast = document.querySelector("#contrast");
+    const caseButtons=document.querySelector("#case-buttons");
+    const caseAdd=document.querySelector("#case-add");
+    const caseNavNote=document.querySelector("#case-nav-note");
+    const focusLayout=document.querySelector("#focus-layout");
+    const allLayout=document.querySelector("#all-layout");
+    const deskParts=new Map();
+    let deskMode=new URLSearchParams(location.search).get("layout")==="all"?"all":"focus";
+    function setDesk(mode) {
+      deskMode=mode;
+      renderDesk();
+    }
+    focusLayout.addEventListener("click",()=>setDesk("focus"));
+    allLayout.addEventListener("click",()=>setDesk("all"));
+    caseAdd.addEventListener("click",()=>contrast.click());
     const ruleCheck=document.querySelector("#rule-check");
     const ruleForm=document.querySelector("#rule-check-form");
     const ruleField=name=>ruleForm.elements.namedItem(name);
@@ -1117,6 +1203,72 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       draftCache.set(key,{draft,warning:storageStatus.textContent,saved:!draftSaved.hidden});
       renderBaseline();
     }
+    function renderDesk() {
+      const key=activeDraftKey();
+      const chosen=selectedCases.get(key);
+      const active=draft.cases.some(c=>c.id===chosen)?chosen:draft.cases[0].id;
+      workspace.dataset.mode=deskMode;
+      focusLayout.setAttribute("aria-pressed",String(deskMode==="focus"));
+      allLayout.setAttribute("aria-pressed",String(deskMode==="all"));
+      const baseline=compareVersions.get(key);
+      const history=new Map((baseline?.parsed.cases??[]).map(item=>[item.id,item]));
+      const count=draft.cases.length;
+      if(caseButtons.children.length!==count ||
+         draft.cases.some((item,i)=>caseButtons.children[i]?.dataset.caseNav!==item.id)){
+        caseButtons.replaceChildren();
+        for(const [i,item] of draft.cases.entries()){
+          const button=document.createElement("button");
+          button.type="button";
+          button.className="case-nav";
+          button.dataset.caseNav=item.id;
+          const num=document.createElement("span");
+          num.className="desk-num";
+          num.textContent=String(i+1).padStart(2,"0");
+          const text=document.createElement("span");
+          text.className="desk-name";
+          const title=document.createElement("strong");
+          const state=document.createElement("small");
+          text.append(title,state);
+          button.append(num,text);
+          button.addEventListener("click",()=>{
+            selectedCases.set(key,item.id);
+            renderDesk();
+            const row=Array.from(situations.children).find(c=>c.dataset.caseId===item.id);
+            row?.querySelector("h3").focus();
+          });
+          caseButtons.append(button);
+        }
+      }
+      for(const [i,item] of draft.cases.entries()){
+        const button=caseButtons.children[i];
+        const title=button.querySelector("strong");
+        const note=button.querySelector("small");
+        const state=!item.outcome.trim()?"Outcome open":item.control?"Reference":"Draft outcome";
+        const label=item.actor.trim()||"Case "+(i+1);
+        if(title.textContent!==label)title.textContent=label;
+        if(note.textContent!==state)note.textContent=state;
+        button.setAttribute("aria-current",String(item.id===active));
+        const row=Array.from(situations.children).find(c=>c.dataset.caseId===item.id);
+        if(!row)continue;
+        row.hidden=deskMode==="focus" && item.id!==active;
+        const part=deskMode==="focus"?(deskParts.get(key+"."+item.id)??"case"):"all";
+        row.dataset.deskPart=part;
+        row.querySelector("[data-visual-case]").textContent=item.actor.trim()||"Case "+(i+1);
+        for(const button of row.querySelectorAll("[data-case-part]"))
+          button.setAttribute("aria-pressed",String(part===button.dataset.casePart));
+        for(const panel of row.querySelectorAll("[data-desk-part]"))
+          panel.hidden=part!=="all" && panel.dataset.deskPart!==part;
+        const prior=history.get(item.id);
+        const before=row.querySelector("[data-desk-before]");
+        const field=row.querySelector("[data-desk-reference]");
+        field.hidden=!baseline || part!=="case";
+        const value=prior?(prior.outcome.trim()?prior.outcome:"No outcome entered"):"No case in the saved version";
+        if(before.textContent!==value)before.textContent=value;
+      }
+      caseAdd.hidden=count>=2;
+      contrast.hidden=count>=2 || deskMode==="focus";
+      caseNavNote.textContent=count===1?"1 case":count+" cases";
+    }
     function refreshControls() {
       for (const [index,card] of Array.from(situations.children).entries()) {
         const item=draft.cases[index];
@@ -1138,13 +1290,28 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         const card = template.content.firstElementChild.cloneNode(true);
         const title = card.querySelector("h3");
         title.id = "situation-" + item.id;
-        title.textContent = "Situation " + (index + 1);
+        const number=document.createElement("span");
+        number.className="case-number";
+        number.textContent="Situation "+(index+1);
+        const visual=document.createElement("span");
+        visual.dataset.visualCase="";
+        visual.setAttribute("aria-hidden","true");
+        title.append(number,visual);
         card.setAttribute("aria-labelledby",title.id);
         card.dataset.caseId=item.id;
         const jump=card.querySelector("[data-jump-comparison]");
         jump.hidden=baselineBand.hidden;
         jump.addEventListener("click",()=>baselineTitle.focus());
         card.addEventListener("focusin",()=>selectedCases.set(activeDraftKey(),item.id));
+        for(const shortcut of card.querySelectorAll("[data-case-part]")){
+          shortcut.addEventListener("click",()=>{
+            const chosen=shortcut.dataset.casePart;
+            deskParts.set(activeDraftKey()+"."+item.id,chosen);
+            renderDesk();
+            const preferred=chosen==="case"?"[data-desk-part=case]":chosen==="evidence"?".basis-note":".open-question";
+            card.querySelector(preferred).open=true;
+          });
+        }
         const status = card.querySelector(".case-status");
         const outcome = card.querySelector('[data-field="outcome"]');
         status.id = "outcome-status-" + item.id;
@@ -1210,6 +1377,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       });
       refreshControls();
       updateOriginSignals();
+      renderDesk();
     }
     function mountOrigin(basis,item) {
       const panel=basis.querySelector(".origin-note");
@@ -1612,6 +1780,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
       draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison(),question:blankQuestion(),control:false,trials:blankTrials(),decisionNote:blankChoice(),timeline:blankTimeline(),receipt:blankReceipt(),citation:null,laterSource:null,origin:blankOrigin()});
+      selectedCases.set(activeDraftKey(),draft.cases.at(-1).id);
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -1698,6 +1867,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     });
     function installDraft(next,base=null,selectedCase=null) {
       resetRuleTest();
+      deskParts.clear();
       const key=activeDraftKey();
       if(base)revisionBases.set(key,base);
       else revisionBases.delete(key);
@@ -1959,6 +2129,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       for(const jump of situations.querySelectorAll("[data-jump-comparison]"))jump.hidden=!value;
       baselineVersion.textContent=value ? "Baseline: "+versionTitleText(value.index,value.parsed.change) : "";
       renderOutcomes(value);
+      renderDesk();
     }
     chooseBaseline.addEventListener("click",()=>{
       const value=chosenVersion;

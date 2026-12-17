@@ -25,7 +25,7 @@ def new_page(ctx):
             if r.url.startswith(("http:", "https:")) else None)
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.route("http*://**", lambda route: route.abort())
-    page.goto(ENTRY)
+    page.goto(ENTRY + "?layout=all")
     return page, requests, errors
 
 

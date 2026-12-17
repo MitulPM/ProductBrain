@@ -17,6 +17,9 @@ def run():
             page.set_viewport_size({"width": width, "height": 900})
             page.goto(home)
             assert page.get_by_role("heading", name="See what changes.").is_visible()
+            page.get_by_label("Rule for earlier invitations").select_option("new")
+            assert page.locator("#early-result").text_content()=="Can view reports"
+            assert page.get_by_text("Keeps editing",exact=True).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             assert page.evaluate("document.fonts.ready.then(()=>document.fonts.check('400 24px Newsreader'))")
         ink = page.locator(".trace")

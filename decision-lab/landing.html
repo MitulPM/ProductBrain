@@ -10,69 +10,92 @@
 <style>
 @font-face{font-family:Geist;src:url("./fonts/geist-latin.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
 @font-face{font-family:Newsreader;src:url("./fonts/newsreader-latin.woff2") format("woff2");font-style:normal;font-weight:200 800;font-display:swap}
-:root{color-scheme:light;--paper:#f7f5ee;--sheet:#fffcf6;--ink:#252339;--muted:#5d596c;--line:#dcd6e4;--iris:#3d39b9;--wash:#eeecfb;--serif:Newsreader,Georgia,serif;--sans:Geist,system-ui,sans-serif;--settle:cubic-bezier(.16,1,.3,1)}
-*{box-sizing:border-box}html,body{margin:0;background:var(--paper);color:var(--ink)}body{font:16px/1.55 var(--sans);letter-spacing:-.012em;overflow-wrap:anywhere}a{color:inherit;text-underline-offset:.24em}a:focus-visible{outline:3px solid var(--iris);outline-offset:4px}p,h1,h2,h3{margin:0}
-.frame{width:min(100% - clamp(32px,8vw,112px),1264px);margin-inline:auto}.top{border-bottom:1px solid var(--line)}.top .frame,.footer .frame{min-height:74px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.brand{display:inline-flex;gap:9px;align-items:center;text-decoration:none;font-size:17px;font-weight:740;letter-spacing:-.055em}.brand svg{width:31px;height:31px;flex:none}
-.nav{display:flex;gap:12px 24px;align-items:center;flex-wrap:wrap}.nav>a:not(.pill){font-size:14px;text-decoration:none;color:var(--muted)}.nav>a:not(.pill):hover{text-decoration:underline}
-.pill{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:46px;padding:9px 17px;border:1px solid var(--iris);border-radius:999px;background:var(--iris);color:#fff;text-decoration:none;font-weight:650;transition:background .2s var(--settle)}.pill:hover{background:#2c288d}.pill.secondary{color:var(--iris);background:transparent}.pill.secondary:hover{background:var(--wash)}
-.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,.92fr);align-items:center;gap:clamp(24px,5vw,78px);padding-block:clamp(58px,9vw,142px) clamp(44px,8vw,104px)}
-.kicker{font-size:12px;color:var(--iris);font-weight:710;letter-spacing:.12em;text-transform:uppercase}.hero h1{font:460 clamp(52px,7.7vw,112px)/.91 var(--serif);letter-spacing:-.058em;margin:19px 0 22px}.hero h1 span{color:var(--iris)}.hero .deck{max-width:40ch;font-size:clamp(16px,2vw,19px);color:var(--muted)}.actions{margin-top:28px;display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.plate{position:relative;padding:clamp(13px,3vw,30px);border:1px solid #d5cee8;background-color:var(--wash);background-image:radial-gradient(#c5bbde 1px,transparent 1px);background-size:16px 16px;min-width:0;border-radius:27px}
-.plate:before,.plate:after{content:"";display:block;position:absolute;pointer-events:none;width:18px;height:18px;border-color:var(--iris);border-style:solid}.plate:before{inset:9px auto auto 9px;border-width:1px 0 0 1px;border-radius:8px 0 0 0}.plate:after{inset:auto 9px 9px auto;border-width:0 1px 1px 0;border-radius:0 0 8px 0}
-.ledger{position:relative;background:var(--sheet);border:1px solid #b8afd0;border-radius:12px;box-shadow:0 14px 30px #32265a13;overflow:hidden}.ledger header{padding:clamp(14px,3vw,25px);border-bottom:1px solid var(--line)}.ledger h2{font:500 clamp(25px,3.5vw,41px)/1.03 var(--serif);letter-spacing:-.035em;margin-top:8px}.ledger .kicker{font-size:10px}
-.ledger dl{margin:0}.ledger dl div{display:grid;grid-template-columns:1.15fr 1fr;gap:8px;padding:12px clamp(12px,2vw,24px);border-bottom:1px solid var(--line);font-size:14px}.ledger dt{font-weight:650}.ledger dd{margin:0;color:var(--muted)}.ledger dd em{font-style:normal;color:var(--iris);font-weight:640}.ledger footer{font-size:12px;color:var(--muted);padding:12px clamp(12px,2vw,24px)}
-.plot{border-block:1px solid var(--line);background:#f0edf8;padding-block:clamp(38px,6vw,75px)}.plot h2,.close h2{font:470 clamp(38px,6.3vw,82px)/.97 var(--serif);letter-spacing:-.052em;margin-top:10px}.plot .desc{max-width:49ch;color:var(--muted);margin-top:12px}
-.trace{position:relative;margin-top:25px}.trace svg{display:block;width:100%;height:clamp(44px,8vw,100px);overflow:visible}.trace .ghost{stroke:#c5bfd8;stroke-dasharray:.012 .018}.trace .ink{stroke:var(--iris);stroke-dasharray:1;stroke-dashoffset:var(--uninked,0)}
-.steps{padding:0;margin:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,4vw,55px)}.steps li{border-top:1px solid #c1b8d7;padding-top:14px}.steps span{font-size:12px;color:var(--iris);font-weight:720;letter-spacing:.11em}.steps h3{font:510 clamp(22px,2.4vw,36px)/1.08 var(--serif);margin:8px 0}.steps p{font-size:14px;color:var(--muted);max-width:27ch}
-.close{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:22px;align-items:center;padding-block:clamp(52px,9vw,112px)}.close p:not(.kicker){color:var(--muted);max-width:42ch}.close .pill{margin-top:19px}
-.footer{border-top:1px solid var(--line);color:var(--muted);font-size:13px}.footer strong{color:var(--ink)}
-@media(max-width:760px){.hero,.close{grid-template-columns:1fr}.hero{padding-top:49px}.nav>a:not(.pill){display:none}.trace{margin-top:17px}.steps{grid-template-columns:1fr;gap:17px}.steps li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:0 6px;align-items:baseline}.steps h3{margin:0 0 4px}.steps p{grid-column:2;max-width:34ch}.close{gap:14px}}
-@media(prefers-reduced-motion:reduce){.pill{transition:none}.trace .ink{stroke-dashoffset:0}}
+:root{color-scheme:light;--night:#1b152a;--deep:#231934;--desk:#f4eddf;--dust:#d9cce8;--paper:#fffdf8;--ink:#231b32;--iris:#4929bd;--bright:#d2baff;--muted:#60566f;--line:#ded4dc;--mono:ui-monospace,monospace;--serif:Newsreader,Georgia,serif;--sans:Geist,system-ui,sans-serif}
+*{box-sizing:border-box}html,body{margin:0;background:var(--night);color:var(--desk)}body{font:16px/1.55 var(--sans);overflow-wrap:anywhere}a{color:inherit;text-underline-offset:4px}a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #b391ff;outline-offset:4px}h1,h2,p,figure{margin:0}
+.frame{width:min(100% - clamp(32px,8vw,120px),1320px);margin-inline:auto}.brand{display:inline-flex;gap:9px;align-items:center;text-decoration:none;font-size:17px;font-weight:730;letter-spacing:-.045em}.brand svg{width:31px;height:31px;flex:none}
+header.page-head{border-bottom:1px solid #4c3d60}.page-head .frame,footer .frame{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:72px;flex-wrap:wrap}
+.nav{display:flex;align-items:center;gap:20px;flex-wrap:wrap}.nav>a{font-size:14px}.nav>a:not(.cta){text-decoration:none;color:var(--dust)}.nav>a:not(.cta):hover{text-decoration:underline}
+.cta{display:inline-flex;align-items:center;gap:10px;justify-content:center;min-height:46px;padding:9px 16px;border:1px solid var(--bright);background:var(--bright);border-radius:5px;color:var(--night);text-decoration:none;font-weight:680;transition:background .17s,color .17s}.cta:hover{background:var(--desk)}.cta.alt{background:none;color:var(--desk);border-color:#77658b}.cta.alt:hover{background:#3c2d54}.cta svg{flex:none}
+.opening{position:relative;isolation:isolate;overflow:hidden;padding:clamp(46px,7.5vw,106px) 0 clamp(44px,7vw,92px);min-block-size:calc(100svh - 73px)}
+.pattern{position:absolute;z-index:-1;inset:5% 0 auto auto;width:min(80%,1060px);height:78%;color:#8055c0;opacity:.47;pointer-events:none;mask-image:linear-gradient(90deg,transparent,#000 34%)}
+.eyebrow{font:650 11px/1.4 var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--bright)}
+.hero-copy{position:relative;max-width:870px}
+.hero-copy h1{font:440 clamp(54px,8.7vw,132px)/.85 var(--serif);letter-spacing:-.066em;margin:16px 0 21px}.hero-copy h1 em{font-style:normal;color:var(--bright)}
+.hero-copy .deck{font-size:clamp(16px,2vw,20px);color:var(--dust);max-width:49ch}.hero-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:23px 0 34px}
+.stage{background:var(--paper);color:var(--ink);max-width:1110px;margin-inline:0 0;border:1px solid #c8b8dd;border-radius:13px;box-shadow:0 25px 80px #09011585;overflow:hidden}
+.stage-label{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 13px;padding:12px clamp(14px,3vw,28px);background:#eee6f9;border-bottom:1px solid #d2c3e4;color:#4e3975;font:630 11px/1.5 var(--mono);letter-spacing:.065em;text-transform:uppercase}
+.scene-grid{display:grid;grid-template-columns:minmax(0,.83fr) minmax(0,1.2fr);align-items:stretch}
+.scene-control{border-inline-end:1px solid var(--line);padding:clamp(15px,3vw,30px);min-width:0}
+.scene-control h2{font:500 clamp(26px,4vw,53px)/.96 var(--serif);letter-spacing:-.041em;margin-bottom:12px}
+.scene-control label{display:block;color:var(--muted);font-size:13px;font-weight:640;margin-top:12px}
+.scene-control select{width:100%;font:inherit;padding:8px 10px;min-height:42px;margin-top:4px;color:var(--ink);background:var(--paper);border:1px solid #a194a5;border-radius:5px}
+.scene-cases{list-style:none;margin:0;padding:0}.scene-cases li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:12px clamp(14px,3vw,28px);border-bottom:1px solid var(--line);align-items:baseline;font-size:clamp(13px,1.2vw,16px)}
+.scene-cases li:last-child{border:0}.scene-cases span{font-weight:620}.scene-cases strong{font-size:14px;font-weight:620;color:var(--muted)}.scene-cases strong[data-effect="change"]{color:var(--iris)}.scene-cases strong[data-effect="open"]{color:#823f12}
+.proof{background:var(--desk);color:var(--ink);padding:clamp(50px,10vw,144px) 0}.proof .eyebrow,.close .eyebrow{color:var(--iris)}.proof h2,.close h2{font:470 clamp(39px,7.5vw,105px)/.9 var(--serif);letter-spacing:-.054em;margin:10px 0 16px;max-width:13ch}.proof .desc{max-width:46ch;color:var(--muted)}
+.trace{margin:26px 0 13px;color:var(--iris)}.trace svg{display:block;width:100%;height:clamp(48px,8vw,108px);overflow:visible}.trace .ghost{stroke:#af9aca;stroke-dasharray:.014 .021}.trace .ink{stroke:currentColor;stroke-dasharray:1;stroke-dashoffset:var(--uninked,0)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(16px,4vw,54px);padding:0;margin:0;list-style:none}.steps li{border-top:1px solid #bbafc2;padding-top:13px}.steps .eyebrow{display:block}.steps h3{margin:5px 0;font:520 clamp(22px,3vw,34px)/1.08 var(--serif)}.steps p{max-width:29ch;color:var(--muted);font-size:14px}
+.close{padding:clamp(42px,8vw,101px) 0;background:#e8dbfb;color:var(--ink)}.close .frame{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);align-items:end;gap:25px}.close h2{font-size:clamp(40px,6vw,79px)}.close p:not(.eyebrow){max-width:37ch;color:var(--muted);margin-bottom:16px}.close .cta{background:var(--iris);color:white;border-color:var(--iris)}.close .cta:hover{background:#3c1ca0}
+footer .frame{font-size:12px;color:var(--dust)}
+@media(max-width:700px){.nav>a:not(.cta){display:none}.opening{min-block-size:0;padding-top:48px}.hero-copy h1{font-size:clamp(51px,13vw,83px);margin-bottom:16px}.hero-actions{margin:20px 0 22px}.scene-grid,.steps,.close .frame{grid-template-columns:minmax(0,1fr)}.scene-control{border-inline-end:0;border-bottom:1px solid var(--line)}.scene-control h2{font-size:30px;max-width:17ch}.steps li{display:grid;grid-template-columns:30px minmax(0,1fr);column-gap:8px;align-items:baseline}.steps h3{margin-top:0}.steps p{grid-column:2}.pattern{width:95%;height:64%;mask-image:linear-gradient(90deg,transparent,#000 55%)}}
+@media(prefers-reduced-motion:reduce){.cta{transition:none}.trace .ink{stroke-dashoffset:0}}
 </style>
 </head>
 <body>
-<header class="top"><div class="frame">
-<a class="brand" href="landing.html" aria-label="ProductBrain home"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#3d39b9"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="#fff" stroke-width="4.3" fill="none"/><path d="M9 17h4v13H9z" fill="#e4dafa"/></svg>ProductBrain</a>
-<nav class="nav" aria-label="Main"><a href="#walkthrough">How it works</a><a class="pill secondary" href="index.html">Open Decision Lab</a></nav>
+<header class="page-head"><div class="frame">
+<a class="brand" href="landing.html" aria-label="ProductBrain home"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#d2baff"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="#261936" stroke-width="4.3" fill="none"/><path d="M9 17h4v13H9z" fill="#6947b0"/></svg>ProductBrain</a>
+<nav class="nav" aria-label="Main"><a href="#walkthrough">How it works</a><a class="cta alt" href="index.html">Open Decision Lab</a></nav>
 </div></header>
 <main>
-<section class="frame hero" aria-labelledby="title">
-<div><p class="kicker">The decision workspace</p><h1 id="title">See what <span>changes.</span></h1><p class="deck">Before an agent builds the change, decide what should happen for each customer. Compare outcomes, keep the evidence, and leave unanswered cases open.</p>
-<div class="actions"><a class="pill" href="index.html?view=example">Try the guest access example <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 12 12 4M5 4h7v7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div></div>
-<div class="plate"><article class="ledger">
-<header><p class="kicker">Illustrative decision · Guest access</p><h2>Let invited clients see reports.</h2></header>
-<dl><div><dt>New guest</dt><dd><em>Can view reports</em></dd></div><div><dt>Existing paid editor</dt><dd>Keeps editing</dd></div><div><dt>Earlier invitation</dt><dd>Still open</dd></div></dl>
-<footer>One change. Three different consequences.</footer>
-</article></div>
-</section>
-<section class="plot" id="walkthrough" aria-labelledby="how-title"><div class="frame">
-<p class="kicker">From change to handoff</p><h2 id="how-title">Keep the decision trace.</h2><p class="desc">When a condition changes, you can see which outcome moved and which one still needs a decision.</p>
-<div class="trace" aria-hidden="true">
-<svg viewBox="0 0 1080 110" preserveAspectRatio="none" fill="none"><path class="ghost" pathLength="1" vector-effect="non-scaling-stroke" stroke-width="2" d="M0 87H175C253 87 250 31 323 31H523C596 31 581 79 660 79H1080"/><path class="ink" pathLength="1" vector-effect="non-scaling-stroke" stroke-width="2" d="M0 87H175C253 87 250 31 323 31H523C596 31 581 79 660 79H1080"/></svg>
-</div>
-<ol class="steps"><li><span>01</span><h3>Write the change</h3><p>Set the condition and the outcome for each customer case.</p></li><li><span>02</span><h3>Check who’s affected</h3><p>Compare against a saved version. Keep an unchanged case as a control.</p></li><li><span>03</span><h3>Keep the evidence</h3><p>Reopen an exact passage or export a brief for your teammate or agent.</p></li></ol>
+<section class="opening" aria-labelledby="title">
+<svg class="pattern" viewBox="0 0 1000 630" fill="none" aria-hidden="true">
+ <defs><pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M25 0H0v26" stroke="currentColor" stroke-opacity=".36"/></pattern></defs>
+ <rect width="1000" height="630" fill="url(#grid)"/>
+ <g stroke="currentColor"><path d="M48 319H371Q451 319 475 246L510 145Q524 112 569 112H1000"/><path d="M48 319H1000"/><path d="M48 319H371Q451 319 475 386L512 466Q527 500 569 500H1000"/></g>
+ <g fill="#d2baff"><circle cx="378" cy="319" r="5"/><circle cx="650" cy="112" r="4"/><circle cx="650" cy="319" r="4"/><circle cx="650" cy="500" r="4"/></g>
+</svg>
+<div class="frame">
+<div class="hero-copy"><p class="eyebrow">Decision Lab / ProductBrain</p><h1 id="title">See what <em>changes.</em></h1><p class="deck">Decide what should happen for each customer before an agent builds it.</p>
+<div class="hero-actions"><a class="cta" href="index.html?view=example">Try the guest access example <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 12 12 4M5 4h7v7" stroke="currentColor" stroke-width="1.5"/></svg></a></div></div>
+<article class="stage" aria-labelledby="scene-title">
+<div class="stage-label"><span>Decision 01 / Guest access</span><span>Interactive example</span></div>
+<div class="scene-grid"><div class="scene-control"><h2 id="scene-title">Invite a client to see a report.</h2><label id="early-control" hidden>Rule for earlier invitations
+<select id="early-rule"><option value="">Still undecided</option><option value="previous">Keep commenting</option><option value="new">Switch to view-only</option></select></label></div>
+<ul class="scene-cases">
+<li><span>New guest</span><strong data-effect="change">Can view reports</strong></li>
+<li><span>Existing paid editor</span><strong>Keeps editing</strong></li>
+<li><span>Earlier invitation</span><strong data-effect="open" id="early-result" role="status">Still open</strong></li>
+</ul></div></article>
 </div></section>
-<section class="frame close" aria-labelledby="close-title"><div><p class="kicker">Bring one decision</p><h2 id="close-title">Start with the rule you’re changing.</h2></div><div><p>No account needed. The Decision Lab keeps drafts in this tab. Download a private copy if you want to reopen it later.</p><a class="pill" href="index.html">Open Decision Lab <svg aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none"><path d="M4 12 12 4M5 4h7v7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div></section>
+<section class="proof" id="walkthrough" aria-labelledby="how-title"><div class="frame">
+<p class="eyebrow">From change to handoff</p><h2 id="how-title">Keep the decision trace.</h2><p class="desc">Compare a working decision with the version you saved. Inspect what supports it without turning evidence into approval.</p>
+<div class="trace" aria-hidden="true"><svg viewBox="0 0 1080 110" preserveAspectRatio="none" fill="none"><path class="ghost" pathLength="1" vector-effect="non-scaling-stroke" stroke-width="2" d="M0 87H175C253 87 250 31 323 31H523C596 31 581 79 660 79H1080"/><path class="ink" pathLength="1" vector-effect="non-scaling-stroke" stroke-width="2" d="M0 87H175C253 87 250 31 323 31H523C596 31 581 79 660 79H1080"/></svg></div>
+<ol class="steps"><li><span class="eyebrow">01</span><h3>Write the case</h3><p>Name the customer, the condition, and what should happen.</p></li><li><span class="eyebrow">02</span><h3>Check the consequences</h3><p>Compare with a saved version. Keep unanswered cases open.</p></li><li><span class="eyebrow">03</span><h3>Keep the evidence</h3><p>Reopen an exact passage or download a brief for your teammate or agent.</p></li></ol>
+</div></section>
+<section class="close" aria-labelledby="close-title"><div class="frame"><div><p class="eyebrow">Bring a decision</p><h2 id="close-title">Start with the rule you’re changing.</h2></div><div><p>No account needed. Drafts stay in this tab. Download a private copy to keep or reopen one later.</p><a class="cta" href="index.html">Open Decision Lab</a></div></div></section>
 </main>
-<footer class="footer"><div class="frame"><strong>ProductBrain</strong><span>Early prototype · Files stay yours</span></div></footer>
+<footer><div class="frame"><strong>ProductBrain</strong><span>Early prototype / Local workspace</span></div></footer>
 <script>
 (() => {
-  const trace = document.querySelector(".trace");
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let frame = 0;
-  const draw = () => {
-    frame = 0;
-    if (reduced.matches) return trace.style.removeProperty("--uninked");
-    const start = innerHeight * .90;
-    const finish = innerHeight * .25;
-    const t = Math.min(1, Math.max(0, (start - trace.getBoundingClientRect().top) / (start - finish)));
-    trace.style.setProperty("--uninked", String(1 - t * t * (3 - 2 * t)));
+  const input=document.querySelector("#early-rule"), result=document.querySelector("#early-result");
+  document.querySelector("#early-control").hidden=false;
+  input.addEventListener("change",()=>{
+    const choice=input.value;
+    result.textContent=choice==="previous"?"Keeps commenting":choice==="new"?"Can view reports":"Still open";
+    result.dataset.effect=choice==="new"?"change":choice==="previous"?"same":"open";
+  });
+  const trace=document.querySelector(".trace"), reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  let ticket=0;
+  const draw=()=>{
+    ticket=0;
+    if(reduced.matches)return trace.style.removeProperty("--uninked");
+    const start=innerHeight*.92, stop=innerHeight*.25;
+    const t=Math.min(1,Math.max(0,(start-trace.getBoundingClientRect().top)/(start-stop)));
+    trace.style.setProperty("--uninked",String(1-t*t*(3-2*t)));
   };
-  const queue = () => { if (!frame) frame = requestAnimationFrame(draw); };
-  addEventListener("scroll", queue, {passive:true});
-  addEventListener("resize", queue);
-  reduced.addEventListener("change", queue);
+  const queue=()=>{ if(!ticket)ticket=requestAnimationFrame(draw); };
+  addEventListener("scroll",queue,{passive:true});
+  addEventListener("resize",queue);
+  reduced.addEventListener("change",queue);
   queue();
 })();
 </script>
