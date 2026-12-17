@@ -325,3 +325,13 @@ cancellation, and retrieving the right reminder policy does not guarantee
 the correct next-versus-series verdict. The real recovery conflict is a
 positive control. These tests describe recorded failure modes using fictional
 fixtures; they do not rerun a model, change ranking, or score a holdout.
+
+**Decision sources** lets a draft use only explicitly chosen local text/
+Markdown notes or verified versions from the current product. Draft contents,
+saved history, and user approval are not modified. Versions show a number
+until explicitly allowed; other products are not scanned. Unsupported or
+oversized notes are rejected before their bytes are read. In this increment
+the dialog defines the source boundary; no ranking or model runs. Removals,
+product and draft changes, and a page reload clear the applicable scope.
+Run `python decision-lab/test_source_scope.py` for the offline authorization,
+isolation, keyboard, and reflow checks.

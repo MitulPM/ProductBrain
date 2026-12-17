@@ -133,6 +133,12 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 #selected-edit-fields label span{min-width:0;overflow-wrap:anywhere}
 .selected-edit-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
 .selected-edit-pair p{margin:0;padding:9px 10px;background:var(--wash);font-size:13px}
+#context-dialog h3{font-size:15px;margin:16px 0 6px}
+.context-roster{list-style:none;padding:0;margin:7px 0 12px}
+.context-roster li{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;padding:7px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.context-roster li button{flex:none}
+.context-roster li:only-child:empty{display:none}
+#context-status:empty{display:none}
 #share-purpose{margin-bottom:12px}
 #share-case-picker{border:0;padding:0;margin:0 0 12px}
 .share-case-row{border-top:1px solid var(--line);padding:6px 0}
@@ -602,6 +608,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           <div class="toolbar">
             <button class="quiet" type="button" id="brief-preview">Preview brief</button>
             <button class="quiet" type="button" id="share-preview">Share selected cases</button>
+            <button class="quiet" type="button" id="choose-context" aria-haspopup="dialog">Decision sources</button>
             <button class="quiet" type="button" id="view-versions">Saved versions</button>
           </div>
         </section>
@@ -655,6 +662,19 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       <button type="button" id="keep-version">Keep a version in this tab</button>
     </div>
     <p class="minor" id="revision-save-status" role="status"></p>
+  </dialog>
+  <dialog id="context-dialog" aria-labelledby="context-title">
+    <h2 id="context-title">Decision sources</h2>
+    <p>Choose the notes or versions this decision may look at. Nothing is uploaded or added to the draft.</p>
+    <h3>Local notes</h3>
+    <p class="minor">Text or Markdown, up to 8 KB each. Selections clear if you switch products, replace the draft, or reload.</p>
+    <button type="button" id="context-pick-file">Choose a note</button>
+    <input type="file" id="context-file" accept=".txt,.md,text/plain,text/markdown" hidden>
+    <ul id="context-notes" class="context-roster" aria-label="Allowed notes"></ul>
+    <h3>Versions in this product</h3>
+    <ul id="context-versions" class="context-roster" aria-label="Available saved versions"></ul>
+    <p class="minor" id="context-status" role="status"></p>
+    <div class="toolbar"><button type="button" id="close-context" autofocus>Done</button></div>
   </dialog>
   <dialog id="share-packet" aria-labelledby="share-packet-title">
     <h2 id="share-packet-title">Share selected cases</h2>
@@ -1489,6 +1509,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         pendingFile=null;
         discardedTrials.clear();
         products.active=next;
+        clearContextSelection();
         resetRuleTest();
         rememberProducts();
         loadCurrentDraft();
@@ -2252,6 +2273,138 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       downloadText(briefText.value,"text/markdown","productbrain-decision-brief.md");
       brief.close();
     });
+    const contextDialog=document.querySelector("#context-dialog");
+    const contextOpener=document.querySelector("#choose-context");
+    const contextFile=document.querySelector("#context-file");
+    const contextNotes=document.querySelector("#context-notes");
+    const contextVersions=document.querySelector("#context-versions");
+    const contextStatus=document.querySelector("#context-status");
+    const chooseContextFile=document.querySelector("#context-pick-file");
+    const contextLimit=4;
+    let contextSelection=null, contextOperation=0;
+    function currentContext(){
+      if(!contextSelection || contextSelection.scope!==activeDraftKey() || contextSelection.draft!==draft)
+        contextSelection={scope:activeDraftKey(),draft,notes:[],versions:new Map()};
+      return contextSelection;
+    }
+    function clearContextSelection(){
+      contextOperation++;
+      contextSelection=null;
+      contextFile.value="";
+      contextNotes.replaceChildren();
+      contextVersions.replaceChildren();
+      contextStatus.textContent="";
+      if(contextDialog.open)contextDialog.close();
+    }
+    function contextRow(label,action,callback){
+      const row=document.createElement("li");
+      const title=document.createElement("span");
+      title.textContent=label;
+      const button=document.createElement("button");
+      button.type="button";
+      button.className="quiet";
+      button.textContent=action;
+      button.setAttribute("aria-label",action+" "+label);
+      button.addEventListener("click",()=>callback(button));
+      row.append(title,button);
+      return row;
+    }
+    function emptyContextRow(text){
+      const row=document.createElement("li");
+      row.textContent=text;
+      return row;
+    }
+    function renderContext(restore=null){
+      const selection=currentContext();
+      const readCount=selection.notes.length;
+      chooseContextFile.disabled=readCount>=contextLimit;
+      const notes=selection.notes.map(note=>contextRow(note.name,"Remove",()=>{
+        selection.notes=selection.notes.filter(item=>item!==note);
+        renderContext();
+        chooseContextFile.focus();
+        contextStatus.textContent="Note removed from this decision.";
+      }));
+      contextNotes.replaceChildren(...(notes.length?notes:[emptyContextRow("No notes selected.")]));
+      let versions=[];
+      try{versions=readVersions(selection.scope).items;}
+      catch{contextStatus.textContent="Saved versions aren’t available.";}
+      const byId=new Map(versions.map(record=>[record.id,record]));
+      for(const [id,allowed] of selection.versions){
+        const record=byId.get(id);
+        if(!record || allowed.text!==record.text || allowed.digest!==record.digest)selection.versions.delete(id);
+      }
+      const rows=versions.map((record,i)=>{
+        const allowed=selection.versions.get(record.id);
+        const label="Version "+(i+1);
+        const row=contextRow(allowed?versionTitleText(i,allowed.parsed.change):label,allowed?"Remove":"Allow",async button=>{
+          if(allowed){
+            selection.versions.delete(record.id);
+            contextStatus.textContent="Version removed from this decision.";
+            renderContext(record.id);
+            return;
+          }
+          if(selection.versions.size>=contextLimit){
+            contextStatus.textContent="Choose up to four saved versions.";
+            return;
+          }
+          const operation=++contextOperation;
+          button.disabled=true;
+          try{
+            if(await contentDigest(record.text)!==record.digest)throw new Error();
+            if(!contextDialog.open || operation!==contextOperation || currentContext()!==selection)return;
+            const current=readVersions(selection.scope).items.find(item=>item.id===record.id);
+            if(!current || current.text!==record.text || current.digest!==record.digest)throw new Error();
+            selection.versions.set(record.id,{text:record.text,digest:record.digest,parsed:parsedDecision(record.text)});
+            contextStatus.textContent="Version allowed for this decision. No approval implied.";
+            renderContext(record.id);
+          }catch{
+            if(operation===contextOperation && contextDialog.open){
+              contextStatus.textContent="Couldn’t verify this version. It was not allowed.";
+              button.disabled=false;
+            }
+          }
+        });
+        row.dataset.contextVersion=record.id;
+        return row;
+      });
+      contextVersions.replaceChildren(...(rows.length?rows:[emptyContextRow("No saved versions in this product.")]));
+      if(restore)rows.find(row=>row.dataset.contextVersion===restore)?.querySelector("button").focus();
+    }
+    contextOpener.addEventListener("click",()=>{
+      contextStatus.textContent="";
+      renderContext();
+      contextDialog.showModal();
+    });
+    chooseContextFile.addEventListener("click",()=>contextFile.click());
+    contextFile.addEventListener("change",async()=>{
+      const file=contextFile.files?.[0];
+      contextFile.value="";
+      if(!file || !contextDialog.open)return;
+      const selection=currentContext();
+      const operation=++contextOperation;
+      if(selection.notes.length>=contextLimit || !file.size || file.size>sourceLimit || !/\.(txt|md)$/i.test(file.name)){
+        contextStatus.textContent="Choose a nonempty text or Markdown note up to 8 KB.";
+        return;
+      }
+      try{
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        const body=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+        if(!body.trim() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(body))throw new Error();
+        const digest=await bytesDigest(bytes);
+        if(!contextDialog.open || operation!==contextOperation || currentContext()!==selection)return;
+        if(selection.notes.some(note=>note.digest===digest)){
+          contextStatus.textContent="An identical note is already allowed.";
+          return;
+        }
+        selection.notes.push({id:newId(),name:file.name.slice(0,180),body,digest});
+        contextStatus.textContent="Note allowed for this decision.";
+        renderContext();
+      }catch{
+        if(operation===contextOperation && contextDialog.open)contextStatus.textContent="Couldn’t read this note as UTF-8 text. It was not allowed.";
+      }
+    });
+    document.querySelector("#close-context").addEventListener("click",()=>contextDialog.close());
+    contextDialog.addEventListener("close",()=>{contextOperation++;contextOpener.focus();});
     const shareDialog=document.querySelector("#share-packet");
     const shareCases=document.querySelector("#share-case-options");
     const sharePurpose=document.querySelector("#share-purpose");
@@ -2582,6 +2735,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       recoverySave.focus();
     });
     function installDraft(next,base=null,selectedCase=null) {
+      clearContextSelection();
       resetRuleTest();
       deskParts.clear();
       deskRead.clear();
