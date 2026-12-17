@@ -78,6 +78,12 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .case-row textarea{min-height:52px}
 .case-row .details{grid-column:1/-1;min-width:0}
 .details summary{width:fit-content;cursor:pointer;color:var(--iris);font-weight:620;padding:8px 0}
+.claim-box{margin:0;padding:10px 0 0;border:0;min-width:0}
+.claim-box legend{font-weight:650;color:var(--muted)}
+.claim-box label{margin-top:8px}
+.claim-match{margin-top:12px;max-width:45ch}
+.claim-check{display:flex;align-items:center;gap:8px;margin-top:12px}
+.claim-check input{width:20px;min-height:20px;flex:none;accent-color:var(--iris)}
 .case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
 .draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
 .draft-tools p{margin:8px 0}
@@ -216,6 +222,27 @@ dialog .toolbar{margin-top:12px}
         </div>
         <p class="minor">This note doesn’t set the proposed outcome.</p>
       </details>
+      <details class="details claim-comparison">
+        <summary>Compare claims</summary>
+        <div class="case-details claim-pair"></div>
+        <div class="claim-match">
+          <label>Do the claims cover any of the same customers?
+            <select data-claim-scope>
+              <option value="">Not checked</option>
+              <option value="separate">No, different customers</option>
+              <option value="shared">Yes, some customers overlap</option>
+            </select>
+          </label>
+          <label data-claim-overlap hidden>Who is covered by both?
+            <textarea data-overlap-description rows="1" maxlength="320"></textarea>
+          </label>
+          <label class="claim-check" data-claim-review hidden>
+            <input type="checkbox" data-claims-incompatible>
+            Incompatible for these customers
+          </label>
+          <p class="minor" role="status" data-claim-result></p>
+        </div>
+      </details>
     </article>
   </template>
   <script>
@@ -232,7 +259,7 @@ dialog .toolbar{margin-top:12px}
     const fileStatus = document.querySelector("#file-status");
     const filePreview = document.querySelector("#file-preview");
     const fileFormat = "productbrain.decision-lab";
-    const maxBytes = 131072;
+    const maxBytes = 262144;
     let pendingFile = null;
     let reviewedText = "";
     let draftEdits = 0;
@@ -241,7 +268,9 @@ dialog .toolbar{margin-top:12px}
     const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
     const blankBasis = () => ({kind:"",note:""});
     const blankProtection = () => ({keep:"",prevent:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection()});
+    const blankClaim = () => ({scope:"",claim:"",basis:""});
+    const blankComparison = () => ({claims:[blankClaim(),blankClaim()],relation:"",overlap:"",incompatible:false});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection(),comparison:blankComparison()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -249,17 +278,29 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"]};
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"],4:[...caseKeys,"basis","protection","comparison"]};
     const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
+    const claimLimits = {scope:320,claim:400,basis:400};
+    const isClaim = value => hasKeys(value,Object.keys(claimLimits)) &&
+      Object.entries(claimLimits).every(([key,limit])=>isText(value[key],limit));
+    const readyForClaimReview = cmp => cmp.relation==="shared" && cmp.overlap.trim() &&
+      cmp.claims.every(row=>Object.keys(claimLimits).every(key=>row[key].trim())) &&
+      cmp.claims[0].claim.trim().toLowerCase()!==cmp.claims[1].claim.trim().toLowerCase();
+    const isComparison = cmp => hasKeys(cmp,["claims","relation","overlap","incompatible"]) &&
+      ["","separate","shared"].includes(cmp.relation) && isText(cmp.overlap,320) &&
+      Array.isArray(cmp.claims) && cmp.claims.length===2 && cmp.claims.every(isClaim) &&
+      typeof cmp.incompatible==="boolean" && (!cmp.incompatible || readyForClaimReview(cmp));
     const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
-      (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection));
+      (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection)) && (version<4 || isComparison(c.comparison));
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
-    const supportedVersions = [1,2,3];
-    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection()}))});
+    const supportedVersions = [1,2,3,4];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection(),comparison:c.comparison??blankComparison()}))});
     const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
+    const hasComparison = c => !!(c.comparison.relation || c.comparison.overlap ||
+      c.comparison.claims.some(row=>Object.values(row).some(Boolean)));
     let draft = {change:"", cases:[newCase()]};
     const editor = document.querySelector("#editor");
     const workspace = document.querySelector("#draft-workspace");
@@ -279,7 +320,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c));
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c) || hasComparison(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -376,13 +417,72 @@ dialog .toolbar{margin-top:12px}
         basisKind.addEventListener("change",()=>{item.basis.kind=basisKind.value;showBasis();persist();});
         basisNote.addEventListener("input",()=>{item.basis.note=basisNote.value;showBasis();persist();});
         showBasis();
+        mountClaimComparison(card,item);
         situations.append(card);
       });
+    }
+    function mountClaimComparison(card,item) {
+      const panel=card.querySelector(".claim-comparison");
+      const summary=panel.querySelector("summary");
+      const pair=panel.querySelector(".claim-pair");
+      const scope=panel.querySelector("[data-claim-scope]");
+      const overlap=panel.querySelector("[data-overlap-description]");
+      const review=panel.querySelector("[data-claims-incompatible]");
+      const result=panel.querySelector("[data-claim-result]");
+      const cmp=item.comparison;
+      panel.open=hasComparison(item);
+      scope.value=cmp.relation;
+      overlap.value=cmp.overlap;
+      const update=()=>{
+        const compatibleCheck=!!readyForClaimReview(cmp);
+        overlap.closest("label").hidden=cmp.relation!=="shared";
+        review.closest("label").hidden=!compatibleCheck;
+        review.checked=cmp.incompatible;
+        summary.textContent=cmp.incompatible?"Claims marked in conflict":"Compare claims";
+        const message=cmp.relation==="separate"?"Different customers. No shared conflict.":cmp.incompatible?
+          "Marked in conflict for these customers. Your draft outcome is unchanged.":
+          cmp.relation==="shared"?"Check that the claims disagree for the same customers before marking a conflict.":
+          "No conflict marked. Check who each claim applies to.";
+        if(result.textContent!==message) result.textContent=message;
+      };
+      const labels={scope:"Applies to",claim:"Claim",basis:"Basis"};
+      cmp.claims.forEach((row,i)=>{
+        const group=document.createElement("fieldset");
+        group.className="claim-box";
+        const heading=document.createElement("legend");
+        heading.textContent="Claim "+(i+1);
+        group.append(heading);
+        for(const [key,limit] of Object.entries(claimLimits)){
+          const label=document.createElement("label");
+          label.textContent=labels[key];
+          const input=document.createElement("textarea");
+          input.rows=1;
+          input.maxLength=limit;
+          input.value=row[key];
+          input.addEventListener("input",()=>{
+            row[key]=input.value;
+            if(key==="scope"){
+              cmp.relation="";
+              scope.value="";
+            }
+            cmp.incompatible=false;
+            update();
+            persist();
+          });
+          label.append(input);
+          group.append(label);
+        }
+        pair.append(group);
+      });
+      scope.addEventListener("change",()=>{cmp.relation=scope.value;cmp.incompatible=false;update();persist();});
+      overlap.addEventListener("input",()=>{cmp.overlap=overlap.value;cmp.incompatible=false;update();persist();});
+      review.addEventListener("change",()=>{cmp.incompatible=review.checked&&!!readyForClaimReview(cmp);update();persist();});
+      update();
     }
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection(),comparison:blankComparison()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -403,7 +503,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      const version = draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const version = draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
@@ -438,7 +538,7 @@ dialog .toolbar{margin-top:12px}
       fileMessage("");
       try {
         if (selected.size === 0 || selected.size > maxBytes) {
-          throw new Error("Choose a nonempty Decision Lab file no larger than 128 KB.");
+          throw new Error("Choose a nonempty Decision Lab file no larger than 256 KiB.");
         }
         let packet;
         try {

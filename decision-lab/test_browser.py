@@ -89,7 +89,7 @@ def run():
                     assert card["draft"]["cases"][0]["id"] != card["draft"]["cases"][1]["id"]
                     damaged = [
                         (b"{broken", "Couldn’t read"),
-                        (b" " * 131073, "128 KB"),
+                        (b" " * 262145, "256 KiB"),
                         (data.replace(b'"schemaVersion": 1', b'"schemaVersion": 2'), "doesn’t match"),
                     ]
                     for raw, notice in damaged:
@@ -220,6 +220,47 @@ def run():
                     assert editor.get_by_label("Prevent this").input_value()=="Do not downgrade this editor to a free guest."
                     assert editor.get_by_label("What should happen?").input_value()=="Keeps paid editing access"
                     assert not (protected_requests or protected_errors or saved_requests or saved_errors)
+                    claims, claim_requests, claim_errors = new_page(browser.new_context(accept_downloads=True))
+                    claims.get_by_role("button",name="Add a case").click()
+                    claims.get_by_text("Compare claims",exact=True).click()
+                    one = claims.get_by_role("group",name="Claim 1")
+                    two = claims.get_by_role("group",name="Claim 2")
+                    for group, who, statement, basis_text in (
+                        (one,"Free plan","Can invite guests","Free plan handbook"),
+                        (two,"Business plan","Cannot invite guests","Business plan help article"),
+                    ):
+                        group.get_by_label("Applies to").fill(who)
+                        group.get_by_role("textbox",name="Claim", exact=True).fill(statement)
+                        group.get_by_label("Basis").fill(basis_text)
+                    relationship=claims.get_by_label("Do the claims cover any of the same customers?")
+                    relationship.select_option("separate")
+                    assert claims.get_by_text("Different customers. No shared conflict.").is_visible()
+                    assert not claims.get_by_role("checkbox",name="Incompatible for these customers").is_visible()
+                    two.get_by_label("Applies to").fill("Free plan trials")
+                    assert relationship.input_value()==""
+                    relationship.select_option("shared")
+                    claims.get_by_label("Who is covered by both?").fill("Free plan trial members")
+                    assert not claims.get_by_text("Claims marked in conflict",exact=True).is_visible()
+                    claims.get_by_role("checkbox",name="Incompatible for these customers").check()
+                    assert claims.get_by_text("Claims marked in conflict",exact=True).is_visible()
+                    assert claims.get_by_label("What should happen?").input_value()==""
+                    two.get_by_label("Basis").fill("Free plan trial policy")
+                    assert not claims.get_by_role("checkbox",name="Incompatible for these customers").is_checked()
+                    claims.get_by_role("checkbox",name="Incompatible for these customers").check()
+                    claims.get_by_role("button",name="Review and save file").click()
+                    with claims.expect_download() as claim_file:
+                        claims.get_by_role("button",name="Download decision").click()
+                    v4 = Path(claim_file.value.path()).read_bytes()
+                    packet = json.loads(v4)
+                    assert packet["schemaVersion"]==4
+                    assert packet["draft"]["cases"][0]["comparison"]["incompatible"] is True
+                    restored, restored_requests, restored_errors = new_page(browser.new_context())
+                    restored.locator("#file").set_input_files({"name":"v4.json","mimeType":"application/json","buffer":v4})
+                    restored.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    assert restored.get_by_role("group",name="Claim 1").get_by_label("Basis").input_value()=="Free plan handbook"
+                    assert restored.get_by_role("group",name="Claim 2").get_by_label("Basis").input_value()=="Free plan trial policy"
+                    assert restored.get_by_text("Claims marked in conflict",exact=True).is_visible()
+                    assert not (claim_requests or claim_errors or restored_requests or restored_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

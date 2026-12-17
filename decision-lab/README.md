@@ -39,3 +39,9 @@ Optional case safeguards say what to keep and what to prevent. They stay
 attached to the original case when a new audience is added; they do not
 set, enforce, or approve outcomes. Drafts with safeguards use v3. A draft
 that needs only v1 or v2 still saves in that format. All three can be opened.
+
+Claim comparisons are optional. Each claim has its own condition and basis.
+A conflict appears only after a person identifies the shared audience and marks
+the claims incompatible. Changing a claim or its basis clears that assessment;
+changing a condition also clears the audience check. The proposed outcome is
+never filled from either claim. Saved comparisons use v4; v1–v3 remain readable.
