@@ -21,7 +21,7 @@ def run():
             def button(name): return p.get_by_role("button", name=name, exact=True)
             def expand(locator):
                 if not locator.evaluate("el=>el.open"):
-                    locator.locator("summary").click()
+                    locator.locator(":scope > summary").click()
             def keep(i, title):
                 p.locator("#change").fill(title)
                 button("Review and save file").click()
@@ -111,5 +111,79 @@ def run():
         browser.close()
     print("PASS: explicit same-action exception check, exact quoted safeguard and IDs, date/action/removal gates and keyboard")
 
+def run_grouping():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
+        with browser.new_context(offline=True, viewport={"width":390,"height":900}) as ctx:
+            p = ctx.new_page()
+            p.set_default_timeout(8000)
+            p.goto(ENTRY)
+            def button(name): return p.get_by_role("button", name=name, exact=True)
+            def expand(locator):
+                if not locator.evaluate("el=>el.open"):
+                    locator.locator(":scope > summary").click()
+            p.locator("#change").fill("Fictional access check")
+            button("Add a case").click()
+            main = p.get_by_role("article",name="Situation 1",exact=True)
+            main.get_by_label("Who is affected?").fill("Pilot team")
+            expand(main.locator("[data-field-section]"))
+            main.get_by_label("What do they do?").fill("Invite an editor")
+            main.get_by_label("What should happen?").fill("Invitation is sent")
+            button("Duplicate case").click()
+            case = p.get_by_role("article",name="Situation 2",exact=True)
+            expand(case.locator(".protection"))
+            expand(case.locator(".basis-note"))
+            expand(case.locator(".origin-note"))
+            for i,(title,ref,role) in enumerate((
+                ("Original note","Request CR-91","request"),
+                ("First recap","  Request CR-91  ","reported-policy"),
+                ("Second recap","Request CR-91","observation"),
+                ("Different record","Request cr-91","proposal"),
+            ),1):
+                p.locator("#change").fill(title)
+                case.get_by_label("Who is affected?").fill(title)
+                case.get_by_label("Keep this",exact=True).fill("Exact statement "+str(i))
+                case.get_by_label("Evidence role").select_option(role)
+                case.get_by_label("Origin reference").fill(ref)
+                button("Review and save file").click()
+                button("Keep a version in this tab").click()
+                p.get_by_text(f"Version {i} kept in this tab.",exact=True).wait_for()
+                p.keyboard.press("Escape")
+            records = json.loads(p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1.versions.v1')"))
+            button("Decision sources").click()
+            d = p.get_by_role("dialog",name="Decision sources")
+            for i,title in enumerate(("Original note","First recap","Second recap","Different record"),1):
+                button(f"Allow Version {i}").click()
+                button(f"Remove Version {i} · {title}").wait_for()
+            d.get_by_text("Find an exact reference",exact=True).click()
+            search = d.get_by_role("searchbox")
+            search.fill("Pilot team")
+            search.press("Enter")
+            direct = d.locator("#context-matches > li").first
+            direct.get_by_role("button",name="Check related safeguards").click()
+            groups = direct.get_by_role("list",name="Related safeguards").get_by_role("listitem")
+            assert groups.count() == 2
+            common = groups.filter(has_text="3 references, one recorded origin")
+            assert common.count() == 1
+            for i in range(3):
+                assert records[i]["id"] in common.inner_text()
+                assert f"Keep: Exact statement {i+1}" in common.inner_text()
+            assert records[3]["id"] not in common.inner_text()
+            assert groups.filter(has_text="Different record").count() == 1
+            button("Remove Version 2 · First recap").click()
+            search.press("Enter")
+            direct.get_by_role("button",name="Check related safeguards").click()
+            common = groups.filter(has_text="2 references, one recorded origin")
+            assert common.count() == 1
+            assert "Exact statement 2" not in common.inner_text()
+            assert "First recap" not in common.inner_text()
+            assert records[1]["id"] not in common.inner_text()
+            for width in (320,390,1440):
+                p.set_viewport_size({"width":width,"height":900})
+                assert d.evaluate("el=>el.scrollWidth<=el.clientWidth")
+        browser.close()
+    print("PASS: original plus two derivative recaps use one authored origin and retain exact saved-case references; distinct origin and denied version not conflated")
+
 if __name__ == "__main__":
     run()
+    run_grouping()

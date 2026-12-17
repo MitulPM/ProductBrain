@@ -150,6 +150,8 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 .context-exceptions{margin-top:10px;padding:6px 0 0 10px;border-inline-start:2px solid var(--line)}
 .context-exceptions[hidden]{display:none}
 .context-exceptions ul{padding:0;margin:4px 0 0;list-style:none}
+.context-exceptions .origin-evidence{margin-top:8px;padding-inline-start:10px;border-inline-start:1px solid var(--line)}
+.context-exceptions .origin-evidence + .origin-evidence{margin-top:12px}
 .context-matches h4{margin:0;font-size:14px}
 .context-matches p{margin:3px 0;font-size:13px}
 .context-matches pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0;font:inherit;font-size:13px}
@@ -2587,14 +2589,19 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         toggle.setAttribute("aria-expanded",String(!panel.hidden));
         if(panel.hidden)return;
         const cards=loadCases(result.action);
-        const candidates=[];
+        const groups=[], known=new Map();
         for(const {record,index,parsed} of cards)for(const item of parsed.cases){
           if(item.id===result.caseId || ![item.protection.keep,item.protection.prevent].some(value=>value.trim()))continue;
-          if(candidates.length===4)break;
-          candidates.push({item,reference:"Case "+item.id+" · Version "+(index+1)+" · "+record.id});
+          const key=item.origin?.reference.trim().normalize("NFC")||"";
+          let group=key?known.get(key):null;
+          if(!group){
+            group={origin:key?item.origin.reference:"",entries:[]};
+            groups.push(group);
+            if(key)known.set(key,group);
+          }
+          group.entries.push({item,reference:"Case "+item.id+" · Version "+(index+1)+" · "+record.id});
         }
-        list.replaceChildren(...candidates.slice(0,3).map(({item,reference})=>{
-          const entry=document.createElement("li");
+        const renderEntry=(el,{item,reference})=>{
           const title=document.createElement("strong");
           title.textContent=item.actor.trim()||"Saved case";
           const citation=document.createElement("p");
@@ -2606,11 +2613,30 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             item.protection.keep.trim()?"Keep: "+item.protection.keep:"",
             item.protection.prevent.trim()?"Prevent: "+item.protection.prevent:""
           ].filter(Boolean).join("\n");
-          entry.append(title,citation,quote);
-          return entry;
+          el.append(title,citation,quote);
+        };
+        list.replaceChildren(...groups.slice(0,3).map(group=>{
+          const node=document.createElement("li");
+          if(group.entries.length===1){
+            renderEntry(node,group.entries[0]);
+          }else{
+            const groupName=document.createElement("strong");
+            groupName.textContent=group.origin;
+            const explanation=document.createElement("p");
+            explanation.className="minor";
+            explanation.textContent=group.entries.length+" references, one recorded origin";
+            node.append(groupName,explanation);
+            for(const entry of group.entries){
+              const detail=document.createElement("div");
+              detail.className="origin-evidence";
+              renderEntry(detail,entry);
+              node.append(detail);
+            }
+          }
+          return node;
         }));
-        notice.textContent=!candidates.length?"No recorded safeguards found in other allowed cases for this action. Not a clearance.":
-          (candidates.length>3?"Showing up to three related safeguards. More are available in the allowed cases. ":"")+
+        notice.textContent=!groups.length?"No recorded safeguards found in other allowed cases for this action. Not a clearance.":
+          (groups.length>3?"Showing up to three groups. More safeguards are available in the allowed cases. ":"")+
           "Check whether these apply. They don’t override this case.";
       });
       row.append(toggle,panel);
