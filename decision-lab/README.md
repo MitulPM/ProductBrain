@@ -213,3 +213,12 @@ changes when updating it.
 The sample download embeds that exact file because a relative attachment link
 opens as text (rather than downloading) in Chromium's `file:` preview.
 The browser test checks the download against the tracked source byte for byte.
+
+The focused workspace opens a populated case as a **decision canvas** after
+reload or import. New cases start in the editor. Select a clause to edit that
+field directly, or use **Edit case** and **Back to canvas**. Existing Evidence,
+Choices, and All cases views remain available. The focused baseline shows
+the current case’s saved outcome; **Show all outcomes** expands the full
+comparison. View and motion changes do not edit a draft, approve intent, or
+infer outcomes. Run `python decision-lab/test_canvas.py` for direct editing,
+keyboard focus, browser storage integrity, motion preference, and reflow.

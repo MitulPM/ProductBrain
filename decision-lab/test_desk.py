@@ -53,6 +53,9 @@ def run():
         assert a.locator("[data-desk-before]").inner_text()=="Keeps editing"
         a.get_by_label("What should happen?").fill("Keeps editing reports")
         assert a.locator("[data-desk-before]").inner_text()=="Keeps editing"
+        assert not page.get_by_role("list",name="Outcomes by case").is_visible()
+        button("Show all outcomes").focus()
+        page.keyboard.press("Enter")
         assert page.get_by_role("list",name="Outcomes by case").get_by_text("Keeps editing reports",exact=True).is_visible()
         button("Clear").click()
         assert not a.locator("[data-desk-before]").is_visible()
