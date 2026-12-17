@@ -533,6 +533,53 @@ def run():
                     assert products.get_by_label("Working decision").input_value()=="UNGROUPED-BASELINE"
                     assert products.evaluate("document.documentElement.scrollWidth<=innerWidth")
                     assert not (products_requests or products_errors)
+                    recovery_ctx=browser.new_context(accept_downloads=True)
+                    recovery_ctx.add_init_script("""(()=>{
+                      const original=Storage.prototype.setItem;
+                      Storage.prototype.setItem=function(key,value){
+                        if(window.failDraftWrites && key.startsWith('productbrain.decision-lab.draft.v1')){
+                          throw new DOMException('Storage full or interrupted','QuotaExceededError');
+                        }
+                        return original.call(this,key,value);
+                      };
+                    })()""")
+                    recovery, recovery_requests, recovery_errors=new_page(recovery_ctx)
+                    recovery.set_viewport_size({"width":390,"height":800})
+                    recovery.get_by_label("What are you changing?").fill("Last valid copy")
+                    recovery.get_by_role("button",name="Add a case").click()
+                    assert recovery.get_by_text("Saved for this tab.").is_visible()
+                    backup=recovery.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")
+                    recovery.evaluate("window.failDraftWrites=true")
+                    recovery.get_by_label("Working decision").fill("Recovery needed | latest")
+                    assert recovery.get_by_label("Working decision").input_value()=="Recovery needed | latest"
+                    assert not recovery.get_by_text("Saved for this tab.").is_visible()
+                    assert recovery.get_by_text("Your edits are still here.",exact=False).is_visible()
+                    assert recovery.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==backup
+                    rescue=recovery.get_by_role("button",name="Save a recovery copy")
+                    rescue.focus()
+                    recovery.keyboard.press("Enter")
+                    packet=recovery.get_by_label("Exact file contents").input_value()
+                    assert "Recovery needed | latest" in packet and "Last valid copy" not in packet
+                    with recovery.expect_download() as dl:
+                        recovery.get_by_role("button",name="Download decision").click()
+                    rescue_bytes=Path(dl.value.path()).read_bytes()
+                    assert rescue_bytes==packet.encode("utf-8")
+                    assert rescue.evaluate("(el)=>el===document.activeElement")
+                    recovery.reload()
+                    assert recovery.get_by_label("What are you changing?").input_value()=="Last valid copy"
+                    recovery.locator("#file").set_input_files({"name":"recovery.json","mimeType":"application/json","buffer":rescue_bytes})
+                    recovery.get_by_role("button",name="Replace draft").click()
+                    assert recovery.get_by_label("Working decision").input_value()=="Recovery needed | latest"
+                    assert recovery.get_by_text("Saved for this tab.").is_visible()
+                    assert not rescue.is_visible()
+                    recovery.evaluate("window.failDraftWrites=true")
+                    recovery.get_by_role("button",name="Products",exact=True).click()
+                    recovery.get_by_label("New product name").fill("Offline planning")
+                    recovery.get_by_role("button",name="Add product").click()
+                    recovery.get_by_label("What are you changing?").fill("Uncategorized first draft text")
+                    assert recovery.get_by_role("button",name="Save a recovery copy").is_visible()
+                    assert recovery.get_by_role("button",name="Add a case").is_visible()
+                    assert not (recovery_requests or recovery_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

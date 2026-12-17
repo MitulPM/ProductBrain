@@ -84,3 +84,9 @@ name. The chooser shows distinct product numbers. Opening a file explicitly
 confirms the destination when a product is active. Both downloads include
 only the current draft, not the product list. This tab is not a backup;
 download a decision file to keep a copy.
+
+The draft shows “Saved for this tab” after a successful browser save.
+If storage is blocked or a write fails, edits stay available in the current
+page and you can review and download a recovery copy without creating a case.
+A failed write does not erase the previous saved draft; a reload restores
+that copy when storage is readable. Files still use the same portable format.

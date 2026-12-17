@@ -58,6 +58,7 @@ blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);marg
 @font-face{font-family:Newsreader;src:url("./fonts/newsreader-latin.woff2") format("woff2");font-style:normal;font-weight:200 800;font-display:swap}
 .bar button{white-space:nowrap}
 .bar-actions{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
+@media(max-width:500px){.bar-actions button.quiet{padding-inline:8px}}
 .product-caption{color:var(--muted);font-size:13px;font-weight:600;overflow-wrap:anywhere;margin:0 0 8px}
 .product-list{list-style:none;margin:14px 0;padding:0;max-height:40vh;overflow:auto}
 .product-list button{display:flex;align-items:center;text-align:left;justify-content:space-between;gap:10px;width:100%;border:0;border-radius:0;border-bottom:1px solid var(--line);background:transparent}
@@ -114,6 +115,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .draft-tools .primary{margin-top:7px}
 .file-notice{margin-top:12px;color:var(--muted);font-size:14px}
 .file-notice.error{color:#85271e}
+.recovery-note{margin:10px 0 0;border-left:2px solid var(--ember);padding:2px 0 2px 10px}
+.recovery-note .file-notice{margin:0}
+.recovery-note button{margin-top:5px}
+#draft-saved{color:var(--pine)}
 .brief-cases{margin:12px 0;max-height:32vh;overflow:auto;padding:0 8px 2px 0}
 .brief-cases h3{margin:8px 0 4px;color:var(--iris);font-size:15px;overflow-wrap:anywhere}
 .brief-cases dl{margin:0 0 12px;display:grid;grid-template-columns:minmax(100px,1fr) minmax(0,2fr);gap:4px 10px;font-size:14px}
@@ -141,6 +146,10 @@ dialog .toolbar{margin-top:12px}
         <p class="product-caption" id="active-product" hidden></p>
         <h1 class="display" id="change-title"><label for="change" id="change-label">What are you changing?</label></h1>
         <textarea id="change" class="change" maxlength="4000" rows="2" placeholder="Let clients comment without buying a seat."></textarea>
+        <div class="recovery-note" id="draft-recovery" hidden>
+          <p id="storage-status" class="file-notice" role="status"></p>
+          <button class="quiet" type="button" id="save-recovery" hidden>Save a recovery copy</button>
+        </div>
         <div class="toolbar blank-actions" id="blank-actions">
           <button class="primary" type="button" id="start">Add a case</button>
           <button class="quiet" type="button" id="try-example">Try an example</button>
@@ -154,13 +163,13 @@ dialog .toolbar{margin-top:12px}
         </section>
         <section class="draft-tools" aria-labelledby="keep-title">
           <h2 id="keep-title">Keep this decision</h2>
+          <p class="minor" id="draft-saved" aria-live="polite" hidden>Saved for this tab.</p>
           <p class="minor">Download a private copy to reopen later.</p>
           <button class="primary" type="button" id="save">Review and save file</button>
           <div><button class="quiet" type="button" id="brief-preview">Preview brief</button></div>
         </section>
       </div>
     </div>
-    <p id="storage-status" class="file-notice" role="status" hidden></p>
     <p id="file-status" class="file-notice" role="status" hidden></p>
 <section class="fixture" id="fixture" hidden aria-labelledby="example-title">
   <div class="eyeline">
@@ -373,6 +382,10 @@ dialog .toolbar{margin-top:12px}
     const situations = document.querySelector("#situations");
     const contrast = document.querySelector("#contrast");
     const storageStatus = document.querySelector("#storage-status");
+    const recoveryBlock = document.querySelector("#draft-recovery");
+    const recoverySave = document.querySelector("#save-recovery");
+    const draftSaved = document.querySelector("#draft-saved");
+    let reviewOpener=null;
     const template = document.querySelector("#situation-template");
     const review = document.querySelector("#review");
     const replace = document.querySelector("#replace");
@@ -494,9 +507,12 @@ dialog .toolbar{margin-top:12px}
       showWorking(true);
       situations.querySelector('[data-field="actor"]').focus();
     });
-    function storageWarning(message) {
-      storageStatus.textContent = message;
-      storageStatus.hidden = !message;
+    function showStorageState(message,saved=false) {
+      const hasDraft=!!(draft.change || hasCases());
+      if(storageStatus.textContent!==message)storageStatus.textContent=message;
+      recoveryBlock.hidden=!message;
+      recoverySave.hidden=!message || !hasDraft;
+      draftSaved.hidden=!!message || !saved || !hasDraft;
     }
     function validCatalog(value) {
       if(!hasKeys(value,["active","items"]) || !Array.isArray(value.items) || value.items.length>productCatalogLimit)return false;
@@ -509,7 +525,7 @@ dialog .toolbar{margin-top:12px}
       const cached=draftCache.get(key);
       if(cached){
         draft=cached.draft;
-        storageWarning(cached.warning);
+        showStorageState(cached.warning,cached.saved);
         return;
       }
       try{
@@ -517,12 +533,12 @@ dialog .toolbar{margin-top:12px}
         const parsed=saved===null ? null : JSON.parse(saved);
         if(saved!==null && !supportedVersions.some(v=>validDraft(parsed,v)))throw new Error("Invalid draft");
         draft=parsed===null ? blankDraft() : normalizeDraft(parsed);
-        storageWarning("");
+        showStorageState("",parsed!==null);
       }catch{
         draft=blankDraft();
-        storageWarning("This browser could not restore the tab draft. You can still edit here or open a decision file.");
+        showStorageState("This browser could not restore the tab draft. You can still edit here or open a decision file.");
       }
-      draftCache.set(key,{draft,warning:storageStatus.textContent});
+      draftCache.set(key,{draft,warning:storageStatus.textContent,saved:!draftSaved.hidden});
     }
     try {
       const saved=sessionStorage.getItem(productCatalogKey);
@@ -614,11 +630,11 @@ dialog .toolbar{margin-top:12px}
         // In-memory editing is always possible even when the browser rejects storage.
         if(products.active!==null && (catalogWarning || !catalogWritable))throw new Error("Product list not saved");
         sessionStorage.setItem(key, JSON.stringify(draft));
-        storageWarning("");
+        showStorageState("",true);
       } catch {
-        storageWarning("This browser couldn’t keep the draft across reloads. Save a decision file to keep it.");
+        showStorageState("This browser couldn’t keep the draft across reloads. Your edits are still here.");
       }
-      draftCache.set(key,{draft,warning:storageStatus.textContent});
+      draftCache.set(key,{draft,warning:storageStatus.textContent,saved:!draftSaved.hidden});
     }
     function refreshControls() {
       for (const [index,card] of Array.from(situations.children).entries()) {
@@ -979,18 +995,22 @@ dialog .toolbar{margin-top:12px}
       render();
       fileMessage("Saved draft opened. Nothing was sent.");
     }
-    document.querySelector("#save").addEventListener("click", () => {
+    function openDecisionReview(event) {
+      reviewOpener=event.currentTarget;
       const version = draft.cases.some(hasDecisionNote) ? 8 : draft.cases.some(hasTrials) ? 7 : draft.cases.some(c=>c.control) ? 6 : draft.cases.some(hasQuestion) ? 5 : draft.cases.some(hasComparison) ? 4 : draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
       const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
       reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
       review.showModal();
-    });
+    }
+    document.querySelector("#save").addEventListener("click",openDecisionReview);
+    recoverySave.addEventListener("click",openDecisionReview);
     document.querySelector("#close-review").addEventListener("click", () => review.close());
     review.addEventListener("close", () => {
       reviewedText = "";
       filePreview.value = "";
-      document.querySelector("#save").focus();
+      reviewOpener?.focus();
+      reviewOpener=null;
     });
     function downloadText(value,type,filename) {
       const url = URL.createObjectURL(new Blob([value],{type:type+";charset=utf-8"}));
