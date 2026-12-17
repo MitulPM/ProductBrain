@@ -5,8 +5,42 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>Decision Lab · ProductBrain</title>
+  <style>
+    :root{color-scheme:light;--paper:#faf9f5;--ink:#202822;--muted:#4e6055;--edge:#c3ccc3;--green:#174f3d;--hint:#edf3ed}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
+    main{max-width:55rem;margin:auto;padding:clamp(1rem,4vw,3rem);overflow-wrap:anywhere}
+    header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;border-bottom:1px solid var(--edge);padding-bottom:.85rem}
+    .brand{font-weight:700;letter-spacing:.02em}.privacy,.hint{color:var(--muted);font-size:.925rem}.privacy{margin:0}
+    h1{font:500 clamp(2.1rem,6.5vw,3.6rem)/1.07 Georgia,serif;letter-spacing:-.04em;margin:2rem 0 .75rem}
+    h2{font:600 1.4rem/1.2 Georgia,serif;margin:0 0 .75rem}p{margin:.5rem 0 1rem}
+    label{display:block;font-weight:650;margin:.8rem 0 .25rem}
+    input,textarea,button{font:inherit;color:inherit}
+    textarea,input:not([type=file]){display:block;width:100%;max-width:100%;padding:.65rem .75rem;background:white;border:1px solid #829185;border-radius:.35rem}
+    textarea{resize:vertical;min-height:4rem}.change{min-height:6rem}
+    button{padding:.55rem .8rem;min-height:2.75rem;border:1px solid var(--edge);border-radius:.35rem;background:white;cursor:pointer;font-weight:650}
+    button.primary{background:var(--green);color:white;border-color:var(--green)}
+    :focus-visible{outline:2px solid var(--green);outline-offset:3px}
+    section{margin-top:2rem}.toolbar{display:flex;gap:.6rem;flex-wrap:wrap;margin:.75rem 0}
+    .example{background:var(--hint);border-left:.2rem solid var(--green);padding:.6rem .9rem;margin-top:1rem}
+    .example p{margin:.15rem 0 .35rem}summary{cursor:pointer;font-weight:650;padding:.2rem 0}
+    [hidden]{display:none!important}
+  </style>
 </head>
 <body>
-  <main><h1>Decision Lab</h1></main>
+  <main>
+    <header><span class="brand">ProductBrain / Decision Lab</span><p class="privacy">Private by default · works offline</p></header>
+    <h1>Design a product change</h1>
+    <p>Write down what should happen to a customer before handing off the work.</p>
+    <section aria-label="Your change">
+      <label for="change">What’s changing?</label>
+      <textarea class="change" id="change" maxlength="4000" aria-describedby="change-hint"></textarea>
+      <p id="change-hint" class="hint">One sentence is enough to start.</p>
+      <details class="example">
+        <summary>See a fictional example</summary>
+        <p>New workspace guests can view reports without buying a seat. Existing paid editors keep editing.</p>
+        <p>Still open: What happens when a guest loses access while offline?</p>
+      </details>
+    </section>
+  </main>
 </body>
 </html>
