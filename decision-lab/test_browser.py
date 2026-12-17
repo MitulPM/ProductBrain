@@ -190,6 +190,36 @@ def run():
                     assert first.get_by_label("What supports this case?").input_value().startswith("Observed:")
                     assert first.get_by_role("textbox",name="What should happen?").input_value()==""
                     assert not (basis_requests or basis_errors or reopened_requests or reopened_errors)
+                    protected, protected_requests, protected_errors = new_page(browser.new_context(accept_downloads=True))
+                    protected.get_by_role("textbox",name="What are you changing?").fill("Let new guests view for free")
+                    protected.get_by_role("button",name="Add a case").click()
+                    editor = protected.get_by_role("article",name="Situation 1")
+                    editor.get_by_role("textbox",name="Who is affected?").fill("Existing paid editor")
+                    editor.get_by_role("textbox",name="What should happen?").fill("Keeps paid editing access")
+                    editor.get_by_text("What must stay true?",exact=True).click()
+                    editor.get_by_label("Keep this").fill("The existing editor keeps the paid seat.")
+                    editor.get_by_label("Prevent this").fill("Do not downgrade this editor to a free guest.")
+                    protected.get_by_role("button",name="Duplicate case").click()
+                    guest = protected.get_by_role("article",name="Situation 2")
+                    guest.get_by_label("Who is affected?").fill("New guest")
+                    guest.get_by_label("What should happen?").fill("Can view for free")
+                    assert guest.get_by_text("What must stay true?",exact=True).is_visible()
+                    assert editor.get_by_label("Keep this").input_value()=="The existing editor keeps the paid seat."
+                    assert editor.get_by_label("What should happen?").input_value()=="Keeps paid editing access"
+                    protected.get_by_role("button",name="Review and save file").click()
+                    with protected.expect_download() as protection_file:
+                        protected.get_by_role("button",name="Download decision").click()
+                    v3 = Path(protection_file.value.path()).read_bytes()
+                    packet = json.loads(v3)
+                    assert packet["schemaVersion"]==3
+                    assert packet["draft"]["cases"][1]["protection"]=={"keep":"","prevent":""}
+                    saved_case, saved_requests, saved_errors = new_page(browser.new_context())
+                    saved_case.locator("#file").set_input_files({"name":"v3.json","mimeType":"application/json","buffer":v3})
+                    saved_case.get_by_text("Saved draft opened.",exact=False).wait_for()
+                    editor = saved_case.get_by_role("article",name="Situation 1")
+                    assert editor.get_by_label("Prevent this").input_value()=="Do not downgrade this editor to a free guest."
+                    assert editor.get_by_label("What should happen?").input_value()=="Keeps paid editing access"
+                    assert not (protected_requests or protected_errors or saved_requests or saved_errors)
                     # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
                     example.set_viewport_size({"width":1280,"height":800})
                     example.get_by_role("button",name="Try an example").click()

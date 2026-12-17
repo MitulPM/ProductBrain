@@ -34,3 +34,8 @@ reported rule, a request, or a suggestion never fills the proposed outcome.
 Case duplication does not copy the basis to a new audience. Drafts with a basis
 save as v2; drafts without one still use v1. The current app can reopen both.
 The earlier v1-only build cannot open a v2 file.
+
+Optional case safeguards say what to keep and what to prevent. They stay
+attached to the original case when a new audience is added; they do not
+set, enforce, or approve outcomes. Drafts with safeguards use v3. A draft
+that needs only v1 or v2 still saves in that format. All three can be opened.

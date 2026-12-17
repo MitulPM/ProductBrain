@@ -190,6 +190,14 @@ dialog .toolbar{margin-top:12px}
           <label>What do they do?<textarea data-field="action" rows="1" maxlength="2000"></textarea></label>
         </div>
       </details>
+      <details class="details protection">
+        <summary>What must stay true?</summary>
+        <div class="case-details">
+          <label>Keep this<textarea data-protection="keep" rows="1" maxlength="400"></textarea></label>
+          <label>Prevent this<textarea data-protection="prevent" rows="1" maxlength="400"></textarea></label>
+        </div>
+        <p class="minor">A safeguard for this case, not an approved rule.</p>
+      </details>
       <details class="details basis-note">
         <summary>Add a basis</summary>
         <div class="case-details">
@@ -232,7 +240,8 @@ dialog .toolbar{margin-top:12px}
     const fields = {actor:400, condition:2000, action:2000, outcome:2000};
     const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2,"0")).join("");
     const blankBasis = () => ({kind:"",note:""});
-    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis()});
+    const blankProtection = () => ({keep:"",prevent:""});
+    const newCase = () => ({id:newId(), actor:"", condition:"", action:"", outcome:"", basis:blankBasis(),protection:blankProtection()});
     const isId = value => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
     const isText = (value, max) => typeof value === "string" && value.length <= max;
     const hasKeys = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
@@ -240,13 +249,17 @@ dialog .toolbar{margin-top:12px}
     const basisKinds = new Set(["","observed","reported-rule","request","suggestion"]);
     const isBasis = b => hasKeys(b,["kind","note"]) && basisKinds.has(b.kind) && isText(b.note,1000);
     const caseKeys = ["id",...Object.keys(fields)];
-    const isCase = (c,version) => hasKeys(c,version===2?[...caseKeys,"basis"]:caseKeys) &&
+    const versionCaseKeys = {1:caseKeys,2:[...caseKeys,"basis"],3:[...caseKeys,"basis","protection"]};
+    const isProtection = value => hasKeys(value,["keep","prevent"]) && isText(value.keep,400) && isText(value.prevent,400);
+    const isCase = (c,version) => hasKeys(c,versionCaseKeys[version]) &&
       isId(c.id) && Object.entries(fields).every(([k,max]) => isText(c[k],max)) &&
-      (version===1 || isBasis(c.basis));
+      (version===1 || isBasis(c.basis)) && (version<3 || isProtection(c.protection));
     const validDraft = (d,version) => hasKeys(d,["change","cases"]) && isText(d.change,4000) && Array.isArray(d.cases) &&
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(c=>isCase(c,version)) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
-    const withBasis = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis()}))});
+    const supportedVersions = [1,2,3];
+    const normalizeDraft = d => ({change:d.change,cases:d.cases.map(c=>({...c,basis:c.basis??blankBasis(),protection:c.protection??blankProtection()}))});
+    const hasProtection = c => !!(c.protection.keep || c.protection.prevent);
     let draft = {change:"", cases:[newCase()]};
     const editor = document.querySelector("#editor");
     const workspace = document.querySelector("#draft-workspace");
@@ -266,7 +279,7 @@ dialog .toolbar{margin-top:12px}
       changeLabel.textContent=visible?"Working decision":"What are you changing?";
     }
     function hasCases() {
-      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note);
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]) || c.basis.kind || c.basis.note || hasProtection(c));
     }
     function hideExample() {
       fixture.hidden=true;
@@ -293,8 +306,8 @@ dialog .toolbar{margin-top:12px}
       const saved = sessionStorage.getItem(storageKey);
       if (saved !== null) {
         const parsed = JSON.parse(saved);
-        if (!validDraft(parsed,1) && !validDraft(parsed,2)) throw new Error("Invalid draft");
-        draft = withBasis(parsed);
+        if (!supportedVersions.some(v=>validDraft(parsed,v))) throw new Error("Invalid draft");
+        draft = normalizeDraft(parsed);
         showWorking(hasCases());
       }
     } catch {
@@ -339,6 +352,18 @@ dialog .toolbar{margin-top:12px}
         }
         showStatus();
         card.querySelector("details").open = !!(item.condition || item.action);
+        const protection = card.querySelector(".protection");
+        const protectionSummary = protection.querySelector("summary");
+        function showProtection() {
+          protectionSummary.textContent = hasProtection(item) ? "Safeguards for this case" : "What must stay true?";
+        }
+        for (const input of protection.querySelectorAll("[data-protection]")) {
+          const field = input.dataset.protection;
+          input.value = item.protection[field];
+          input.addEventListener("input", ()=>{item.protection[field]=input.value;showProtection();persist();});
+        }
+        protection.open = hasProtection(item);
+        showProtection();
         const basis = card.querySelector(".basis-note");
         const basisSummary = basis.querySelector("summary");
         const basisKind = basis.querySelector("[data-basis-kind]");
@@ -357,7 +382,7 @@ dialog .toolbar{margin-top:12px}
     change.addEventListener("input",() => { draft.change = change.value; persist(); });
     contrast.addEventListener("click",() => {
       if (draft.cases.length !== 1) return;
-      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis()});
+      draft.cases.push({...draft.cases[0], id:newId(), basis:blankBasis(),protection:blankProtection()});
       persist();
       render();
       const details=situations.lastElementChild.querySelector("details");
@@ -370,7 +395,7 @@ dialog .toolbar{margin-top:12px}
       fileStatus.hidden = !message;
     }
     function installDraft(next) {
-      draft = withBasis(next);
+      draft = normalizeDraft(next);
       hideExample();
       showWorking(true);
       persist();
@@ -378,9 +403,9 @@ dialog .toolbar{margin-top:12px}
       fileMessage("Saved draft opened. Nothing was sent.");
     }
     document.querySelector("#save").addEventListener("click", () => {
-      const hasBasis = draft.cases.some(c => c.basis.kind || c.basis.note);
-      const portable = hasBasis ? draft : {change:draft.change,cases:draft.cases.map(({basis,...c})=>c)};
-      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:hasBasis?2:1,draft:portable},null,2) + "\n";
+      const version = draft.cases.some(hasProtection) ? 3 : draft.cases.some(c => c.basis.kind || c.basis.note) ? 2 : 1;
+      const portable = {change:draft.change,cases:draft.cases.map(c=>Object.fromEntries(versionCaseKeys[version].map(key=>[key,c[key]])))};
+      reviewedText = JSON.stringify({format:fileFormat,schemaVersion:version,draft:portable},null,2) + "\n";
       filePreview.value = reviewedText;
       review.showModal();
     });
@@ -424,7 +449,7 @@ dialog .toolbar{margin-top:12px}
         }
         if (attempt !== importAttempt) return;
         if (!hasKeys(packet,["format","schemaVersion","draft"]) ||
-            packet.format !== fileFormat || ![1,2].includes(packet.schemaVersion) || !validDraft(packet.draft,packet.schemaVersion)) {
+            packet.format !== fileFormat || !supportedVersions.includes(packet.schemaVersion) || !validDraft(packet.draft,packet.schemaVersion)) {
           throw new Error("This file doesn’t match the Decision Lab file format.");
         }
         if (draftEdits !== startingEdits || draft.change || hasCases()) {
