@@ -209,6 +209,18 @@ function Diagram({ result, layout, selected, onSelect }: {
 }
 
 export default function Graph() {
+  const {search}=useLocation();
+  const params=new URLSearchParams(search);
+  const identity=params.get("identity");
+  const product=params.get("product");
+  if(identity&&product!==null)return <Page title="Graph explorer" actions={<CanonicalDialog key={search}
+    initial={{identity,product,revision:params.get("revision")??""}}/>}>
+    <ActionLink href="/graph">Open graph canvas</ActionLink>
+  </Page>;
+  return <GraphCanvas/>;
+}
+
+function GraphCanvas() {
   const route = useLocation();
   const navigate = useNavigate();
   const [initial] = useState(() => new URLSearchParams(route.search));

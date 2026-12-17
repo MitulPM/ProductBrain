@@ -1,3 +1,4 @@
+import { SourceUpdatePlan } from "./SourceUpdatePlan";
 import { useCanonical } from "./CanonicalKnowledge";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
@@ -71,6 +72,8 @@ export default function Sources() {
       {source.data&&<>
         <h2>{source.data.title??source.data.source_id}</h2>
         <p>Recorded {source.data.recorded_at} · {source.data.version_id}</p>
+        <SourceUpdatePlan key={source.data.version_id} product={product}
+          source={source.data.source_id} version={source.data.version_id}/>
         <pre className="whitespace-pre-wrap break-words">{source.data.text}</pre>
         {source.data.previous_version_id&&<Button onClick={()=>setParams({
           product,version:source.data!.previous_version_id!
@@ -294,20 +297,29 @@ function Reader({version,span,rows,href}:{version:string;span:string;rows:Source
   </article>;
 }
 
+// Match the persisted projection partition when opening the existing legacy reader.
+function legacyProduct(source:Source) {
+  const provenance=source.provenance;
+  return provenance?.review_status==='accepted' && provenance.product_id &&
+    ['entities','claims','relations'].includes(provenance.category??'') ? provenance.product_id : '';
+}
+
 function Revisions({source,revisions,href}:{source:SourceDetail;revisions:Source[];href:(row:Source)=>string}) {
   const {state}=useLocation();
   const [selected,setSelected]=useState('');
   const [compare,setCompare]=useState(false);
   const id=selected||revisions[0]?.version_id||'';
-  if(!revisions.length) return <p>No other versions are stored for this source.</p>;
   return <>
     <h2>Compare revisions</h2>
+    {!revisions.length?<p>No other versions are stored for this source.</p>:<>
     <p>Compare a stored revision with the open version.</p>
     <div className="v7-source-tools"><Choice label="Compare with" value={id} onChange={value=>{setSelected(value);setCompare(false);}}
       options={revisions.map(row=>[row.version_id,`${recorded(row.recorded_at)} · ${row.version_id.slice(0,8)}`])}/>
       <Button onClick={()=>setCompare(true)}>Compare versions</Button></div>
     {compare && <RevisionDiff key={id} source={source} version={id} href={href}/>}
-    <details><summary>Stored versions</summary><ul>{revisions.map(row=><li key={row.version_id}><ActionLink href={href(row)} replace state={state}>{recorded(row.recorded_at)} · {row.version_id.slice(0,8)}</ActionLink></li>)}</ul></details>
+    <details><summary>Stored versions</summary><ul>{revisions.map(row=><li key={row.version_id}><ActionLink href={href(row)} replace state={state}>{recorded(row.recorded_at)} · {row.version_id.slice(0,8)}</ActionLink></li>)}</ul></details></>}
+    <SourceUpdatePlan key={source.version_id} product={legacyProduct(source)}
+      source={source.id} version={source.version_id}/>
   </>;
 }
 

@@ -11,7 +11,7 @@ export type Source = {
   recorded_at: string; text?: string; synthetic: boolean; state?: string | null;
   entities: Record<string, string>; edges: Edge[];
   provenance?: { relative_path?: string; sha256?: string; start_line?: number; end_line?: number;
-    snapshot?: string; epistemic_status?: string; category?: string; item_id?: string };
+    snapshot?: string; epistemic_status?: string; category?: string; item_id?: string; product_id?: string; review_status?: string };
 };
 export type Claim = {claim_text: string; evidence_ids: string[]; kind: string;
   verification_status: string; support_quotes: { evidence_id: string; quote: string }[] };

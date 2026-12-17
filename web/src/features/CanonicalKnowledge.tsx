@@ -47,19 +47,20 @@ export function WorkspaceHealth() {
     </details></section>;
 }
 
-export function CanonicalDialog({button="Find canonical knowledge"}:{button?:string}) {
-  const [open,setOpen]=useState(false);
+type InitialIdentity = {product:string;identity:string;revision:string};
+export function CanonicalDialog({button="Find canonical knowledge",initial}:{button?:string;initial?:InitialIdentity}) {
+  const [open,setOpen]=useState(!!initial);
   return <Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild>
     <Button variant="secondary"><Search aria-hidden="true"/>{button}</Button>
   </DialogTrigger><DialogContent className="max-h-[85dvh] overflow-y-auto break-words sm:max-w-3xl">
     <DialogTitle>Find canonical knowledge</DialogTitle>
     <DialogDescription>Search one product by label, alias or stable identity, then inspect the original record.</DialogDescription>
-    {open&&<CanonicalContents/>}
+    {open&&<CanonicalContents initial={initial}/>}
   </DialogContent></Dialog>;
 }
-function CanonicalContents() {
+function CanonicalContents({initial}:{initial?:InitialIdentity}) {
   const info=useCanonical<Workspace>("workspace",{});
-  const [product,setProduct]=useState<string>();
+  const [product,setProduct]=useState<string|undefined>(initial?.product);
   const partition=product??info.data?.products.find(Boolean)??info.data?.products[0];
   const [term,setTerm]=useState("");
   const [debounced,setDebounced]=useState("");
@@ -67,9 +68,9 @@ function CanonicalContents() {
   const [entityType,setEntityType]=useState("");
   const [recorded,setRecorded]=useState("");
   const [effective,setEffective]=useState("");
-  const [selected,setSelected]=useState<Candidate>();
+  const [selected,setSelected]=useState<Candidate|undefined>(initial&&{identity_id:initial.identity});
   const [after,setAfter]=useState("");
-  const [revision,setRevision]=useState("");
+  const [revision,setRevision]=useState(initial?.revision??"");
   const [evidenceAfter,setEvidenceAfter]=useState("");
   const [evidence,setEvidence]=useState("");
   const [edit,setEdit]=useState<Kind>();

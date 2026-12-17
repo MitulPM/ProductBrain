@@ -20,3 +20,5 @@ Screenshots use the actual workbench with synthetic records.
 ## PB-015 development workbench
 
 Graph explorer's canonical finder supports exact IDs, normalized labels and aliases, typed revisions, scoped historical views and on-demand evidence. **Proposal v2** in Graph Updates uses explicit dependency-safe selection and review. Settings reports migration and freshness status. See the [reviewed identity and v2 workflows](IDENTITY_REVIEW.md).
+
+Use [source update planning](SOURCE_UPDATE_PLANNING.md) from Sources to compare an authorized local snapshot with an exact revision. The plan links direct evidence and relevant canonical records. Review and apply any resulting proposal separately in Graph Updates.

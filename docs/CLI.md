@@ -28,3 +28,5 @@ After explicit migration 3, use `graph review-v2 PATH` in a terminal to inspect 
 
 
 PB-015 development adds terminal `graph review-identity FILE` and `graph receipt-identity FILE`. The former requires explicit interactive confirmation. Both consume an exact single-action document. [Identity action format and workbench alternative](IDENTITY_REVIEW.md).
+
+Compare explicitly supplied local source content with an exact revision using `productbrain --db workspace.sqlite3 source-plan compare.json`. This performs a read-only comparison and reports direct evidence associations. See the [request and batching contract](SOURCE_UPDATE_PLANNING.md).

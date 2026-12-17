@@ -27,6 +27,7 @@ def main():
         commands.add_parser(name)
     commands.add_parser("import").add_argument("path")
     commands.add_parser("source").add_argument("version")
+    commands.add_parser("source-plan", help="Compare a local snapshot without writing knowledge").add_argument("request")
     commands.add_parser("migrate").add_argument("--backup", required=True)
     generated = commands.add_parser("answer")
     generated.add_argument("question")
@@ -67,6 +68,20 @@ def main():
             from .migrations import migrate
 
             result = migrate(args.db, args.backup)
+        elif args.command == "source-plan":
+            from .proposal_v2 import _reject_constant, _strict_object
+            from .source_plan import plan
+
+            with Path(args.request).open("rb") as file:
+                raw = file.read(2_000_001)
+            if len(raw) > 2_000_000:
+                raise ValueError("Planning request exceeds 2 MB")
+            try:
+                request = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_object,
+                                     parse_constant=_reject_constant)
+            except RecursionError:
+                raise ValueError("Planning request is nested too deeply") from None
+            result = plan(args.db, request)
         elif args.command == "answer":
             from .answers import answer
 

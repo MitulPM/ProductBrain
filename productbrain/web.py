@@ -205,6 +205,10 @@ def create_server(store, port=0, *, modern=True):
                 return
             path = urlsplit(self.path).path
             try:
+                if path == "/api/v5/workbench/knowledge/source-plan":
+                    from .source_plan import plan
+                    self.send_json(200, plan(store.path, self.read_json(strict=True)))
+                    return
                 if path.startswith("/api/v5/workbench/review/"):
                     if (self.headers.get("Origin") != f'http://{self.headers.get("Host")}'
                             or self.headers.get("Sec-Fetch-Site") != "same-origin"
@@ -257,6 +261,8 @@ def create_server(store, port=0, *, modern=True):
                     self.send_json(200, run_evaluation())
                 else:
                     self.fail(404, "Endpoint not found.")
+            except LookupUnavailable as error:
+                self.fail_v4(409, error.code, "Canonical planning requires a current, scoped workspace.")
             except ValueError as error:
                 if path.startswith("/api/v4/"):
                     self.fail_v4(400, "invalid_request", str(error))
