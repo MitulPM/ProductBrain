@@ -8,3 +8,23 @@ The existing `productbrain serve` and `productbrain serve --legacy` commands
 and their URLs are unchanged. For side-by-side development, give the workbench
 a disposable database with `productbrain --db /path/to/scratch.sqlite3 serve --legacy`.
 Decision Lab never reads that file.
+
+## Paper & Iris
+
+- **Entry:** one editable question, manual Add a case, and Open decision.
+- **Draft:** editable intent, paired manual cases, and conditions on demand.
+- **Worked example:** fictional Today / Proposed comparison, reversible choices
+  and an exact-passage drawer. This example is isolated: it never modifies the
+  active draft, infers policy, or creates an accepted decision.
+- **File review:** preview exact private bytes before download; explicitly
+  confirm replacement of an existing draft. Files use the existing v1 format.
+
+The native `dialog`, `details`, and form controls keep the standalone entry
+independent of React. The legacy React component family remains unchanged.
+The vendored Latin fonts are the exact files from the already-pinned Fontsource
+dependencies, under the [Geist OFL](../web/public/assets/geist-OFL.txt) and
+[Newsreader OFL](../web/public/assets/newsreader-OFL.txt). Other character sets
+use system fallbacks.
+
+Run the regression with `python decision-lab/test_browser.py` using Playwright
+and installed Chromium. Set `CHROMIUM_PATH` for a non-default executable.

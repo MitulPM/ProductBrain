@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ENTRY = Path(__file__).with_name("index.html").as_uri()
 
 
-def new_page(browser, ctx):
+def new_page(ctx):
     page = ctx.new_page()
     requests = []
     errors = []
@@ -49,18 +49,20 @@ def run():
                 with sync_playwright() as p:
                     browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
                     ctx = browser.new_context(accept_downloads=True)
-                    page, requests, errors = new_page(browser, ctx)
-                    assert page.get_by_label("What’s changing?").input_value() == ""
+                    page, requests, errors = new_page(ctx)
+                    assert page.get_by_label("What are you changing?").input_value() == ""
+                    page.get_by_role("button", name="Add a case").click()
                     case = page.get_by_role("article", name="Situation 1")
                     case.get_by_label("Who is affected?").fill("Existing paid editor")
+                    case.get_by_text("Starting condition and action").click()
                     case.get_by_label("What is already true?").fill("Already holds a paid seat")
                     case.get_by_label("What do they do?").fill("Open a report")
                     assert case.get_by_text("Outcome still open").is_visible()
                     page.reload()
                     assert case.get_by_label("What is already true?").input_value() == "Already holds a paid seat"
-                    page.get_by_label("What’s changing?").fill("Guest access · नमस्ते 🪴")
+                    page.get_by_label("Working decision").fill("Guest access · नमस्ते 🪴")
                     case.get_by_label("What should happen?").fill("Keep editing")
-                    page.get_by_role("button", name="Copy situation to contrast").click()
+                    page.get_by_role("button", name="Duplicate case").click()
                     contrast = page.get_by_role("article", name="Situation 2")
                     assert contrast.get_by_label("What is already true?").evaluate("(node) => node === document.activeElement")
                     contrast.get_by_label("Who is affected?").fill("New guest")
@@ -79,14 +81,14 @@ def run():
                     save.click()
                     reviewed = page.get_by_label("Exact file contents").input_value()
                     with page.expect_download() as info:
-                        page.get_by_role("button", name="Download JSON").click()
+                        page.get_by_role("button", name="Download decision").click()
                     data = Path(info.value.path()).read_bytes()
                     assert data == reviewed.encode("utf-8")
                     card = json.loads(data)
                     assert card["draft"]["cases"][1]["outcome"] == ""
                     assert card["draft"]["cases"][0]["id"] != card["draft"]["cases"][1]["id"]
                     damaged = [
-                        (b"{broken", "isn’t readable"),
+                        (b"{broken", "Couldn’t read"),
                         (b" " * 131073, "128 KB"),
                         (data.replace(b'"schemaVersion": 1', b'"schemaVersion": 2'), "doesn’t match"),
                     ]
@@ -98,20 +100,77 @@ def run():
                     page.locator("#file").set_input_files(imported)
                     page.get_by_role("dialog", name="Replace this tab’s draft?").wait_for()
                     page.get_by_role("button", name="Keep current draft").click()
-                    assert page.get_by_label("What’s changing?").input_value() == "Guest access · नमस्ते 🪴"
-                    fresh, fresh_requests, fresh_errors = new_page(browser, browser.new_context(accept_downloads=True))
-                    assert fresh.get_by_label("What’s changing?").input_value() == ""
+                    assert page.get_by_label("Working decision").input_value() == "Guest access · नमस्ते 🪴"
+                    fresh, fresh_requests, fresh_errors = new_page(browser.new_context(accept_downloads=True))
+                    assert fresh.get_by_label("What are you changing?").input_value() == ""
                     fresh.locator("#file").set_input_files(imported)
                     fresh.get_by_text("Saved draft opened.").wait_for()
-                    assert fresh.get_by_label("What’s changing?").input_value() == "Guest access · नमस्ते 🪴"
+                    assert fresh.get_by_label("Working decision").input_value() == "Guest access · नमस्ते 🪴"
                     fresh.get_by_role("button", name="Review and save file").click()
                     assert json.loads(fresh.get_by_label("Exact file contents").input_value()) == card
+                    example, ex_requests, ex_errors = new_page(browser.new_context())
+                    example.get_by_label("What are you changing?").fill("Keep my actual draft")
+                    example.get_by_role("button", name="Try an example").click()
+                    assert example.get_by_text("Worked example · fictional workspace").is_visible()
+                    for width in (320, 390, 768, 1280, 1440):
+                        example.set_viewport_size({"width":width, "height":800})
+                        assert example.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    new_guest = example.get_by_role("article",name="New guest")
+                    paid = example.get_by_role("article",name="Paid editor")
+                    prior = example.get_by_role("textbox",name="Proposed access for Guest invited yesterday")
+                    assert new_guest.get_by_text("Would change",exact=True).is_visible()
+                    assert paid.get_by_text("Stays the same").is_visible()
+                    basis = paid.get_by_role("button",name="Read access rule")
+                    basis.focus()
+                    example.keyboard.press("Enter")
+                    assert example.get_by_role("dialog").get_by_text("Revision 3",exact=False).is_visible()
+                    example.keyboard.press("Escape")
+                    assert basis.evaluate("(e)=>e===document.activeElement")
+                    example.set_viewport_size({"width":390,"height":800})
+                    example.get_by_role("link",name="See invitation choices").click()
+                    assert example.get_by_role("heading",name="Which rule applies to invitations already sent?").evaluate("(e)=>e===document.activeElement")
+                    example.get_by_role("button",name="Keep commenting").click()
+                    assert prior.input_value()=="Can comment" and prior.evaluate("(e)=>e===document.activeElement")
+                    assert paid.get_by_role("textbox").input_value()=="Can edit"
+                    example.get_by_role("button",name="Undo",exact=True).click()
+                    assert prior.input_value()==""
+                    example.get_by_role("button",name="Decide later").click()
+                    assert prior.input_value()=="" and example.get_by_text("Left open to decide later.").is_visible()
+                    example.get_by_role("button",name="Undo",exact=True).click()
+                    assert example.get_by_text("No answer yet.").is_visible()
+                    example.get_by_role("button",name="Back to draft").click()
+                    assert example.get_by_label("What are you changing?").input_value()=="Keep my actual draft"
+                    assert not ex_requests and not ex_errors, (ex_requests,ex_errors)
+                    unavailable=browser.new_context()
+                    unavailable.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+                      get() { throw new DOMException('Unavailable', 'SecurityError'); }
+                    })""")
+                    blocked, blocked_requests, blocked_errors = new_page(unavailable)
+                    assert blocked.get_by_text("could not restore the tab draft",exact=False).is_visible()
+                    blocked.get_by_role("textbox",name="What are you changing?").fill("A draft without storage")
+                    blocked.get_by_role("button",name="Add a case").click()
+                    assert blocked.get_by_text("couldn’t keep the draft across reloads",exact=False).is_visible()
+                    assert blocked.get_by_role("textbox",name="Working decision").input_value()=="A draft without storage"
+                    legacy_json={"format":"productbrain.decision-lab","schemaVersion":1,
+                                 "draft":{"change":"Old v1 title","cases":[{"id":"1"*32,"actor":"Guest <em>plain</em>",
+                                 "condition":"One active invitation","action":"Open link","outcome":""}]}}
+                    blocked.locator("#file").set_input_files({"name":"old.json","mimeType":"application/json","buffer":json.dumps(legacy_json).encode()})
+                    blocked.get_by_role("button",name="Replace draft").click()
+                    assert blocked.get_by_role("textbox",name="Who is affected?").input_value()=="Guest <em>plain</em>"
+                    assert not blocked.locator("em").count()
+                    assert not blocked_requests and not blocked_errors
+                    # CSS zoom exercises reflow at magnified layouts; not a physical-device review.
+                    example.set_viewport_size({"width":1280,"height":800})
+                    example.get_by_role("button",name="Try an example").click()
+                    for scale in (2,4):
+                        example.evaluate("(scale)=>document.body.style.zoom = scale",scale)
+                        assert example.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     assert not (requests or fresh_requests or errors or fresh_errors), (requests, fresh_requests, errors, fresh_errors)
                     browser.close()
                 assert snapshot(home) == before, "Legacy DB changed while editing an offline Decision Lab card."
             finally:
                 legacy.terminate()
-    print(f"PASS: offline blank-to-file-to-reopen, Unicode, open outcome, independent cases, corrupt and oversized imports, focus return, four widths, zero outbound requests, legacy DB unchanged ({time.monotonic()-start:.2f}s scripted).")
+    print(f"PASS: offline blank-to-file-to-reopen, Unicode, open outcome, independent cases, corrupt and oversized imports, focus return, responsive reflow, fictional example and undo, zero outbound requests, legacy DB unchanged ({time.monotonic()-start:.2f}s scripted).")
 
 
 if __name__ == "__main__":

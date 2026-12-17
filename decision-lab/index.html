@@ -3,69 +3,161 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-  <title>Decision Lab · ProductBrain</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self' data:; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>ProductBrain · Decision Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2040%2040%22%3E%3Crect%20width%3D%2240%22%20height%3D%2240%22%20rx%3D%2211%22%20fill%3D%22%23333bc5%22/%3E%3Cpath%20d%3D%22M9%2010h12a10%2010%200%200%201%200%2020h-3V19h4%22%20stroke%3D%22white%22%20stroke-width%3D%224.3%22%20fill%3D%22none%22/%3E%3Cpath%20d%3D%22M9%2017h4v13H9z%22%20fill%3D%22%23f9c595%22/%3E%3C/svg%3E">
   <style>
-    :root{color-scheme:light;--paper:#faf9f5;--ink:#202822;--muted:#4e6055;--edge:#c3ccc3;--green:#174f3d;--hint:#edf3ed}
-    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.5 system-ui,sans-serif}
-    main{max-width:55rem;margin:auto;padding:clamp(1rem,4vw,3rem);overflow-wrap:anywhere}
-    header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;border-bottom:1px solid var(--edge);padding-bottom:.85rem}
-    .brand{font-weight:700;letter-spacing:.02em}.privacy,.hint{color:var(--muted);font-size:.925rem}.privacy{margin:0}
-    h1{font:500 clamp(2.1rem,6.5vw,3.6rem)/1.07 Georgia,serif;letter-spacing:-.04em;margin:2rem 0 .75rem}
-    h2{font:600 1.4rem/1.2 Georgia,serif;margin:0 0 .75rem}p{margin:.5rem 0 1rem}
-    label{display:block;font-weight:650;margin:.8rem 0 .25rem}
-    input,textarea,button{font:inherit;color:inherit}
-    textarea,input:not([type=file]){display:block;width:100%;max-width:100%;padding:.65rem .75rem;background:white;border:1px solid #829185;border-radius:.35rem}
-    textarea{resize:vertical;min-height:4rem}.change{min-height:6rem}
-    button{padding:.55rem .8rem;min-height:2.75rem;border:1px solid var(--edge);border-radius:.35rem;background:white;cursor:pointer;font-weight:650}
-    button.primary{background:var(--green);color:white;border-color:var(--green)}
-    :focus-visible{outline:2px solid var(--green);outline-offset:3px}
-    section{margin-top:2rem}.toolbar{display:flex;gap:.6rem;flex-wrap:wrap;margin:.75rem 0}
-    .example{background:var(--hint);border-left:.2rem solid var(--green);padding:.6rem .9rem;margin-top:1rem}
-    .example p{margin:.15rem 0 .35rem}summary{cursor:pointer;font-weight:650;padding:.2rem 0}
-    .situations{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr)}
-    @media (min-width:48rem){.situations:has(> article + article){grid-template-columns:repeat(2,minmax(0,1fr))}}
-    .card{border:1px solid var(--edge);border-radius:.55rem;background:#fff;padding:clamp(.75rem,3vw,1.25rem)}
-    .case-status{color:var(--muted);font-size:.925rem;margin:.35rem 0}
-    dialog{width:min(42rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:clamp(.7rem,4vw,1.4rem);border:1px solid var(--edge);border-radius:.6rem;background:var(--paper);color:var(--ink)}
-    dialog::backdrop{background:#20282280}
-    #file-preview{height:min(20rem,45vh);font: .875rem/1.35 ui-monospace,monospace}
-    .error{color:#85271e}
-    [hidden]{display:none!important}
+:root{color-scheme:light;--paper:#f7f6f1;--sheet:#fff;--ink:#20212a;--muted:#5c5c69;--line:#dedee5;--edge:#777789;--iris:#333bc5;--wash:#efeeff;--ember:#8b400f;--apricot:#ffead5;--pine:#216049;--display:Newsreader,Georgia,serif;--ui:Geist,system-ui,sans-serif;--snap:130ms}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 var(--ui);overflow-wrap:anywhere}
+[hidden]{display:none!important}:focus-visible{outline:3px solid var(--iris);outline-offset:3px}
+h1,h2,h3,p{margin:0}button,input,textarea,select{font:inherit;color:inherit}
+button{font-weight:620;cursor:pointer;background:var(--sheet);border:1px solid var(--edge);border-radius:8px;min-height:44px;padding:8px 14px;transition:background var(--snap)}
+button:hover:not(:disabled){background:var(--wash)}button:active:not(:disabled){box-shadow:inset 0 0 0 1px currentColor}button:disabled{cursor:default;color:var(--muted);border-color:var(--line)}
+button.primary{background:var(--iris);border-color:var(--iris);color:#fff}button.primary:hover:not(:disabled){background:#262c9a}
+button.quiet{color:var(--iris);background:transparent;border-color:transparent}button.quiet:hover:not(:disabled){background:var(--wash)}
+button.link{padding-inline:0;background:none;border:0;text-align:left;text-decoration:underline;text-underline-offset:4px;color:var(--iris)}
+input,textarea,select{width:100%;min-width:0;background:var(--sheet);border:1px solid var(--edge);border-radius:8px;padding:.55rem .7rem;min-height:44px;font-size:16px}
+textarea{display:block;resize:vertical}label{display:block;font-weight:620;margin:0 0 6px}
+.bar{background:var(--paper);border-bottom:1px solid var(--line)}
+.bar-inner{max-width:1280px;margin:auto;min-height:72px;padding:12px clamp(16px,4vw,44px);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.brand{display:inline-flex;gap:9px;align-items:center;font-weight:700;font-size:17px;letter-spacing:-.045em;white-space:nowrap}.brand svg{flex:none;width:32px;height:32px}
+.wrap{max-width:1190px;margin:auto;padding:clamp(24px,5vw,54px) clamp(16px,4vw,42px) 56px}
+.section-label{color:var(--muted);font-size:13px;letter-spacing:.005em;font-weight:590}
+.display{font:450 clamp(36px,6vw,56px)/1.04 var(--display);letter-spacing:-.045em;margin:8px 0 12px}
+.dek{color:var(--muted);font-size:16px;max-width:65ch}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.eyeline{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,280px);gap:clamp(20px,4vw,40px);align-items:start;margin-top:32px}
+.sheet{min-width:0;background:var(--sheet);border-top:2px solid var(--ink)}
+.legend,.compare{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.75fr) minmax(0,1fr);gap:16px;padding:12px 16px;align-items:start}
+.legend{color:var(--muted);font-size:13px;font-weight:650;border-bottom:1px solid var(--line)}
+.compare{padding-block:18px;border-bottom:1px solid var(--line)}
+.compare h3{font-size:15px;line-height:1.35}.descriptor,.minor{display:block;color:var(--muted);font-size:13px;margin-top:3px}
+.value textarea{margin:0;field-sizing:content;min-height:44px;max-height:8lh;resize:vertical}.meaning{display:block;margin-top:5px;font-size:13px;font-weight:650;color:var(--muted)}
+[data-state=changed] .meaning{color:var(--iris)}[data-state=same] .meaning{color:var(--pine)}[data-state=open] .meaning{color:var(--ember)}
+[data-state=changed] .value textarea{background:var(--wash);border-color:var(--iris)}
+[data-state=open] .value textarea{background:#fff9f1}
+.mobile-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.margin{min-width:0;border-top:2px solid var(--ember);padding:13px 0}
+.margin h2{font:450 28px/1.12 var(--display);letter-spacing:-.027em;margin:5px 0 10px}
+.margin .choices{display:grid;gap:7px}.margin .choices button{text-align:left}
+.choices button[aria-pressed=true]{border-color:var(--iris);color:var(--iris);background:var(--wash)}
+.margin .question-label{color:var(--ember);font-weight:670;font-size:13px}
+.conclusion{margin-top:12px;color:var(--muted);font-size:14px;min-height:2rem}
+.comparison-summary{margin-top:12px;font-size:13px;color:var(--muted)}
+dialog{width:min(41rem,calc(100% - 24px));max-height:calc(100% - 24px);padding:clamp(16px,4vw,30px);border:1px solid var(--line);border-radius:10px;background:var(--sheet);color:var(--ink)}
+dialog::backdrop{background:#29283c45}dialog h2{font:450 28px/1.1 var(--display);margin-bottom:12px}dialog p{margin-bottom:14px}
+dialog.evidence{margin:0 0 0 auto;min-height:100%;width:min(370px,100%);border-radius:0}
+blockquote{background:var(--wash);border-inline-start:3px solid var(--iris);margin:14px 0;padding:16px;font:450 22px/1.35 var(--display)}
+.sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:760px){.layout{grid-template-columns:minmax(0,1fr);gap:20px}.margin{padding-bottom:0}}
+@media(max-width:520px){.bar-inner{min-height:60px}.legend{display:none}.compare{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);padding:13px 12px;gap:10px}.compare .who{grid-column:1/-1}.mobile-label{display:block;position:static;width:auto;height:auto;clip:auto;white-space:normal;color:var(--muted);font-size:13px;margin:0 0 3px}.layout{margin-top:20px}.wrap{padding-top:24px}dialog.evidence{width:100%}}
+@media(prefers-reduced-motion:reduce){:root{--snap:0ms}}
+
+@font-face{font-family:Geist;src:url("./fonts/geist-latin.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+@font-face{font-family:Newsreader;src:url("./fonts/newsreader-latin.woff2") format("woff2");font-style:normal;font-weight:200 800;font-display:swap}
+.bar button{white-space:nowrap}
+.fixture-jump,.row-undo{display:none}
+@media(max-width:760px){.fixture-jump,.row-undo{display:inline-flex;align-items:center}.fixture .eyeline #undo-example{display:none}}
+.fixture-jump{color:var(--iris);text-underline-offset:4px;min-height:44px}
+.row-undo{justify-self:start;align-self:start;margin-top:4px}
+button.quiet:disabled{color:var(--muted);opacity:.7}
+.editor:not(.working){max-width:690px;margin:clamp(10px,7vh,55px) auto 0}
+.editor .intro{padding-bottom:20px}
+.editor .change{margin-top:19px;min-height:116px;background:var(--sheet)}
+.editor.working .intro{padding-bottom:12px}
+.editor.working .change{margin-top:8px;min-height:4rem;border-color:var(--line);font:450 clamp(24px,4vw,38px)/1.16 var(--display);letter-spacing:-.03em;max-width:840px}
+.editor.working .change:hover{border-color:var(--edge)}
+.editor .blank-actions{margin-top:14px}
+.draft-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(185px,245px);gap:28px;margin-top:18px;align-items:start}
+.draft-layout h2{font:450 27px/1.12 var(--display);letter-spacing:-.02em;margin-bottom:12px}
+.case-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:16px 24px;padding:16px;border-bottom:1px solid var(--line)}
+.case-row h3{grid-column:1/-1;color:var(--muted);font-size:13px;font-weight:650}
+.case-row label{margin-bottom:4px;font-size:14px}
+.case-row input,.case-row textarea{font-weight:400}
+.case-row textarea{min-height:52px}
+.case-row .details{grid-column:1/-1;min-width:0}
+.details summary{width:fit-content;cursor:pointer;color:var(--iris);font-weight:620;padding:8px 0}
+.case-details{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:8px}
+.draft-tools{padding-top:8px;border-top:2px solid var(--line);min-width:0}
+.draft-tools p{margin:8px 0}
+.draft-tools .primary{margin-top:7px}
+.file-notice{margin-top:12px;color:var(--muted);font-size:14px}
+.file-notice.error{color:#85271e}
+#file-preview{height:min(18rem,40vh);font: .825rem/1.38 ui-monospace,monospace}
+dialog .toolbar{margin-top:12px}
+@media(max-width:840px){.draft-layout{grid-template-columns:minmax(0,1fr);gap:20px}}
+@media(max-width:560px){.case-row{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 12px}.case-details{grid-template-columns:minmax(0,1fr)}.draft-layout{gap:14px}}
+
   </style>
 </head>
 <body>
-  <main>
-    <header><span class="brand">ProductBrain / Decision Lab</span><p class="privacy">Private by default · works offline</p></header>
-    <h1>Design a product change</h1>
-    <p>Write down what should happen to a customer before handing off the work.</p>
-    <section aria-label="Your change">
-      <label for="change">What’s changing?</label>
-      <textarea class="change" id="change" maxlength="4000" aria-describedby="change-hint"></textarea>
-      <p id="change-hint" class="hint">One sentence is enough to start.</p>
-      <details class="example">
-        <summary>See a fictional example</summary>
-        <p>New workspace guests can view reports without buying a seat. Existing paid editors keep editing.</p>
-        <p>Still open: What happens when a guest loses access while offline?</p>
-      </details>
-    </section>
-    <section aria-labelledby="situations-title">
-      <h2 id="situations-title">Customer situations</h2>
-      <p class="hint">Start with a concrete example. An empty outcome stays open.</p>
-      <div id="situations" class="situations"></div>
-      <div class="toolbar"><button type="button" id="contrast">Copy situation to contrast</button></div>
-      <p id="storage-status" class="hint" role="status" hidden></p>
-    </section>
-    <section aria-labelledby="keep-title">
-      <h2 id="keep-title">Keep this decision</h2>
-      <p class="hint">Save a private file to reopen later. Your draft is not approved policy.</p>
-      <div class="toolbar">
-        <button class="primary" type="button" id="save">Review and save file</button>
-        <button type="button" id="open">Open saved file</button>
-        <input id="file" type="file" accept=".json,application/json" hidden>
+  <header class="bar"><div class="bar-inner">
+    <div class="brand"><svg viewBox="0 0 40 40" fill="none" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#333bc5"/><path d="M9 10h12a10 10 0 0 1 0 20h-3V19h4" stroke="white" stroke-width="4.3"/><path d="M9 17h4v13H9z" fill="#f9c595"/></svg><span>ProductBrain</span></div>
+    <button class="quiet" type="button" id="open">Open decision</button>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+  </div></header>
+  <main class="wrap">
+    <div class="editor" id="editor">
+      <section class="intro">
+        <h1 class="display" id="change-title"><label for="change" id="change-label">What are you changing?</label></h1>
+        <textarea id="change" class="change" maxlength="4000" rows="2" placeholder="Let clients comment without buying a seat."></textarea>
+        <div class="toolbar blank-actions" id="blank-actions">
+          <button class="primary" type="button" id="start">Add a case</button>
+          <button class="quiet" type="button" id="try-example">Try an example</button>
+        </div>
+      </section>
+      <div id="draft-workspace" class="draft-layout" hidden>
+        <section aria-labelledby="situations-title">
+          <h2 id="situations-title">Customer cases</h2>
+          <div id="situations" class="sheet"></div>
+          <div class="toolbar"><button class="quiet" type="button" id="contrast">Duplicate case</button></div>
+        </section>
+        <section class="draft-tools" aria-labelledby="keep-title">
+          <h2 id="keep-title">Keep this decision</h2>
+          <p class="minor">Download a private copy to reopen later.</p>
+          <button class="primary" type="button" id="save">Review and save file</button>
+        </section>
       </div>
-      <p id="file-status" role="status" hidden></p>
+    </div>
+    <p id="storage-status" class="file-notice" role="status" hidden></p>
+    <p id="file-status" class="file-notice" role="status" hidden></p>
+<section class="fixture" id="fixture" hidden aria-labelledby="example-title">
+  <div class="eyeline">
+    <p class="section-label">Worked example · fictional workspace</p>
+    <div class="toolbar"><button class="quiet" id="undo-example" disabled>Undo</button><button class="quiet" id="leave-example">Back to draft</button></div>
+  </div>
+  <h1 class="display" id="example-title" tabindex="-1">Guest access</h1>
+  <p class="dek">New guests can only view projects. Try editing the proposed outcome.</p>
+  <div class="layout">
+    <section aria-labelledby="example-compare">
+      <h2 class="sr" id="example-compare">Customer comparisons</h2>
+      <div class="sheet" id="example-rows">
+        <div class="legend" aria-hidden="true"><span>Customer</span><span>Today</span><span>Proposed</span></div>
+      </div>
+
     </section>
+    <section class="margin" aria-labelledby="invitation-question">
+      <p class="question-label">Guest invited yesterday</p>
+      <h2 id="invitation-question" tabindex="-1">Which rule applies to invitations already sent?</h2>
+      <div class="choices">
+        <button type="button" data-example-answer="Can comment">Keep commenting</button>
+        <button type="button" data-example-answer="Can view">Switch to viewing</button>
+        <button type="button" data-example-answer="">Decide later</button>
+      </div>
+      <p class="conclusion" id="choice-summary" role="status"></p>
+    </section>
+  </div>
+  <p class="comparison-summary" id="example-summary" role="status"></p>
+</section>
+<dialog id="example-source" class="evidence" aria-labelledby="source-title">
+  <button type="button" class="quiet" id="close-source" autofocus>← Back to comparison</button>
+  <p class="section-label">Fictional source · Access policy · Revision 3 · Line 12</p>
+  <h2 id="source-title">Existing editing rights</h2>
+  <blockquote>Accepting a guest invitation must preserve a paid editor’s existing editing rights.</blockquote>
+  <p>This example rule does not say what happens to earlier guest invitations.</p>
+</dialog>
+
   </main>
   <dialog id="review" aria-labelledby="review-title">
     <h2 id="review-title">Review your private file</h2>
@@ -74,7 +166,7 @@
     <textarea id="file-preview" readonly wrap="off"></textarea>
     <div class="toolbar">
       <button type="button" id="close-review" autofocus>Back</button>
-      <button class="primary" type="button" id="download">Download JSON</button>
+      <button class="primary" type="button" id="download">Download decision</button>
     </div>
   </dialog>
   <dialog id="replace" aria-labelledby="replace-title">
@@ -85,14 +177,19 @@
       <button class="primary" type="button" id="confirm-open">Replace draft</button>
     </div>
   </dialog>
+
   <template id="situation-template">
-    <article class="card">
+    <article class="case-row">
       <h3></h3>
-      <label>Who is affected?<input data-field="actor" maxlength="400"></label>
-      <label>What is already true?<textarea data-field="condition" maxlength="2000"></textarea></label>
-      <label>What do they do?<textarea data-field="action" maxlength="2000"></textarea></label>
-      <label>What should happen?<textarea data-field="outcome" maxlength="2000"></textarea></label>
-      <p class="case-status" role="status"></p>
+      <div><label>Who is affected?<input data-field="actor" maxlength="400" placeholder="Existing paid editor"></label></div>
+      <div data-state="open"><label>What should happen?<textarea data-field="outcome" rows="1" maxlength="2000" placeholder="Leave open if undecided"></textarea></label><p class="meaning case-status" role="status"></p></div>
+      <details class="details">
+        <summary>Starting condition and action</summary>
+        <div class="case-details">
+          <label>What is already true?<textarea data-field="condition" rows="1" maxlength="2000"></textarea></label>
+          <label>What do they do?<textarea data-field="action" rows="1" maxlength="2000"></textarea></label>
+        </div>
+      </details>
     </article>
   </template>
   <script>
@@ -126,6 +223,43 @@
       d.cases.length >= 1 && d.cases.length <= 2 && d.cases.every(isCase) &&
       new Set(d.cases.map(c => c.id)).size === d.cases.length;
     let draft = {change:"", cases:[newCase()]};
+    const editor = document.querySelector("#editor");
+    const workspace = document.querySelector("#draft-workspace");
+    const blankActions = document.querySelector("#blank-actions");
+    const changeTitle = document.querySelector("#change-title");
+    const changeLabel = document.querySelector("#change-label");
+    const fixture = document.querySelector("#fixture");
+    const exampleButton = document.querySelector("#try-example");
+    let working = false;
+    function showWorking(visible) {
+      working=visible;
+      editor.classList.toggle("working",visible);
+      workspace.hidden=!visible;
+      blankActions.hidden=visible;
+      changeTitle.classList.toggle("section-label",visible);
+      changeTitle.classList.toggle("display",!visible);
+      changeLabel.textContent=visible?"Working decision":"What are you changing?";
+    }
+    function hasCases() {
+      return draft.cases.length>1 || draft.cases.some(c => Object.keys(fields).some(k => c[k]));
+    }
+    function hideExample() {
+      fixture.hidden=true;
+      editor.hidden=false;
+    }
+    exampleButton.addEventListener("click", () => {
+      editor.hidden=true;
+      fixture.hidden=false;
+      document.querySelector("#example-title").focus();
+    });
+    document.querySelector("#leave-example").addEventListener("click", () => {
+      hideExample();
+      exampleButton.focus();
+    });
+    document.querySelector("#start").addEventListener("click", () => {
+      showWorking(true);
+      situations.querySelector('[data-field="actor"]').focus();
+    });
     function storageWarning(message) {
       storageStatus.textContent = message;
       storageStatus.hidden = !message;
@@ -136,6 +270,7 @@
         const parsed = JSON.parse(saved);
         if (!validDraft(parsed)) throw new Error("Invalid draft");
         draft = parsed;
+        showWorking(hasCases());
       }
     } catch {
       storageWarning("This browser could not restore the tab draft. You can still edit it here.");
@@ -165,6 +300,7 @@
         outcome.setAttribute("aria-describedby",status.id);
         function showStatus() {
           const message = item.outcome.trim() ? "Outcome entered · not approved" : "Outcome still open";
+          outcome.parentElement.parentElement.dataset.state = item.outcome.trim() ? "draft" : "open";
           if (status.textContent !== message) status.textContent = message;
         }
         for (const input of card.querySelectorAll("[data-field]")) {
@@ -177,6 +313,7 @@
           });
         }
         showStatus();
+        card.querySelector("details").open = !!(item.condition || item.action);
         situations.append(card);
       });
     }
@@ -186,7 +323,9 @@
       draft.cases.push({...draft.cases[0], id:newId()});
       persist();
       render();
-      situations.lastElementChild.querySelector('[data-field="condition"]').focus();
+      const details=situations.lastElementChild.querySelector("details");
+      details.open=true;
+      details.querySelector('[data-field="condition"]').focus();
     });
     function fileMessage(message, isError = false) {
       fileStatus.textContent = message;
@@ -195,6 +334,8 @@
     }
     function installDraft(next) {
       draft = next;
+      hideExample();
+      showWorking(true);
       persist();
       render();
       fileMessage("Saved draft opened. Nothing was sent.");
@@ -240,7 +381,7 @@
           const bytes = await selected.arrayBuffer();
           packet = JSON.parse(new TextDecoder("utf-8", {fatal:true}).decode(bytes));
         } catch {
-          throw new Error("This file isn’t readable UTF-8 JSON.");
+          throw new Error("Couldn’t read this decision file.");
         }
         if (attempt !== importAttempt) return;
         if (!hasKeys(packet,["format","schemaVersion","draft"]) ||
@@ -268,6 +409,127 @@
       document.querySelector("#open").focus();
     });
     render();
+
+const specimen = [
+  {name:"New guest", condition:"First invitation to this project", today:"Can comment", proposed:"Can view"},
+  {name:"Paid editor", condition:"An existing paid member follows the same invitation link", today:"Can edit", proposed:"Can edit"},
+  {name:"Guest invited yesterday", condition:"Invitation sent before the rule changes, opened afterward", today:"Can comment", proposed:""}
+];
+const exampleRows = document.querySelector("#example-rows");
+const exampleSummary = document.querySelector("#example-summary");
+const choiceSummary = document.querySelector("#choice-summary");
+const undoExample = document.querySelector("#undo-example");
+const sourceDialog = document.querySelector("#example-source");
+let exampleState = specimen.map(row => row.proposed);
+let previousValues = [...exampleState];
+let exampleUndo = [];
+let invitationDeferred = false;
+let evidenceTrigger;
+let rowUndo;
+const exampleControls = [];
+const exampleStatus = [];
+const element = (tag, cls, value) => {
+  const item = document.createElement(tag);
+  if (cls) item.className = cls;
+  if (value !== undefined) item.textContent = value;
+  return item;
+};
+specimen.forEach((row,i) => {
+  const node=element("article","compare");
+  const customer=element("div","who");
+  const header=element("h3","",row.name);
+  header.id="fixture-customer-"+i;
+  node.setAttribute("aria-labelledby",header.id);
+  customer.append(header,element("span","descriptor",row.condition));
+  if(i===1){
+    const basis=element("button","link","Read access rule");
+    basis.type="button";
+    basis.addEventListener("click",() => {evidenceTrigger=basis;sourceDialog.showModal();});
+    customer.append(basis);
+  }
+  const today=element("div","");
+  today.append(element("span","mobile-label","Today"),element("span","",row.today));
+  const proposed=element("div","value");
+  const input=element("textarea","");
+  input.rows=1; input.maxLength=120; input.placeholder="To decide";
+  input.setAttribute("aria-label","Proposed access for "+row.name);
+  const status=element("span","meaning");
+  status.id="fixture-meaning-"+i;
+  input.setAttribute("aria-describedby",status.id);
+  input.addEventListener("input",() => { exampleState[i]=input.value; drawExample(i); });
+  input.addEventListener("change",() => {
+    if(previousValues[i]!==input.value){
+      const before=[...exampleState];
+      before[i]=previousValues[i];
+      exampleUndo.push({before,i,deferred:invitationDeferred});
+      if(i===2)invitationDeferred=false;
+      previousValues=[...exampleState];
+      drawExample(i);
+    }
+  });
+  proposed.append(element("span","mobile-label","Proposed"),input,status);
+  if(i===2){
+    const jump=element("a","fixture-jump","See invitation choices");
+    jump.href="#invitation-question";
+    jump.addEventListener("click",event=>{
+      event.preventDefault();
+      document.querySelector("#invitation-question").focus();
+    });
+    customer.append(jump);
+    rowUndo=element("button","quiet row-undo","Undo");
+    rowUndo.type="button";
+    rowUndo.addEventListener("click",undoLatest);
+    proposed.append(rowUndo);
+  }
+  node.append(customer,today,proposed);
+  exampleControls.push(input);exampleStatus.push(status);
+  exampleRows.append(node);
+});
+function drawExample(exclude=-1){
+  let changed=0, same=0, open=0;
+  specimen.forEach((row,i) => {
+    const value=exampleState[i].trim();
+    const type=!value?"open":value===row.today?"same":"changed";
+    if(type==="open")open++; else if(type==="same")same++; else changed++;
+    const control=exampleControls[i];
+    const article=control.closest("article");
+    article.dataset.state=type;
+    if(exclude!==i&&control.value!==exampleState[i])control.value=exampleState[i];
+    exampleStatus[i].textContent=type==="open"?"To decide":type==="same"?"Stays the same in draft":"Would change";
+  });
+  const summary=changed+" changed · "+same+" unchanged · "+open+" open · Manual comparison";
+  if(exampleSummary.textContent!==summary)exampleSummary.textContent=summary;
+  const value=exampleState[2].trim();
+  const choice=value?"Draft answer: "+value+".":invitationDeferred?"Left open to decide later.":"No answer yet.";
+  if(choiceSummary.textContent!==choice)choiceSummary.textContent=choice;
+  document.querySelectorAll("[data-example-answer]").forEach(button =>
+    button.setAttribute("aria-pressed",String(value ? value===button.dataset.exampleAnswer : invitationDeferred && button.dataset.exampleAnswer==="")));
+  undoExample.disabled=!exampleUndo.length;
+  rowUndo.disabled=!exampleUndo.length;
+}
+document.querySelectorAll("[data-example-answer]").forEach(button => button.addEventListener("click",() => {
+  const answer=button.dataset.exampleAnswer;
+  if(exampleState[2]===answer && invitationDeferred===!answer)return;
+  exampleUndo.push({before:[...exampleState],i:2,deferred:invitationDeferred});
+  invitationDeferred=!answer;
+  exampleState[2]=answer;
+  previousValues=[...exampleState];
+  drawExample();
+  exampleControls[2].focus();
+}));
+function undoLatest(){
+  const saved=exampleUndo.pop();
+  if(!saved)return;
+  exampleState=saved.before;
+  invitationDeferred=saved.deferred;
+  previousValues=[...exampleState];
+  drawExample();
+  exampleControls[saved.i].focus();
+}
+undoExample.addEventListener("click",undoLatest);
+document.querySelector("#close-source").addEventListener("click",() => sourceDialog.close());
+sourceDialog.addEventListener("close",() => evidenceTrigger?.focus({preventScroll:true}));
+drawExample();
   </script>
 </body>
 </html>
