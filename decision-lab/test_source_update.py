@@ -227,6 +227,51 @@ def run_dependencies():
                 else:
                     assert not button(p,"Review source change").is_visible()
                 assert p.get_by_label("What should happen?").first.input_value()=="Preserve reviewed behavior"
+                if variant=="overlap":
+                    row=listing.get_by_role("listitem").first
+                    def pick(label):
+                        row.get_by_text("Reconsider this outcome",exact=True).click()
+                        row.get_by_role("button",name=label,exact=True).click()
+                    draft_before=p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")
+                    pick("Defer")
+                    row.get_by_label("Reason for this choice").fill(" ")
+                    row.get_by_role("button",name="Record deferral",exact=True).click()
+                    row.get_by_text("Add a reason for this choice.",exact=True).wait_for()
+                    assert p.evaluate("JSON.stringify(sessionStorage)")==before
+                    row.get_by_label("Reason for this choice").fill("Waiting for written sponsor limits.")
+                    if os.environ.get("PB_RECONSIDER_CAPTURE"):
+                        for width in (390,1440):
+                            p.set_viewport_size({"width":width,"height":900})
+                            row.evaluate("e=>e.scrollIntoView({block:'center'})")
+                            p.screenshot(path=f"{os.environ['PB_RECONSIDER_CAPTURE']}-defer-{width}.png")
+                    row.get_by_role("button",name="Record deferral",exact=True).click()
+                    row.get_by_text("Review deferred · still unresolved. Waiting for written sponsor limits.",exact=True).wait_for()
+                    assert p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
+                    focal.get_by_role("button",name="Find changed lines",exact=True).click()
+                    row.get_by_text("Review deferred · still unresolved.",exact=False).wait_for()
+                    pick("Keep")
+                    row.get_by_label("Reason for this choice").fill("This audience is not subject to a new approval rule.")
+                    row.get_by_role("button",name="Record keep",exact=True).click()
+                    row.get_by_text("Kept the working outcome.",exact=False).wait_for()
+                    assert p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
+                    focal.get_by_role("button",name="Find changed lines",exact=True).click()
+                    pick("Revise")
+                    row.get_by_label("New proposed outcome").fill("Retain numbering and notify the sponsor.")
+                    row.get_by_label("Reason for this choice").fill("Keep the original path for all other reviewers.")
+                    row.get_by_role("button",name="Save working revision",exact=True).click()
+                    assert p.get_by_label("What should happen?").first.input_value()=="Retain numbering and notify the sponsor."
+                    assert p.get_by_label("What should happen?").last.input_value()=="Preserve reviewed behavior"
+                    focal.get_by_role("button",name="Find changed lines",exact=True).click()
+                    row.get_by_text("Revised the working proposal, not approved.",exact=False).wait_for()
+                    pick("Defer")
+                    row.get_by_label("Reason for this choice").fill("Old open editor.")
+                    before_review=p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1.source-reviews.v1')")
+                    p.get_by_label("What should happen?").last.fill("A separate explicit update")
+                    assert not row.get_by_role("button",name="Record deferral",exact=True).is_visible()
+                    assert p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1.source-reviews.v1')")==before_review
+                    for width in (320,390,1440):
+                        p.set_viewport_size({"width":width,"height":900})
+                        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 p.close()
         browser.close()
     print("PASS: only exact source/digest and intersecting original citation lines show a direct overlap; nearby/different-source controls do not")

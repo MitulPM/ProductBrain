@@ -249,6 +249,13 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-return strong{font-size:14px}
 .source-citations ul{margin:4px 0 0;padding-inline-start:18px}
 .source-citations ul:empty{display:none}
+.source-citations .case-locator summary{font-size:12px;color:var(--muted);cursor:pointer;min-height:30px;align-content:center}
+.case-revisit{padding:8px 0 16px;border-bottom:1px solid var(--line)}
+.case-revisit>summary{color:var(--iris);cursor:pointer;font-size:14px;font-weight:650;min-height:36px;align-content:center}
+.case-revisit form{padding:10px 0 0}
+.case-revisit [hidden]{display:none}
+.case-revisit textarea{margin:0 0 8px}
+.case-revisit .revisit-outcome{white-space:pre-wrap}
 .source-change-list{list-style:none;padding:0;margin:8px 0}
 .source-change{padding-block:10px;border-top:1px solid var(--line)}
 .source-change-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -2076,7 +2083,138 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         return {number:index+1,cases:parsedDecision(record.text).cases};
       }catch{return null;}
     }
-    function citeOverlap(report,snapshot,selectedOriginal,digest,ranges,confirmed){
+    const sourceReviewStore=scope=>scope+".source-reviews.v1";
+    function readSourceReviews(scope){
+      const raw=sessionStorage.getItem(sourceReviewStore(scope));
+      if(raw===null)return [];
+      if(raw.length>70000)throw new Error();
+      const entries=JSON.parse(raw);
+      if(!Array.isArray(entries)||entries.length>12||!entries.every(entry=>entry && isText(entry.key,9000) &&
+        ["keep","revise","defer"].includes(entry.choice) && isText(entry.reason,400) && !!entry.reason.trim() &&
+        isText(entry.outcome,2000)))throw new Error();
+      return entries;
+    }
+    const sourceReviewIdentity=(candidate,proof)=>JSON.stringify([candidate.id,candidate.actor,candidate.condition,candidate.action,
+      candidate.citation.sourceId,candidate.citation.start,candidate.citation.end,candidate.citation.digest,proof.id,proof.digest]);
+    function mountCaseRevisit(row,candidate,proof,stillCurrent){
+      const panel=document.createElement("details");
+      panel.className="case-revisit";
+      const summary=document.createElement("summary");
+      summary.textContent="Reconsider this outcome";
+      const saved=document.createElement("p");
+      saved.className="minor revisit-outcome";
+      const scope=activeDraftKey(),key=sourceReviewIdentity(candidate,proof),original=candidate.outcome;
+      const showSaved=()=>{
+        try{
+          const note=readSourceReviews(scope).find(entry=>entry.key===key && entry.outcome===candidate.outcome);
+          saved.textContent=note?({
+            keep:"Kept the working outcome. ",
+            revise:"Revised the working proposal, not approved. ",
+            defer:"Review deferred · still unresolved. "
+          }[note.choice])+note.reason:"";
+        }catch{saved.textContent="This tab’s review notes couldn’t be read.";}
+        saved.hidden=!saved.textContent;
+      };
+      showSaved();
+      const options=document.createElement("div");
+      options.className="toolbar";
+      const form=document.createElement("form");
+      form.hidden=true;
+      const outcomeLabel=document.createElement("label"),outcome=document.createElement("textarea");
+      outcomeLabel.textContent="New proposed outcome";
+      outcome.maxLength=2000;
+      outcome.rows=2;
+      outcomeLabel.append(outcome);
+      const reasonLabel=document.createElement("label"),reason=document.createElement("textarea");
+      reasonLabel.textContent="Reason for this choice";
+      reason.maxLength=400;
+      reason.rows=2;
+      reason.required=true;
+      reasonLabel.append(reason);
+      const status=document.createElement("p");
+      status.className="minor";
+      status.setAttribute("role","status");
+      const save=document.createElement("button"),back=document.createElement("button"),actions=document.createElement("div");
+      actions.className="toolbar";
+      save.className="primary";save.type="submit";
+      back.className="quiet";back.type="button";back.textContent="Cancel";
+      actions.append(save,back);
+      form.append(outcomeLabel,reasonLabel,actions,status);
+      form.addEventListener("input",()=>{status.textContent="";});
+      let choice="",startedBy=null;
+      for(const [value,label,commit] of [
+        ["keep","Keep","Record keep"],["revise","Revise","Save working revision"],["defer","Defer","Record deferral"]
+      ]){
+        const button=document.createElement("button");
+        button.type="button";
+        button.textContent=label;
+        button.disabled=value==="keep" && !original.trim();
+        button.addEventListener("click",()=>{
+          choice=value;
+          startedBy=button;
+          options.hidden=true;
+          form.hidden=false;
+          outcomeLabel.hidden=value!=="revise";
+          outcome.required=value==="revise";
+          outcome.value=original;
+          reason.value="";
+          status.textContent="";
+          save.textContent=commit;
+          (value==="revise"?outcome:reason).focus();
+        });
+        options.append(button);
+      }
+      back.addEventListener("click",()=>{
+        form.hidden=true;
+        options.hidden=false;
+        startedBy?.focus();
+      });
+      form.addEventListener("submit",event=>{
+        event.preventDefault();
+        if(!stillCurrent() || !draft.cases.includes(candidate) || sourceReviewIdentity(candidate,proof)!==key ||
+          candidate.outcome!==original){
+          status.textContent="This comparison changed. Open it again before recording a review.";
+          return;
+        }
+        const proposal=choice==="revise"?outcome.value:original;
+        if(!["keep","revise","defer"].includes(choice))return;
+        if(!reason.value.trim()){
+          status.textContent="Add a reason for this choice.";
+          return;
+        }
+        if(choice==="revise" && (!proposal.trim() || proposal===original)){
+          status.textContent="Enter a different proposed outcome.";
+          return;
+        }
+        const target=Array.from(situations.children).find(node=>node.dataset.caseId===candidate.id);
+        const input=target?.querySelector('[data-field="outcome"]');
+        if(choice==="revise" && !input)return;
+        try{
+          const records=readSourceReviews(scope).filter(entry=>entry.key!==key);
+          const checked=[{key,choice,reason:reason.value.trim(),outcome:proposal},...records];
+          const encoded=JSON.stringify(checked);
+          if(!isText(key,9000)||checked.length>12||encoded.length>70000)throw new Error();
+          sessionStorage.setItem(sourceReviewStore(scope),encoded);
+        }catch{status.textContent="Couldn’t save the review in this tab. Nothing changed.";return;}
+        if(choice==="revise"){
+          input.value=proposal;
+          input.dispatchEvent(new Event("input",{bubbles:true}));
+          selectedCases.set(scope,candidate.id);
+          deskParts.set(scope+"."+candidate.id,"case");
+          deskRead.set(compactCaseKey(candidate.id),true);
+          renderDesk();
+          fileMessage("Working outcome revised. The saved decision wasn’t changed.");
+          target.querySelector("[data-case-canvas]:not([hidden]) [data-edit-clause=outcome],h3").focus();
+          return;
+        }
+        back.click();
+        showSaved();
+        summary.focus();
+      });
+      panel.append(summary,options,form);
+      row.append(saved,panel);
+    }
+    function citeOverlap(report,snapshot,selectedOriginal,digest,ranges,confirmed,proof,stillCurrent){
       const list=report.querySelector("ul"),notice=report.querySelector("[data-citation-overlap-note]");
       let ambiguous=false;
       const matches=[];
@@ -2085,11 +2223,14 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         if(!refersToSource(candidate,selectedOriginal,digest))continue;
         const hits=ranges.filter(span=>overlapsOriginal(span,citation));
         if(hits.some(span=>!span.uncertain)){
-          const row=document.createElement("li"),title=document.createElement("strong"),scope=document.createElement("p");
+          const row=document.createElement("li"),title=document.createElement("strong"),scope=document.createElement("details");
           title.textContent=candidate.actor.trim()||"Case "+(position+1);
-          scope.className="minor";
-          scope.textContent=(citation.start===citation.end?"Original line "+citation.start:"Original lines "+citation.start+"–"+citation.end)+
-            " · Case "+candidate.id;
+          scope.className="case-locator";
+          const locator=document.createElement("summary"),caseRef=document.createElement("p");
+          locator.textContent=citation.start===citation.end?"Original line "+citation.start:"Original lines "+citation.start+"–"+citation.end;
+          caseRef.className="minor";
+          caseRef.textContent="Case "+candidate.id;
+          scope.append(locator,caseRef);
           const evidence=document.createElement("p"), intent=document.createElement("p");
           evidence.className="source-support";
           evidence.textContent="Supporting evidence needs review.";
@@ -2101,6 +2242,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             "Outcome remains confirmed for saved Version "+confirmed.number+" only.":
             "No confirmation carries over to this working outcome.";
           row.append(title,scope,evidence,intent);
+          mountCaseRevisit(row,candidate,proof,stillCurrent);
           matches.push(row);
         }else if(hits.length)ambiguous=true;
       }
@@ -2146,9 +2288,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             ranges.length?"These ranges don’t update the citation.":""
           ].filter(Boolean).join(" ");
           if(!ranges.length)return;
-          const confirmed=await confirmedSourceBaseline(scope);
+          const [confirmed,digest]=await Promise.all([confirmedSourceBaseline(scope),sourceDigest(laterSource)]);
           if(!stillCurrent())return;
-          citeOverlap(result.querySelector("[data-affected-citations]"),current,source,citation.digest,ranges,confirmed);
+          citeOverlap(result.querySelector("[data-affected-citations]"),current,source,citation.digest,ranges,confirmed,
+            {id:laterSource.id,digest},stillCurrent);
           rows.replaceChildren(...ranges.slice(0,limit).map(({oldStart,oldEnd,newStart,newEnd,uncertain})=>{
             const item=document.createElement("li");
             item.className="source-change";
