@@ -1,62 +1,51 @@
-![ProductBrain v0.0.2. Product knowledge, connected.](assets/branding/productbrain-hero.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img alt="ProductBrain concept: a guest comment should leave seats at ten, but the example build reports eleven." src="assets/hero-light.svg" width="1600" height="600">
+</picture>
 
-ProductBrain is a local-first knowledge workbench for product managers and the agents that help them. It connects decisions, assumptions, evidence and history through structured records, temporal retrieval and human-reviewed agent proposals.
+# ProductBrain
 
-[Quickstart](#quickstart) · [Workbench](#workbench) · [Agent workflows](#agent-workflows) · [Documentation](docs/README.md)
+**Give AI agents the product understanding they need to build the right thing, preserve what matters, and verify what changed.**
 
-## Why ProductBrain?
+A guest leaves a comment. The UI looks right. But the build added a paid seat. The problem isn’t that the agent couldn’t write the code. It didn’t know which behavior had to stay true, and nobody checked the bill.
 
-Product decisions accumulate across research notes, specs, experiment readouts and conversations. An agent can read those documents, but keeping identities, evidence and historical context consistent takes deliberate work. ProductBrain gives teams a place to preserve and inspect that knowledge, and to review proposed changes before they become part of the record.
+ProductBrain is a local-first product context and verification system in development for hands-on PMs and founders who build with coding agents.
 
-The project is developing toward product knowledge, decision and prioritization intelligence. Whether this approach is more useful than a well-maintained Markdown workflow remains an open evaluation question.
+> **Development status:** This is the foundation for a new production generation. There is no new app, agent plugin, or installer to try yet. [Historical releases](https://github.com/MitulPM/ProductBrain/releases) remain available and are a separate generation. All visuals here are concepts, not screenshots or measured results.
 
-## Quickstart
+[How it should work](#how-it-should-work) · [Architecture](docs/architecture.md) · [Releases](https://github.com/MitulPM/ProductBrain/releases) · [Contribute](CONTRIBUTING.md)
 
-Use Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
+## How it should work
+
+| At the point of change | The agent needs to know |
+| --- | --- |
+| **What changes?** | Newly accepted guests may comment. |
+| **What stays true?** | Existing paid editors can still edit; commenting must not allocate a seat. |
+| **What is unsettled?** | Earlier invitations remain undecided, not implicitly approved or denied. |
+| **What actually happened?** | The example build let a guest comment but increased the seat count from 10 to 11. |
+
+A dated Markdown note is often enough. The harder case is when a decision changes, an older rule still applies to one group, and a green test does not check the side effect. ProductBrain aims to carry that context forward with exact evidence, a scope the owner can inspect, and proof tied to the build. Whether that saves work over a good note remains to be tested.
+
+Start in a coding agent with context you’ve allowed, or start in ProductBrain and inspect a proposed change before handing it off. Both paths are intended to return to the same decision record. The owner, not the agent, authorizes changes to accepted product knowledge.
+
+<details>
+<summary>See the two entry points and the proposed knowledge path</summary>
+
+![Concept flow: the agent or owner starts, scope is reviewed, and both paths return to one decision record.](assets/agent-workflow.svg)
+
+![Concept evidence path: applicable cohort, guest comment rule, and a build-specific seat ledger.](assets/knowledge.svg)
+
+</details>
+
+## Work on the foundation
+
+From a clean checkout, with Python 3.11 or later:
 
 ```sh
-uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.2/productbrain-0.0.2-py3-none-any.whl
-productbrain --version
-productbrain --db productbrain-demo.sqlite3 seed
-productbrain --db productbrain-demo.sqlite3 update
-productbrain --db productbrain-demo.sqlite3 serve
+python -m unittest discover -s tests -v
+python scripts/check_repository.py
 ```
 
-Open [Chat](http://127.0.0.1:8000/chat) and ask “Why did we deprioritize social login in March?” Inspect an exact citation or compare March and June in Timeline. The seeded workspace is synthetic. See [installation](docs/INSTALL.md) for pip, source distributions, optional MiniLM and safe upgrades.
+These check the repository, not an installed application. See [development](docs/development.md) for branch conventions, [visual identity](docs/visual-identity.md) for the artwork, and [security](SECURITY.md) for reporting private issues.
 
-## Workbench
-
-![Local Evidence chat showing an exact source citation](assets/screenshots/chat.png)
-
-- **Chat and Sources** retrieve evidence and open immutable source versions and exact passages.
-- **Graph and Timeline** explore stored relationships and compare recorded decision history.
-- **Graph Updates** reviews and selectively applies v1 proposals. **Evaluation** runs the reference benchmark.
-- **Evidence** runs locally. **Answer** uses an optional provider after explicit consent. [Provider setup](docs/ANSWER_PROVIDER.md)
-
-## Agent workflows
-
-The bundled [Agent Skill](skills/productbrain-graph/SKILL.md) guides an agent through authorized Markdown and text, exact source snippets and a v1 proposal that stops at human review. Follow the [installation and review guide](docs/AGENT_INTEGRATION.md).
-
-For richer knowledge, use the [v2 schema](contracts/graph-proposal-v2.schema.json), [standalone validation](docs/PROPOSAL_V2.md) and [interactive terminal walkthrough](docs/CANONICAL_FOUNDATIONS.md). The browser, HTTP proposal routes and bundled Skill continue to use v1.
-
-## What’s new in v0.0.2
-
-- A canonical vocabulary of 27 knowledge types and 14 directed predicates, with typed attributes, applicability, temporal semantics and exact evidence references.
-- Recoverable SQLite migrations that preserve legacy citations and add a product-scoped projection and durable native v2 records.
-- Interactive review that binds exact proposal bytes and workspace state, checks item dependencies at apply time and records an immutable receipt.
-
-![Local architecture showing distinct legacy browsing and reviewed native v2 persistence](assets/diagrams/architecture.svg)
-
-[Architecture](ARCHITECTURE.md) · [Knowledge model](KNOWLEDGE_MODEL.md) · [Migration and recovery](docs/KNOWLEDGE_PROJECTION.md) · [Release notes](docs/RELEASE_NOTES.md)
-
-## Evaluation and limitations
-
-The original synthetic retrieval benchmark reproduces its stable measures on both original and migrated workspaces. The fictional Relay corpus supplies longer-running cases for future evaluation. Neither establishes performance on real product data or comparative PM benefit. [Evaluation and reproducibility](docs/EVALUATION.md) · [Datasets](docs/DATASET.md)
-
-Native v2 knowledge can be applied through the terminal; browser retrieval still reads legacy records. Production decision tracing, prioritization, v2 HTTP/Skill integration and representative-scale performance remain outside this release. [Full limitations](docs/LIMITATIONS.md)
-
-## Documentation and contributions
-
-Start with the [documentation index](docs/README.md), [CLI](docs/CLI.md) or [API](docs/API.md). Contributions follow the [specification workflow](specs/README.md) and [contribution guide](CONTRIBUTING.md). See [security](SECURITY.md) for the local trust boundary and reporting path.
-
-Licensed under [Apache-2.0](LICENSE). See [third-party attribution](docs/V5_SECURITY_AND_ATTRIBUTION.md).
+[Apache-2.0](LICENSE)
