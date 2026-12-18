@@ -5,7 +5,7 @@ The first generation is frozen in Git history and published release tags. Produc
 ## Branches
 
 - `main`: reviewed public state. Production cutover is a pull request, not a direct push.
-- `develop/productbrain-production`: production integration after the foundation is ready.
+- `develop`: production integration after the foundation is ready.
 - `feat/<slice>`, `fix/<behavior>`, `docs/<topic>`: short-lived branches that target production integration.
 - `release/<version>`: create only when an approved release candidate needs it. Existing Git tags identify earlier releases.
 
