@@ -243,6 +243,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-changes>h4{font:450 23px/1.1 var(--display);margin:10px 3px 14px 0}
 .source-citations{margin:18px 0 12px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
 .source-citations h5{font-size:13px;margin:0 0 4px}
+#share-coverage-rows{list-style:none;padding:0;margin:0}
+#share-coverage-rows li{border-top:1px solid var(--line);padding-block:9px;overflow-wrap:anywhere}
+#share-coverage-rows p{margin:3px 0}
+.coverage-gap{color:var(--ember);font-weight:600}
 #share-run-cases{padding:0;list-style:none}
 .review-expectation{padding-block:10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .review-expectation summary{color:var(--iris);cursor:pointer;min-height:38px;align-content:center;font-size:14px;font-weight:650}
@@ -839,6 +843,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <p class="minor" id="share-run-scope"></p>
         <ul id="share-run-cases" aria-label="Review expectations"></ul>
       </section>
+    </details>
+    <details class="details" id="share-coverage" hidden>
+      <summary>What still needs checking</summary>
+      <p class="minor" id="share-coverage-summary"></p>
+      <ul id="share-coverage-rows" aria-label="Behavior check coverage"></ul>
     </details>
     <details class="details" id="share-reply" hidden>
       <summary>Read an agent reply</summary>
@@ -3667,6 +3676,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareReplyText=document.querySelector("#share-reply-text");
     const shareReplyStatus=document.querySelector("#share-reply-status");
     const shareReplyResults=document.querySelector("#share-reply-results");
+    const shareCoverage=document.querySelector("#share-coverage");
+    const shareCoverageSummary=document.querySelector("#share-coverage-summary");
+    const shareCoverageRows=document.querySelector("#share-coverage-rows");
     let sharePacket=null, shareReplyRecord=null;
     let shareDraft=null, shareScope=null, shareChoices=[], shareBytes="", shareGeneration=0, shareVerifyGeneration=0;
     function resetSharePreview(){
@@ -3675,6 +3687,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareText.value="";
       shareReview.hidden=true;
       sharePacket=null;
+      shareCoverage.hidden=true;
+      shareCoverage.open=false;
+      shareCoverageSummary.textContent="";
+      shareCoverageRows.replaceChildren();
       resetReviewRun();
       shareReply.hidden=true;
       shareReply.open=false;
@@ -3779,6 +3795,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         shareBytes=bytes;
         sharePacket={revision:manifest.revision,digest:payloadSha256,byId:new Map(cases.map(item=>[item.id,item.audience])),
           checkTarget:packet.behaviorCheck?.target??null,
+          behaviorChecks:packet.behaviorCheck?.checks??null,
           expectations:cases.map(item=>({id:item.id,audience:item.audience,condition:item.condition,action:item.action,outcome:item.proposedOutcome}))};
       }catch(error){
         if(generation===shareGeneration && shareIsCurrent()){
@@ -3832,6 +3849,39 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const behaviorResults={match:"Reported match",difference:"Reported difference","not-checked":"Not checked"};
     const normalizedReportTime=value=>typeof value==="string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) &&
       validInstant(value.replace(/(\d{2}:\d{2}:\d{2})Z$/u,"$1.000Z"));
+    function renderBehaviorCoverage(){
+      const checks=sharePacket?.behaviorChecks;
+      if(!checks){shareCoverage.hidden=true;return;}
+      const reply=shareReplyRecord;
+      const current=reply?.kind==="behavior" && sharePacket.revision===reply.revision && sharePacket.digest===reply.packetSha256;
+      const observations=new Map(current?reply.observations.map(row=>[row.caseId+":"+row.effect,row]):[]);
+      const rows=[];
+      let total=0,reported=0;
+      for(const check of checks){
+        const label=sharePacket.byId.get(check.caseId)?.trim()||"Selected case";
+        for(const [effect,expected] of [["expected",check.expected],["preserve",check.mustPreserve],["forbidden",check.mustNot]]){
+          if(expected===null||expected===undefined)continue;
+          total++;
+          const item=document.createElement("li"),title=document.createElement("strong");
+          const note=document.createElement("p"),state=document.createElement("p");
+          title.textContent=label+" · "+behaviorEffects[effect];
+          note.textContent=expected;
+          const observation=observations.get(check.caseId+":"+effect);
+          const covered=!!observation && observation.result!=="not-checked";
+          if(covered)reported++;
+          state.className=covered?"minor":"minor coverage-gap";
+          state.textContent=covered?behaviorResults[observation.result]+" · not verified":
+            observation?"Reported not checked":"No result reported";
+          item.append(title,note,state);
+          rows.push(item);
+        }
+      }
+      shareCoverageRows.replaceChildren(...rows);
+      shareCoverageSummary.textContent=total?
+        reported+" of "+total+" included effects have a reported result. Unlisted safeguards weren’t checked by this request.":
+        "No effects were included as checkable. Open outcomes need a decision first.";
+      shareCoverage.hidden=false;
+    }
     function isBehaviorReport(value){
       if(!hasKeys(value,["format","revision","packetSha256","method","environment","buildReference","observedAt","limits","observations"]) ||
         value.format!=="productbrain.behavior-report.v1" || !isId(value.revision) ||
@@ -3885,6 +3935,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareReplyResults.replaceChildren(metadata,...rows);
     }
     function renderShareReply(){
+      renderBehaviorCoverage();
       const reply=shareReplyRecord;
       if(!reply || !sharePacket)return;
       if(reply.kind==="behavior"){

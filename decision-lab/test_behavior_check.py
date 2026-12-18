@@ -75,6 +75,8 @@ def run():
                 button("Download packet").click()
             assert Path(download.value.path()).read_bytes()==current.encode()
             hdr=json.loads(current.split("\n\n",1)[0])
+            d.get_by_text("What still needs checking",exact=True).click()
+            d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
             d.get_by_text("Read an agent reply",exact=True).click()
             input=d.get_by_label("Paste reply",exact=True)
             def paste(value):
@@ -82,6 +84,7 @@ def run():
                 button("Review reply").click()
             paste("All passed.")
             d.get_by_text("Plain text isn’t matched to any case.",exact=True).wait_for()
+            d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
             report={
                 "format":"productbrain.behavior-report.v1","revision":hdr["revision"],"packetSha256":hdr["payloadSha256"],
                 "method":"preview","environment":"Renewed fictional disposable scope","buildReference":None,
@@ -96,9 +99,23 @@ def run():
             d.get_by_text("Observations are reported, not independently verified.",exact=True).wait_for()
             d.get_by_text("Preview check · Renewed fictional disposable scope · Build unknown",exact=True).wait_for()
             d.get_by_text("Observed at 2026-06-14T09:30:00Z",exact=True).wait_for()
-            d.get_by_text("Preview reviewer · Expected behavior",exact=True).wait_for()
+            d.locator("#share-reply-results").get_by_text("Preview reviewer · Expected behavior",exact=True).wait_for()
             d.get_by_text("Open policy canary · Expected behavior",exact=True).wait_for()
             assert d.locator("#share-reply-results em").count()==0
+            d.get_by_text("1 of 2 included effects have a reported result.",exact=False).wait_for()
+            coverage=d.get_by_role("list",name="Behavior check coverage")
+            forbidden=coverage.get_by_role("listitem").filter(has_text="Forbidden effect")
+            assert "A paid seat is created" in forbidden.inner_text()
+            assert "No result reported" in forbidden.inner_text()
+            paste({**report,"observations":[*report["observations"],
+                {"caseId":a,"effect":"forbidden","result":"not-checked","steps":"","observed":""}]})
+            forbidden.get_by_text("Reported not checked",exact=True).wait_for()
+            d.get_by_text("1 of 2 included effects have a reported result.",exact=False).wait_for()
+            paste({**report,"observations":[*report["observations"],
+                {"caseId":a,"effect":"forbidden","result":"difference",
+                 "steps":"Inspect the mock seat list.","observed":"The mock seat count rose by one."}]})
+            forbidden.get_by_text("Reported difference · not verified",exact=True).wait_for()
+            d.get_by_text("2 of 2 included effects have a reported result.",exact=False).wait_for()
             invalid={**report,"observedAt":"2026-02-30T09:30:00Z"}
             paste(invalid)
             d.get_by_text("Couldn’t read this structured reply. The previous review stays here.",exact=True).wait_for()
@@ -108,6 +125,7 @@ def run():
             paste({**report,"packetSha256":"b"*64})
             d.get_by_text("Historical report · this may describe a different packet.",exact=True).wait_for()
             assert d.get_by_text(a+" · Historical · Expected behavior",exact=True).is_visible()
+            d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
             for width in (320,390,1440):
                 p.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("e=>e.scrollWidth<=e.clientWidth")
