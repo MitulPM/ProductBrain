@@ -87,7 +87,7 @@ def run():
             d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
             report={
                 "format":"productbrain.behavior-report.v1","revision":hdr["revision"],"packetSha256":hdr["payloadSha256"],
-                "method":"preview","environment":"Renewed fictional disposable scope","buildReference":None,
+                "method":"preview","environment":"Renewed fictional disposable scope","buildReference":"mock-17",
                 "observedAt":"2026-06-14T09:30:00Z","limits":"Only the comment surface was visited.",
                 "observations":[
                     {"caseId":a,"effect":"expected","result":"match","steps":"Open a preview link and comment.",
@@ -96,8 +96,8 @@ def run():
                 ]
             }
             paste(report)
-            d.get_by_text("Observations are reported, not independently verified.",exact=True).wait_for()
-            d.get_by_text("Preview check · Renewed fictional disposable scope · Build unknown",exact=True).wait_for()
+            d.get_by_text("Report matches the requested build and scope. Observations are reported, not independently verified.",exact=True).wait_for()
+            d.get_by_text("Preview check · Renewed fictional disposable scope · Build reported: mock-17",exact=True).wait_for()
             d.get_by_text("Observed at 2026-06-14T09:30:00Z",exact=True).wait_for()
             d.locator("#share-reply-results").get_by_text("Preview reviewer · Expected behavior",exact=True).wait_for()
             d.get_by_text("Open policy canary · Expected behavior",exact=True).wait_for()
@@ -107,6 +107,16 @@ def run():
             forbidden=coverage.get_by_role("listitem").filter(has_text="Forbidden effect")
             assert "A paid seat is created" in forbidden.inner_text()
             assert "No result reported" in forbidden.inner_text()
+            for wrong,message in (
+                ({"buildReference":"mock-16"},"Stale report · the reported build differs from this request."),
+                ({"environment":"An unrelated workspace"},"Stale report · the reported environment differs from this request."),
+                ({"buildReference":None},"Build unknown in the report or request. Nothing counts toward build-specific coverage."),
+                ({"observations":[{**report["observations"][0],"effect":"preserve"}]},
+                 "This report includes unrequested case IDs or effects. Nothing counts toward coverage."),
+            ):
+                paste({**report,**wrong})
+                d.get_by_text(message,exact=True).wait_for()
+                d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
             paste({**report,"observations":[*report["observations"],
                 {"caseId":a,"effect":"forbidden","result":"not-checked","steps":"","observed":""}]})
             forbidden.get_by_text("Reported not checked",exact=True).wait_for()

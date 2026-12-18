@@ -3849,11 +3849,29 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const behaviorResults={match:"Reported match",difference:"Reported difference","not-checked":"Not checked"};
     const normalizedReportTime=value=>typeof value==="string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) &&
       validInstant(value.replace(/(\d{2}:\d{2}:\d{2})Z$/u,"$1.000Z"));
+    function behaviorReportScope(reply,packet){
+      if(reply?.kind!=="behavior"||!packet)return "none";
+      if(reply.revision!==packet.revision||reply.packetSha256!==packet.digest)return "packet";
+      const target=packet.checkTarget,checks=packet.behaviorChecks;
+      if(!target||!checks)return "unbound";
+      if(reply.environment!==target.environment)return "environment";
+      if(!target.buildReference||!reply.buildReference)return "build-unknown";
+      if(reply.buildReference!==target.buildReference)return "build";
+      const intended=new Set();
+      for(const check of checks){
+        intended.add(check.caseId+":expected");
+        if(check.mustPreserve!==null)intended.add(check.caseId+":preserve");
+        if(check.mustNot!==null)intended.add(check.caseId+":forbidden");
+      }
+      if(reply.observations.some(row=>!packet.byId.has(row.caseId) ||
+        (row.result!=="not-checked" && !intended.has(row.caseId+":"+row.effect))))return "scope";
+      return "matched";
+    }
     function renderBehaviorCoverage(){
       const checks=sharePacket?.behaviorChecks;
       if(!checks){shareCoverage.hidden=true;return;}
       const reply=shareReplyRecord;
-      const current=reply?.kind==="behavior" && sharePacket.revision===reply.revision && sharePacket.digest===reply.packetSha256;
+      const current=behaviorReportScope(reply,sharePacket)==="matched";
       const observations=new Map(current?reply.observations.map(row=>[row.caseId+":"+row.effect,row]):[]);
       const rows=[];
       let total=0,reported=0;
@@ -3903,12 +3921,19 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       });
     }
     function renderBehaviorReport(reply){
-      const current=reply.revision===sharePacket.revision && reply.packetSha256===sharePacket.digest;
-      const unmatched=current && reply.observations.some(row=>!sharePacket.byId.has(row.caseId));
-      shareReplyStatus.textContent=current?
-        "Observations are reported, not independently verified."+(unmatched?" Some case IDs aren’t in this packet.":""):
-        "Historical report · this may describe a different packet.";
-      shareReplyResults.dataset.state=current?"reported":"historical";
+      const scope=behaviorReportScope(reply,sharePacket);
+      const historical=scope==="packet"||scope==="environment"||scope==="build";
+      const labels={
+        packet:"Historical report · this may describe a different packet.",
+        unbound:"This report isn’t tied to a behavior check request. Nothing counts toward coverage.",
+        environment:"Stale report · the reported environment differs from this request.",
+        "build-unknown":"Build unknown in the report or request. Nothing counts toward build-specific coverage.",
+        build:"Stale report · the reported build differs from this request.",
+        scope:"This report includes unrequested case IDs or effects. Nothing counts toward coverage.",
+        matched:"Report matches the requested build and scope. Observations are reported, not independently verified."
+      };
+      shareReplyStatus.textContent=labels[scope];
+      shareReplyResults.dataset.state=historical?"historical":scope==="matched"?"reported":"unbound";
       const metadata=document.createElement("li"),title=document.createElement("strong");
       const setting=document.createElement("p"),time=document.createElement("p"),limits=document.createElement("p");
       title.textContent="Reported review";
@@ -3919,7 +3944,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       const rows=reply.observations.map(row=>{
         const line=document.createElement("li"),name=document.createElement("strong");
         const output=document.createElement("p"),steps=document.createElement("p");
-        const label=!current?row.caseId+" · Historical":
+        const label=historical?row.caseId+" · Historical":
           sharePacket.byId.has(row.caseId)?(sharePacket.byId.get(row.caseId).trim()||"Selected case"):row.caseId+" · Unmatched";
         name.textContent=label+" · "+behaviorEffects[row.effect];
         output.textContent=behaviorResults[row.result]+(row.observed?" · "+row.observed:"");
