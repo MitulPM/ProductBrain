@@ -166,6 +166,27 @@ def run():
             assert p.evaluate("k=>sessionStorage.getItem(k)",KEY)==before
             forbidden.get_by_text("Reported difference · not verified",exact=True).wait_for()
             d.get_by_text("2 of 2 included effects have a reported result.",exact=False).wait_for()
+            d.get_by_text("Export a sanitized review summary",exact=True).click()
+            summary=d.get_by_label("Exact sanitized summary",exact=True)
+            button("Preview sanitized summary").click()
+            safe=summary.input_value()
+            for private in (
+                a,b,"Preview reviewer","Open policy canary","PRIVATE_TITLE","mock-17","fixture row count",
+                "Renewed fictional disposable scope","Open a preview link","The <em>comment</em>",
+                "Count before 2; after 3","A paid seat is created","Only the comment surface",
+                "2026-06-14",hdr["payloadSha256"],
+            ):
+                assert private not in safe,private
+            assert "## Case 1" in safe and "## Case 2" in safe
+            assert "Expected behavior: Reported match." in safe
+            assert "Forbidden effect: Reported difference." in safe
+            assert "Protected behavior: Not included in this request." in safe
+            assert "Not checkable in this request" in safe
+            assert button("Download summary").is_disabled()
+            d.get_by_role("checkbox",name="I’ve reviewed this summary",exact=True).check()
+            with p.expect_download() as compiled:
+                button("Download summary").click()
+            assert Path(compiled.value.path()).read_bytes()==safe.encode()
             invalid={**report,"observedAt":"2026-02-30T09:30:00Z"}
             paste(invalid)
             d.get_by_text("Couldn’t read this structured reply. The previous review stays here.",exact=True).wait_for()
@@ -176,6 +197,11 @@ def run():
             d.get_by_text("Historical report · this may describe a different packet.",exact=True).wait_for()
             assert d.get_by_text(a+" · Historical · Expected behavior",exact=True).is_visible()
             d.get_by_text("0 of 2 included effects have a reported result.",exact=False).wait_for()
+            assert not summary.is_visible() and d.locator("#share-summary-download").is_disabled()
+            button("Preview sanitized summary").click()
+            stale_summary=summary.input_value()
+            assert "Forbidden effect: No result reported." in stale_summary
+            assert "Reported difference" not in stale_summary
             for width in (320,390,1440):
                 p.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("e=>e.scrollWidth<=e.clientWidth")

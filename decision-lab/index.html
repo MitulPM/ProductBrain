@@ -14,6 +14,7 @@ h1,h2,h3,p{margin:0}button,input,textarea,select{font:inherit;color:inherit}
 button{font-weight:620;cursor:pointer;background:var(--sheet);border:1px solid var(--edge);border-radius:8px;min-height:44px;padding:8px 14px;transition:background var(--snap)}
 button:hover:not(:disabled){background:var(--wash)}button:active:not(:disabled){box-shadow:inset 0 0 0 1px currentColor}button:disabled{cursor:default;color:var(--muted);border-color:var(--line)}
 button.primary{background:var(--iris);border-color:var(--iris);color:#fff}button.primary:hover:not(:disabled){background:#262c9a}
+button.primary:disabled{background:var(--wash);color:var(--muted);border-color:var(--line);box-shadow:none}
 button.quiet{color:var(--iris);background:transparent;border-color:transparent}button.quiet:hover:not(:disabled){background:var(--wash)}
 button.link{padding-inline:0;background:none;border:0;text-align:left;text-decoration:underline;text-underline-offset:4px;color:var(--iris)}
 input,textarea,select{width:100%;min-width:0;background:var(--sheet);border:1px solid var(--edge);border-radius:8px;padding:.55rem .7rem;min-height:44px;font-size:16px}
@@ -256,7 +257,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .correction-draft textarea{font-size:14px}
 .correction-draft[hidden]{display:none}
 @media(max-width:540px){.review-contrast-pair{grid-template-columns:minmax(0,1fr)}}
-.coverage-gap{color:var(--ember);font-weight:600}
+.coverage-gap,.coverage-difference{color:var(--ember);font-weight:600}
 #share-run-cases{padding:0;list-style:none}
 .review-expectation{padding-block:10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .review-expectation summary{color:var(--iris);cursor:pointer;min-height:38px;align-content:center;font-size:14px;font-weight:650}
@@ -867,6 +868,17 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       <button type="button" id="share-read-reply">Review reply</button>
       <p class="minor" id="share-reply-status" role="status"></p>
       <ul id="share-reply-results" aria-label="Draft reply"></ul>
+    </details>
+    <details class="details" id="share-summary" hidden>
+      <summary>Export a sanitized review summary</summary>
+      <p class="minor">Share only check status and gaps. Names, build details and free text stay here.</p>
+      <button type="button" class="quiet" id="share-summary-preview-button">Preview sanitized summary</button>
+      <div id="share-summary-output" hidden>
+        <label for="share-summary-text">Exact sanitized summary</label>
+        <textarea id="share-summary-text" rows="8" readonly></textarea>
+        <div class="share-case-row"><label><input type="checkbox" id="share-summary-confirm"><span>I’ve reviewed this summary</span></label></div>
+        <button type="button" class="primary" id="share-summary-download" disabled>Download summary</button>
+      </div>
     </details>
     <details class="details" id="share-verify">
       <summary>Check a downloaded packet</summary>
@@ -3689,6 +3701,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareCoverage=document.querySelector("#share-coverage");
     const shareCoverageSummary=document.querySelector("#share-coverage-summary");
     const shareCoverageRows=document.querySelector("#share-coverage-rows");
+    const shareSummary=document.querySelector("#share-summary");
+    const summaryOutput=document.querySelector("#share-summary-output");
+    const summaryText=document.querySelector("#share-summary-text");
+    const summaryConfirm=document.querySelector("#share-summary-confirm");
+    const summaryDownload=document.querySelector("#share-summary-download");
+    let summaryReviewed=null;
     let sharePacket=null, shareReplyRecord=null, afterShareClose=null;
     let shareDraft=null, shareScope=null, shareChoices=[], shareBytes="", shareGeneration=0, shareVerifyGeneration=0;
     function resetSharePreview(){
@@ -3701,6 +3719,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareCoverage.open=false;
       shareCoverageSummary.textContent="";
       shareCoverageRows.replaceChildren();
+      shareSummary.hidden=true;
+      shareSummary.open=false;
+      clearSanitizedSummary();
       resetReviewRun();
       shareReply.hidden=true;
       shareReply.open=false;
@@ -3877,6 +3898,56 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         (row.result!=="not-checked" && !intended.has(row.caseId+":"+row.effect))))return "scope";
       return "matched";
     }
+    function clearSanitizedSummary(){
+      summaryReviewed=null;
+      summaryOutput.hidden=true;
+      summaryText.value="";
+      summaryConfirm.checked=false;
+      summaryDownload.disabled=true;
+    }
+    function sanitizedSummary(packet,reply){
+      const state=behaviorReportScope(reply,packet);
+      const coverage=state==="matched"?new Map(reply.observations.map(row=>[row.caseId+":"+row.effect,row])):new Map();
+      const scopeText=state==="matched"?"Report matches the requested build and scope (reported, not independently verified).":
+        state==="none"?"No structured report is bound to these checks.":
+        "The report does not qualify for build-specific coverage.";
+      const lines=["# Behavior review · sanitized","","Reported results only. Not an approval or independent verification.","",scopeText];
+      for(const [index,item] of packet.expectations.entries()){
+        lines.push("","## Case "+(index+1));
+        const check=packet.behaviorChecks.find(value=>value.caseId===item.id);
+        if(!check){
+          lines.push("Not checkable in this request: an outcome or its context was incomplete.");
+          continue;
+        }
+        for(const [effect,label,included] of [
+          ["expected","Expected behavior",check.expected],
+          ["preserve","Protected behavior",check.mustPreserve],
+          ["forbidden","Forbidden effect",check.mustNot]
+        ]){
+          const row=coverage.get(item.id+":"+effect);
+          const weak=effect==="forbidden"&&row?.evidence?.kind==="screenshot";
+          const result=included===null||included===undefined?"Not included in this request":
+            !row?"No result reported":weak?"Evidence incomplete (screenshot only)":behaviorResults[row.result];
+          lines.push("- "+label+": "+result+".");
+        }
+      }
+      return lines.join("\n")+"\n";
+    }
+    document.querySelector("#share-summary-preview-button").addEventListener("click",()=>{
+      if(!sharePacket?.behaviorChecks||!shareIsCurrent())return;
+      clearSanitizedSummary();
+      const text=sanitizedSummary(sharePacket,shareReplyRecord);
+      summaryReviewed={packet:sharePacket,reply:shareReplyRecord,text};
+      summaryText.value=text;
+      summaryOutput.hidden=false;
+      summaryText.focus();
+    });
+    summaryConfirm.addEventListener("change",()=>{summaryDownload.disabled=!summaryReviewed||!summaryConfirm.checked;});
+    summaryDownload.addEventListener("click",()=>{
+      if(!summaryReviewed||!summaryConfirm.checked||summaryReviewed.packet!==sharePacket||
+        summaryReviewed.reply!==shareReplyRecord||!shareIsCurrent())return;
+      downloadText(summaryReviewed.text,"text/markdown","productbrain-sanitized-review.md");
+    });
     function renderBehaviorCoverage(){
       const checks=sharePacket?.behaviorChecks;
       if(!checks){shareCoverage.hidden=true;return;}
@@ -3898,7 +3969,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           const weak=observation?.effect==="forbidden" && observation.evidence?.kind==="screenshot";
           const covered=!!observation && observation.result!=="not-checked" && !weak;
           if(covered)reported++;
-          state.className=covered?"minor":"minor coverage-gap";
+          state.className=covered?(observation.result==="difference"?"minor coverage-difference":"minor"):"minor coverage-gap";
           state.textContent=covered?behaviorResults[observation.result]+" · not verified":
             weak?"Evidence incomplete · screenshot only":observation?"Reported not checked":"No result reported";
           item.append(title,note,state);
@@ -4101,6 +4172,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareReplyResults.replaceChildren(metadata,...rows);
     }
     function renderShareReply(){
+      clearSanitizedSummary();
+      shareSummary.hidden=!sharePacket?.behaviorChecks;
       renderBehaviorCoverage();
       const reply=shareReplyRecord;
       if(!reply || !sharePacket)return;
