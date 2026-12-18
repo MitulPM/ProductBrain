@@ -1,4 +1,5 @@
 """Legacy snapshot inventory never opens or updates the source database in SQLite."""
+from base64 import b64decode
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from productbrain.legacy_snapshot import inventory_snapshot
+from productbrain.legacy_snapshot import export_legacy_draft, inventory_snapshot
 from productbrain.migrations import migrate
 from productbrain.store import Store, write_records
 
@@ -85,6 +86,49 @@ class LegacyInventory(unittest.TestCase):
                                 "legacy-dry-run", str(path)], check=True, capture_output=True, text=True)
             self.assertEqual(json.loads(r.stdout)["counts"], {"draft-candidate": 1})
             self.assertFalse(unwanted.exists())
+
+    def test_selected_exact_versions_export_open_cases_with_unchanged_passage(self):
+        with TemporaryDirectory() as d:
+            base = Path(d)
+            backup = base / "closed.sqlite3"
+            text = "<literal> Gate ß and 日本語.\r\nPreserve this line.\r\n"
+            Store(backup).ingest([row("d1", text=text, state="accepted"), row("d2"),
+                                  row("not-decision", "observation")])
+            snapshot = inventory_snapshot(backup)
+            refs = {x["sourceId"]: x["versionId"] for x in snapshot["records"]}
+            selected = [refs["d1"], refs["d2"]]
+            before = source_files(backup)
+            out = base / "draft.json"
+            stale = "0" * 64
+            with self.assertRaisesRegex(ValueError, "no longer matches"):
+                export_legacy_draft(backup, stale, selected, out)
+            self.assertFalse(out.exists())
+            with self.assertRaisesRegex(ValueError, "not an explicit legacy decision"):
+                export_legacy_draft(backup, snapshot["sourceSha256"], [refs["not-decision"]], out)
+            self.assertFalse(out.exists())
+            result = export_legacy_draft(backup, snapshot["sourceSha256"], selected, out)
+            self.assertEqual(result["intent"], "not-approved")
+            content = out.read_bytes()
+            self.assertEqual(result["draftSha256"], sha256(content).hexdigest())
+            draft = json.loads(content)
+            self.assertEqual(draft["schemaVersion"], 11)
+            first = draft["draft"]["cases"][0]
+            self.assertEqual(first["outcome"], "")
+            self.assertEqual(first["actor"], "")
+            self.assertIn("not mapped", first["basis"]["note"])
+            self.assertIn(refs["d1"], first["basis"]["note"])
+            self.assertEqual(first["receipt"]["date"], "")
+            self.assertEqual(first["timeline"]["effective"], "")
+            self.assertEqual(first["citation"]["end"], 2)
+            self.assertEqual(b64decode(first["timeline"]["source"]["bytes"]), text.encode())
+            self.assertEqual(first["citation"]["digest"], sha256(text.encode()).hexdigest())
+            with self.assertRaisesRegex(ValueError, "existing destination"):
+                export_legacy_draft(backup, snapshot["sourceSha256"], selected, out)
+            self.assertEqual(out.read_bytes(), content)
+            again = base / "again.json"
+            export_legacy_draft(backup, snapshot["sourceSha256"], selected, again)
+            self.assertEqual(again.read_bytes(), content)
+            self.assertEqual(source_files(backup), before)
 
 
 if __name__ == "__main__":

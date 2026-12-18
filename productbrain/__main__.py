@@ -30,6 +30,11 @@ def main():
     commands.add_parser("source-plan", help="Compare a local snapshot without writing knowledge").add_argument("request")
     commands.add_parser("migrate").add_argument("--backup", required=True)
     commands.add_parser("legacy-dry-run", help="Inventory a closed legacy backup without changing it").add_argument("snapshot")
+    convert = commands.add_parser("legacy-draft", help="Export explicitly selected legacy decisions as a separate draft")
+    convert.add_argument("snapshot")
+    convert.add_argument("--source-sha256", required=True)
+    convert.add_argument("--version-id", required=True, action="append")
+    convert.add_argument("--out", required=True)
     generated = commands.add_parser("answer")
     generated.add_argument("question")
     generated.add_argument("--send-evidence", action="store_true")
@@ -68,6 +73,9 @@ def main():
         if args.command == "legacy-dry-run":
             from .legacy_snapshot import inventory_snapshot
             result = inventory_snapshot(args.snapshot)
+        elif args.command == "legacy-draft":
+            from .legacy_snapshot import export_legacy_draft
+            result = export_legacy_draft(args.snapshot, args.source_sha256, args.version_id, args.out)
         elif args.command == "migrate":
             from .migrations import migrate
 

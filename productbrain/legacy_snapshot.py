@@ -1,7 +1,8 @@
 """Read-only inventory of a closed legacy ProductBrain SQLite backup."""
+from base64 import b64encode
 from collections import Counter
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -111,6 +112,13 @@ def read_version_row(row):
     return fields, raw
 
 
+def _explicit_decision(fields, raw):
+    provenance = raw.get("provenance")
+    return fields["kind"] == "decision" and (
+        not isinstance(provenance, dict) or provenance.get("entity_type") in (None, "decision")
+    )
+
+
 def inventory_snapshot(path):
     """List exact candidates and omissions; do not infer an accepted outcome."""
     with open_legacy_snapshot(path) as (conn, digest):
@@ -141,8 +149,7 @@ def inventory_snapshot(path):
             if fields["kind"] != "decision":
                 records.append({**ref, "status": "retained-evidence", "reason": "not-an-explicit-decision"})
                 continue
-            provenance = raw.get("provenance")
-            if isinstance(provenance, dict) and provenance.get("entity_type") not in (None, "decision"):
+            if not _explicit_decision(fields, raw):
                 records.append({**ref, "status": "omitted", "reason": "conflicting-source-classification"})
                 continue
             source_decisions[fields["id"]] += 1
@@ -155,3 +162,95 @@ def inventory_snapshot(path):
                     for name in _UNMAPPED if name in tables}
         return {**header, "status": "dry-run", "records": records, "omissions": [],
                 "retainedTables": retained, "counts": dict(Counter(row["status"] for row in records))}
+
+
+def _local_id(kind, version):
+    return sha256(f"productbrain.legacy-draft.v1:{kind}:{version}".encode()).hexdigest()[:32]
+
+
+def _convert_case(fields, version, recorded):
+    content = fields["text"]
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", content):
+        raise ValueError("This source contains characters Decision Lab cannot attach without altering the evidence.")
+    try:
+        encoded = content.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError("This source cannot be represented as exact UTF-8.") from error
+    if not 0 < len(encoded) <= 8192:
+        raise ValueError("This source cannot fit the exact attachment limit.")
+    lines = re.findall(r"[^\r\n\u0085\u2028\u2029]*(?:\r\n|[\r\n\u0085\u2028\u2029]|$)", content)
+    count = sum(bool(line) for line in lines)
+    try:
+        time = datetime.fromisoformat(recorded).astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    except (OverflowError, ValueError) as error:
+        raise ValueError("The source time cannot be represented without inventing a date.") from error
+    source_id = _local_id("source", version)
+    note = ("Legacy record · separate working draft, not approved.\n"
+            "Audience, condition, action, expected outcome, authority and receipt are not mapped. "
+            "Graph links and source metadata stay in the backup.\n"
+            f"Legacy source ID: {fields['id']}\nVersion: {version}\n"
+            f"Source date as recorded: {fields['date'] or 'unknown'}\n"
+            f"Recorded time as stored: {recorded} (not an attachment or receipt claim).")
+    claim = {"scope": "", "claim": "", "basis": ""}
+    return {
+        "id": _local_id("case", version), "actor": "", "condition": "", "action": "", "outcome": "",
+        "basis": {"kind": "", "note": note},
+        "protection": {"keep": "", "prevent": ""},
+        "comparison": {"claims": [claim.copy(), claim.copy()], "relation": "", "overlap": "", "incompatible": False},
+        "question": {"text": "", "answers": ["", ""], "choice": ""}, "control": False,
+        "trials": ["", ""], "decisionNote": {"chosen": "", "reason": "", "rejected": "", "reconsider": ""},
+        "timeline": {"document": "", "effective": "", "received": "",
+                     "source": {"id": source_id, "title": fields["title"],
+                                "bytes": b64encode(encoded).decode("ascii"), "recordedAt": time}},
+        "receipt": {"recipient": "", "date": "", "reference": ""},
+        "citation": {"sourceId": source_id, "start": 1, "end": count, "digest": sha256(encoded).hexdigest()},
+        "laterSource": None,
+    }
+
+
+def prepare_legacy_draft(path, expected_sha, versions):
+    """Build a deterministic decision file from one or two explicit source versions."""
+    if (not isinstance(expected_sha, str) or not _HEX.fullmatch(expected_sha) or
+            not isinstance(versions, list) or not 1 <= len(versions) <= 2 or
+            any(not isinstance(item, str) or not _HEX.fullmatch(item) for item in versions)
+            or len(set(versions)) != len(versions)):
+        raise ValueError("Use one or two distinct exact decision versions and the dry-run SHA-256.")
+    with open_legacy_snapshot(path) as (conn, digest):
+        if digest != expected_sha:
+            raise ValueError("This backup no longer matches the dry run. Inspect the selected backup again.")
+        if _schema(conn, _tables(conn)) is None:
+            raise ValueError("This backup schema is not supported.")
+        prepared = []
+        for version in versions:
+            matches = conn.execute("SELECT version_id, source_id, recorded_at, payload FROM versions "
+                                   "WHERE version_id = ? LIMIT 2", (version,)).fetchall()
+            if len(matches) != 1:
+                raise ValueError("An exact selected version is missing or ambiguous.")
+            fields, raw = read_version_row(matches[0])
+            if not _explicit_decision(fields, raw):
+                raise ValueError("An exact selected version is not an explicit legacy decision. Nothing was exported.")
+            prepared.append((fields, _convert_case(fields, version, matches[0][2])))
+        return {"format": "productbrain.decision-lab", "schemaVersion": 11,
+                "draft": {"change": prepared[0][0]["title"] if len(prepared) == 1 else "Review selected legacy decisions",
+                          "cases": [case for _, case in prepared]}}
+
+
+def export_legacy_draft(path, expected_sha, versions, destination):
+    """Publish a private, complete new file or leave any destination as it was."""
+    data = prepare_legacy_draft(path, expected_sha, versions)
+    out = Path(destination).absolute()
+    if os.path.lexists(out):
+        raise ValueError("Choose a new draft file. The existing destination was not changed.")
+    body = (json.dumps(data, ensure_ascii=True, indent=2) + "\n").encode()
+    with TemporaryDirectory(dir=out.parent, prefix=".productbrain-legacy-draft-") as directory:
+        staged = Path(directory) / "draft.json"
+        with os.fdopen(os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600), "wb") as handle:
+            handle.write(body)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(staged, out)
+        except FileExistsError as error:
+            raise ValueError("Choose a new draft file. The existing destination was not changed.") from error
+    return {"status": "draft-exported", "cases": len(versions), "sourceSha256": expected_sha,
+            "draftSha256": sha256(body).hexdigest(), "intent": "not-approved"}

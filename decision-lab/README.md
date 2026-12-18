@@ -368,3 +368,11 @@ Multiple versions require an exact choice. Evidence-only records, invalid
 versions and unmapped storage stay in the backup. The command rejects WAL,
 shared-memory or journal sidecars; use a closed backup, not a live database.
 The report contains local source identifiers; do not share it unreviewed.
+
+After a successful dry run, explicitly choose one or two exact version IDs.
+Use `productbrain legacy-draft BACKUP --source-sha256 HASH --version-id VERSION --out NEW-DRAFT.json`
+(repeat the version flag for a second case). This creates only a new file.
+It refuses an existing output, stale backup hash, and non-decision records.
+Open the file in Decision Lab after review. The original passage stays exact,
+while the expected outcome and other unmapped fields are open; the legacy
+record never becomes an approval.
