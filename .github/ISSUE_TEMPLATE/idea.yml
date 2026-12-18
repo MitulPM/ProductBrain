@@ -1,0 +1,10 @@
+name: Suggest an improvement
+description: Describe a product decision or verification job that is currently hard.
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What are you trying to accomplish?
+      description: Include the current workaround and what would make this meaningfully better.
+    validations:
+      required: true

@@ -1,6 +1,0 @@
-{
-  "reference": {"entities": 100, "relationships": 500, "seed": 12, "quarters": 8, "source_chars": 450, "revision_every": 5, "edges_per_source": 8, "areas": 5, "topology": "longitudinal"},
-  "startup": {"entities": 1000, "relationships": 5000, "seed": 12, "quarters": 8, "source_chars": 450, "revision_every": 5, "edges_per_source": 8, "areas": 10, "topology": "longitudinal"},
-  "larger": {"entities": 10000, "relationships": 50000, "seed": 12, "quarters": 12, "source_chars": 450, "revision_every": 5, "edges_per_source": 8, "areas": 20, "topology": "longitudinal"},
-  "stress": {"entities": 50000, "relationships": 250000, "seed": 12, "quarters": 16, "source_chars": 1000, "revision_every": 3, "edges_per_source": 8, "areas": 25, "topology": "adversarial"}
-}

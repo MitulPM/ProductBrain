@@ -1,5 +1,7 @@
-# Contributing
+# Contributing to ProductBrain
 
-Use the [specification workflow](specs/README.md) to discuss a problem before proposing a feature. Identify the affected behavior, preserve applicable [contracts](contracts/) and document relevant verification. Use disposable databases and synthetic evidence.
+Start with [development](docs/development.md) and [the proposed architecture](docs/architecture.md). Keep changes small and explain the user behavior, prior contract, failure mode, verification and rollback. Use synthetic data for examples and tests.
 
-Follow the [development setup and checks](docs/DEVELOPMENT.md). A contribution should include the approved scope or bug, what changed, what ran and remaining limitations. Keep private records, credentials and model caches outside contributions. For vulnerabilities, follow [Security](SECURITY.md).
+Run the repository checks before opening a pull request. Include the exact command, what it covered and what is still unverified. Do not post secrets, private inputs or security reports in public issues. See [security](SECURITY.md) and the [code of conduct](CODE_OF_CONDUCT.md).
+
+The repository is licensed under [Apache-2.0](LICENSE).
