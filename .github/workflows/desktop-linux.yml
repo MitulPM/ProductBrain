@@ -57,8 +57,9 @@ jobs:
             timeout 60s sudo unshare --net -- sudo -u "$USER" env \
               HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
               XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
-              XDG_CONFIG_HOME="$work/config" TMPDIR="$work/tmp" \
-              dbus-run-session -- xvfb-run -a -e /dev/stderr "$executable" --first-launch-smoke
+              XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+              dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+                env TMPDIR="$work/tmp" "$executable" --first-launch-smoke
           ) | tee "$work/first-launch.log" || result=$?
           echo "Offline launch exit code: $result"
           python - "$work/first-launch.log" "$work" <<'PY'
