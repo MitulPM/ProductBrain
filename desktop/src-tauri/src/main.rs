@@ -351,6 +351,8 @@ enum DraftOperation {
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
+    #[serde(skip_deserializing)]
+    JobFixture,
 }
 
 fn is_hex_id(s: &str) -> bool {
@@ -419,6 +421,7 @@ fn draft_request(
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",
+        DraftOperation::JobFixture => "job_fixture",
     };
     let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "value":value});
@@ -554,6 +557,9 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == "grants" {
         return run_grant_fixture(app);
     }
+    if let Some(step) = scenario.strip_prefix("jobs-") {
+        return draft_request(app, DraftOperation::JobFixture, Some(serde_json::json!(step)));
+    }
     let read = draft_request(app, DraftOperation::ReadDraft, None)?;
     let record = read.get("record").ok_or("The fixture did not reopen a draft.")?;
     let mut body = record.get("body").cloned().ok_or("The fixture has no draft body.")?;
@@ -606,6 +612,8 @@ fn main() {
         "--draft-smoke-reopen" => Some("reopen"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
+        "--draft-smoke-jobs-commit" => Some("jobs-commit"),
+        "--draft-smoke-jobs-reopen" => Some("jobs-reopen"),
         _ => None,
     }).unwrap_or("");
     tauri::Builder::default()

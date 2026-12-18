@@ -58,6 +58,11 @@ def main(binary):
         print("Installed draft smoke: durable receipt, stale save refused, saved case content and keyboard focus restored after restart.")
         evidence(binary)
         grants(binary)
+        committed = invoke(binary, "jobs-commit")
+        reopened = invoke(binary, "jobs-reopen")
+        assert reopened == committed and committed["state"] == "job_fixture", (committed, reopened)
+        assert committed["identical"] and committed["results"] == 1 and len(committed["receipt"]) == 64, committed
+        print("Installed investigation fixture: one result, one durable receipt across restart and two replays.")
     finally:
         marker.unlink()
 

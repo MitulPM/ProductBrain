@@ -15,6 +15,7 @@ if __package__:
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
+    from .job_fixture import action as job_fixture
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -23,6 +24,7 @@ else:
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
+    from job_fixture import action as job_fixture
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -174,6 +176,8 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 def desktop_action(name, payload):
+                    if name == "job_fixture":
+                        return job_fixture(workspace_root, payload) if is_fixture else {"state": "unavailable"}
                     if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
                     action = evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
