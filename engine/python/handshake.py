@@ -29,6 +29,12 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--workspace-owner"] and sys.platform == "linux":
+        if __package__:
+            from .workspace_service import run
+        else:
+            from workspace_service import run
+        return run()
     try:
         packet = respond(sys.argv[1:])
     except ValueError as error:
