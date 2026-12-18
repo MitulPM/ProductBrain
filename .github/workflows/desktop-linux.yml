@@ -189,7 +189,7 @@ jobs:
           mkdir -p "$empty/var/lib/dpkg"
           touch "$empty/var/lib/dpkg/status"
           sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
-          if LC_ALL=C sudo dpkg --root="$empty" --configure productbrain > "$root/webview.log" 2>&1; then
+          if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidate.deb" Package)" > "$root/webview.log" 2>&1; then
             echo "Missing WebView unexpectedly accepted"; exit 1
           fi
           grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"

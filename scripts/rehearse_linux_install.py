@@ -38,7 +38,7 @@ def main(baseline, candidate, profile):
     assert os.getuid() != 0, "Run as the disposable non-root CI user."
     identity = subprocess.check_output(["id", "-un"], text=True).strip()
     package = package_field(candidate, "Package")
-    assert package == package_field(baseline, "Package") == "productbrain"
+    assert package == package_field(baseline, "Package") == "product-brain"
     assert package_field(candidate, "Architecture") == package_field(baseline, "Architecture") == "amd64"
     deps = package_field(candidate, "Depends")
     assert "libwebkit2gtk-4.1" in deps, deps
