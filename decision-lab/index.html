@@ -803,6 +803,29 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       </div>
     </section>
     <p id="share-packet-status" role="status"></p>
+    <details class="details" id="share-run" hidden>
+      <summary>Prepare a behavior review</summary>
+      <p class="minor">Keep these expectations in this tab. Nothing is tested or sent.</p>
+      <form id="share-run-form">
+        <label for="share-run-method">Review method</label>
+          <select id="share-run-method" required>
+            <option value="">Choose a method</option>
+            <option value="walkthrough">Manual walkthrough</option>
+            <option value="preview">Preview check</option>
+            <option value="build">Check a named build</option>
+          </select>
+        <label>Build or preview reference <input id="share-run-build" maxlength="200" placeholder="Leave blank if unknown"></label>
+        <label>Review limits <textarea id="share-run-limits" rows="2" maxlength="400" placeholder="For example, offline behavior is out of scope"></textarea></label>
+        <button type="submit" class="quiet">Save review setup</button>
+      </form>
+      <p class="minor" id="share-run-status" role="status"></p>
+      <section id="share-run-summary" hidden>
+        <h3 id="share-run-title" tabindex="-1">Prepared · no observations</h3>
+        <p id="share-run-target"></p>
+        <p class="minor" id="share-run-scope"></p>
+        <ul id="share-run-cases" aria-label="Review expectations"></ul>
+      </section>
+    </details>
     <details class="details" id="share-reply" hidden>
       <summary>Read an agent reply</summary>
       <p class="minor">Review a draft reply against the cases in this packet. Nothing here changes your decision.</p>
@@ -3424,6 +3447,84 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareMaxBytes=131072;
     const shareVerifier=document.querySelector("#share-verify-file");
     const shareVerifyStatus=document.querySelector("#share-verify-status");
+    const shareRun=document.querySelector("#share-run");
+    const shareRunForm=document.querySelector("#share-run-form");
+    const shareRunMethod=document.querySelector("#share-run-method");
+    const shareRunBuild=document.querySelector("#share-run-build");
+    const shareRunLimits=document.querySelector("#share-run-limits");
+    const shareRunStatus=document.querySelector("#share-run-status");
+    const shareRunSummary=document.querySelector("#share-run-summary");
+    const reviewMethods={walkthrough:"Manual walkthrough",preview:"Preview check",build:"Check a named build"};
+    const reviewMethodKnown=value=>Object.hasOwn(reviewMethods,value);
+    const readReviewRuns=scope=>{
+      const raw=sessionStorage.getItem(scope+".review-runs.v1");
+      if(raw===null)return [];
+      if(raw.length>100000)throw new Error();
+      const runs=JSON.parse(raw);
+      const checked=Array.isArray(runs) && runs.length<=8 && runs.every(record=>record && isId(record.id) &&
+        isId(record.revision) && typeof record.packetSha256==="string" && /^[a-f0-9]{64}$/.test(record.packetSha256) &&
+        reviewMethodKnown(record.method) && isText(record.reference,200) && isText(record.limits,400) && validInstant(record.createdAt) &&
+        Array.isArray(record.expectations) && record.expectations.length>=1 && record.expectations.length<=2 &&
+        record.expectations.every(item=>item && isId(item.id) && isText(item.audience,400) &&
+          isText(item.condition,2000) && isText(item.action,2000) && isText(item.outcome,2000)));
+      if(!checked)throw new Error();
+      return runs;
+    };
+    function resetReviewRun(){
+      shareRun.hidden=true;
+      shareRun.open=false;
+      shareRunForm.reset();
+      shareRunStatus.textContent="";
+      shareRunSummary.hidden=true;
+      document.querySelector("#share-run-cases").replaceChildren();
+      document.querySelector("#share-run-target").textContent="";
+      document.querySelector("#share-run-scope").textContent="";
+    }
+    function showReviewRun(record){
+      document.querySelector("#share-run-target").textContent=reviewMethods[record.method]+" · "+
+        (record.reference?"Reference entered: "+record.reference+" (not independently verified)":"No build identified. This is not build-specific.");
+      document.querySelector("#share-run-scope").textContent=record.limits?"Limits: "+record.limits:"No limits recorded.";
+      document.querySelector("#share-run-cases").replaceChildren(...record.expectations.map(item=>{
+        const row=document.createElement("li");
+        const title=document.createElement("strong");
+        title.textContent=item.audience.trim()||"Selected case";
+        const effect=document.createElement("p");
+        effect.textContent=item.outcome.trim()?"Expected: "+item.outcome:"Outcome open · not a pass criterion.";
+        row.append(title,effect);
+        return row;
+      }));
+      shareRunSummary.hidden=false;
+    }
+    shareRunForm.addEventListener("submit",event=>{
+      event.preventDefault();
+      if(!sharePacket||!shareBytes||!shareIsCurrent()||shareRun.hidden)return;
+      const method=shareRunMethod.value,reference=shareRunBuild.value.trim(),limits=shareRunLimits.value.trim();
+      if(!reviewMethodKnown(method)||!isText(reference,200)||!isText(limits,400))return;
+      if(method==="build"&&!reference){
+        shareRunStatus.textContent="Enter the build reference or use a walkthrough without a named build.";
+        return;
+      }
+      try{
+        const packet=sharePacket,scope=activeDraftKey();
+        const record={id:newId(),revision:packet.revision,packetSha256:packet.digest,method,reference,limits,
+          createdAt:new Date().toISOString(),expectations:packet.expectations};
+        const prior=readReviewRuns(scope);
+        const matching=prior.find(item=>item.revision===record.revision&&item.packetSha256===record.packetSha256&&
+          item.method===method&&item.reference===reference&&item.limits===limits);
+        if(matching){
+          showReviewRun(matching);
+          shareRunStatus.textContent="This review setup is already saved. No behavior has been observed.";
+          document.querySelector("#share-run-title").focus();
+          return;
+        }
+        const runs=[record,...prior],raw=JSON.stringify(runs);
+        if(runs.length>8||raw.length>100000)throw new Error();
+        sessionStorage.setItem(scope+".review-runs.v1",raw);
+        showReviewRun(record);
+        shareRunStatus.textContent="Review setup saved. No behavior has been observed.";
+        document.querySelector("#share-run-title").focus();
+      }catch{shareRunStatus.textContent="Couldn’t save a review setup in this tab. Nothing was sent.";}
+    });
     const shareReply=document.querySelector("#share-reply");
     const shareReplyText=document.querySelector("#share-reply-text");
     const shareReplyStatus=document.querySelector("#share-reply-status");
@@ -3436,6 +3537,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       shareText.value="";
       shareReview.hidden=true;
       sharePacket=null;
+      resetReviewRun();
       shareReply.hidden=true;
       shareReply.open=false;
       shareReplyResults.replaceChildren();
@@ -3534,7 +3636,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         const bytes=JSON.stringify(manifest,null,2)+"\n\n"+payload;
         if(utf8.encode(bytes).length>shareMaxBytes)throw new Error("This packet is too large.");
         shareBytes=bytes;
-        sharePacket={revision:manifest.revision,digest:payloadSha256,byId:new Map(cases.map(item=>[item.id,item.audience]))};
+        sharePacket={revision:manifest.revision,digest:payloadSha256,byId:new Map(cases.map(item=>[item.id,item.audience])),
+          expectations:cases.map(item=>({id:item.id,audience:item.audience,condition:item.condition,action:item.action,outcome:item.proposedOutcome}))};
       }catch(error){
         if(generation===shareGeneration && shareIsCurrent()){
           shareStatus.textContent="Can’t prepare a packet in this browser.";
@@ -3545,6 +3648,11 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       buildShare.disabled=false;
       shareText.value=shareBytes;
       shareReview.hidden=false;
+      shareRun.hidden=false;
+      try{
+        const prior=readReviewRuns(shareScope).find(record=>record.revision===sharePacket.revision && record.packetSha256===sharePacket.digest);
+        if(prior)showReviewRun(prior);
+      }catch{shareRunStatus.textContent="Couldn’t read earlier review setups in this tab.";}
       shareReply.hidden=false;
       renderShareReply();
       shareText.focus();
