@@ -243,6 +243,14 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-changes>h4{font:450 23px/1.1 var(--display);margin:10px 3px 14px 0}
 .source-citations{margin:18px 0 12px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
 .source-citations h5{font-size:13px;margin:0 0 4px}
+#share-run-cases{padding:0;list-style:none}
+.review-expectation{padding-block:10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.review-expectation summary{color:var(--iris);cursor:pointer;min-height:38px;align-content:center;font-size:14px;font-weight:650}
+.review-expectation .review-observed{margin:8px 0;padding-inline-start:10px;border-inline-start:2px solid var(--iris)}
+.review-observed p{white-space:pre-wrap;margin:4px 0}
+.review-manual form{padding-block:5px;margin:0}
+.review-manual textarea,.review-manual select{margin-bottom:8px}
+.review-manual [hidden]{display:none}
 .source-support{font-size:13px;margin:4px 0 0;color:var(--ember);font-weight:600}
 .source-return{display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;margin:12px 0;padding-inline-start:10px;border-inline-start:2px solid var(--iris)}
 .source-return[hidden]{display:none}
@@ -3480,19 +3488,116 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       document.querySelector("#share-run-target").textContent="";
       document.querySelector("#share-run-scope").textContent="";
     }
+    const observationLabels={matches:"Reported match",differs:"Reported difference",unclassified:"Not compared to expectation"};
+    const observationKey=scope=>scope+".manual-observations.v1";
+    function readManualObservations(scope){
+      const raw=sessionStorage.getItem(observationKey(scope));
+      if(raw===null)return [];
+      const entries=raw.length<=95000?JSON.parse(raw):null;
+      if(!Array.isArray(entries)||entries.length>18||!entries.every(entry=>entry && isId(entry.id) && isId(entry.runId) &&
+        isId(entry.caseId) && isId(entry.revision) && typeof entry.packetSha256==="string" && /^[a-f0-9]{64}$/.test(entry.packetSha256) &&
+        Object.hasOwn(observationLabels,entry.result) && isText(entry.steps,1000) && !!entry.steps.trim() &&
+        isText(entry.observed,1500) && !!entry.observed.trim() && validInstant(entry.createdAt)))throw new Error();
+      return entries;
+    }
+    function renderManualObservation(row,record,item){
+      const scope=activeDraftKey();
+      const applies=note=>note.runId===record.id && note.caseId===item.id &&
+        note.revision===record.revision && note.packetSha256===record.packetSha256;
+      const history=document.createElement("div");
+      history.className="review-observed";
+      const editor=document.createElement("details");
+      editor.className="review-manual";
+      const marker="observation-"+newId();
+      editor.innerHTML=`<summary>Log what happened</summary>
+        <form>
+          <label for="${marker}-steps">Steps you took</label><textarea id="${marker}-steps" rows="2" required maxlength="1000"></textarea>
+          <label for="${marker}-observed">What you saw</label><textarea id="${marker}-observed" rows="2" required maxlength="1500"></textarea>
+          <label for="${marker}-result">Compared with expectation</label>
+          <select id="${marker}-result">
+            <option value="unclassified">Not compared</option>
+            <option value="matches">Matches</option>
+            <option value="differs">Differs</option>
+          </select>
+          <button type="submit" class="quiet">Save observation</button>
+          <p class="minor" role="status"></p>
+        </form>`;
+      const form=editor.querySelector("form"),[steps,observed,result]=Array.from(form.elements);
+      const status=form.querySelector("[role=status]");
+      const open=!item.outcome.trim();
+      if(open){
+        result.closest("form").querySelector('label[for="'+marker+'-result"]').hidden=true;
+        result.hidden=true;
+      }
+      const display=entries=>{
+        const note=entries.find(applies);
+        history.replaceChildren();
+        if(!note){
+          history.hidden=true;
+          return;
+        }
+        const label=document.createElement("strong"),body=document.createElement("p"),method=document.createElement("p");
+        label.textContent=observationLabels[note.result]+" · entered manually";
+        body.textContent=note.observed;
+        method.className="minor";
+        method.textContent="Steps: "+note.steps;
+        history.append(label,body,method);
+        history.hidden=false;
+      };
+      try{display(readManualObservations(scope));}
+      catch{status.textContent="Couldn’t read earlier observations in this tab.";}
+      form.addEventListener("input",()=>{status.textContent="";});
+      form.addEventListener("submit",event=>{
+        event.preventDefault();
+        if(!row.isConnected||shareRun.hidden||!sharePacket||!shareIsCurrent()||scope!==activeDraftKey()||
+          sharePacket.revision!==record.revision||sharePacket.digest!==record.packetSha256){
+          status.textContent="The draft or review setup changed. Reopen it before recording.";
+          return;
+        }
+        const resultValue=open?"unclassified":result.value;
+        if(!steps.value.trim()||!observed.value.trim()||!isText(steps.value,1000)||!isText(observed.value,1500)||
+          !Object.hasOwn(observationLabels,resultValue)){
+          status.textContent="Add the steps you took and what you saw.";
+          return;
+        }
+        try{
+          const saved=readReviewRuns(scope).find(value=>value.id===record.id);
+          if(!saved||JSON.stringify(saved)!==JSON.stringify(record)||!saved.expectations.some(value=>value.id===item.id))
+            throw new Error("This review setup changed. Reopen it before recording.");
+          const prior=readManualObservations(scope);
+          const note={id:newId(),runId:record.id,caseId:item.id,revision:record.revision,packetSha256:record.packetSha256,
+            result:resultValue,steps:steps.value.trim(),observed:observed.value.trim(),createdAt:new Date().toISOString()};
+          const previous=prior.find(applies);
+          const same=previous&&["result","steps","observed"].every(key=>previous[key]===note[key]);
+          const updated=same?prior:[note,...prior],raw=JSON.stringify(updated);
+          if(updated.length>18||raw.length>95000)throw new Error("This tab is full. Earlier observations were kept.");
+          if(!same)sessionStorage.setItem(observationKey(scope),raw);
+          display(updated);
+          document.querySelector("#share-run-title").textContent="Review · manual observations";
+          status.textContent=same?"This observation is already saved.":"Observation saved. The expectation stayed unchanged.";
+        }catch(error){status.textContent=error instanceof DOMException?"Couldn’t save this observation. Nothing changed.":error.message;}
+      });
+      row.append(history,editor);
+    }
     function showReviewRun(record){
       document.querySelector("#share-run-target").textContent=reviewMethods[record.method]+" · "+
         (record.reference?"Reference entered: "+record.reference+" (not independently verified)":"No build identified. This is not build-specific.");
       document.querySelector("#share-run-scope").textContent=record.limits?"Limits: "+record.limits:"No limits recorded.";
       document.querySelector("#share-run-cases").replaceChildren(...record.expectations.map(item=>{
         const row=document.createElement("li");
+        row.className="review-expectation";
         const title=document.createElement("strong");
         title.textContent=item.audience.trim()||"Selected case";
         const effect=document.createElement("p");
         effect.textContent=item.outcome.trim()?"Expected: "+item.outcome:"Outcome open · not a pass criterion.";
         row.append(title,effect);
+        renderManualObservation(row,record,item);
         return row;
       }));
+      let observed=false;
+      try{observed=readManualObservations(activeDraftKey()).some(entry=>entry.runId===record.id &&
+        entry.revision===record.revision && entry.packetSha256===record.packetSha256);}catch{}
+      document.querySelector("#share-run-title").textContent=observed?"Review · manual observations":"Prepared · no observations";
       shareRunSummary.hidden=false;
     }
     shareRunForm.addEventListener("submit",event=>{
