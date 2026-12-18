@@ -60,6 +60,40 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
     } else if !state.draft_smoke.is_empty() {
         if !draft_fixture_enabled(&app) {
             app.exit(2);
+        } else if state.draft_smoke == "sample" {
+            if let Some(window) = app.get_webview_window("main") {
+                let script = r#"
+                    const button = label => [...document.querySelectorAll('button')].find(
+                      b => b.textContent.trim() === label && !b.disabled);
+                    let wait = 0;
+                    const next = setInterval(() => {
+                      if (++wait > 100) clearInterval(next);
+                      const go = button('Continue');
+                      const example = [...document.querySelectorAll('input[type="radio"]')][1];
+                      if (!go || !example) return;
+                      clearInterval(next);
+                      example.click();
+                      requestAnimationFrame(() => {
+                        go.click();
+                        requestAnimationFrame(() => {
+                          const visible = !!document.querySelector('aside[aria-label="Fictional example"]');
+                          const back = button('Back');
+                          if (visible && back) back.click();
+                          requestAnimationFrame(async () => {
+                            const faces = await document.fonts.load('16px "ProductBrain Sans"').catch(() => []);
+                            window.__TAURI_INTERNALS__.invoke('sample_observed', {
+                              visible, returned: !!button('Continue'),
+                              localFont: faces.length === 1 && faces[0].status === 'loaded'
+                            });
+                          });
+                        });
+                      });
+                    }, 50);
+                "#;
+                if window.eval(script).is_err() { app.exit(2); }
+            } else {
+                app.exit(2);
+            }
         } else if state.draft_smoke == "reopen" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
@@ -118,6 +152,24 @@ fn expected_digest() -> Result<[u8; 32], &'static str> {
     Ok(digest)
 }
 
+fn staging_write_error(error: std::io::Error) -> &'static str {
+    match error.raw_os_error() {
+        Some(libc::ENOSPC) => "There is not enough free space to start ProductBrain. Free some space and reopen the app. Your workspace was not changed.",
+        _ => "ProductBrain could not prepare a private engine process.",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn storage_error_points_to_recovery() {
+    #[cfg(target_os = "linux")]
+    {
+        let mut full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+        let full_disk = full.write_all(&[0u8]).unwrap_err();
+        assert!(staging_write_error(full_disk).contains("Free some space"));
+    }
+}
+
 fn stage_engine(resource: &Path) -> Result<(tempfile::TempDir, PathBuf), &'static str> {
     const INVALID: &str = "The bundled engine is missing or does not match this app. Reinstall the same build.";
     if std::env::consts::OS != "linux" || std::env::consts::ARCH != "x86_64" {
@@ -143,7 +195,7 @@ fn stage_engine(resource: &Path) -> Result<(tempfile::TempDir, PathBuf), &'stati
     fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).map_err(|_| PREPARE)?;
     let executable = temp.path().join("productbrain-engine");
     let mut target = fs::OpenOptions::new().write(true).create_new(true).open(&executable).map_err(|_| PREPARE)?;
-    target.write_all(verified.bytes()).map_err(|_| PREPARE)?;
+    target.write_all(verified.bytes()).map_err(staging_write_error)?;
     drop(target);
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o500)).map_err(|_| PREPARE)?;
     Ok((temp, executable))
@@ -602,6 +654,15 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
+fn sample_observed(app: AppHandle, visible: bool, returned: bool, local_font: bool) {
+    if app.state::<LaunchState>().draft_smoke != "sample" || !draft_fixture_enabled(&app) { return; }
+    let result = serde_json::json!({"state":"sample", "visible":visible, "returned":returned, "local_font":local_font});
+    println!("PRODUCTBRAIN_DRAFT {result}");
+    let _ = std::io::stdout().flush();
+    app.exit(if visible && returned && local_font { 0 } else { 1 });
+}
+
+#[tauri::command]
 fn draft_focus_observed(
     app: AppHandle, case_id: String, case_name: String, outcome: String, revision: u64, focused: bool,
 ) {
@@ -630,6 +691,7 @@ fn main() {
         "--draft-smoke-seed" => Some("seed"),
         "--draft-smoke-conflict" => Some("conflict"),
         "--draft-smoke-reopen" => Some("reopen"),
+        "--draft-smoke-sample" => Some("sample"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
         "--draft-smoke-background" => Some("background"),
@@ -649,7 +711,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

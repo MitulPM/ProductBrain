@@ -1,9 +1,9 @@
 name: Linux desktop development smoke
 on:
   push:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, .github/workflows/desktop-linux.yml]
 permissions:
   contents: read
 jobs:
@@ -40,6 +40,7 @@ jobs:
           npm ci
           npm run typecheck
           npm run tauri -- build --bundles deb -- --locked
+          cargo test --release --locked --manifest-path src-tauri/Cargo.toml storage_error_points_to_recovery
       - name: Run the installed webview with no network
         shell: bash
         run: |
@@ -143,3 +144,53 @@ jobs:
               dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
                 env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
           )
+
+      - name: Rehearse internal package upgrade and rollback
+        env:
+          PRECEDING: 802a99fdd15b4e1ed4e310c5ee612fdfa295b3ab
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/prb013-install"
+          mkdir -p "$root"
+          current="$(find desktop/src-tauri/target -type f -path '*/bundle/deb/*.deb' | head -1)"
+          test -s "$current"
+          cp "$current" "$root/candidate.deb"
+          test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
+          git fetch --no-tags --depth=1 origin "$PRECEDING"
+          test "$(git rev-parse FETCH_HEAD)" = "$PRECEDING"
+          git worktree add --detach "$root/preceding-source" "$PRECEDING"
+          (
+            cd "$root/preceding-source"
+            python scripts/package_linux_engine.py
+            cd desktop
+            npm ci
+            npm run tauri -- build --bundles deb -- --locked
+          )
+          original="$(find "$root/preceding-source/desktop/src-tauri/target" -type f -path '*/bundle/deb/*.deb' | head -1)"
+          test -s "$original"
+          sha256sum "$original"
+          # Rehearsal-only Debian revision orders the unchanged predecessor
+          # payload before the candidate; no product version or tag is moved.
+          dpkg-deb -R "$original" "$root/baseline-tree"
+          sed -i 's/^Version: .*/Version: 0.0.3~prb013.1/' "$root/baseline-tree/DEBIAN/control"
+          dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
+          python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile"
+          # Wrong-architecture rejection uses a metadata-only package copy.
+          dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
+          sed -i 's/^Architecture: .*/Architecture: arm64/' "$root/wrong-arch-tree/DEBIAN/control"
+          dpkg-deb --root-owner-group -b "$root/wrong-arch-tree" "$root/wrong-arch.deb"
+          if LC_ALL=C sudo dpkg --no-act -i "$root/wrong-arch.deb" > "$root/arch.log" 2>&1; then
+            echo "Unsupported architecture unexpectedly accepted"; exit 1
+          fi
+          grep -F "does not match system" "$root/arch.log"
+          # The sparse isolated package root has no system WebView. No files
+          # are changed on the runner's installed package database.
+          empty="$root/empty-package-root"
+          mkdir -p "$empty/var/lib/dpkg"
+          touch "$empty/var/lib/dpkg/status"
+          sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
+          if LC_ALL=C sudo dpkg --root="$empty" --configure productbrain > "$root/webview.log" 2>&1; then
+            echo "Missing WebView unexpectedly accepted"; exit 1
+          fi
+          grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"

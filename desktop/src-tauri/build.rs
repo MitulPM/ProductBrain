@@ -7,7 +7,7 @@ fn main() {
     assert!((64..=32 * 1024 * 1024).contains(&bytes.len()), "Engine size exceeds the package limits");
     println!("cargo:rustc-env=PB_PACKAGED_ENGINE_SHA256={:x}", Sha256::digest(bytes));
     let capabilities = tauri_build::AppManifest::new()
-        .commands(&["inspect_launch", "first_launch_rendered", "open_workspace", "edit_draft", "draft_focus_observed", "quit"]);
+        .commands(&["inspect_launch", "first_launch_rendered", "open_workspace", "edit_draft", "draft_focus_observed", "sample_observed", "quit"]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(capabilities))
         .expect("desktop capability validation failed");
 }

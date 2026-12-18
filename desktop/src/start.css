@@ -1,4 +1,5 @@
-:root{color-scheme:light dark;--paper:#f3eddf;--panel:#fffaf1;--ink:#251b30;--muted:#64576a;--iris:#57338c;--rule:#d4c6d9;--button:#fff;font:16px/1.55 system-ui,sans-serif;background:var(--paper);color:var(--ink)}
+@font-face{font-family:ProductBrain Sans;src:url("./assets/productbrain-sans.woff") format("woff");font-style:normal;font-weight:400;font-display:swap}
+:root{color-scheme:light dark;--paper:#f3eddf;--panel:#fffaf1;--ink:#251b30;--muted:#64576a;--iris:#57338c;--rule:#d4c6d9;--button:#fff;font:16px/1.55 "ProductBrain Sans",system-ui,sans-serif;background:var(--paper);color:var(--ink)}
 @media(prefers-color-scheme:dark){:root{--paper:#20182a;--panel:#2d2337;--ink:#f8efe4;--muted:#cdbbd7;--iris:#d4b0f5;--rule:#634b74;--button:#281d36}}
 body{margin:0}
 main{max-width:640px;padding:34px clamp(18px,6vw,55px);margin:auto}

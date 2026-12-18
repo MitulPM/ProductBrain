@@ -46,6 +46,10 @@ def main(binary):
     with marker.open("x", encoding="utf-8") as handle:
         handle.write("fixture!\n")
     try:
+        sample = invoke(binary, "sample")
+        assert sample == {"state":"sample", "visible":True, "returned":True, "local_font":True}, sample
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
+        print("Installed first-launch example: viewed offline and left without creating or seeding a workspace.")
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")
