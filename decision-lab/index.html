@@ -846,6 +846,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <button type="button" id="apply-selected-edits">Apply selected edits</button>
         <button type="button" id="continue-version">Use this version as draft</button>
       </div>
+      <button type="button" class="link" id="recover-version">Save a recovery copy as a new version</button>
+      <p class="minor" id="recover-version-status" role="status"></p>
       <section id="selected-edits" hidden aria-labelledby="selected-edits-title">
         <h3 id="selected-edits-title" tabindex="-1">Choose edits for a new version</h3>
         <p>Start from this saved version. Pick what to carry over from the working draft. The draft and original stay intact.</p>
@@ -1398,6 +1400,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const compareVersions=new Map();
     let baselineChosen=false;
     const reviseFrom=document.querySelector("#continue-version");
+    const recoverVersion=document.querySelector("#recover-version");
+    const recoverStatus=document.querySelector("#recover-version-status");
     let versionGeneration=0;
     let chosenVersion=null;
     let versionsOpener=null;
@@ -3872,6 +3876,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       versionParent.textContent=value ?
         value.parentIndex===-1?"No linked parent":"Based on version "+(value.parentIndex+1) : "";
       reviseFrom.disabled=!value;
+      recoverVersion.disabled=!value;
+      recoverStatus.textContent="";
       renderIntent(value);
     }
     const versionDate=new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"});
@@ -4217,6 +4223,38 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         baselineChosen=false;
         baselineTitle.focus();
       }else if(!replace.open)versionsOpener?.focus();
+    });
+    recoverVersion.addEventListener("click",async()=>{
+      const value=chosenVersion;
+      if(!value||recoverVersion.disabled||!versionsDialog.open||value.scope!==activeDraftKey())return;
+      const {record,index,scope}=value,key=revisionStorageKey(scope),generation=versionGeneration;
+      const current=()=>versionsDialog.open && chosenVersion===value && generation===versionGeneration && scope===activeDraftKey();
+      recoverStatus.textContent="";
+      recoverVersion.disabled=true;
+      try{
+        if(products.active!==null && (catalogWarning||!catalogWritable))throw new Error("This product isn’t saved in this tab.");
+        const {raw,items}=readVersions(scope);
+        const source=items[index];
+        if(!source||source.id!==record.id||source.text!==record.text||source.digest!==record.digest||
+          await contentDigest(source.text)!==source.digest)throw new Error("The original version couldn’t be verified.");
+        const draftCopy=parsedDecision(source.text);
+        if(!current())return;
+        if(sessionStorage.getItem(key)!==raw)throw new Error("Saved versions changed. Reopen the original before recovering.");
+        if(items.length>=revisionLimit)throw new Error("This product has reached its saved version limit.");
+        const recovered={id:newId(),parent:source.id,created:Date.now(),digest:source.digest,text:source.text,
+          caseId:draftCopy.cases.some(item=>item.id===source.caseId)?source.caseId:draftCopy.cases[0].id};
+        const next=JSON.stringify([...items,recovered]);
+        if(utf8.encode(next).length>revisionBytesLimit)throw new Error("There isn’t enough room for another version in this tab.");
+        sessionStorage.setItem(key,next);
+        updateEntryVersions();
+        showVersions({currentTarget:versionsOpener});
+        setVersionSelection({scope,index:items.length,parentIndex:index,record:recovered,parsed:draftCopy});
+        versionList.querySelector("[data-preview-version]")?.setAttribute("aria-pressed","true");
+        recoverStatus.textContent="Recovery saved from Version "+(index+1)+". The working draft and earlier versions are unchanged.";
+        versionTitle.focus();
+      }catch(error){
+        if(current())recoverStatus.textContent=error instanceof DOMException?"Couldn’t save a recovery in this tab. Nothing changed.":error.message;
+      }finally{if(current())recoverVersion.disabled=false;}
     });
     reviseFrom.addEventListener("click",()=>{
       if(!chosenVersion || chosenVersion.scope!==activeDraftKey())return;
