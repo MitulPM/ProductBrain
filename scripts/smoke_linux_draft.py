@@ -29,6 +29,17 @@ def evidence(binary):
     print("Installed evidence smoke: exact original CRLF/Unicode, valid replacement, invalid and absent results distinct.")
 
 
+def grants(binary):
+    result = subprocess.run([binary, "--grants-smoke"], capture_output=True, text=True, timeout=25)
+    rows = [json.loads(line.removeprefix(MARKER)) for line in result.stdout.splitlines()
+            if line.startswith(MARKER)]
+    assert result.returncode == 0 and rows == [{
+        "state": "grants_verified", "exact": True, "private_denial": True,
+        "revocation": True, "unrelated_read": True,
+    }], (result.returncode, rows)
+    print("Installed synthetic agent smoke: exact scoped read, private denial, owner revocation, unrelated read retained.")
+
+
 def main(binary):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
@@ -46,6 +57,7 @@ def main(binary):
         }, reopened
         print("Installed draft smoke: durable receipt, stale save refused, saved case content and keyboard focus restored after restart.")
         evidence(binary)
+        grants(binary)
     finally:
         marker.unlink()
 

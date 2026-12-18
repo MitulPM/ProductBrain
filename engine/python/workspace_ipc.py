@@ -1,8 +1,8 @@
 """Bounded, versioned local identity handshake for the Linux workspace owner.
 
-This endpoint is not a permissions system or a general operation transport.
-Only hello is implemented. Unrestricted same-user processes remain outside
-this boundary. Call only while the workspace writer lock is held.
+Fixed operation classes only: hello, authenticated desktop and optional
+read-only fixture. Unrestricted same-user processes remain outside this
+boundary. Call only while the workspace writer lock is held.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -103,7 +103,7 @@ def _valid_nonce(nonce):
     )
 
 
-def serve_hello(listener, identity, desktop_key=None, draft_action=None):
+def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_grant=None):
     stream, _ = listener.accept()
     with stream:
         stream.settimeout(TIMEOUT)
@@ -112,7 +112,20 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None):
         nonce = request.get("nonce")
         operation = request.get("operation")
         if (
-            draft_action is not None and isinstance(operation, str) and operation in {"read_draft", "save_draft", "add_evidence", "read_evidence"}
+            read_grant is not None and operation == "granted_read"
+            and _valid_nonce(nonce) and type(request.get("version")) is int
+            and request == {**_base(identity), "operation": operation, "nonce": nonce,
+                            "value": request.get("value")}
+        ):
+            result = read_grant(request["value"])
+            _send_frame(stream, {**_base(identity), "operation": "granted_read_result",
+                                 "nonce": nonce, "value": result}, MAX_DESKTOP_FRAME)
+            return
+        if (
+            draft_action is not None and isinstance(operation, str) and operation in {
+                "read_draft", "save_draft", "add_evidence", "read_evidence",
+                "issue_evidence_grant", "revoke_evidence_grant",
+            }
             and isinstance(desktop_key, str)
             and _valid_nonce(nonce)
             and type(request.get("version")) is int

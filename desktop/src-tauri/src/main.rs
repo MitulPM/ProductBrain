@@ -347,7 +347,11 @@ struct DraftPeer {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum DraftOperation { ReadDraft, SaveDraft, AddEvidence, ReadEvidence }
+enum DraftOperation {
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, IssueEvidenceGrant, RevokeEvidenceGrant,
+    #[serde(skip_deserializing)]
+    FixtureGrantedRead,
+}
 
 fn is_hex_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -412,9 +416,15 @@ fn draft_request(
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
+        DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
+        DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
+        DraftOperation::FixtureGrantedRead => "granted_read",
     };
-    let packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
-        "operation":op, "nonce":nonce, "key":peer.desktop_key, "value":value});
+    let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
+        "operation":op, "nonce":nonce, "value":value});
+    if !matches!(operation, DraftOperation::FixtureGrantedRead) {
+        packet["key"] = serde_json::Value::String(peer.desktop_key);
+    }
     let mut body = serde_json::to_vec(&packet).map_err(|_| OFFLINE)?;
     if body.len() >= LIMIT {
         return Err("The draft is too large to save in this workspace.");
@@ -485,6 +495,54 @@ fn run_evidence_fixture(app: &AppHandle) -> Result<serde_json::Value, &'static s
         "missing_distinct":true,"invalid_locator_distinct":true}))
 }
 
+fn run_grant_fixture(app: &AppHandle) -> Result<serde_json::Value, &'static str> {
+    let _ = draft_request(app, DraftOperation::ReadDraft, None)?;
+    let bytes = "R3Vlc3QgcG9saWN5DQo=";
+    let source = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
+        "caption":"private title fixture.md", "bytes":bytes, "replaces":null
+    })))?;
+    let reference = source.get("reference").and_then(|v| v.as_str()).ok_or("No grant fixture citation.")?;
+    let make_grant = |principal| -> Result<serde_json::Value, &'static str> {
+        let grant = draft_request(app, DraftOperation::IssueEvidenceGrant, Some(serde_json::json!({
+            "principal":principal, "reference":reference
+        })))?;
+        if grant.get("state").and_then(|v| v.as_str()) != Some("issued") {
+            return Err("The owner could not issue scoped fixture access.");
+        }
+        Ok(grant)
+    };
+    let first = make_grant("fixture-a")?;
+    let second = make_grant("fixture-b")?;
+    let request = |grant: &serde_json::Value, principal| serde_json::json!({
+        "token":grant["token"], "product":grant["product"], "principal":principal,
+        "reference":reference, "operation":"read_evidence", "fields":["bytes","reference"]
+    });
+    let read = |value| draft_request(app, DraftOperation::FixtureGrantedRead, Some(value));
+    let allowed = serde_json::json!({"state":"evidence","fields":{"bytes":bytes,"reference":reference}});
+    let denied = serde_json::json!({"state":"unavailable"});
+    let original = request(&first, "fixture-a");
+    if read(original.clone())? != allowed { return Err("The scoped read was not exact."); }
+    let mut wrong = original.clone();
+    wrong["product"] = serde_json::json!("different-product");
+    let mut forbidden = original.clone();
+    forbidden["fields"] = serde_json::json!(["caption"]);
+    let mut self_grant = original.clone();
+    self_grant["operation"] = serde_json::json!("issue_evidence_grant");
+    if read(wrong)? != denied || read(forbidden)? != denied || read(self_grant)? != denied {
+        return Err("A denied fixture read disclosed information.");
+    }
+    let revoke = |grant: &serde_json::Value| draft_request(app, DraftOperation::RevokeEvidenceGrant,
+        Some(serde_json::json!({"id":grant["id"]})));
+    if revoke(&first)?.get("state").and_then(|v| v.as_str()) != Some("revoked")
+        || read(original)? != denied || read(request(&second, "fixture-b"))? != allowed
+        || revoke(&second)?.get("state").and_then(|v| v.as_str()) != Some("revoked")
+    {
+        return Err("A revoked grant or unrelated fixture read was not isolated.");
+    }
+    Ok(serde_json::json!({"state":"grants_verified", "exact":true, "private_denial":true,
+        "revocation":true, "unrelated_read":true}))
+}
+
 fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Value, &'static str> {
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
@@ -492,6 +550,9 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     }
     if scenario == "evidence" {
         return run_evidence_fixture(app);
+    }
+    if scenario == "grants" {
+        return run_grant_fixture(app);
     }
     let read = draft_request(app, DraftOperation::ReadDraft, None)?;
     let record = read.get("record").ok_or("The fixture did not reopen a draft.")?;
@@ -544,6 +605,7 @@ fn main() {
         "--draft-smoke-conflict" => Some("conflict"),
         "--draft-smoke-reopen" => Some("reopen"),
         "--evidence-smoke" => Some("evidence"),
+        "--grants-smoke" => Some("grants"),
         _ => None,
     }).unwrap_or("");
     tauri::Builder::default()

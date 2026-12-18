@@ -1,11 +1,12 @@
 """Own one workspace for the lifetime of a supervising process's stdin."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import asdict
 import json
 import os
 from pathlib import Path
 import secrets
 import select
+import sqlite3
 import stat
 import sys
 from time import monotonic, sleep
@@ -13,6 +14,7 @@ from time import monotonic, sleep
 if __package__:
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
+    from .grant_api import LocalAuthority
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -20,6 +22,7 @@ if __package__:
 else:
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
+    from grant_api import LocalAuthority
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -139,6 +142,19 @@ def _join_owner(target):
         os.close(fd)
 
 
+def _is_fixture(workspace):
+    # No general agent gateway at this checkpoint. Only an explicit marker in
+    # the disposable profile allows the read-only adapter to start.
+    path = Path(workspace).parent.parent / ".productbrain-draft-smoke"
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as marker:
+            info = os.fstat(marker.fileno())
+            return (stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid()
+                    and info.st_size == 9 and marker.read(10) == b"fixture!\n")
+    except OSError:
+        return False
+
+
 def run(stream=None, report=None):
     """The private pipe provides startup input and a parent-liveness lease."""
     stream = sys.stdin.buffer if stream is None else stream
@@ -150,8 +166,19 @@ def run(stream=None, report=None):
         with own_workspace(target["workspace"]) as workspace_fd:
             identity = owner_identity(workspace_fd)
             desktop_key = secrets.token_hex(16)
-            with open_listener(target["runtime"], identity) as (listener, endpoint), \
+            workspace_root = f"/proc/self/fd/{workspace_fd}"
+            is_fixture = _is_fixture(target["workspace"])
+            with closing(sqlite3.connect(":memory:", isolation_level=None)) as grant_db, \
+                    open_listener(target["runtime"], identity) as (listener, endpoint), \
                     _publish_identity(workspace_fd, identity, desktop_key):
+                authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
+
+                def desktop_action(name, payload):
+                    if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
+                        return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
+                    action = evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
+                    return action(workspace_root, name, payload)
+
                 _report(report, state="owned", workspace=identity.workspace,
                         incarnation=identity.incarnation, pid=identity.pid,
                         endpoint=str(endpoint))
@@ -165,9 +192,7 @@ def run(stream=None, report=None):
                         try:
                             serve_hello(
                                 listener, identity, desktop_key,
-                                lambda name, payload: (
-                                    evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
-                                )(f"/proc/self/fd/{workspace_fd}", name, payload),
+                                desktop_action, authority.agent_read if authority else None,
                             )
                         except (LocalPeerError, TimeoutError, ConnectionError):
                             continue
