@@ -8,7 +8,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "ProductBrain", "width": 900, "height": 700, "minWidth": 340, "minHeight": 480 }
+      { "label": "main", "title": "ProductBrain", "width": 900, "height": 700, "minWidth": 340, "minHeight": 480, "incognito": true }
     ],
     "security": {
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"

@@ -48,14 +48,20 @@ jobs:
           test -n "$artifact"
           sudo dpkg -i "$artifact"
           work="$RUNNER_TEMP/ProductBrain first launch"
-          mkdir -p "$work/home" "$work/run"
+          mkdir -p "$work"/{home,cache,data,config,run,tmp}
           chmod 700 "$work/run"
           executable="$(command -v productbrain)"
+          result=0
           (
             cd "$work"
-            timeout 60s sudo unshare --net -- sudo -u "$USER" env HOME="$work/home" XDG_RUNTIME_DIR="$work/run"               dbus-run-session -- xvfb-run -a "$executable" --first-launch-smoke
-          ) | tee "$work/first-launch.log"
-          python - "$work/first-launch.log" <<'PY'
+            timeout 60s sudo unshare --net -- sudo -u "$USER" env \
+              HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+              XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+              XDG_CONFIG_HOME="$work/config" TMPDIR="$work/tmp" \
+              dbus-run-session -- xvfb-run -a -e /dev/stderr "$executable" --first-launch-smoke
+          ) | tee "$work/first-launch.log" || result=$?
+          echo "Offline launch exit code: $result"
+          python - "$work/first-launch.log" "$work" <<'PY'
           import json
           import sys
           from pathlib import Path
@@ -66,5 +72,15 @@ jobs:
               "state": "ready", "app_version": "0.0.3",
               "engine_version": "0.0.3-dev", "protocol_version": 1,
           }
+          root = Path(sys.argv[2])
+          persistence = []
+          for file in root.rglob("*"):
+              if not file.is_file() or file.is_symlink():
+                  continue
+              with file.open("rb") as obj:
+                  if file.suffix in {".sqlite", ".sqlite3"} or obj.read(16) == b"SQLite format 3\0":
+                      persistence.append(str(file.relative_to(root)))
+          assert not persistence, f"Unexpected first-launch SQLite paths: {persistence}"
+          print("Installed webview returned the exact native handshake and wrote no SQLite files.")
           PY
-          test -z "$(find "$work/home" -type f \( -name '*.sqlite' -o -name '*.sqlite3' \) -print -quit)"
+          test "$result" -eq 0
