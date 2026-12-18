@@ -241,7 +241,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .source-bytes{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--paper);padding:10px;max-height:16rem;overflow:auto}
 .source-changes{margin-block:12px}
 .source-changes>h4{font:450 23px/1.1 var(--display);margin:10px 3px 14px 0}
-.source-citations{margin:8px 0 16px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
+.source-citations{margin:18px 0 12px;padding-inline-start:9px;border-inline-start:2px solid var(--iris)}
 .source-citations h5{font-size:13px;margin:0 0 4px}
 .source-support{font-size:13px;margin:4px 0 0;color:var(--ember);font-weight:600}
 .source-return{display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;margin:12px 0;padding-inline-start:10px;border-inline-start:2px solid var(--iris)}
@@ -830,6 +830,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     <section id="version-view" hidden aria-labelledby="version-title-display">
       <h3 id="version-title-display" tabindex="-1"></h3>
       <p class="minor" id="version-parent"></p>
+      <p class="minor" id="recover-version-status" role="status"></p>
       <ul class="version-cases" id="version-cases" aria-label="Version cases"></ul>
       <p id="version-intent-status" class="minor" role="status"></p>
       <details class="details" id="version-intent">
@@ -847,7 +848,6 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <button type="button" id="continue-version">Use this version as draft</button>
       </div>
       <button type="button" class="link" id="recover-version">Save a recovery copy as a new version</button>
-      <p class="minor" id="recover-version-status" role="status"></p>
       <section id="selected-edits" hidden aria-labelledby="selected-edits-title">
         <h3 id="selected-edits-title" tabindex="-1">Choose edits for a new version</h3>
         <p>Start from this saved version. Pick what to carry over from the working draft. The draft and original stay intact.</p>
@@ -1026,12 +1026,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             <p class="minor" data-comparison-status role="status"></p>
             <section class="source-changes" data-source-changes hidden>
               <h4 tabindex="-1">Changed lines</h4>
+              <ol class="source-change-list" aria-label="Changed line ranges"></ol>
               <div class="source-citations" data-affected-citations>
                 <h5>Cases citing changed lines</h5>
                 <p class="minor" data-citation-overlap-note></p>
                 <ul aria-label="Cases citing changed lines"></ul>
               </div>
-              <ol class="source-change-list" aria-label="Changed line ranges"></ol>
             </section>
             <details class="details">
               <summary>Read revised copy</summary>
@@ -2363,9 +2363,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       list.replaceChildren(...matches);
       notice.textContent=[
-        !matches.length?"No confirmed citation overlaps in this decision.":"Only direct citation overlaps in this decision are shown.",
+        !matches.length?"No confirmed citation overlaps in this decision.":"These cases cite original lines that changed.",
         ambiguous?"Repeated or moved text leaves some matches uncertain.":"",
-        "Nearby changes may still matter. This doesn’t determine the product outcome."
+        matches.length?"Review the evidence before changing an outcome.":""
       ].filter(Boolean).join(" ");
     }
     function mountSourceComparison(panel,item){
