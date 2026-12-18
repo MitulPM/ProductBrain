@@ -47,9 +47,9 @@ def main(binary):
         handle.write("fixture!\n")
     try:
         sample = invoke(binary, "sample")
-        assert sample == {"state":"sample", "visible":True, "returned":True, "local_font":True}, sample
+        assert sample == {"state":"sample", "visible":True, "returned":True, "local_font":True, "storage_recovery":True}, sample
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
-        print("Installed first-launch example: viewed offline and left without creating or seeding a workspace.")
+        print("Installed first-launch example: offline font, no workspace seeded, and actual ENOSPC recovery diagnostic.")
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")

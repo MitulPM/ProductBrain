@@ -40,7 +40,6 @@ jobs:
           npm ci
           npm run typecheck
           npm run tauri -- build --bundles deb -- --locked
-          cargo test --release --locked --manifest-path src-tauri/Cargo.toml storage_error_points_to_recovery
       - name: Run the installed webview with no network
         shell: bash
         run: |

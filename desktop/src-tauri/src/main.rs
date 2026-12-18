@@ -159,15 +159,12 @@ fn staging_write_error(error: std::io::Error) -> &'static str {
     }
 }
 
-#[cfg(test)]
-#[test]
-fn storage_error_points_to_recovery() {
-    #[cfg(target_os = "linux")]
-    {
-        let mut full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
-        let full_disk = full.write_all(&[0u8]).unwrap_err();
-        assert!(staging_write_error(full_disk).contains("Free some space"));
-    }
+fn storage_error_fixture() -> bool {
+    let Ok(mut full) = fs::OpenOptions::new().write(true).open("/dev/full") else { return false; };
+    full.write_all(&[0u8]).err().is_some_and(|error| {
+        error.raw_os_error() == Some(libc::ENOSPC)
+            && staging_write_error(error).contains("Free some space")
+    })
 }
 
 fn stage_engine(resource: &Path) -> Result<(tempfile::TempDir, PathBuf), &'static str> {
@@ -656,10 +653,12 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
 #[tauri::command]
 fn sample_observed(app: AppHandle, visible: bool, returned: bool, local_font: bool) {
     if app.state::<LaunchState>().draft_smoke != "sample" || !draft_fixture_enabled(&app) { return; }
-    let result = serde_json::json!({"state":"sample", "visible":visible, "returned":returned, "local_font":local_font});
+    let storage_recovery = storage_error_fixture();
+    let result = serde_json::json!({"state":"sample", "visible":visible, "returned":returned,
+        "local_font":local_font, "storage_recovery":storage_recovery});
     println!("PRODUCTBRAIN_DRAFT {result}");
     let _ = std::io::stdout().flush();
-    app.exit(if visible && returned && local_font { 0 } else { 1 });
+    app.exit(if visible && returned && local_font && storage_recovery { 0 } else { 1 });
 }
 
 #[tauri::command]
