@@ -1,0 +1,42 @@
+"""Version negotiation for the bundled local process; no workspace I/O."""
+import json
+import platform
+import re
+import sys
+
+ENGINE_VERSION = "0.0.3-dev"
+PROTOCOL_VERSION = 1
+ARCH = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}
+
+
+def respond(arguments):
+    if len(arguments) != 2 or arguments[0] != "--handshake" or not re.fullmatch(
+        r"[0-9a-f]{32}", arguments[1]
+    ):
+        raise ValueError("Expected a version handshake with a 32-character hex challenge.")
+    target = ARCH.get(platform.machine().lower())
+    host = platform.system().lower()
+    if not target or host not in {"linux", "darwin", "windows"}:
+        raise ValueError("This host is not recognized by the engine.")
+    return {
+        "engine": "productbrain",
+        "engine_version": ENGINE_VERSION,
+        "protocol_version": PROTOCOL_VERSION,
+        "target_arch": target,
+        "target_os": host,
+        "challenge": arguments[1],
+    }
+
+
+def main():
+    try:
+        packet = respond(sys.argv[1:])
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    print(json.dumps(packet, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
