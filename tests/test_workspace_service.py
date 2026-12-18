@@ -45,11 +45,14 @@ class WorkspaceServiceTest(unittest.TestCase):
                 endpoint = Path(result["endpoint"])
                 self.assertTrue(endpoint.is_socket())
                 contender = subprocess.run(command, input=request, capture_output=True, text=True, timeout=5)
-                self.assertEqual(contender.returncode, 3)
-                self.assertEqual(json.loads(contender.stdout), {"state": "busy"})
+                self.assertEqual(contender.returncode, 0, contender.stderr)
+                joined = json.loads(contender.stdout)
+                self.assertEqual(joined, {"state": "joined", "workspace": result["workspace"],
+                                          "incarnation": result["incarnation"], "pid": result["pid"]})
                 owner.stdin.close()
                 self.assertEqual(owner.wait(timeout=5), 0)
                 self.assertFalse(endpoint.exists())
+                self.assertFalse((workspace / ".productbrain.owner.json").exists())
             finally:
                 if owner.poll() is None:
                     owner.kill()

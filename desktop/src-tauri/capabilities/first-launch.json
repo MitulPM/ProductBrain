@@ -1,7 +1,7 @@
 {
   "identifier": "first-launch",
-  "description": "The local first-launch window can read its startup result or quit.",
+  "description": "The local first-launch window can read its startup result, open its local workspace, or quit.",
   "platforms": ["linux"],
   "windows": ["main"],
-  "permissions": ["allow-inspect-launch", "allow-first-launch-rendered", "allow-quit"]
+  "permissions": ["allow-inspect-launch", "allow-first-launch-rendered", "allow-open-workspace", "allow-quit"]
 }

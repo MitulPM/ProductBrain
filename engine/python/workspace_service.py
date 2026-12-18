@@ -1,21 +1,28 @@
 """Own one workspace for the lifetime of a supervising process's stdin."""
+from contextlib import contextmanager
+from dataclasses import asdict
 import json
+import os
 from pathlib import Path
+import secrets
 import select
+import stat
 import sys
+from time import monotonic, sleep
 
 if __package__:
     from .workspace_ipc import (
-        LocalPeerError, _pair_map, open_listener, owner_identity, serve_hello,
+        Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
-    from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, own_workspace
+    from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 else:
     from workspace_ipc import (
-        LocalPeerError, _pair_map, open_listener, owner_identity, serve_hello,
+        Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
-    from workspace_lock import UnsafeWorkspace, WorkspaceBusy, own_workspace
+    from workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 
 MAX_BOOT_BYTES = 4096
+RENDEZVOUS = ".productbrain.owner.json"
 
 
 def _boot(stream):
@@ -41,16 +48,102 @@ def _report(report, **data):
     report.flush()
 
 
+def _workspace_id(fd):
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise LocalPeerError("The workspace directory is not private.")
+    return f"{info.st_dev:x}:{info.st_ino:x}"
+
+
+def _read_identity(fd):
+    source = os.open(
+        RENDEZVOUS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+        dir_fd=fd,
+    )
+    with os.fdopen(source, "rb") as f:
+        info = os.fstat(f.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1
+            or info.st_size > 512
+        ):
+            raise LocalPeerError("The current owner's record is not private.")
+        try:
+            payload = json.loads(f.read(513).decode("utf-8"), object_pairs_hook=_pair_map)
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise LocalPeerError("The current owner's record is malformed.") from exc
+    if (
+        not isinstance(payload, dict) or payload.keys() != {"workspace", "incarnation", "pid"}
+        or payload["workspace"] != _workspace_id(fd)
+        or not _valid_nonce(payload["incarnation"])
+        or type(payload["pid"]) is not int or payload["pid"] < 1
+    ):
+        raise LocalPeerError("The current owner's record belongs to another workspace.")
+    return Identity(**payload)
+
+
+@contextmanager
+def _publish_identity(fd, identity):
+    try:
+        _read_identity(fd)
+    except FileNotFoundError:
+        pass
+    temporary = ".productbrain.owner-" + secrets.token_hex(16)
+    record_fd = os.open(
+        temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        0o600, dir_fd=fd,
+    )
+    try:
+        with os.fdopen(record_fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(asdict(identity), separators=(",", ":")))
+        os.replace(temporary, RENDEZVOUS, src_dir_fd=fd, dst_dir_fd=fd)
+        try:
+            yield
+        finally:
+            if _read_identity(fd) == identity:
+                os.unlink(RENDEZVOUS, dir_fd=fd)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+
+
+def _join_owner(target):
+    fd = _open_directory(target["workspace"])
+    try:
+        # Another launcher can see the lock just before the owner announces
+        # its bound socket. Wait only for the missing atomic identity record.
+        until = monotonic() + 1.0
+        while True:
+            try:
+                identity = _read_identity(fd)
+                break
+            except FileNotFoundError:
+                if monotonic() >= until:
+                    raise
+                sleep(0.025)
+        runtime = Path(target["runtime"]).resolve(strict=True)
+        info = runtime.stat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise LocalPeerError("The local runtime directory is not private.")
+        return join(runtime / f"{identity.incarnation}.sock", identity)
+    finally:
+        os.close(fd)
+
+
 def run(stream=None, report=None):
     """The private pipe provides startup input and a parent-liveness lease."""
     stream = sys.stdin.buffer if stream is None else stream
     report = sys.stdout if report is None else report
+    target = None
     try:
         target = _boot(stream)
         fd = stream.fileno()
         with own_workspace(target["workspace"]) as workspace_fd:
             identity = owner_identity(workspace_fd)
-            with open_listener(target["runtime"], identity) as (listener, endpoint):
+            with open_listener(target["runtime"], identity) as (listener, endpoint), \
+                    _publish_identity(workspace_fd, identity):
                 _report(report, state="owned", workspace=identity.workspace,
                         incarnation=identity.incarnation, pid=identity.pid,
                         endpoint=str(endpoint))
@@ -66,8 +159,14 @@ def run(stream=None, report=None):
                         except (LocalPeerError, TimeoutError, ConnectionError):
                             continue
     except WorkspaceBusy:
-        _report(report, state="busy")
-        return 3
+        try:
+            current = _join_owner(target)
+        except (LocalPeerError, OSError, RuntimeError):
+            _report(report, state="busy")
+            return 3
+        _report(report, state="joined", workspace=current.workspace,
+                incarnation=current.incarnation, pid=current.pid)
+        return 0
     except (LocalPeerError, UnsafeWorkspace, OSError):
         _report(report, state="unavailable")
         return 2
