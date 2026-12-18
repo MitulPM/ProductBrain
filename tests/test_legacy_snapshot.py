@@ -7,10 +7,13 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 import unittest
 
 from productbrain.legacy_snapshot import export_legacy_draft, inventory_snapshot
-from productbrain.migrations import migrate
+from productbrain.migrations import migrate, restore
+from productbrain.proposals import jobs, review
+from scripts.prepare_agent_demo import prepare
 from productbrain.store import Store, write_records
 
 
@@ -129,6 +132,59 @@ class LegacyInventory(unittest.TestCase):
             export_legacy_draft(backup, snapshot["sourceSha256"], selected, again)
             self.assertEqual(again.read_bytes(), content)
             self.assertEqual(source_files(backup), before)
+
+    def test_recovery_keeps_exact_versions_receipts_and_original_bytes(self):
+        with TemporaryDirectory() as d:
+            root = Path(d)
+            legacy = root / "untouched.sqlite3"
+            store = Store(legacy)
+            store.ingest([row("historical-release", text="Exact legacy evidence.\r\n")])
+            fixture = Path(__file__).resolve().parent.parent / "data" / "agent-demo"
+            self.assertEqual(review(store, prepare(fixture))["status"], "ok")
+            source_digest = source_files(legacy)
+
+            def raw_tables(path):
+                with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+                    return [db.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+                            for table in ("versions", "graph_proposal_jobs")]
+
+            raw_before = raw_tables(legacy)
+            receipts = jobs(store)
+            self.assertTrue(receipts)
+            plan = inventory_snapshot(legacy)
+            version = next(item["versionId"] for item in plan["records"] if item.get("sourceId") == "historical-release")
+            first = root / "first-draft.json"
+            export_legacy_draft(legacy, plan["sourceSha256"], [version], first)
+            copy = root / "candidate.sqlite3"
+            backup = root / "before-migration.sqlite3"
+            recovered = root / "recovered.sqlite3"
+            restore(legacy, copy)
+            self.assertEqual(migrate(copy, backup)["applied"], [1, 2, 3, 4, 5])
+            self.assertEqual(raw_tables(copy), raw_before)
+            self.assertEqual(source_files(legacy), source_digest)
+            rollback_before = source_files(backup)
+            restore(backup, recovered)
+            self.assertEqual(raw_tables(recovered), raw_before)
+            self.assertEqual(jobs(Store(recovered)), receipts)
+            restored_plan = inventory_snapshot(recovered)
+            self.assertIn(version, [x["versionId"] for x in restored_plan["records"]])
+            second = root / "restored-draft.json"
+            export_legacy_draft(recovered, restored_plan["sourceSha256"], [version], second)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            self.assertEqual(source_files(backup), rollback_before)
+
+            cancel = root / "cancel.json"
+            with patch("productbrain.legacy_snapshot.os.link", side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    export_legacy_draft(legacy, plan["sourceSha256"], [version], cancel)
+            self.assertFalse(cancel.exists())
+            self.assertFalse(list(root.glob(".productbrain-legacy-draft-*")))
+            with patch("productbrain.legacy_snapshot.os.link", side_effect=OSError("injected publication failure")):
+                with self.assertRaisesRegex(OSError, "injected"):
+                    export_legacy_draft(legacy, plan["sourceSha256"], [version], cancel)
+            self.assertFalse(cancel.exists())
+            self.assertEqual(source_files(legacy), source_digest)
+            self.assertEqual(source_files(backup), rollback_before)
 
 
 if __name__ == "__main__":
