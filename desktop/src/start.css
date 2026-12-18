@@ -26,3 +26,8 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 .draft input, .draft select, .draft textarea { width: 100%; min-width: 0; padding: .55rem; font: inherit; border: 1px solid #999; background: Canvas; color: CanvasText; border-radius: .3rem; }
 .draft textarea { resize: vertical; }
 .draft button { margin: .2rem .5rem .2rem 0; }
+
+.evidence-reader { margin: 1rem 0; }
+.evidence-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.passage pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: .75rem; border: 1px solid #aaa; }
+.passage code { overflow-wrap: anywhere; }

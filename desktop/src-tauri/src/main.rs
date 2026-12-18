@@ -347,7 +347,7 @@ struct DraftPeer {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum DraftOperation { ReadDraft, SaveDraft }
+enum DraftOperation { ReadDraft, SaveDraft, AddEvidence, ReadEvidence }
 
 fn is_hex_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
@@ -410,6 +410,8 @@ fn draft_request(
     let op = match operation {
         DraftOperation::ReadDraft => "read_draft",
         DraftOperation::SaveDraft => "save_draft",
+        DraftOperation::AddEvidence => "add_evidence",
+        DraftOperation::ReadEvidence => "read_evidence",
     };
     let packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "key":peer.desktop_key, "value":value});
@@ -454,10 +456,42 @@ fn draft_fixture_enabled(app: &AppHandle) -> bool {
         && fs::read(marker).ok().as_deref() == Some(b"fixture!\n")
 }
 
+fn run_evidence_fixture(app: &AppHandle) -> Result<serde_json::Value, &'static str> {
+    let first = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
+        "caption":"Policy.md", "bytes":"R3Vlc3QgcG9saWN5DQpPbmx5IHBhaWQgZWRpdG9ycyByZXRhaW4gcmlnaHRzLiDigrkNCg==", "replaces":null
+    })))?;
+    let old_ref = first.get("reference").and_then(|value| value.as_str()).ok_or("No fixture citation.")?;
+    let changed = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
+        "caption":"Policy.md", "bytes":"R3Vlc3QgcG9saWN5DQpOZXcgZ3Vlc3RzIG1heSBjb21tZW50LiDigrkNCg==", "replaces":old_ref
+    })))?;
+    let new_ref = changed.get("reference").and_then(|value| value.as_str()).ok_or("No replacement citation.")?;
+    let original = draft_request(app, DraftOperation::ReadEvidence, Some(serde_json::json!({
+        "reference":old_ref, "start_line":2, "end_line":2
+    })))?;
+    let invalid = draft_request(app, DraftOperation::ReadEvidence, Some(serde_json::json!({
+        "reference":old_ref, "start_line":2, "end_line":3
+    })))?;
+    let missing = draft_request(app, DraftOperation::ReadEvidence, Some(serde_json::json!({
+        "reference":"not-the-revision#text", "start_line":2, "end_line":2
+    })))?;
+    if old_ref == new_ref || original.get("state").and_then(|value| value.as_str()) != Some("passage")
+        || original.pointer("/passage/bytes").and_then(|value| value.as_str()) != Some("T25seSBwYWlkIGVkaXRvcnMgcmV0YWluIHJpZ2h0cy4g4oK5DQo=")
+        || invalid.get("state").and_then(|value| value.as_str()) != Some("invalid_locator")
+        || missing.get("state").and_then(|value| value.as_str()) != Some("missing")
+    {
+        return Err("The installed evidence fixture did not preserve the exact citation.");
+    }
+    Ok(serde_json::json!({"state":"evidence_verified","original_bytes":true,
+        "missing_distinct":true,"invalid_locator_distinct":true}))
+}
+
 fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Value, &'static str> {
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
+    }
+    if scenario == "evidence" {
+        return run_evidence_fixture(app);
     }
     let read = draft_request(app, DraftOperation::ReadDraft, None)?;
     let record = read.get("record").ok_or("The fixture did not reopen a draft.")?;
@@ -509,6 +543,7 @@ fn main() {
         "--draft-smoke-seed" => Some("seed"),
         "--draft-smoke-conflict" => Some("conflict"),
         "--draft-smoke-reopen" => Some("reopen"),
+        "--evidence-smoke" => Some("evidence"),
         _ => None,
     }).unwrap_or("");
     tauri::Builder::default()

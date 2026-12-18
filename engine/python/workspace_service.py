@@ -11,13 +11,15 @@ import sys
 from time import monotonic, sleep
 
 if __package__:
-    from .draft_api import action
+    from .draft_api import action as draft_action
+    from .evidence_api import action as evidence_action
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
     from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 else:
-    from draft_api import action
+    from draft_api import action as draft_action
+    from evidence_api import action as evidence_action
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -163,7 +165,9 @@ def run(stream=None, report=None):
                         try:
                             serve_hello(
                                 listener, identity, desktop_key,
-                                lambda name, payload: action(f"/proc/self/fd/{workspace_fd}", name, payload),
+                                lambda name, payload: (
+                                    evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
+                                )(f"/proc/self/fd/{workspace_fd}", name, payload),
                             )
                         except (LocalPeerError, TimeoutError, ConnectionError):
                             continue

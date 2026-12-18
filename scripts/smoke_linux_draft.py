@@ -18,6 +18,17 @@ def invoke(binary, phase):
     return records[0]
 
 
+def evidence(binary):
+    result = subprocess.run([binary, "--evidence-smoke"], capture_output=True, text=True, timeout=25)
+    rows = [json.loads(line.removeprefix(MARKER)) for line in result.stdout.splitlines()
+            if line.startswith(MARKER)]
+    assert result.returncode == 0 and rows == [{
+        "state": "evidence_verified", "original_bytes": True,
+        "missing_distinct": True, "invalid_locator_distinct": True,
+    }], (result.returncode, result.stdout, result.stderr)
+    print("Installed evidence smoke: exact original CRLF/Unicode, valid replacement, invalid and absent results distinct.")
+
+
 def main(binary):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
@@ -34,6 +45,7 @@ def main(binary):
             "outcome": "Keep editing rights", "revision": 1, "focused": True,
         }, reopened
         print("Installed draft smoke: durable receipt, stale save refused, saved case content and keyboard focus restored after restart.")
+        evidence(binary)
     finally:
         marker.unlink()
 

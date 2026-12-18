@@ -1,0 +1,143 @@
+"""Immutable UTF-8 evidence for a selected local product.
+
+Version IDs identify a source revision, not an absolute path. Raw bytes
+are authoritative; text is a strict decoding, never normalized before lookup.
+"""
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import re
+import sqlite3
+from uuid import uuid4
+
+MAX_SOURCE = 512 * 1024
+MAX_LINES = 20000
+_VERSION = re.compile(r"([A-Za-z0-9:_-]{1,128})#text\Z")
+_PRODUCT = re.compile(r"[0-9a-f]{32}\Z")
+_EOL = re.compile(rb"\r\n|\r|\n")
+_TABLE = """CREATE TABLE IF NOT EXISTS evidence_revisions (
+    product TEXT NOT NULL, source_id TEXT NOT NULL, revision TEXT NOT NULL,
+    caption TEXT NOT NULL, raw BLOB NOT NULL, content_sha TEXT NOT NULL,
+    encoding TEXT NOT NULL, offsets TEXT NOT NULL,
+    PRIMARY KEY (product, revision),
+    UNIQUE (product, source_id, content_sha)
+)"""
+
+
+class InvalidLocator(ValueError):
+    pass
+
+
+class MissingRevision(LookupError):
+    pass
+
+
+class DamagedRevision(ValueError):
+    pass
+
+
+def _product(product):
+    if not isinstance(product, str) or not _PRODUCT.fullmatch(product):
+        raise ValueError("Invalid local product identity.")
+    return product
+
+
+def _line_offsets(raw):
+    ranges = []
+    start = 0
+    for terminal in _EOL.finditer(raw):
+        end = terminal.end()
+        ranges.append((start, end))
+        start = end
+        if len(ranges) > MAX_LINES:
+            raise ValueError("Too many source lines.")
+    if start < len(raw):
+        ranges.append((start, len(raw)))
+    if len(ranges) > MAX_LINES:
+        raise ValueError("Too many source lines.")
+    return ranges
+
+
+def _validate(raw):
+    if not isinstance(raw, bytes) or len(raw) > MAX_SOURCE or b"\0" in raw:
+        raise ValueError("Expected a bounded UTF-8 source without NUL characters.")
+    raw.decode("utf-8", errors="strict")
+    return _line_offsets(raw)
+
+
+@contextmanager
+def _write(db):
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
+class EvidenceStore:
+    def __init__(self, connection):
+        # A dedicated service connection owns the schema and transaction lifetime.
+        self._db = connection
+        with _write(self._db):
+            self._db.execute(_TABLE)
+
+    def ingest(self, product, caption, raw, prior_reference=None):
+        _product(product)
+        if not isinstance(caption, str) or not caption or len(caption.encode("utf-8")) > 512 or "\0" in caption:
+            raise ValueError("Expected a short display name, not an input path.")
+        offsets = _validate(raw)
+        digest = sha256(raw).hexdigest()
+        with _write(self._db):
+            if prior_reference is None:
+                source = uuid4().hex
+            else:
+                source = self._row(product, prior_reference)[0]
+            found = self._db.execute(
+                "SELECT revision FROM evidence_revisions WHERE product=? AND source_id=? AND content_sha=?",
+                (product, source, digest),
+            ).fetchone()
+            if found:
+                return found[0] + "#text"
+            revision = uuid4().hex
+            self._db.execute(
+                "INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
+                (product, source, revision, caption, raw, digest, "utf-8", json.dumps(offsets)),
+            )
+        return revision + "#text"
+
+    def _row(self, product, reference):
+        _product(product)
+        if not isinstance(reference, str) or (match := _VERSION.fullmatch(reference)) is None:
+            raise InvalidLocator("Use an exact version#text reference.")
+        row = self._db.execute(
+            """SELECT source_id, caption, raw, content_sha, encoding, offsets
+            FROM evidence_revisions WHERE product=? AND revision=?""", (product, match[1]),
+        ).fetchone()
+        if row is None:
+            raise MissingRevision("The exact cited revision is not available in this product.")
+        return row
+
+    def passage(self, product, reference, start_line=None, end_line=None):
+        source, caption, raw, digest, encoding, offsets = self._row(product, reference)
+        if not isinstance(raw, bytes) or encoding != "utf-8" or sha256(raw).hexdigest() != digest:
+            raise DamagedRevision("The original source bytes could not be verified.")
+        try:
+            ranges = _validate(raw)
+            if json.loads(offsets) != [list(pair) for pair in ranges]:
+                raise ValueError("line map mismatch")
+        except (TypeError, ValueError) as exc:
+            raise DamagedRevision("The original source line map could not be verified.") from exc
+        if start_line is None and end_line is None:
+            exact = raw
+        elif (
+            type(start_line) is int and type(end_line) is int
+            and 1 <= start_line <= end_line <= len(ranges)
+        ):
+            exact = raw[ranges[start_line - 1][0]:ranges[end_line - 1][1]]
+        else:
+            raise InvalidLocator("The selected line range is not in this exact revision.")
+        return {"reference": reference, "source_id": source, "caption": caption,
+                "content_sha": digest, "encoding": encoding, "lines": len(ranges),
+                "raw": exact}

@@ -112,7 +112,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None):
         nonce = request.get("nonce")
         operation = request.get("operation")
         if (
-            draft_action is not None and isinstance(operation, str) and operation in {"read_draft", "save_draft"}
+            draft_action is not None and isinstance(operation, str) and operation in {"read_draft", "save_draft", "add_evidence", "read_evidence"}
             and isinstance(desktop_key, str)
             and _valid_nonce(nonce)
             and type(request.get("version")) is int
