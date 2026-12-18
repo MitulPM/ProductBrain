@@ -1,0 +1,101 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+
+type Case = { id: string; name: string; condition: string; outcome: string | null };
+type Body = { title: string; active_case: string; cases: Case[] };
+type Draft = { product: string; draft: string; revision: number; receipt: string | null; body: Body };
+type Reply =
+  | { state: 'draft'; record: Draft }
+  | { state: 'saved'; revision: number; receipt: string }
+  | { state: 'conflict'; revision: number }
+  | { state: 'invalid' | 'unavailable' };
+
+export function DraftEditor() {
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [body, setBody] = useState<Body | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [recovery, setRecovery] = useState(false);
+  const [note, setNote] = useState('');
+  const caseName = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let current = true;
+    invoke<Reply>('edit_draft', { operation: 'read_draft', value: null }).then(reply => {
+      if (!current) return;
+      if (reply.state === 'draft') {
+        setDraft(reply.record);
+        setBody(reply.record.body);
+      } else {
+        setProblem('Couldn’t read the saved draft. Return to the workspace picker and try again.');
+      }
+    }).catch(() => {
+      if (current) setProblem('Couldn’t reach the workspace. Reopen it and try again.');
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!body?.active_case || !caseName.current) return;
+    caseName.current.focus();
+    if (window.location.hash === '#draft-focus-smoke' && draft) {
+      const active = body.cases.find(row => row.id === body.active_case);
+      if (active) void invoke('draft_focus_observed', {
+        caseId: active.id, caseName: active.name, outcome: active.outcome ?? '',
+        revision: draft.revision, focused: document.activeElement === caseName.current,
+      }).catch(() => {});
+    }
+  }, [body?.active_case]);
+
+  function change(patch: Partial<Case>) {
+    setBody(old => old && { ...old, cases: old.cases.map(row => row.id === old.active_case ? { ...row, ...patch } : row) });
+  }
+
+  async function save() {
+    if (!draft || !body || saving) return;
+    setSaving(true);
+    setProblem('');
+    try {
+      const reply = await invoke<Reply>('edit_draft', { operation: 'save_draft', value: { revision: draft.revision, body } });
+      if (reply.state === 'saved') {
+        setDraft({ ...draft, body, revision: reply.revision, receipt: reply.receipt });
+        setNote(`Saved locally · revision ${reply.revision}`);
+      } else if (reply.state === 'conflict') {
+        setProblem(`Another window saved revision ${reply.revision}. Your unsaved edits are still here; copy them before reopening.`);
+      } else {
+        setProblem('Couldn’t save the draft. Your edits are still here.');
+      }
+    } catch {
+      setProblem('Couldn’t confirm the save. Your edits are still here. Copy them before reopening to check the saved revision.');
+    } finally { setSaving(false); }
+  }
+
+  if (!body || !draft) return loading ? <p role="status">Opening your draft…</p> : <p role="alert">{problem}</p>;
+  const selected = body.cases.find(row => row.id === body.active_case);
+  if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
+  const dirty = JSON.stringify(body) !== JSON.stringify(draft.body);
+  return <div className="draft">
+    <header className="draft-heading"><h2>Decision draft</h2><span>{draft.revision > 0 ? `Revision ${draft.revision}` : 'Not yet saved'}</span></header>
+    <fieldset disabled={saving}>
+      <legend>Working copy</legend>
+      <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
+      <label>Case<select value={body.active_case} onChange={e => setBody({ ...body, active_case: e.target.value })}>
+        {body.cases.map((row, i) => <option key={row.id} value={row.id}>{row.name || `Case ${i + 1}`}</option>)}
+      </select></label>
+      <label>Case name<input ref={caseName} maxLength={512} value={selected.name} onChange={e => change({ name: e.target.value })} /></label>
+      <label>When<textarea maxLength={4096} value={selected.condition} onChange={e => change({ condition: e.target.value })} /></label>
+      <label>Expected outcome<textarea maxLength={4096} value={selected.outcome ?? ''} onChange={e => change({ outcome: e.target.value || null })} /></label>
+      <p>Leave the outcome blank if it’s undecided. Saving a draft doesn’t approve a change.</p>
+      {body.cases.length < 50 && <button className="quiet" onClick={() => {
+        const id = crypto.randomUUID().replaceAll('-', '');
+        setBody({ ...body, active_case: id, cases: [...body.cases, { id, name: '', condition: '', outcome: null }] });
+      }}>Add a case</button>}
+    </fieldset>
+    {problem && <p role="alert">{problem}</p>}
+    <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
+    <button onClick={() => void save()} disabled={saving || (!dirty && draft.revision > 0)}>Save draft</button>
+    <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
+    {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
+  </div>;
+}

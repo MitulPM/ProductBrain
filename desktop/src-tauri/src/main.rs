@@ -2,8 +2,9 @@ use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MA
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    mem,
     io::{BufRead, BufReader, Read, Write},
-    os::unix::{fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::CommandExt},
+    os::{fd::AsRawFd, unix::{net::UnixStream, fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt}, process::CommandExt}},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Mutex, mpsc},
@@ -34,6 +35,7 @@ struct LaunchState {
     smoke: bool,
     workspace_smoke: bool,
     workspace_hold: bool,
+    draft_smoke: &'static str,
 }
 
 #[tauri::command]
@@ -55,6 +57,38 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             println!("PRODUCTBRAIN_FIRST_LAUNCH {json}");
         }
         app.exit(if ok { 0 } else { 1 });
+    } else if !state.draft_smoke.is_empty() {
+        if !draft_fixture_enabled(&app) {
+            app.exit(2);
+        } else if state.draft_smoke == "reopen" {
+            if let Some(window) = app.get_webview_window("main") {
+                let script = r#"
+                    location.hash = 'draft-focus-smoke';
+                    let count = 0;
+                    const timer = setInterval(() => {
+                      const next = [...document.querySelectorAll('button')].find(
+                        button => button.textContent.trim() === 'Continue' && !button.disabled);
+                      if (next) { clearInterval(timer); next.click(); }
+                      if (++count > 100) clearInterval(timer);
+                    }, 50);
+                "#;
+                if window.eval(script).is_err() { app.exit(2); }
+            } else {
+                app.exit(2);
+            }
+        } else {
+            let handle = app.clone();
+            let scenario = state.draft_smoke;
+            tauri::async_runtime::spawn_blocking(move || {
+                let result = run_draft_fixture(&handle, scenario);
+                if let Ok(ref reply) = result {
+                    println!("PRODUCTBRAIN_DRAFT {reply}");
+                    let _ = std::io::stdout().flush();
+                }
+                stop_workspace(&handle);
+                handle.exit(if result.is_ok() { 0 } else { 1 });
+            });
+        }
     } else if state.workspace_smoke {
         let handle = app.clone();
         let hold = state.workspace_hold;
@@ -199,6 +233,9 @@ impl Drop for WorkspaceChild {
 #[derive(Default)]
 struct WorkspaceSupervisor(Mutex<Option<WorkspaceChild>>);
 
+#[derive(Default)]
+struct DraftAccess(Mutex<Option<String>>);
+
 fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
     let mut builder = fs::DirBuilder::new();
     builder.mode(0o700);
@@ -284,13 +321,176 @@ fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
 }
 
 fn open_workspace_inner(app: &AppHandle) -> WorkspaceStatus {
-    start_workspace(app).unwrap_or_else(|message| WorkspaceStatus { phase: "unavailable", message, incarnation: None })
+    let result = start_workspace(app).unwrap_or_else(|message| WorkspaceStatus {
+        phase: "unavailable", message, incarnation: None,
+    });
+    if let Ok(mut grant) = app.state::<DraftAccess>().0.lock() {
+        *grant = result.incarnation.clone();
+    }
+    result
 }
 
 #[tauri::command]
 async fn open_workspace(app: AppHandle) -> Result<WorkspaceStatus, String> {
     tauri::async_runtime::spawn_blocking(move || open_workspace_inner(&app))
         .await.map_err(|_| "Could not open the local workspace.".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftPeer {
+    workspace: String,
+    incarnation: String,
+    pid: u32,
+    desktop_key: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DraftOperation { ReadDraft, SaveDraft }
+
+fn is_hex_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn draft_request(
+    app: &AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
+) -> Result<serde_json::Value, &'static str> {
+    const OFFLINE: &str = "The workspace is unavailable. Your unsaved edit has not been applied.";
+    const LIMIT: usize = 274432;
+    let state = app.state::<DraftAccess>();
+    let guard = state.0.lock().map_err(|_| OFFLINE)?;
+    let incarnation = guard.as_deref().ok_or("Open a local workspace before editing a draft.")?;
+    let workspace = app.path().app_data_dir().map_err(|_| OFFLINE)?.join("workspace-v1");
+    let ws = fs::symlink_metadata(&workspace).map_err(|_| OFFLINE)?;
+    let uid = unsafe { libc::geteuid() };
+    if !ws.is_dir() || ws.uid() != uid || ws.mode() & 0o777 != 0o700 {
+        return Err(OFFLINE);
+    }
+    let record = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(workspace.join(".productbrain.owner.json")).map_err(|_| OFFLINE)?;
+    let info = record.metadata().map_err(|_| OFFLINE)?;
+    if !info.is_file() || info.uid() != uid || info.nlink() != 1 || info.mode() & 0o777 != 0o600 || info.len() > 512 {
+        return Err(OFFLINE);
+    }
+    let mut raw = Vec::new();
+    record.take(513).read_to_end(&mut raw).map_err(|_| OFFLINE)?;
+    if raw.len() > 512 {
+        return Err(OFFLINE);
+    }
+    let peer: DraftPeer = serde_json::from_slice(&raw).map_err(|_| OFFLINE)?;
+    if peer.workspace != format!("{:x}:{:x}", ws.dev(), ws.ino())
+        || peer.incarnation != incarnation || !is_hex_id(&peer.incarnation) || !is_hex_id(&peer.desktop_key)
+    {
+        return Err(OFFLINE);
+    }
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
+        .filter(|path| path.is_absolute()).ok_or(OFFLINE)?.join("productbrain");
+    let run_meta = fs::symlink_metadata(&runtime).map_err(|_| OFFLINE)?;
+    if !run_meta.is_dir() || run_meta.uid() != uid || run_meta.mode() & 0o777 != 0o700 {
+        return Err(OFFLINE);
+    }
+    let mut socket = UnixStream::connect(runtime.join(format!("{}.sock", peer.incarnation))).map_err(|_| OFFLINE)?;
+    let mut process: libc::ucred = unsafe { mem::zeroed() };
+    let mut len = mem::size_of::<libc::ucred>() as libc::socklen_t;
+    if unsafe { libc::getsockopt(
+        socket.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED,
+        (&mut process as *mut libc::ucred).cast(), &mut len,
+    ) } != 0 || len as usize != mem::size_of::<libc::ucred>()
+        || process.uid != uid || u32::try_from(process.pid).ok() != Some(peer.pid)
+    {
+        return Err(OFFLINE);
+    }
+    let limit = Some(Duration::from_secs(5));
+    socket.set_read_timeout(limit).map_err(|_| OFFLINE)?;
+    socket.set_write_timeout(limit).map_err(|_| OFFLINE)?;
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(|_| OFFLINE)?;
+    let nonce = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let op = match operation {
+        DraftOperation::ReadDraft => "read_draft",
+        DraftOperation::SaveDraft => "save_draft",
+    };
+    let packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
+        "operation":op, "nonce":nonce, "key":peer.desktop_key, "value":value});
+    let mut body = serde_json::to_vec(&packet).map_err(|_| OFFLINE)?;
+    if body.len() >= LIMIT {
+        return Err("The draft is too large to save in this workspace.");
+    }
+    body.push(b'\n');
+    socket.write_all(&body).map_err(|_| OFFLINE)?;
+    let mut body = Vec::new();
+    BufReader::new(socket.take((LIMIT + 1) as u64)).read_until(b'\n', &mut body).map_err(|_| OFFLINE)?;
+    if body.len() > LIMIT || body.last() != Some(&b'\n') {
+        return Err(OFFLINE);
+    }
+    let reply: serde_json::Value = serde_json::from_slice(&body).map_err(|_| OFFLINE)?;
+    if reply.get("version").and_then(|v| v.as_u64()) != Some(1)
+        || reply.get("workspace").and_then(|v| v.as_str()) != Some(peer.workspace.as_str())
+        || reply.get("incarnation").and_then(|v| v.as_str()) != Some(incarnation)
+        || reply.get("nonce").and_then(|v| v.as_str()) != Some(nonce.as_str())
+        || reply.get("operation").and_then(|v| v.as_str()) != Some(format!("{op}_result").as_str())
+    {
+        return Err(OFFLINE);
+    }
+    reply.get("value").cloned().ok_or(OFFLINE)
+}
+
+#[tauri::command]
+async fn edit_draft(
+    app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
+        .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+fn draft_fixture_enabled(app: &AppHandle) -> bool {
+    // Deliberately require a marker in the isolated data root. Merely passing a
+    // smoke flag must not seed the user's ordinary workspace.
+    let Ok(root) = app.path().app_data_dir() else { return false };
+    let Some(parent) = root.parent() else { return false };
+    let marker = parent.join(".productbrain-draft-smoke");
+    fs::symlink_metadata(&marker).ok().is_some_and(|m| m.is_file() && m.len() == 9)
+        && fs::read(marker).ok().as_deref() == Some(b"fixture!\n")
+}
+
+fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Value, &'static str> {
+    let phase = open_workspace_inner(app);
+    if phase.phase != "owned" {
+        return Err("The fixture needs its own workspace.");
+    }
+    let read = draft_request(app, DraftOperation::ReadDraft, None)?;
+    let record = read.get("record").ok_or("The fixture did not reopen a draft.")?;
+    let mut body = record.get("body").cloned().ok_or("The fixture has no draft body.")?;
+    if scenario == "seed" {
+        if record.get("revision").and_then(|r| r.as_u64()) != Some(0) {
+            return Err("The seed fixture is not empty.");
+        }
+        let active = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        body["title"] = serde_json::json!("Guest access review");
+        body["active_case"] = serde_json::json!(active);
+        body["cases"].as_array_mut().ok_or("The draft cases could not be initialized.")?
+            .push(serde_json::json!({"id":active, "name":"Paid editor control",
+                "condition":"Existing paid editors only", "outcome":"Keep editing rights"}));
+    } else if scenario != "conflict" {
+        return Err("Unknown draft fixture.");
+    } else {
+        body["title"] = serde_json::json!("Stale change must not replace the saved draft");
+    }
+    draft_request(app, DraftOperation::SaveDraft, Some(serde_json::json!({"revision":0,"body":body})))
+}
+
+#[tauri::command]
+fn draft_focus_observed(
+    app: AppHandle, case_id: String, case_name: String, outcome: String, revision: u64, focused: bool,
+) {
+    if app.state::<LaunchState>().draft_smoke != "reopen" || !draft_fixture_enabled(&app) { return; }
+    let result = serde_json::json!({"state":"focus", "case_id":case_id, "case_name":case_name,
+        "outcome":outcome, "revision":revision, "focused":focused});
+    println!("PRODUCTBRAIN_DRAFT {result}");
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if focused { 0 } else { 1 });
 }
 
 fn stop_workspace(app: &AppHandle) {
@@ -305,18 +505,25 @@ fn main() {
     let smoke = std::env::args_os().any(|arg| arg == "--first-launch-smoke");
     let workspace_smoke = std::env::args_os().any(|arg| arg == "--workspace-lifecycle-smoke");
     let workspace_hold = std::env::args_os().any(|arg| arg == "--hold-workspace-smoke");
+    let draft_smoke = std::env::args_os().find_map(|arg| match arg.to_str()? {
+        "--draft-smoke-seed" => Some("seed"),
+        "--draft-smoke-conflict" => Some("conflict"),
+        "--draft-smoke-reopen" => Some("reopen"),
+        _ => None,
+    }).unwrap_or("");
     tauri::Builder::default()
         .manage(WorkspaceSupervisor::default())
+        .manage(DraftAccess::default())
         .setup(move |app| {
             let app_version = app.package_info().version.to_string();
             let result = app.path().resolve(RESOURCE, BaseDirectory::Resource)
                 .map_err(|_| "The packaged engine location could not be resolved.")
                 .and_then(|path| probe(&path, &app_version))
                 .unwrap_or_else(|reason| Launch::Unavailable { app_version, reason });
-            app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold });
+            app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

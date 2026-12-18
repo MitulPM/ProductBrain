@@ -124,3 +124,22 @@ jobs:
               dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
                 env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
           )
+      - name: Reopen a saved draft in the installed desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/PB draft"
+          mkdir -p "$work"/{home,cache,data,config,run,tmp}
+          chmod 700 "$work/run"
+          executable="$(command -v productbrain)"
+          driver="$PWD/scripts/smoke_linux_draft.py"
+          python_bin="$(command -v python)"
+          (
+            cd "$work"
+            timeout 105s sudo unshare --net -- sudo -u "$USER" env \
+              HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+              XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+              XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+              dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+                env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
+          )

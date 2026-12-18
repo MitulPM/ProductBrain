@@ -3,5 +3,5 @@
   "description": "The local first-launch window can read its startup result, open its local workspace, or quit.",
   "platforms": ["linux"],
   "windows": ["main"],
-  "permissions": ["allow-inspect-launch", "allow-first-launch-rendered", "allow-open-workspace", "allow-quit"]
+  "permissions": ["allow-inspect-launch", "allow-first-launch-rendered", "allow-open-workspace", "allow-edit-draft", "allow-draft-focus-observed", "allow-quit"]
 }

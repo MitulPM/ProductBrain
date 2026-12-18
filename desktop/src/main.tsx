@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import './start.css';
+import { DraftEditor } from './draft';
 
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
@@ -72,11 +73,11 @@ function FirstLaunch() {
         </fieldset>}
         {opened && (profile === 'example'
           ? <aside aria-label="Fictional example"><h2>Guest comments</h2><p>Guests can comment. Existing editors keep their access. A comment must not add a paid seat.</p><small>Fictional example. Nothing is saved.</small></aside>
-          : <aside aria-label="Blank workspace"><h2>No decisions yet</h2><p role="status">{workspace?.message}</p></aside>)}
+          : <DraftEditor />)}
         {workspace?.phase === 'unavailable' && <p role="alert">{workspace.message}</p>}
         <footer>
           {opened
-            ? <button onClick={() => { setProfile('blank'); setOpened(false); setWorkspace(null); }}>Back</button>
+            ? (profile === 'example' ? <button onClick={() => { setProfile('blank'); setOpened(false); setWorkspace(null); }}>Back</button> : null)
             : <button disabled={launch?.state !== 'ready' || opening} onClick={() => void continueToProfile()}>{opening ? 'Opening…' : 'Continue'}</button>}
           <button className="quiet" onClick={() => { void invoke('quit').catch(() => {}); }}>Quit</button>
         </footer>

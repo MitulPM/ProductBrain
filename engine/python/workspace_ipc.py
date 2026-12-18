@@ -7,6 +7,7 @@ this boundary. Call only while the workspace writer lock is held.
 from contextlib import contextmanager
 from dataclasses import dataclass
 import json
+import hmac
 import os
 from pathlib import Path
 import secrets
@@ -16,6 +17,7 @@ import struct
 
 VERSION = 1
 MAX_FRAME = 1024
+MAX_DESKTOP_FRAME = 274432
 TIMEOUT = 2.0
 
 
@@ -48,19 +50,19 @@ def _pair_map(pairs):
     return result
 
 
-def _read_frame(sock):
+def _read_frame(sock, limit=MAX_FRAME):
     # The frame limit and monotonic deadline together prevent drip-feed hangs.
     from time import monotonic
     deadline = monotonic() + TIMEOUT
     content = bytearray()
     original_timeout = sock.gettimeout()
     try:
-        while len(content) < MAX_FRAME:
+        while len(content) < limit:
             remaining = deadline - monotonic()
             if remaining <= 0:
                 raise LocalPeerError("The hello frame timed out.")
             sock.settimeout(remaining)
-            part = sock.recv(MAX_FRAME - len(content))
+            part = sock.recv(min(4096, limit - len(content)))
             if not part:
                 raise LocalPeerError("An incomplete hello frame was received.")
             content += part
@@ -79,9 +81,9 @@ def _read_frame(sock):
         sock.settimeout(original_timeout)
 
 
-def _send_frame(sock, packet):
+def _send_frame(sock, packet, limit=MAX_FRAME):
     data = json.dumps(packet, separators=(",", ":"), ensure_ascii=True).encode() + b"\n"
-    if len(data) > MAX_FRAME:
+    if len(data) > limit:
         raise LocalPeerError("The hello reply crossed its size limit.")
     sock.sendall(data)
 
@@ -101,13 +103,28 @@ def _valid_nonce(nonce):
     )
 
 
-def serve_hello(listener, identity):
+def serve_hello(listener, identity, desktop_key=None, draft_action=None):
     stream, _ = listener.accept()
     with stream:
         stream.settimeout(TIMEOUT)
         _require_peer(stream)
-        request = _read_frame(stream)
+        request = _read_frame(stream, MAX_DESKTOP_FRAME if draft_action else MAX_FRAME)
         nonce = request.get("nonce")
+        operation = request.get("operation")
+        if (
+            draft_action is not None and isinstance(operation, str) and operation in {"read_draft", "save_draft"}
+            and isinstance(desktop_key, str)
+            and _valid_nonce(nonce)
+            and type(request.get("version")) is int
+            and isinstance(request.get("key"), str) and _valid_nonce(request.get("key"))
+            and hmac.compare_digest(request["key"], desktop_key)
+            and request == {**_base(identity), "operation": operation, "nonce": nonce,
+                            "key": desktop_key, "value": request.get("value")}
+        ):
+            result = draft_action(operation, request["value"])
+            _send_frame(stream, {**_base(identity), "operation": operation + "_result",
+                                 "nonce": nonce, "value": result}, MAX_DESKTOP_FRAME)
+            return
         if (
             not _valid_nonce(nonce)
             or type(request.get("version")) is not int

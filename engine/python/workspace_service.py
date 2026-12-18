@@ -11,11 +11,13 @@ import sys
 from time import monotonic, sleep
 
 if __package__:
+    from .draft_api import action
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
     from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 else:
+    from draft_api import action
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -73,17 +75,20 @@ def _read_identity(fd):
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise LocalPeerError("The current owner's record is malformed.") from exc
     if (
-        not isinstance(payload, dict) or payload.keys() != {"workspace", "incarnation", "pid"}
+        not isinstance(payload, dict) or payload.keys() not in (
+            {"workspace", "incarnation", "pid"}, {"workspace", "incarnation", "pid", "desktop_key"},
+        )
+        or ("desktop_key" in payload and not _valid_nonce(payload["desktop_key"]))
         or payload["workspace"] != _workspace_id(fd)
         or not _valid_nonce(payload["incarnation"])
         or type(payload["pid"]) is not int or payload["pid"] < 1
     ):
         raise LocalPeerError("The current owner's record belongs to another workspace.")
-    return Identity(**payload)
+    return Identity(payload["workspace"], payload["incarnation"], payload["pid"])
 
 
 @contextmanager
-def _publish_identity(fd, identity):
+def _publish_identity(fd, identity, desktop_key):
     try:
         _read_identity(fd)
     except FileNotFoundError:
@@ -95,7 +100,7 @@ def _publish_identity(fd, identity):
     )
     try:
         with os.fdopen(record_fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(asdict(identity), separators=(",", ":")))
+            f.write(json.dumps({**asdict(identity), "desktop_key": desktop_key}, separators=(",", ":")))
         os.replace(temporary, RENDEZVOUS, src_dir_fd=fd, dst_dir_fd=fd)
         try:
             yield
@@ -142,8 +147,9 @@ def run(stream=None, report=None):
         fd = stream.fileno()
         with own_workspace(target["workspace"]) as workspace_fd:
             identity = owner_identity(workspace_fd)
+            desktop_key = secrets.token_hex(16)
             with open_listener(target["runtime"], identity) as (listener, endpoint), \
-                    _publish_identity(workspace_fd, identity):
+                    _publish_identity(workspace_fd, identity, desktop_key):
                 _report(report, state="owned", workspace=identity.workspace,
                         incarnation=identity.incarnation, pid=identity.pid,
                         endpoint=str(endpoint))
@@ -155,7 +161,10 @@ def run(stream=None, report=None):
                         return 0
                     if listener in readable:
                         try:
-                            serve_hello(listener, identity)
+                            serve_hello(
+                                listener, identity, desktop_key,
+                                lambda name, payload: action(f"/proc/self/fd/{workspace_fd}", name, payload),
+                            )
                         except (LocalPeerError, TimeoutError, ConnectionError):
                             continue
     except WorkspaceBusy:
