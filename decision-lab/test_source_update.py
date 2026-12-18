@@ -233,6 +233,34 @@ def run_dependencies():
                         row.get_by_text("Reconsider this outcome",exact=True).click()
                         row.get_by_role("button",name=label,exact=True).click()
                     draft_before=p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")
+                    row.get_by_text("Propose a narrower replacement",exact=True).click()
+                    row.get_by_label("Replacement cohort",exact=True).fill("Pilot reviewers")
+                    row.get_by_label("First effective day (UTC)",exact=True).fill("2026-04-01")
+                    row.get_by_label("Last effective day (UTC)",exact=True).fill("2026-04-30")
+                    row.get_by_label("Replacement outcome",exact=True).fill("Retain both identifiers.")
+                    row.get_by_role("button",name="Save scoped proposal",exact=True).click()
+                    row.get_by_text("Scoped proposal saved in this tab. No outcome was approved or replaced.",exact=True).wait_for()
+                    row.get_by_text("Predecessor and exact source",exact=True).click()
+                    assert "Preserve reviewed behavior" in row.locator(".partial-locator").inner_text()
+                    assert row.locator(".partial-quote").text_content()=="Preserve the filed checksum.\r\n"
+                    sample=row.get_by_label("Cohort to check",exact=True)
+                    day=row.get_by_label("Day to check (UTC)",exact=True)
+                    check=row.get_by_role("button",name="Check this scope",exact=True)
+                    for name,date,expected in (
+                        ("Pilot reviewers","2026-04-01","Within proposed scope: Retain both identifiers."),
+                        ("Pilot reviewers","2026-04-30","Within proposed scope: Retain both identifiers."),
+                        ("Pilot reviewers","2026-03-31","Outside this proposal. Predecessor stays: Preserve reviewed behavior"),
+                        ("Pilot reviewers","2026-05-01","Outside this proposal. Predecessor stays: Preserve reviewed behavior"),
+                        ("General reviewers","2026-04-15","Outside this proposal. Predecessor stays: Preserve reviewed behavior"),
+                        ("","2026-04-15","Scope is open until you enter both the cohort and day."),
+                    ):
+                        sample.fill(name)
+                        day.fill(date)
+                        check.click()
+                        row.get_by_text(expected,exact=True).wait_for()
+                    assert p.evaluate("sessionStorage.getItem('productbrain.decision-lab.draft.v1')")==draft_before
+                    row.get_by_text("Propose a narrower replacement",exact=True).click()
+                    before=p.evaluate("JSON.stringify(sessionStorage)")
                     pick("Defer")
                     row.get_by_label("Reason for this choice").fill(" ")
                     row.get_by_role("button",name="Record deferral",exact=True).click()

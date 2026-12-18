@@ -256,6 +256,12 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .case-revisit [hidden]{display:none}
 .case-revisit textarea{margin:0 0 8px}
 .case-revisit .revisit-outcome{white-space:pre-wrap}
+.partial-replacement{margin:6px 0 18px;color:var(--ink)}
+.partial-replacement>summary{color:var(--iris);font-size:14px;cursor:pointer;min-height:36px;align-content:center}
+.partial-replacement .rule-window{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.partial-replacement .rule-copy{white-space:pre-wrap;margin:4px 0 12px}
+.partial-replacement [hidden]{display:none}
+@media(max-width:470px){.partial-replacement .rule-window{grid-template-columns:1fr}}
 .source-change-list{list-style:none;padding:0;margin:8px 0}
 .source-change{padding-block:10px;border-top:1px solid var(--line)}
 .source-change-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -2214,6 +2220,110 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       panel.append(summary,options,form);
       row.append(saved,panel);
     }
+    function mountPartialReplacement(row,candidate,proof,selectedOriginal,stillCurrent){
+      if(!candidate.outcome.trim())return;
+      const panel=document.createElement("details");
+      panel.className="partial-replacement";
+      const id="partial-"+newId();
+      panel.innerHTML=`<summary>Propose a narrower replacement</summary>
+        <p class="minor">For one cohort and date range. The predecessor stays unchanged outside this proposal.</p>
+        <form class="partial-author">
+          <label for="${id}-cohort">Replacement cohort</label><input id="${id}-cohort" maxlength="160" required>
+          <div class="rule-window">
+            <label>First effective day (UTC)<input type="date" required></label>
+            <label>Last effective day (UTC)<input type="date" required></label>
+          </div>
+          <label for="${id}-next">Replacement outcome</label><textarea id="${id}-next" rows="2" maxlength="2000" required></textarea>
+          <button type="submit" class="primary">Save scoped proposal</button>
+        </form>
+        <p role="status" class="minor partial-status"></p>
+        <section class="partial-result" hidden>
+          <p class="rule-copy"></p>
+          <details class="case-locator"><summary>Predecessor and exact source</summary>
+            <p class="minor partial-locator"></p><pre class="source-bytes partial-quote"></pre>
+          </details>
+          <form class="partial-check">
+            <div class="rule-window">
+              <label>Cohort to check<input maxlength="160"></label>
+              <label>Day to check (UTC)<input type="date"></label>
+            </div>
+            <button type="submit" class="quiet">Check this scope</button>
+          </form>
+          <p role="status" class="minor partial-check-status"></p>
+        </section>`;
+      const form=panel.querySelector(".partial-author"),result=panel.querySelector(".partial-result");
+      const [cohort,first,last,outcome]=Array.from(form.elements);
+      const [testCohort,testDay]=Array.from(panel.querySelector(".partial-check").elements);
+      const storage=activeDraftKey()+".scoped-proposal.v1",identity=sourceReviewIdentity(candidate,proof);
+      const predecessor=candidate.outcome,cite=candidate.citation;
+      const exactKey=JSON.stringify([identity,predecessor]);
+      const status=panel.querySelector(".partial-status"),response=panel.querySelector(".partial-check-status");
+      const validEntry=entry=>entry && isText(entry.key,9000) && isText(entry.cohort,160) && !!entry.cohort.trim() &&
+        validDay(entry.first) && !!entry.first && validDay(entry.last) && !!entry.last && entry.first<=entry.last &&
+        isText(entry.replacement,2000) && !!entry.replacement.trim() && isText(entry.before,2000) && !!entry.before.trim();
+      const read=()=>{
+        const raw=sessionStorage.getItem(storage);
+        if(raw===null)return [];
+        const entries=raw.length<=64000?JSON.parse(raw):null;
+        if(!Array.isArray(entries)||entries.length>8||!entries.every(validEntry))throw new Error();
+        return entries;
+      };
+      let selected=null;
+      const show=entry=>{
+        selected=entry;
+        result.hidden=!entry;
+        response.textContent="";
+        if(!entry)return;
+        result.querySelector(".rule-copy").textContent=entry.cohort+" · "+entry.first+" through "+entry.last+" UTC\n"+entry.replacement;
+        result.querySelector(".partial-locator").textContent="Predecessor: "+entry.before+" · Case "+candidate.id+
+          " · Original lines "+cite.start+"–"+cite.end+" · Source "+selectedOriginal.id+" · SHA-256 "+cite.digest;
+        result.querySelector(".partial-quote").textContent=sourceLines(selectedOriginal).slice(cite.start-1,cite.end).join("\n");
+      };
+      try{
+        const saved=read().find(entry=>entry.key===exactKey && entry.before===predecessor);
+        if(saved){
+          cohort.value=saved.cohort;first.value=saved.first;last.value=saved.last;outcome.value=saved.replacement;
+          show(saved);
+        }
+      }catch{status.textContent="Couldn’t read scoped proposals in this tab.";}
+      form.addEventListener("submit",event=>{
+        event.preventDefault();
+        if(!stillCurrent()||!draft.cases.includes(candidate)||candidate.outcome!==predecessor||
+          sourceReviewIdentity(candidate,proof)!==identity){
+          status.textContent="The case or source changed. Reopen the comparison.";
+          return;
+        }
+        const entry={key:exactKey,cohort:cohort.value.trim(),first:first.value,last:last.value,
+          replacement:outcome.value,before:predecessor};
+        if(!validEntry(entry)||entry.replacement===predecessor){
+          status.textContent="Name the cohort, enter a different outcome and use a valid date range.";
+          return;
+        }
+        try{
+          const next=[entry,...read().filter(item=>item.key!==exactKey)];
+          const body=JSON.stringify(next);
+          if(next.length>8 || body.length>64000)throw new Error();
+          sessionStorage.setItem(storage,body);
+          show(entry);
+          status.textContent="Scoped proposal saved in this tab. No outcome was approved or replaced.";
+        }catch{status.textContent="Couldn’t save the proposal. Nothing changed.";}
+      });
+      panel.querySelector(".partial-check").addEventListener("submit",event=>{
+        event.preventDefault();
+        if(!stillCurrent()||!selected||candidate.outcome!==predecessor){
+          response.textContent="Reopen the comparison to check the current scope.";
+          return;
+        }
+        const name=testCohort.value.trim(),day=testDay.value;
+        if(!name||!day||!validDay(day)||!testDay.validity.valid){
+          response.textContent="Scope is open until you enter both the cohort and day.";
+          return;
+        }
+        const inside=name.normalize("NFC")===selected.cohort.normalize("NFC") && day>=selected.first && day<=selected.last;
+        response.textContent=inside?"Within proposed scope: "+selected.replacement:"Outside this proposal. Predecessor stays: "+selected.before;
+      });
+      row.append(panel);
+    }
     function citeOverlap(report,snapshot,selectedOriginal,digest,ranges,confirmed,proof,stillCurrent){
       const list=report.querySelector("ul"),notice=report.querySelector("[data-citation-overlap-note]");
       let ambiguous=false;
@@ -2243,6 +2353,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
             "No confirmation carries over to this working outcome.";
           row.append(title,scope,evidence,intent);
           mountCaseRevisit(row,candidate,proof,stillCurrent);
+          mountPartialReplacement(row,candidate,proof,selectedOriginal,stillCurrent);
           matches.push(row);
         }else if(hits.length)ambiguous=true;
       }
