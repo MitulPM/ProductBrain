@@ -124,7 +124,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "read_draft", "save_draft", "add_evidence", "read_evidence",
-                "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture",
+                "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview",
             }
             and isinstance(desktop_key, str)
             and _valid_nonce(nonce)

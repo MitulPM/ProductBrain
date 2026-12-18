@@ -32,3 +32,19 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 .evidence-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .passage pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: .75rem; border: 1px solid #aaa; }
 .passage code { overflow-wrap: anywhere; }
+
+.product-overview { padding: 0; border: 0; background: transparent; }
+.product-overview h2 { margin-block: 0 .7rem; }
+.overview-topics { margin-block: 1.1rem; border-top: 1px solid var(--rule); }
+.overview-topics details { border-bottom: 1px solid var(--rule); padding: .5rem 0; }
+.overview-topics summary { cursor: pointer; padding: .35rem; font-weight: 700; }
+.overview-topics article { margin-inline-start: .65rem; padding-inline-start: .7rem; border-inline-start: 2px solid var(--rule); }
+.overview-topics article h3, .overview-topics dl { margin-block: .65rem; }
+.overview-topics dl div { display: grid; grid-template-columns: minmax(7.5rem, .52fr) minmax(0, 1.48fr); gap: .35rem; padding-block: .2rem; }
+.overview-topics dt { font-weight: 650; }
+.overview-topics dd { margin: 0; overflow-wrap: anywhere; }
+.overview-topics dd p { margin-block: 0 .35rem; }
+.overview-topics code, .overview-missing, .overview-empty { color: var(--muted); }
+@media (max-width: 470px) {
+  .overview-topics dl div { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
+}

@@ -76,6 +76,9 @@ def main(binary):
         assert after == registrations, after
         assert not (root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json").exists()
         print("Installed background fixture: hidden window restored, default off, wake/revoke gates, clean quit and no autostart.")
+        overview = invoke(binary, "overview")
+        assert overview == {"state":"overview", "sparse":True, "scoped":True}, overview
+        print("Installed overview fixture: sparse and populated perspectives remained scoped after same-name product switch and a late reply.")
     finally:
         marker.unlink()
 

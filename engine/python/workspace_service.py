@@ -16,6 +16,7 @@ if __package__:
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
+    from .overview_api import action as overview
     from .job_fixture import action as job_fixture
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
@@ -26,6 +27,7 @@ else:
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
+    from overview_api import action as overview
     from job_fixture import action as job_fixture
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
@@ -178,6 +180,8 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 def desktop_action(name, payload):
+                    if name == "read_overview":
+                        return overview(workspace_root, payload, is_fixture=is_fixture)
                     if name == "background_fixture":
                         if is_fixture and payload is None:
                             try:

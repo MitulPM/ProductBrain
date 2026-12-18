@@ -60,6 +60,47 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
     } else if !state.draft_smoke.is_empty() {
         if !draft_fixture_enabled(&app) {
             app.exit(2);
+        } else if state.draft_smoke == "overview" {
+            if let Some(window) = app.get_webview_window("main") {
+                let script = r#"
+                    location.hash = 'product-overview-smoke';
+                    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+                    const button = label => [...document.querySelectorAll('button')].find(
+                      b => b.textContent.trim() === label && !b.disabled);
+                    const cueA = 'One customer asked for free guest access.';
+                    const cueB = 'Same-named files from two plans stayed separate.';
+                    const body = () => document.querySelector('.product-overview')?.innerText ?? '';
+                    async function confirm() {
+                      for (let i=0; i<70 && !button('Continue'); i++) await wait(40);
+                      button('Continue')?.click();
+                      for (let i=0; i<100 && !body().includes(cueA); i++) await wait(40);
+                      // Open the Evidence dimensions before checking actual visible text.
+                      const hasA = body().includes(cueA) && body().includes('Not recorded') && !body().includes(cueB);
+                      const select = document.querySelector('select[aria-label="Switch fictional product"]');
+                      const set = value => {
+                        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+                        setter.call(select, value);
+                        select.dispatchEvent(new Event('change', {bubbles:true}));
+                      };
+                      let scoped = false;
+                      if (select) {
+                        set('fixture-b');
+                        for (let i=0; i<70 && !body().includes(cueB); i++) await wait(40);
+                        const bOnly = body().includes(cueB) && !body().includes(cueA);
+                        set('fixture-a');
+                        await wait(65);
+                        set('fixture-b');
+                        await wait(600);
+                        scoped = bOnly && body().includes(cueB) && !body().includes(cueA);
+                      }
+                      window.__TAURI_INTERNALS__.invoke('overview_observed', {hasA, scoped});
+                    }
+                    void confirm();
+                "#;
+                if window.eval(script).is_err() { app.exit(2); }
+            } else {
+                app.exit(2);
+            }
         } else if state.draft_smoke == "sample" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
@@ -397,7 +438,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
@@ -469,6 +510,7 @@ fn draft_request(
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
+        DraftOperation::ReadOverview => "read_overview",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",
@@ -651,6 +693,16 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
+fn overview_observed(app: AppHandle, has_a: bool, scoped: bool) {
+    if app.state::<LaunchState>().draft_smoke != "overview" || !draft_fixture_enabled(&app) { return; }
+    let result = serde_json::json!({"state":"overview", "sparse":has_a, "scoped":scoped});
+    println!("PRODUCTBRAIN_DRAFT {result}");
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if has_a && scoped { 0 } else { 1 });
+}
+
+#[tauri::command]
 fn sample_observed(app: AppHandle, visible: bool, returned: bool, local_font: bool) {
     if app.state::<LaunchState>().draft_smoke != "sample" || !draft_fixture_enabled(&app) { return; }
     let storage_recovery = storage_error_fixture();
@@ -691,6 +743,7 @@ fn main() {
         "--draft-smoke-conflict" => Some("conflict"),
         "--draft-smoke-reopen" => Some("reopen"),
         "--draft-smoke-sample" => Some("sample"),
+        "--draft-smoke-overview" => Some("overview"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
         "--draft-smoke-background" => Some("background"),
@@ -710,7 +763,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

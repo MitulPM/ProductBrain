@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
+import { ProductOverview } from './overview';
 
 type Case = { id: string; name: string; condition: string; outcome: string | null };
 type Body = { title: string; active_case: string; cases: Case[] };
@@ -20,11 +21,14 @@ export function DraftEditor() {
   const [recovery, setRecovery] = useState(false);
   const [note, setNote] = useState('');
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const previewOverview = window.location.hash === "#product-overview-smoke";
+  const [overviewOpen, setOverviewOpen] = useState(previewOverview);
   const caseName = useRef<HTMLInputElement>(null);
   // Keep the form mounted while inspecting evidence. Return focus to the
   // field actually in use (or the opener), not merely the top of the page.
   const lastField = useRef<HTMLElement | null>(null);
   const evidenceButton = useRef<HTMLButtonElement>(null);
+  const overviewButton = useRef<HTMLButtonElement>(null);
   function closeEvidence() {
     setEvidenceOpen(false);
     requestAnimationFrame(() => {
@@ -89,7 +93,7 @@ export function DraftEditor() {
   if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
   const dirty = JSON.stringify(body) !== JSON.stringify(draft.body);
   return <div className="draft">
-    <div hidden={evidenceOpen} onFocus={event => {
+    <div hidden={evidenceOpen || overviewOpen} onFocus={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
         lastField.current = event.target;
       }
@@ -115,8 +119,13 @@ export function DraftEditor() {
     <button onClick={() => void save()} disabled={saving || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
     <button className="quiet" ref={evidenceButton} onClick={() => setEvidenceOpen(true)}>Inspect evidence</button>
+    <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </div>
     {evidenceOpen && <EvidenceReader onClose={closeEvidence} />}
+    {overviewOpen && <ProductOverview preview={previewOverview} onClose={() => {
+      setOverviewOpen(false);
+      requestAnimationFrame(() => overviewButton.current?.focus());
+    }} />}
   </div>;
 }
