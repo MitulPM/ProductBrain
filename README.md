@@ -1,51 +1,55 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
-  <img alt="ProductBrain concept: a guest comment should leave seats at ten, but the example build reports eleven." src="assets/hero-light.svg" width="1600" height="600">
-</picture>
+<img src="assets/readme/cover.jpg" alt="ProductBrain: Ship the change. Keep the promise. A violet glass notebook with a small prism reflection." width="1280" height="640">
 
 # ProductBrain
 
-**Give AI agents the product understanding they need to build the right thing, preserve what matters, and verify what changed.**
+**Your coding agent can read the repo. It still needs to know what must not break.**
 
-A guest leaves a comment. The UI looks right. But the build added a paid seat. The problem isn’t that the agent couldn’t write the code. It didn’t know which behavior had to stay true, and nobody checked the bill.
+ProductBrain is a local-first project for product managers and founders who build with coding agents. Its goal is to give the agent the right product decisions and customer evidence before it writes code, then check what the build actually changed.
 
-ProductBrain is a local-first product context and verification system in development for hands-on PMs and founders who build with coding agents.
+[See the example](#one-comment-one-extra-seat) · [How it should work](#start-in-your-agent-or-in-productbrain) · [Architecture](docs/architecture.md) · [Contribute](CONTRIBUTING.md)
 
-> **Development status:** This is the foundation for a new production generation. There is no new app, agent plugin, or installer to try yet. [Historical releases](https://github.com/MitulPM/ProductBrain/releases) remain available and are a separate generation. All visuals here are concepts, not screenshots or measured results.
+> **Status:** The production app is in development. There is no new installer or agent integration to try yet. The graphics below show the intended workflow using fictional data, not a running product or measured results. [Earlier releases](https://github.com/MitulPM/ProductBrain/releases) belong to a different generation.
 
-[How it should work](#how-it-should-work) · [Architecture](docs/architecture.md) · [Releases](https://github.com/MitulPM/ProductBrain/releases) · [Contribute](CONTRIBUTING.md)
+## One comment. One extra seat.
 
-## How it should work
+You ask an agent to let guests comment on a report. Its test confirms that a comment appears. Nobody checked billing, so a customer gets charged for an extra seat. The agent got the feature right and the product behavior wrong.
 
-| At the point of change | The agent needs to know |
-| --- | --- |
-| **What changes?** | Newly accepted guests may comment. |
-| **What stays true?** | Existing paid editors can still edit; commenting must not allocate a seat. |
-| **What is unsettled?** | Earlier invitations remain undecided, not implicitly approved or denied. |
-| **What actually happened?** | The example build let a guest comment but increased the seat count from 10 to 11. |
+<img src="assets/readme/product-diff.svg" alt="Fictional comparison: new guests can comment, paid editors retain access, and earlier invitations are unresolved. Expected 10 paid seats; the tested build had 11." width="1200" height="524">
 
-A dated Markdown note is often enough. The harder case is when a decision changes, an older rule still applies to one group, and a green test does not check the side effect. ProductBrain aims to carry that context forward with exact evidence, a scope the owner can inspect, and proof tied to the build. Whether that saves work over a good note remains to be tested.
+The proposal affects newly accepted guests. Paid editors keep their access, and comments must not create a paid seat. Earlier invitations remain unresolved. That distinction should reach the agent **before** it writes the implementation or its acceptance tests.
 
-Start in a coding agent with context you’ve allowed, or start in ProductBrain and inspect a proposed change before handing it off. Both paths are intended to return to the same decision record. The owner, not the agent, authorizes changes to accepted product knowledge.
+## Start in your agent or in ProductBrain
+
+<img src="assets/readme/two-entrances.svg" alt="A coding agent can ask for authorized context; a product owner can review a change in ProductBrain and then hand it to an agent. Both planned paths return to the same decision record." width="1200" height="552">
+
+1. **Before code:** Give the agent the current approved rule, affected customers, and the behavior it must preserve.
+2. **When judgment is needed:** Review the proposed change next to its source. The owner decides what becomes product knowledge.
+3. **After code:** Compare what the build did against what you approved. Keep the result with the decision.
+
+## Evidence should survive the handoff
+
+<img src="assets/readme/evidence-trail.svg" alt="Keep the approved revision and the exact passage. Build A’s passing seat check does not prove Build B passed." width="1200" height="532">
+
+A dated note can be enough. It gets harder when a newer rule affects one cohort, an older rule still protects another, and a later build changes how both behave. ProductBrain aims to keep those details together so a PM can verify them without reconstructing the conversation. **If no matching evidence shows that billing passed, the answer is unknown, not green.**
 
 <details>
-<summary>See the two entry points and the proposed knowledge path</summary>
+<summary>Look inside the proposed architecture</summary>
 
-![Concept flow: the agent or owner starts, scope is reviewed, and both paths return to one decision record.](assets/agent-workflow.svg)
+<br>
 
-![Concept evidence path: applicable cohort, guest comment rule, and a build-specific seat ledger.](assets/knowledge.svg)
+<img src="assets/architecture.svg" alt="Proposed architecture: the desktop and agent gateway call a local service that checks scope and writes to a local record." width="1080" height="420">
+
+The local service owns authority and writes. The agent receives only the context it is allowed to see. Evidence and a build-specific result remain distinct from owner approval. [Read the architecture](docs/architecture.md).
 
 </details>
 
 ## Work on the foundation
 
-From a clean checkout, with Python 3.11 or later:
+This repository currently contains the design, architecture, and engineering checks for the new generation. If you’re contributing, start with the [development guide](docs/development.md):
 
 ```sh
 python -m unittest discover -s tests -v
 python scripts/check_repository.py
 ```
 
-These check the repository, not an installed application. See [development](docs/development.md) for branch conventions, [visual identity](docs/visual-identity.md) for the artwork, and [security](SECURITY.md) for reporting private issues.
-
-[Apache-2.0](LICENSE)
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
