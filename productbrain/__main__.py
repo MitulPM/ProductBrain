@@ -29,6 +29,7 @@ def main():
     commands.add_parser("source").add_argument("version")
     commands.add_parser("source-plan", help="Compare a local snapshot without writing knowledge").add_argument("request")
     commands.add_parser("migrate").add_argument("--backup", required=True)
+    commands.add_parser("legacy-dry-run", help="Inventory a closed legacy backup without changing it").add_argument("snapshot")
     generated = commands.add_parser("answer")
     generated.add_argument("question")
     generated.add_argument("--send-evidence", action="store_true")
@@ -64,7 +65,10 @@ def main():
     server.add_argument("--legacy", action="store_true", help="Serve the native compatibility workbench")
     args = parser.parse_args()
     try:
-        if args.command == "migrate":
+        if args.command == "legacy-dry-run":
+            from .legacy_snapshot import inventory_snapshot
+            result = inventory_snapshot(args.snapshot)
+        elif args.command == "migrate":
             from .migrations import migrate
 
             result = migrate(args.db, args.backup)
@@ -199,6 +203,8 @@ def main():
     except (EOFError, ValueError, OSError, RuntimeError, sqlite3.Error) as error:
         parser.exit(1, f"ProductBrain: {error}\n")
     print(json.dumps(result, indent=2, ensure_ascii=False))
+    if args.command == "legacy-dry-run":
+        return int(result["status"] != "dry-run")
     return int(isinstance(result, dict) and result.get("status") in {"error", "partial"})
 
 

@@ -359,3 +359,12 @@ An opposing pair about payment recovery is not a conflict about renewal
 cancellation or a reminder. This check compares explicit labels; it does
 not infer semantic equivalence, verify a reviewer’s classification, or
 decide how to resolve an applicable conflict.
+
+To inspect a closed legacy workspace backup before considering conversion,
+run `productbrain legacy-dry-run /path/to/disposable-backup.sqlite3` locally.
+It inventories legacy source versions without opening the original in SQLite.
+Decision records are candidates for a separate draft, never approved outcomes.
+Multiple versions require an exact choice. Evidence-only records, invalid
+versions and unmapped storage stay in the backup. The command rejects WAL,
+shared-memory or journal sidecars; use a closed backup, not a live database.
+The report contains local source identifiers; do not share it unreviewed.
