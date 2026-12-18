@@ -313,7 +313,7 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .draft-tools .primary{margin-top:7px}
 .file-notice{margin-top:12px;color:var(--muted);font-size:14px}
 .file-notice.error{color:#85271e}
-.recovery-note{margin:10px 0 0;border-left:2px solid var(--ember);padding:2px 0 2px 10px}
+.recovery-note[data-warning]{margin:10px 0 0;border-left:2px solid var(--ember);padding:2px 0 2px 10px}
 .recovery-note .file-notice{margin:0}
 .recovery-note button{margin-top:5px}
 #draft-saved{color:var(--pine)}
@@ -332,7 +332,7 @@ dialog .toolbar{margin-top:12px}
 /* Paper & Iris shared product surfaces. No motion on working input. */
 .brand{color:var(--ink);text-decoration:none}
 .bar{background:var(--sheet)}
-#file-status{margin:0 0 14px;padding:8px 12px;border-inline-start:2px solid var(--iris);background:var(--sheet)}
+#file-status:not(.sr){margin:0 0 14px;padding:8px 12px;border-inline-start:2px solid var(--iris);background:var(--sheet)}
 #file-status.error{border-color:var(--ember);background:#fff4ea}
 .editor:not(.working){max-width:760px}
 .editor:not(.working) .intro{border-top:1px solid var(--iris);padding-top:clamp(20px,4vw,42px)}
@@ -527,7 +527,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     <input id="file" type="file" accept=".json,application/json" hidden>
   </div></header>
   <main class="wrap" id="decision-lab">
-    <p id="file-status" class="file-notice" role="status" hidden></p>
+    <p id="file-status" class="file-notice sr" role="status" aria-atomic="true"></p>
     <div class="editor" id="editor">
       <section class="intro">
         <p class="product-caption" id="active-product" hidden></p>
@@ -535,8 +535,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         <h1 class="display" id="change-title"><label for="change" id="change-label">What are you changing?</label></h1>
         <p class="entry-deck">Start with one product change. Break it into customer cases before it becomes an instruction.</p>
         <textarea id="change" class="change" maxlength="4000" rows="2" placeholder="Let clients comment without buying a seat."></textarea>
-        <div class="recovery-note" id="draft-recovery" hidden>
-          <p id="storage-status" class="file-notice" role="status"></p>
+        <div class="recovery-note" id="draft-recovery">
+          <p id="storage-status" class="file-notice sr" role="status" aria-atomic="true"></p>
           <button class="quiet" type="button" id="save-recovery" hidden>Save a recovery copy</button>
         </div>
         <div class="toolbar blank-actions" id="blank-actions">
@@ -1625,7 +1625,8 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     function showStorageState(message,saved=false) {
       const hasDraft=!!(draft.change || hasCases());
       if(storageStatus.textContent!==message)storageStatus.textContent=message;
-      recoveryBlock.hidden=!message;
+      storageStatus.classList.toggle("sr",!message);
+      recoveryBlock.toggleAttribute("data-warning",!!message);
       recoverySave.hidden=!message || !hasDraft;
       draftSaved.hidden=!!message || !saved || !hasDraft;
     }
@@ -4292,7 +4293,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     function fileMessage(message, isError = false) {
       fileStatus.textContent = message;
       fileStatus.classList.toggle("error", isError);
-      fileStatus.hidden = !message;
+      fileStatus.classList.toggle("sr", !message);
     }
     document.querySelector("#home-link").addEventListener("click",event=>{
       if(recoverySave.hidden)return;
