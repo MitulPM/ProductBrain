@@ -1,0 +1,23 @@
+{
+  "productName": "ProductBrain",
+  "version": "0.0.3",
+  "identifier": "org.productbrain.desktop",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "ProductBrain", "width": 900, "height": 700, "minWidth": 340, "minHeight": 480, "incognito": true }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb"],
+    "icon": ["icons/128x128.png"],
+    "resources": {"generated/productbrain-engine": "engine/productbrain-engine"}
+  }
+}

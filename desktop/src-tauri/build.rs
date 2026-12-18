@@ -1,0 +1,13 @@
+use sha2::{Digest, Sha256};
+
+fn main() {
+    let sidecar = "generated/productbrain-engine";
+    println!("cargo:rerun-if-changed={sidecar}");
+    let bytes = std::fs::read(sidecar).expect("Build the disposable Linux engine before packaging");
+    assert!((64..=32 * 1024 * 1024).contains(&bytes.len()), "Engine size exceeds the package limits");
+    println!("cargo:rustc-env=PB_PACKAGED_ENGINE_SHA256={:x}", Sha256::digest(bytes));
+    let capabilities = tauri_build::AppManifest::new()
+        .commands(&["inspect_launch", "first_launch_rendered", "quit"]);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(capabilities))
+        .expect("desktop capability validation failed");
+}
