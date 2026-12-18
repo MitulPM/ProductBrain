@@ -1,0 +1,17 @@
+name: Report incorrect behavior
+description: Describe a reproducible discrepancy using synthetic data.
+title: "[Bug]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Release or commit
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Expected behavior and observed result
+      description: Include reproduction steps and what should stay unchanged. Do not include private data.
+    validations:
+      required: true

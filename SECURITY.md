@@ -1,7 +1,7 @@
 # Security
 
-ProductBrain is intended for local loopback use. Keep SQLite data, browser history, proposal snapshots and provider credentials private. Use synthetic data when reporting an issue.
+Report suspected vulnerabilities using this repository's **Security → Report a vulnerability** option if available. If it is unavailable, open an issue asking how to reach a maintainer privately, without including technical details, credentials, data or exploitation steps.
 
-Report suspected vulnerabilities privately to the owner, [MitulPM](https://github.com/MitulPM), through an existing private contact channel. After repository creation, use GitHub's private vulnerability reporting if the owner enables it. Include the affected version, reproduction steps and impact. Keep credentials and private records out of the report.
+The new generation has no deployed runtime. Treat the existing public releases separately; include the exact affected release or commit in a private report.
 
-See [security boundaries and attribution](docs/V5_SECURITY_AND_ATTRIBUTION.md).
+The design defaults to local processing. Sending data to an agent or external service requires explicit scope and consent. Agent text, imported evidence and generated views cannot approve a write.
