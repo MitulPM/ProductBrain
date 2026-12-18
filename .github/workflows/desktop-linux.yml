@@ -73,15 +73,35 @@ jobs:
               "state": "ready", "app_version": "0.0.3",
               "engine_version": "0.0.3-dev", "protocol_version": 1,
           }
+          # WebKitGTK's libsoup creates its HSTS schema even when offline.
+          # Inspect the exact file read-only; no other database is allowed.
+          from contextlib import closing
+          import sqlite3
+
           root = Path(sys.argv[2])
+          hsts = root / "data/org.productbrain.desktop/hsts-storage.sqlite"
           persistence = []
           for file in root.rglob("*"):
               if not file.is_file() or file.is_symlink():
                   continue
               with file.open("rb") as obj:
                   if file.suffix in {".sqlite", ".sqlite3"} or obj.read(16) == b"SQLite format 3\0":
-                      persistence.append(str(file.relative_to(root)))
+                      if file != hsts:
+                          persistence.append(str(file.relative_to(root)))
           assert not persistence, f"Unexpected first-launch SQLite paths: {persistence}"
-          print("Installed webview returned the exact native handshake and wrote no SQLite files.")
+          if hsts.exists() or hsts.is_symlink():
+              assert hsts.is_file() and not hsts.is_symlink(), "Unexpected HSTS path type"
+              with closing(sqlite3.connect(hsts.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+                  db.execute("PRAGMA trusted_schema=OFF")
+                  objects = set(db.execute("SELECT type, name FROM sqlite_schema"))
+                  assert objects == {
+                      ("table", "soup_hsts_policies"),
+                      ("index", "sqlite_autoindex_soup_hsts_policies_1"),
+                  }, f"Unexpected HSTS schema: {objects}"
+                  columns = [row[1] for row in db.execute("PRAGMA table_info(soup_hsts_policies)")]
+                  assert columns == ["id", "host", "max_age", "expiry", "include_subdomains"], columns
+                  assert db.execute("SELECT count(*) FROM soup_hsts_policies").fetchone() == (0,)
+              print("Only an empty WebKitGTK HSTS metadata database was present.")
+          print("Installed webview returned the exact native handshake and wrote no workspace database.")
           PY
           test "$result" -eq 0
