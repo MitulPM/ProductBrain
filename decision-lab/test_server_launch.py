@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.parse import urlsplit
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
@@ -38,6 +39,13 @@ def run():
             page.on("pageerror",lambda exc:errors.append(str(exc)))
             page.on("request",lambda r:requests.append(r.url))
             page.goto(base+"/")
+            if root_capture := os.environ.get("PB_LAUNCH_CAPTURE"):
+                for width in (390,1440):
+                    page.set_viewport_size({"width":width,"height":920})
+                    page.evaluate("document.fonts.ready")
+                    page.screenshot(path=f"{root_capture}-entry-{width}.png",full_page=True,animations="disabled")
+            for label in ("Chat","Graph explorer","Timeline","Sources","Graph updates","Evaluation","Settings"):
+                assert page.get_by_role("link",name=label,exact=True).count()==0
             def button(text):return page.get_by_role("button",name=text,exact=True)
             button("Try an example").click()
             button("Back to draft").click()
@@ -50,12 +58,21 @@ def run():
                 button("Download decision").click()
             draft=json.loads(Path(exported.value.path()).read_bytes())["draft"]
             assert draft["cases"][0]["outcome"]=="Can read the draft"
+            if root_capture:
+                done=page.get_by_role("button",name="Back to canvas",exact=True)
+                if done.is_visible():
+                    done.click()
+                for width in (390,1440):
+                    page.set_viewport_size({"width":width,"height":920})
+                    page.evaluate("()=>{document.activeElement.blur();window.scrollTo(0,0)}")
+                    page.screenshot(path=f"{root_capture}-draft-{width}.png",full_page=True,animations="disabled")
             assert not unused.exists()
             page.goto(base+"/landing.html")
             page.get_by_role("link",name="Open the prototype",exact=True).click()
             assert page.url.endswith("/index.html")
             assert page.locator("#change").input_value()=="Review served draft"
-            assert not any("/api/" in req for req in requests), requests
+            old={"/chat","/graph","/timeline","/sources","/jobs","/evaluation","/settings"}
+            assert not any("/api/" in req or "/ui/assets/" in req or urlsplit(req).path in old for req in requests), requests
             assert any("/fonts/" in req for req in requests), requests
             assert not errors and not messages,(errors,messages)
             assert not unused.exists()
