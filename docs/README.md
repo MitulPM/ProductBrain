@@ -9,3 +9,6 @@
 | Evaluation and status | [Benchmark](EVALUATION.md), [dataset](DATASET.md), [limitations](LIMITATIONS.md), [changelog](../CHANGELOG.md), [release notes](RELEASE_NOTES.md) |
 
 [Canonical Knowledge Foundations walkthrough](CANONICAL_FOUNDATIONS.md) uses a disposable workspace to demonstrate migration, v2 review, receipt recovery and restoration.
+
+- [Decision Lab first decision, privacy and handoff](DECISION_LAB.md)
+- [Legacy workspace launch and recovery](LEGACY_RECOVERY.md)

@@ -1,34 +1,32 @@
-![ProductBrain v0.0.2. Product knowledge, connected.](assets/branding/productbrain-hero.png)
+# ProductBrain
 
-ProductBrain is a local-first knowledge workbench for product managers and the agents that help them. It connects decisions, assumptions, evidence and history through structured records, temporal retrieval and human-reviewed agent proposals.
+Work through a product change before asking someone or an agent to build it.
+Write down what a customer does, what should happen, and what must stay true.
+When the evidence changes, revisit the cases it actually affects.
 
-[Quickstart](#quickstart) · [Workbench](#workbench) · [Agent workflows](#agent-workflows) · [Documentation](docs/README.md)
-
-## Why ProductBrain?
-
-Product decisions accumulate across research notes, specs, experiment readouts and conversations. An agent can read those documents, but keeping identities, evidence and historical context consistent takes deliberate work. ProductBrain gives teams a place to preserve and inspect that knowledge, and to review proposed changes before they become part of the record.
-
-The project is developing toward product knowledge, decision and prioritization intelligence. Whether this approach is more useful than a well-maintained Markdown workflow remains an open evaluation question.
+[Make a first decision](docs/DECISION_LAB.md) · [Install and run](docs/INSTALL.md) · [Compatibility workbench](docs/WORKBENCH.md)
 
 ## Quickstart
 
-On the development rebuild branch, `productbrain serve` opens the
-[Decision Lab](decision-lab/README.md). The earlier React workbench remains
-available at `/chat` and through `serve --workbench`; `serve --legacy`
-opens the native workbench. The install example below is for the existing
-published 0.0.2 release, not the rebuild branch.
+On the development rebuild branch, open `decision-lab/index.html` in a
+browser or run `python -m productbrain serve` from the checkout and open
+the local address it prints. No account or provider is needed.
 
-Use Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
+Try the built-in example first. Change one condition, leave any unknown
+outcome open, then download the decision so you can reopen it later.
+Keep an exact source passage if you want to see what changed on a return visit.
 
-```sh
-uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.2/productbrain-0.0.2-py3-none-any.whl
-productbrain --version
-productbrain --db productbrain-demo.sqlite3 seed
-productbrain --db productbrain-demo.sqlite3 update
-productbrain --db productbrain-demo.sqlite3 serve
-```
+The draft is local to the browser tab. Download the decision file to keep a
+copy. You choose which cases leave the draft and can review every byte of an
+outgoing packet before download. ProductBrain does not run an agent, test a
+build, or approve an outcome on your behalf.
 
-Open [Chat](http://127.0.0.1:8000/chat) and ask “Why did we deprioritize social login in March?” Inspect an exact citation or compare March and June in Timeline. The seeded workspace is synthetic. See [installation](docs/INSTALL.md) for pip, source distributions, optional MiniLM and safe upgrades.
+## About this branch
+
+Decision Lab is the new development entry, not a new published release.
+Existing React routes and the native workbench are still supported; launch
+them explicitly with `serve --workbench` or `serve --legacy`. The published
+0.0.2 package has its existing behavior. [Use or recover a legacy workspace](docs/LEGACY_RECOVERY.md).
 
 ## Workbench
 

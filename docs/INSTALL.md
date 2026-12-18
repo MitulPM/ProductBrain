@@ -2,7 +2,28 @@
 
 The base application needs Python 3.11 or newer, SQLite through the Python standard library and a modern browser. The wheel includes the React frontend. Build from source with Node 24 and npm plus Python and the pinned build backend. Use Python 3.14 for the verified optional semantic dependency set.
 
-## Install from GitHub
+## Try the development rebuild
+
+Use a new checkout so these commands don't change an existing workspace:
+
+```sh
+git clone --branch rebuild/decision-lab --single-branch https://github.com/MitulPM/ProductBrain.git
+cd ProductBrain
+python -m productbrain serve
+```
+
+Open the loopback address printed in the terminal. Or open
+`decision-lab/index.html` directly; no server is needed. Use the
+[Decision Lab walkthrough](DECISION_LAB.md) to make and reopen a card.
+This is a development branch, not the released wheel described below.
+
+To build the previous React compatibility interface in a source checkout,
+run `npm --prefix web ci` and `npm --prefix web run build` with Node 24.
+Then use `python -m productbrain serve --workbench`. The existing native
+`serve --legacy` launch doesn't need a React build. The standalone page
+doesn't open SQLite until a compatibility API is requested.
+
+## Install from GitHub (published 0.0.2)
 
 ```sh
 uv tool install https://github.com/MitulPM/ProductBrain/releases/download/v0.0.2/productbrain-0.0.2-py3-none-any.whl
