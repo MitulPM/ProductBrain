@@ -353,6 +353,8 @@ enum DraftOperation {
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
     JobFixture,
+    #[serde(skip_deserializing)]
+    BackgroundFixture,
 }
 
 fn is_hex_id(s: &str) -> bool {
@@ -422,6 +424,7 @@ fn draft_request(
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",
         DraftOperation::JobFixture => "job_fixture",
+        DraftOperation::BackgroundFixture => "background_fixture",
     };
     let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "value":value});
@@ -554,6 +557,23 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == "evidence" {
         return run_evidence_fixture(app);
     }
+    if scenario == "background" {
+        let window = app.get_webview_window("main").ok_or("No main fixture window.")?;
+        window.hide().map_err(|_| "The fixture window could not hide.")?;
+        if window.is_visible().map_err(|_| "Cannot read fixture visibility.")? {
+            return Err("The fixture window did not hide.");
+        }
+        let mut result = draft_request(app, DraftOperation::BackgroundFixture, None)?;
+        window.show().map_err(|_| "The fixture window could not reopen.")?;
+        if !window.is_visible().map_err(|_| "Cannot read fixture visibility.")? {
+            return Err("The fixture window did not reopen.");
+        }
+        if result.get("state").and_then(|v| v.as_str()) != Some("background_fixture") {
+            return Err("The local foreground and background fixture failed.");
+        }
+        result["window_restored"] = serde_json::Value::Bool(true);
+        return Ok(result);
+    }
     if scenario == "grants" {
         return run_grant_fixture(app);
     }
@@ -612,6 +632,7 @@ fn main() {
         "--draft-smoke-reopen" => Some("reopen"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
+        "--draft-smoke-background" => Some("background"),
         "--draft-smoke-jobs-commit" => Some("jobs-commit"),
         "--draft-smoke-jobs-reopen" => Some("jobs-reopen"),
         _ => None,

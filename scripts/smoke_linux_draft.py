@@ -63,6 +63,15 @@ def main(binary):
         assert reopened == committed and committed["state"] == "job_fixture", (committed, reopened)
         assert committed["identical"] and committed["results"] == 1 and len(committed["receipt"]) == 64, committed
         print("Installed investigation fixture: one result, one durable receipt across restart and two replays.")
+        settings_root = Path(os.environ["XDG_CONFIG_HOME"]) / "autostart"
+        registrations = list(settings_root.iterdir()) if settings_root.exists() else []
+        lifecycle = invoke(binary, "background")
+        assert lifecycle == {"state":"background_fixture", "default_off":True, "revoked_blocked":True,
+                             "wake_rechecked":True, "local_reads":1, "window_restored":True}, lifecycle
+        after = list(settings_root.iterdir()) if settings_root.exists() else []
+        assert after == registrations, after
+        assert not (root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json").exists()
+        print("Installed background fixture: hidden window restored, default off, wake/revoke gates, clean quit and no autostart.")
     finally:
         marker.unlink()
 

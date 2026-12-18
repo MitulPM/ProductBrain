@@ -33,3 +33,6 @@ from a path containing spaces, and check its reported versions. Only a
 successful installed smoke run establishes this behavior; the frontend-only
 build is not sufficient. Code signing, live workspaces and the production
 installer are not part of this slice.
+
+### Development background check
+Normal close quits the workspace; there is no enabled connector schedule, autostart registration, paid agent launch or background toggle in the regular desktop profile. The disposable installed fixture exercises hide/show on the native window, checks a single synthetic local scope from the authenticated owner bridge, and revalidates authority before reads and before accepting results. Sleep, offline and resume are injected policy transitions, not physical power or network tests. Disable clears permission and pending work; quitting releases the owner, and no permission is restored on reopening. To recover in the fixture, return to the app and explicitly reauthorize the local scope rather than restarting past due work automatically. Don't expose monitoring controls to users until a supported return-to-window path and actual authority-aware connector are available.

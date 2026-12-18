@@ -12,6 +12,7 @@ import sys
 from time import monotonic, sleep
 
 if __package__:
+    from .background_fixture import exercise as background_fixture
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
@@ -21,6 +22,7 @@ if __package__:
     )
     from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 else:
+    from background_fixture import exercise as background_fixture
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
@@ -176,6 +178,13 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 def desktop_action(name, payload):
+                    if name == "background_fixture":
+                        if is_fixture and payload is None:
+                            try:
+                                return background_fixture()
+                            except AssertionError:
+                                return {"state": "unavailable"}
+                        return {"state": "unavailable"}
                     if name == "job_fixture":
                         return job_fixture(workspace_root, payload) if is_fixture else {"state": "unavailable"}
                     if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
