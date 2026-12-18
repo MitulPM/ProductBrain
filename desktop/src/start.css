@@ -48,3 +48,6 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 @media (max-width: 470px) {
   .overview-topics dl div { grid-template-columns: minmax(0, 1fr); gap: .1rem; }
 }
+.source-discovery { margin-block: 1.2rem; border-block-start: 1px solid var(--rule); padding-block-start: .75rem; }
+.source-discovery li { overflow-wrap: anywhere; }
+.source-actions { display: flex; flex-wrap: wrap; gap: .45rem; }

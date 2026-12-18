@@ -2193,6 +2193,7 @@ name = "productbrain"
 version = "0.0.3"
 dependencies = [
  "getrandom 0.4.4",
+ "gtk",
  "libc",
  "productbrain-engine-guard",
  "serde",

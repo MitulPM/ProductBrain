@@ -79,6 +79,9 @@ def main(binary):
         overview = invoke(binary, "overview")
         assert overview == {"state":"overview", "sparse":True, "scoped":True}, overview
         print("Installed overview fixture: sparse and populated perspectives remained scoped after same-name product switch and a late reply.")
+        assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
+            "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True}
+        print("Installed discovery fixture: bounded root, corrupt and hostile inputs isolated, resume, distinct origins and replay without duplicates.")
     finally:
         marker.unlink()
 

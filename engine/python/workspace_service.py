@@ -13,6 +13,8 @@ from time import monotonic, sleep
 
 if __package__:
     from .background_fixture import exercise as background_fixture
+    from .discovery_api import Discovery
+    from .discovery_fixture import exercise as discovery_fixture
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
@@ -24,6 +26,8 @@ if __package__:
     from .workspace_lock import UnsafeWorkspace, WorkspaceBusy, _open_directory, own_workspace
 else:
     from background_fixture import exercise as background_fixture
+    from discovery_api import Discovery
+    from discovery_fixture import exercise as discovery_fixture
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
@@ -179,7 +183,18 @@ def run(stream=None, report=None):
                     _publish_identity(workspace_fd, identity, desktop_key):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
+                discovery = Discovery(workspace_root)
+
                 def desktop_action(name, payload):
+                    if name in {"discover_preview", "discover_step", "discover_discard"}:
+                        return discovery(name, payload)
+                    if name == "discovery_fixture":
+                        if is_fixture and payload is None:
+                            try:
+                                return discovery_fixture(workspace_root)
+                            except (OSError, sqlite3.Error, ValueError):
+                                return {"state": "unavailable"}
+                        return {"state": "unavailable"}
                     if name == "read_overview":
                         return overview(workspace_root, payload, is_fixture=is_fixture)
                     if name == "background_fixture":

@@ -1,5 +1,6 @@
 use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MAX_ENGINE_BYTES, MAX_HANDSHAKE_BYTES};
 use serde::{Deserialize, Serialize};
+use gtk::prelude::{FileChooserExt, NativeDialogExt};
 use std::{
     fs,
     mem,
@@ -438,13 +439,17 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
     JobFixture,
     #[serde(skip_deserializing)]
     BackgroundFixture,
+    #[serde(skip_deserializing)]
+    DiscoveryFixture,
+    #[serde(skip_deserializing)]
+    DiscoverPreview,
 }
 
 fn is_hex_id(s: &str) -> bool {
@@ -516,6 +521,10 @@ fn draft_request(
         DraftOperation::FixtureGrantedRead => "granted_read",
         DraftOperation::JobFixture => "job_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
+        DraftOperation::DiscoveryFixture => "discovery_fixture",
+        DraftOperation::DiscoverPreview => "discover_preview",
+        DraftOperation::DiscoverStep => "discover_step",
+        DraftOperation::DiscoverDiscard => "discover_discard",
     };
     let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "value":value});
@@ -551,6 +560,29 @@ async fn edit_draft(
 ) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+#[tauri::command]
+async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, String> {
+    let (send, receive) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        // This is the platform-native folder chooser. No renderer input can
+        // supply an arbitrary filesystem path to the engine.
+        let dialog = gtk::FileChooserNative::new(
+            Some("Choose a folder with product notes"), None::<&gtk::Window>,
+            gtk::FileChooserAction::SelectFolder, Some("Preview folder"), Some("Cancel")
+        );
+        dialog.set_local_only(true);
+        let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+        let _ = send.send(chosen);
+    }).map_err(|_| "Could not open the folder picker.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let choice = receive.recv().map_err(|_| "The folder picker closed.".to_string())?;
+        let Some(path) = choice else { return Ok(serde_json::json!({"state":"cancelled"})); };
+        let path = path.to_str().ok_or_else(|| "That folder has an unsupported name.".to_string())?;
+        draft_request(&app, DraftOperation::DiscoverPreview, Some(serde_json::json!({"path":path})))
+            .map_err(String::from)
+    }).await.map_err(|_| "Could not preview the folder.".to_string())?
 }
 
 fn draft_fixture_enabled(app: &AppHandle) -> bool {
@@ -648,6 +680,32 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == "evidence" {
         return run_evidence_fixture(app);
     }
+    if scenario == "discovery" {
+        let mut result = draft_request(app, DraftOperation::DiscoveryFixture, None)?;
+        if result.get("state").and_then(|v| v.as_str()) != Some("discovery_fixture") {
+            return Err("The installed discovery backend fixture failed.");
+        }
+        // Substitute only the native chooser's return value. Exercise the
+        // actual bridge operations an ordinary selected folder would use.
+        let fixture = tempfile::tempdir().map_err(|_| "Could not create the disposable folder.")?;
+        fs::write(fixture.path().join("interview.md"), b"# Founder notes")
+            .map_err(|_| "Could not create the disposable source.")?;
+        let canonical = fixture.path().canonicalize().map_err(|_| "No exact fixture path.")?;
+        let folder = canonical.to_str().ok_or("The fixture path has an unsupported name.")?;
+        let preview = draft_request(app, DraftOperation::DiscoverPreview, Some(serde_json::json!({"path":folder})))?;
+        let selection = preview.get("selection").and_then(|v| v.as_str()).ok_or("No preview selection.")?;
+        let selection_arg = || Some(serde_json::json!({"selection":selection}));
+        let stage = draft_request(app, DraftOperation::DiscoverStep, selection_arg())?;
+        let discard = draft_request(app, DraftOperation::DiscoverDiscard, selection_arg())?;
+        if preview.pointer("/files/0/file").and_then(|v| v.as_str()) != Some("interview.md")
+            || stage.pointer("/files/0/suggestions/0").and_then(|v| v.as_str()) != Some("Founder notes")
+            || discard.get("state").and_then(|v| v.as_str()) != Some("discarded")
+        {
+            return Err("The production discovery bridge did not respect the approved preview.");
+        }
+        result["bridge"] = serde_json::Value::Bool(true);
+        return Ok(result);
+    }
     if scenario == "background" {
         let window = app.get_webview_window("main").ok_or("No main fixture window.")?;
         window.hide().map_err(|_| "The fixture window could not hide.")?;
@@ -744,6 +802,7 @@ fn main() {
         "--draft-smoke-reopen" => Some("reopen"),
         "--draft-smoke-sample" => Some("sample"),
         "--draft-smoke-overview" => Some("overview"),
+        "--draft-smoke-discovery" => Some("discovery"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
         "--draft-smoke-background" => Some("background"),
@@ -763,7 +822,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

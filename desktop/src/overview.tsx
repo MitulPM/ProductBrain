@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { SourceDiscovery } from './discovery';
 
 const dimensions = [
   ['identity', 'Product identity'], ['customer', 'Customers'], ['behavior', 'Behavior'], ['intent', 'Intent'],
@@ -74,6 +75,7 @@ export function ProductOverview({ onClose, preview = false }: { onClose: () => v
           </details>)}
         </div>
       </>}
+    {!preview && <SourceDiscovery />}
     <button className="quiet" onClick={onClose}>{preview ? 'Back' : 'Return to draft'}</button>
   </section>;
 }
