@@ -1,55 +1,64 @@
-<img src="assets/readme/cover.jpg" alt="ProductBrain: Ship the change. Keep the promise. A violet glass notebook with a small prism reflection." width="1280" height="640">
-
 # ProductBrain
 
-**Your coding agent can read the repo. It still needs to know what must not break.**
+**You asked for guest comments. The agent added a paid seat.**
 
-ProductBrain is a local-first project for product managers and founders who build with coding agents. Its goal is to give the agent the right product decisions and customer evidence before it writes code, then check what the build actually changed.
+The test passed. A guest could comment. Billing still went from 10 seats to 11, because the person who wrote the task never copied over the rule that commenting must never add a seat.
 
-[See the example](#one-comment-one-extra-seat) · [How it should work](#start-in-your-agent-or-in-productbrain) · [Architecture](docs/architecture.md) · [Contribute](CONTRIBUTING.md)
+ProductBrain is for PMs and founders who hand work to coding agents. We’re building it to carry the product decision into the work: who the change applies to, which customer promises still hold, and what to check before you call it done.
 
-> **Status:** The production app is in development. There is no new installer or agent integration to try yet. The graphics below show the intended workflow using fictional data, not a running product or measured results. [Earlier releases](https://github.com/MitulPM/ProductBrain/releases) belong to a different generation.
+[See the workflow](#from-product-decision-to-build-evidence) · [Integrations](#integrations) · [Installation](#installation) · [Architecture](docs/architecture.md)
 
-## One comment. One extra seat.
+<img src="assets/readme/cover.jpg" alt="ProductBrain: Ship the change. Keep the promise. A violet glass notebook with a small prism reflection." width="1280" height="640">
 
-You ask an agent to let guests comment on a report. Its test confirms that a comment appears. Nobody checked billing, so a customer gets charged for an extra seat. The agent got the feature right and the product behavior wrong.
+> **In development.** The example is fictional. The new desktop app and agent integrations are not available to install yet.
 
-<img src="assets/readme/product-diff.svg" alt="Fictional comparison: new guests can comment, paid editors retain access, and earlier invitations are unresolved. Expected 10 paid seats; the tested build had 11." width="1200" height="524">
+## From product decision to build evidence
 
-The proposal affects newly accepted guests. Paid editors keep their access, and comments must not create a paid seat. Earlier invitations remain unresolved. That distinction should reach the agent **before** it writes the implementation or its acceptance tests.
+<img src="assets/readme/product-map.svg" alt="Overview: keep the approved decision and its source, send only the relevant cases to an agent, and compare the actual build to the approved rule." width="1200" height="525">
 
-## Start in your agent or in ProductBrain
+Write down a rule where you can find it again. When an agent picks up a related change, give it the approved version with the source attached. After the build, bring the evidence back to that same decision. If billing was never checked, billing stays unknown.
 
-<img src="assets/readme/two-entrances.svg" alt="A coding agent can ask for authorized context; a product owner can review a change in ProductBrain and then hand it to an agent. Both planned paths return to the same decision record." width="1200" height="552">
+## What the agent gets
 
-1. **Before code:** Give the agent the current approved rule, affected customers, and the behavior it must preserve.
-2. **When judgment is needed:** Review the proposed change next to its source. The owner decides what becomes product knowledge.
-3. **After code:** Compare what the build did against what you approved. Keep the result with the decision.
+For the guest-comment change, a useful brief tells the agent which guests qualify and which cases need a separate decision. The agent can start in its own tool, or you can review the brief in ProductBrain before handing it off.
 
-## Evidence should survive the handoff
+<img src="assets/readme/agent-brief.svg" alt="Example handoff: newly accepted guests can comment; existing editors keep access; no extra seat; earlier invitations unresolved; check the current build's seat count." width="1200" height="532">
 
-<img src="assets/readme/evidence-trail.svg" alt="Keep the approved revision and the exact passage. Build A’s passing seat check does not prove Build B passed." width="1200" height="532">
+The owner approves changes to the product record. Only selected fields go into an agent handoff.
 
-A dated note can be enough. It gets harder when a newer rule affects one cohort, an older rule still protects another, and a later build changes how both behave. ProductBrain aims to keep those details together so a PM can verify them without reconstructing the conversation. **If no matching evidence shows that billing passed, the answer is unknown, not green.**
+## See what changed
+
+<img src="assets/readme/product-diff.svg" alt="Fictional Product Diff: 10 seats expected, 11 observed after the guest comment. Earlier invitations are unresolved." width="1200" height="524">
+
+Open the passage behind the rule, then open the evidence from the build you’re reviewing. A passing seat check from a previous build cannot clear this one.
+
+<img src="assets/readme/evidence-trail.svg" alt="Follow the approved revision to its exact passage, then check evidence from the same build." width="1200" height="532">
+
+## Integrations
+
+<img src="assets/readme/integrations.svg" alt="Codex is the first planned integration, Claude Code the second. Both are intended to use a scoped local CLI and MCP interface." width="1200" height="530">
+
+We’re building for **Codex first**, then **Claude Code**. The planned CLI and MCP interfaces give each agent a way to read the product context you allow. You’ll also be able to start from a decision in ProductBrain and choose what to pass to an agent. Neither integration ships in this generation today.
+
+## Installation
+
+**The new app isn’t available to install yet.** We’re working toward an offline desktop build. There’s no setup command or model key to enter for the new generation today.
+
+[View historical releases](https://github.com/MitulPM/ProductBrain/releases) if you need the earlier prototype. Those packages do not include the workflow shown here.
+
+## When a note is enough
+
+Keep using a dated note if the decision is easy to find and a quick check settles it. ProductBrain is for the next change, when a rule has been revised, an exception still applies, and the agent needs to know which build was actually checked. We’re testing whether keeping that record saves review work compared with a well-maintained note.
 
 <details>
-<summary>Look inside the proposed architecture</summary>
+<summary>How the local architecture is planned</summary>
 
 <br>
 
 <img src="assets/architecture.svg" alt="Proposed architecture: the desktop and agent gateway call a local service that checks scope and writes to a local record." width="1080" height="420">
 
-The local service owns authority and writes. The agent receives only the context it is allowed to see. Evidence and a build-specific result remain distinct from owner approval. [Read the architecture](docs/architecture.md).
+The desktop and agent tools use the same local service. The service checks scope before reading evidence or writing product knowledge. [Read the architecture](docs/architecture.md).
 
 </details>
 
-## Work on the foundation
-
-This repository currently contains the design, architecture, and engineering checks for the new generation. If you’re contributing, start with the [development guide](docs/development.md):
-
-```sh
-python -m unittest discover -s tests -v
-python scripts/check_repository.py
-```
-
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
+[Security](SECURITY.md) · [Apache‑2.0](LICENSE)
