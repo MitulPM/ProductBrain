@@ -1,63 +1,61 @@
 # ProductBrain
 
-**You asked for guest comments. The agent added a paid seat.**
+**Stop writing the same brief for every agent.**
 
-The test passed. A guest could comment. Billing still went from 10 seats to 11, because the person who wrote the task never copied over the rule that commenting must never add a seat.
+You settled the access rules last week. Today the ticket says “simplify guest access,” and you’re back in Slack looking for the exception you promised a customer. A new agent joins the project tomorrow. The brief starts over.
 
-ProductBrain is for PMs and founders who hand work to coding agents. We’re building it to carry the product decision into the work: who the change applies to, which customer promises still hold, and what to check before you call it done.
+ProductBrain keeps the decisions you’ve approved with the sources that explain them. Give an agent the rules that apply to its job. When it brings back a build, you have something concrete to check it against.
 
-[See the workflow](#from-product-decision-to-build-evidence) · [Integrations](#integrations) · [Installation](#installation) · [Architecture](docs/architecture.md)
+[See a change through](#follow-one-change) · [Integrations](#integrations) · [Installation](#installation)
 
 <img src="assets/readme/cover.jpg" alt="ProductBrain: Ship the change. Keep the promise. A violet glass notebook with a small prism reflection." width="1280" height="640">
 
-> **In development.** The example is fictional. The new desktop app and agent integrations are not available to install yet.
+> **In development.** The illustrations show the planned workflow with a fictional example. There’s no new desktop installer or agent integration yet.
 
-## From product decision to build evidence
+## Follow one change
 
-<img src="assets/readme/product-map.svg" alt="Overview: keep the approved decision and its source, send only the relevant cases to an agent, and compare the actual build to the approved rule." width="1200" height="525">
+**Let guests comment on a report.** Easy to write on a ticket. Before anyone opens the editor, you still need to answer: Which guests? What about people you already invited? Could a comment affect the bill?
 
-Write down a rule where you can find it again. When an agent picks up a related change, give it the approved version with the source attached. After the build, bring the evidence back to that same decision. If billing was never checked, billing stays unknown.
+<img src="assets/readme/product-map.svg" alt="ProductBrain workflow: keep a decision with its source, pass the relevant parts to an agent, and attach build evidence to the decision." width="1200" height="525">
 
-## What the agent gets
+### Give the agent the decision
 
-For the guest-comment change, a useful brief tells the agent which guests qualify and which cases need a separate decision. The agent can start in its own tool, or you can review the brief in ProductBrain before handing it off.
+Newly accepted guests can comment. Paid editors keep editing. The agent should leave earlier invitations alone until you make that call. The brief carries those specifics and links back to the rule, so you can check the wording without digging through the chat.
 
-<img src="assets/readme/agent-brief.svg" alt="Example handoff: newly accepted guests can comment; existing editors keep access; no extra seat; earlier invitations unresolved; check the current build's seat count." width="1200" height="532">
+<img src="assets/readme/agent-brief.svg" alt="Example brief: newly accepted guests can comment, paid editors keep editing, and comments cannot add a seat. Earlier invitations remain unresolved." width="1200" height="532">
 
-The owner approves changes to the product record. Only selected fields go into an agent handoff.
+### Check the behavior that’s easy to miss
 
-## See what changed
+The comment appears in the test. The paid-seat count goes from 10 to 11. That’s the change you never asked for.
 
-<img src="assets/readme/product-diff.svg" alt="Fictional Product Diff: 10 seats expected, 11 observed after the guest comment. Earlier invitations are unresolved." width="1200" height="524">
+<img src="assets/readme/product-diff.svg" alt="Fictional build: guest comments appear as intended, but billing shows 11 seats where 10 were expected." width="1200" height="524">
 
-Open the passage behind the rule, then open the evidence from the build you’re reviewing. A passing seat check from a previous build cannot clear this one.
+A passing check from yesterday’s build can’t answer for today’s. If nobody checked today’s seat count, leave it open. Keep the result next to the decision so the next agent can pick up where this one stopped.
 
-<img src="assets/readme/evidence-trail.svg" alt="Follow the approved revision to its exact passage, then check evidence from the same build." width="1200" height="532">
+<img src="assets/readme/evidence-trail.svg" alt="The check links to the exact approved source and evidence from the build under review." width="1200" height="532">
 
 ## Integrations
 
-<img src="assets/readme/integrations.svg" alt="Codex is the first planned integration, Claude Code the second. Both are intended to use a scoped local CLI and MCP interface." width="1200" height="530">
+<img src="assets/readme/integrations.svg" alt="Codex is the first planned integration, followed by Claude Code. Both are intended to use scoped CLI and MCP access to the local service." width="1200" height="530">
 
-We’re building for **Codex first**, then **Claude Code**. The planned CLI and MCP interfaces give each agent a way to read the product context you allow. You’ll also be able to start from a decision in ProductBrain and choose what to pass to an agent. Neither integration ships in this generation today.
+**Codex first, then Claude Code.** The agent can ask for context where it already works, or you can start from a decision in ProductBrain and choose what to share. CLI and MCP are planned. The owner decides what the agent can read and which suggestions become product knowledge.
 
 ## Installation
 
-**The new app isn’t available to install yet.** We’re working toward an offline desktop build. There’s no setup command or model key to enter for the new generation today.
+**The new desktop app isn’t available yet.** The [historical releases](https://github.com/MitulPM/ProductBrain/releases) are earlier prototypes and don’t have the workflow above.
 
-[View historical releases](https://github.com/MitulPM/ProductBrain/releases) if you need the earlier prototype. Those packages do not include the workflow shown here.
+## Is a dated note enough?
 
-## When a note is enough
-
-Keep using a dated note if the decision is easy to find and a quick check settles it. ProductBrain is for the next change, when a rule has been revised, an exception still applies, and the agent needs to know which build was actually checked. We’re testing whether keeping that record saves review work compared with a well-maintained note.
+Often, yes. Use one if people can find the current rule and agree on what proves it worked. ProductBrain is for the change you revisit a month later, after the rule has moved and the original agent is gone. We’re testing whether it saves review work compared with keeping a good note.
 
 <details>
-<summary>How the local architecture is planned</summary>
+<summary>See how the local architecture is planned</summary>
 
 <br>
 
-<img src="assets/architecture.svg" alt="Proposed architecture: the desktop and agent gateway call a local service that checks scope and writes to a local record." width="1080" height="420">
+<img src="assets/architecture.svg" alt="The proposed desktop app and agent gateway share a local service that checks scope and updates a local record." width="1080" height="420">
 
-The desktop and agent tools use the same local service. The service checks scope before reading evidence or writing product knowledge. [Read the architecture](docs/architecture.md).
+The app and the agent tools share a local service. It checks scope before reading evidence or writing the decision record. [Read the architecture](docs/architecture.md).
 
 </details>
 
