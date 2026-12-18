@@ -3069,62 +3069,88 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }catch{return [];}
     }
     const contextSafeguards=item=>[
-      item.protection.keep.trim()?"Keep: "+item.protection.keep:"",
-      item.protection.prevent.trim()?"Prevent: "+item.protection.prevent:""
+      item.protection?.keep.trim()?"Keep: "+item.protection.keep:"",
+      item.protection?.prevent.trim()?"Prevent: "+item.protection.prevent:""
     ].filter(Boolean);
-    function contextCase(versions,match){
-      return versions.flatMap(({record,index,parsed})=>parsed.cases.filter(match).map(item=>({
-        caseId:item.id, action:item.action.trim().toLowerCase(), actionText:item.action,
-        title:item.actor.trim()||"Saved case",
-        reference:"Case "+item.id+" · "+versionTitleText(index,parsed.change),
-        text:[
-          item.condition.trim()?"Condition: "+item.condition:"",
-          item.action.trim()?"Action: "+item.action:"",
-          item.outcome.trim()?"Proposed: "+item.outcome:"Outcome open."
-        ].filter(Boolean).join("\n")
-      })));
+    const contextKey=(name,start,end)=>JSON.stringify([name,start,end]);
+    function indexEntry(map,key,data){
+      const known=map.get(key);
+      if(known)known.push(data);
+      else map.set(key,[data]);
     }
-    async function exactContextMatches(query,versions,authorizedNotes,inRecorded){
-      const lower=query.toLowerCase();
-      if(isId(lower)){
-        const decision=versions.filter(item=>item.record.id===lower);
-        if(decision.length)return decision.map(({record,index,parsed})=>({
-          title:versionTitleText(index,parsed.change),reference:"Version "+record.id,
+    async function rebuildContextIndex(scope,stillCurrent){
+      const index={versions:new Map(),caseIds:new Map(),caseNames:new Map(),noteIds:new Map(),
+        noteNames:new Map(),passages:new Map(),unverified:false};
+      for(const version of scope.cards){
+        const {record,parsed}=version;
+        if(await contentDigest(record.text)!==record.digest)throw new Error();
+        if(!stillCurrent())return null;
+        index.versions.set(record.id,{
+          title:versionTitleText(version.index,parsed.change),reference:"Version "+record.id,
           text:parsed.cases.map(item=>(item.actor.trim()||"Saved case")+" · "+item.id).join("\n")
-        }));
-        const cases=contextCase(versions,item=>item.id===lower);
-        if(cases.length)return cases;
-        return authorizedNotes.filter(note=>note.id===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+        });
+        for(const item of parsed.cases){
+          const entry={
+            caseId:item.id,action:item.action.trim().toLowerCase(),actionText:item.action,
+            title:item.actor.trim()||"Saved case",
+            reference:"Case "+item.id+" · "+versionTitleText(version.index,parsed.change),
+            text:[
+              item.condition.trim()?"Condition: "+item.condition:"",
+              item.action.trim()?"Action: "+item.action:"",
+              item.outcome.trim()?"Proposed: "+item.outcome:"Outcome open."
+            ].filter(Boolean).join("\n")
+          };
+          indexEntry(index.caseIds,item.id,entry);
+          indexEntry(index.caseNames,item.actor.trim().toLowerCase(),entry);
+          const source=item.timeline?.source,cite=item.citation;
+          if(!source||!cite||!scope.inRecorded(Date.parse(source.recordedAt)))continue;
+          const digest=await sourceDigest(source);
+          if(!stillCurrent())return null;
+          if(digest!==cite.digest){index.unverified=true;continue;}
+          const excerpt={
+            title:source.title,versionTitle:versionTitleText(version.index,parsed.change),
+            text:sourceLines(source).slice(cite.start-1,cite.end).join("")
+          };
+          for(const name of new Set([source.title.toLowerCase(),source.id])){
+            indexEntry(index.passages,contextKey(name,cite.start,cite.end),excerpt);
+          }
+        }
+      }
+      for(const note of scope.notes){
+        if(await bytesDigest(utf8.encode(note.body))!==note.digest)throw new Error();
+        if(!stillCurrent())return null;
+        index.noteIds.set(note.id,note);
+        indexEntry(index.noteNames,note.name.toLowerCase(),note);
+      }
+      return stillCurrent()?index:null;
+    }
+    function exactContextMatches(query,index){
+      const lower=query.toLowerCase();
+      const wholeNote=note=>({title:note.name,reference:"Note "+note.id,text:note.body});
+      if(isId(lower)){
+        const decision=index.versions.get(lower),note=index.noteIds.get(lower);
+        return decision?[decision]:index.caseIds.get(lower)??(note?[wholeNote(note)]:[]);
       }
       const line=query.match(/^(.{1,180})#L([1-9]\d{0,4})(?:-L([1-9]\d{0,4}))?$/i);
       if(line){
         const [,token,first,last]=line;
-        const name=token.toLowerCase(), start=Number(first),end=Number(last??first);
+        const name=token.toLowerCase(),start=Number(first),end=Number(last??first);
         const locator=start===end?"Line "+start:"Lines "+start+"–"+end;
-        const notes=authorizedNotes.filter(note=>note.name.toLowerCase()===name || note.id===name);
-        if(notes.length){
-          return notes.flatMap(note=>{
-            const lines=exactLines(note.body);
-            return validRange(start,end,lines.length)?[{title:note.name,reference:locator+" · Note "+note.id,
-              text:lines.slice(start-1,end).join("")}]:[];
-          });
-        }
-        const matches=[];
-        for(const version of versions)for(const item of version.parsed.cases){
-          const source=item.timeline?.source,cite=item.citation;
-          if(!source || !cite || !inRecorded(Date.parse(source.recordedAt)) || (source.title.toLowerCase()!==name && source.id!==name) || cite.start!==start || cite.end!==end)continue;
-          if(await sourceDigest(source)!==cite.digest)continue;
-          matches.push({title:source.title,reference:locator+" · "+versionTitleText(version.index,version.parsed.change),
-            text:sourceLines(source).slice(start-1,end).join("")});
-        }
-        return matches;
+        const notes=new Set([...(index.noteNames.get(name)??[]),index.noteIds.get(name)].filter(Boolean));
+        if(notes.size)return Array.from(notes).flatMap(note=>{
+          const lines=exactLines(note.body);
+          return validRange(start,end,lines.length)?[{title:note.name,reference:locator+" · Note "+note.id,
+            text:lines.slice(start-1,end).join("")}]:[];
+        });
+        return (index.passages.get(contextKey(name,start,end))??[]).map(({title,versionTitle,text})=>({
+          title,reference:locator+" · "+versionTitle,text
+        }));
       }
-      const cases=contextCase(versions,item=>item.actor.trim().toLowerCase()===lower);
-      if(cases.length)return cases;
-      return authorizedNotes.filter(note=>note.name.toLowerCase()===lower).map(note=>({title:note.name,reference:"Note "+note.id,text:note.body}));
+      return index.caseNames.get(lower)??(index.noteNames.get(lower)??[]).map(wholeNote);
     }
     function sameContextRecords(before,after){
       return before.length===after.length && before.every((item,i)=>item.record.id===after[i].record.id &&
+        item.index===after[i].index && item.record.created===after[i].record.created &&
         item.digest===after[i].digest && item.text===after[i].text);
     }
     function contextExceptionActions(row,result,stillCurrent,loadCases){
@@ -3222,7 +3248,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         const cards=loadCases(result.action);
         const groups=[], known=new Map();
         for(const {record,index,parsed} of cards)for(const item of parsed.cases){
-          if(item.id===result.caseId || ![item.protection.keep,item.protection.prevent].some(value=>value.trim()))continue;
+          if(item.id===result.caseId || !contextSafeguards(item).length)continue;
           const key=item.origin?.reference.trim().normalize("NFC")||"";
           let group=key?known.get(key):null;
           if(!group){
@@ -3276,13 +3302,14 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       });
       row.append(toggle,panel);
     }
-    function showContextCoverage(scope,recorded,effective,action){
+    function showContextCoverage(scope,recorded,effective,action,unverified){
       const counted=(n,singular,plural)=>n+" "+(n===1?singular:plural);
       coverageScope.textContent="Exact search checked "+counted(scope.cards.length,"saved version","saved versions")+
         " and "+counted(scope.notes.length,"attached note","attached notes")+
         " after filters. Only selected sources in this product were eligible.";
       coverageLimits.textContent=[
         "Other sources were not searched. No exact match does not mean no relevant evidence exists.",
+        unverified?"Incomplete: at least one cited source couldn’t be verified and was excluded.":"",
         recorded?"Records after "+recorded+" UTC or without a known recorded time were left out.":"",
         effective?"Cases effective after "+effective+" or without a known effective date were left out.":"",
         action?"Cases with a different action were left out.":"",
@@ -3305,15 +3332,17 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       const action=contextAction.value.trim().toLowerCase();
       const dated=contextSourceScope(versions,selection.notes,recorded,effective,action);
       if(recorded||effective||action)document.querySelector("#context-access").open=false;
+      const live=()=>contextDialog.open && generation===contextSearchGeneration && selection===currentContext();
+      const stillCurrent=()=>live() && versions.length===selection.versions.size &&
+        sameContextRecords(versions,exactContextCards(selection));
       try{
-        const results=await exactContextMatches(query,dated.cards,dated.notes,dated.inRecorded);
-        if(!contextDialog.open || generation!==contextSearchGeneration || selection!==currentContext())return;
-        const stillCurrent=()=>contextDialog.open && generation===contextSearchGeneration &&
-          selection===currentContext() && sameContextRecords(versions,exactContextCards(selection));
-        if(!stillCurrent()){
+        const staged=stillCurrent()?await rebuildContextIndex(dated,stillCurrent):null;
+        if(!live())return;
+        if(!staged || !stillCurrent()){
           contextMatchStatus.textContent="An allowed version changed. Choose your sources again.";
           return;
         }
+        const results=exactContextMatches(query,staged);
         const rows=results.map(result=>{
           const row=document.createElement("li");
           const title=document.createElement("h4");
@@ -3328,8 +3357,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           return row;
         });
         contextMatches.replaceChildren(...rows);
-        showContextCoverage(dated,recorded,effective,action);
-        contextMatchStatus.textContent=!rows.length?"No exact match among allowed sources.":rows.length===1?"1 exact match.":rows.length+" exact matches. Choose the relevant version.";
+        showContextCoverage(dated,recorded,effective,action,staged.unverified);
+        const count=!rows.length?"No exact match among allowed sources.":rows.length===1?"1 exact match.":rows.length+" exact matches. Choose the relevant version.";
+        contextMatchStatus.textContent=count+(staged.unverified?" Search incomplete: some cited text couldn’t be verified.":"");
       }catch{
         if(generation===contextSearchGeneration&&contextDialog.open)contextMatchStatus.textContent="Couldn’t verify an exact source match.";
       }
