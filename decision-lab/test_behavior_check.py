@@ -126,6 +126,33 @@ def run():
                  "steps":"Inspect the mock seat list.","observed":"The mock seat count rose by one."}]})
             forbidden.get_by_text("Reported difference · not verified",exact=True).wait_for()
             d.get_by_text("2 of 2 included effects have a reported result.",exact=False).wait_for()
+            seat_claim={"caseId":a,"effect":"forbidden","result":"difference",
+                        "steps":"Open the comment preview.","observed":"The screenshot shows a comment response.",
+                        "evidence":{"kind":"screenshot","reference":"mock frame 3","excerpt":"<img> comment visible"}}
+            paste({**report,"observations":[*report["observations"],seat_claim]})
+            forbidden.get_by_text("Evidence incomplete · screenshot only",exact=True).wait_for()
+            d.get_by_text("1 of 2 included effects have a reported result.",exact=False).wait_for()
+            detail=d.get_by_text("Compare expectation and observation",exact=True)
+            detail.focus()
+            p.keyboard.press("Enter")
+            contradiction=d.locator(".review-contradiction")
+            assert contradiction.get_by_text("Must not happen",exact=True).is_visible()
+            assert contradiction.get_by_text("A paid seat is created",exact=True).is_visible()
+            assert contradiction.get_by_text("The screenshot shows a comment response.",exact=True).is_visible()
+            assert contradiction.get_by_text("Steps reported: Open the comment preview.",exact=True).is_visible()
+            assert contradiction.get_by_text("A screenshot alone doesn’t establish this background effect.",exact=True).is_visible()
+            assert contradiction.get_by_text("<img> comment visible",exact=True).is_visible()
+            assert contradiction.locator("img,a").count()==0
+            if os.environ.get("PB_CONTRADICTION_CAPTURE"):
+                for width in (390,1440):
+                    p.set_viewport_size({"width":width,"height":900})
+                    contradiction.evaluate("e=>e.scrollIntoView({block:'center'})")
+                    d.screenshot(path=f"{os.environ['PB_CONTRADICTION_CAPTURE']}-{width}.png")
+            paste({**report,"observations":[*report["observations"],{**seat_claim,"steps":"Read the mock seat record.",
+                "observed":"The mock seat record has one more row.",
+                "evidence":{"kind":"record","reference":"fixture row count","excerpt":"Count before 2; after 3"}}]})
+            forbidden.get_by_text("Reported difference · not verified",exact=True).wait_for()
+            d.get_by_text("2 of 2 included effects have a reported result.",exact=False).wait_for()
             invalid={**report,"observedAt":"2026-02-30T09:30:00Z"}
             paste(invalid)
             d.get_by_text("Couldn’t read this structured reply. The previous review stays here.",exact=True).wait_for()

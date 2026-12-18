@@ -246,6 +246,12 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 #share-coverage-rows{list-style:none;padding:0;margin:0}
 #share-coverage-rows li{border-top:1px solid var(--line);padding-block:9px;overflow-wrap:anywhere}
 #share-coverage-rows p{margin:3px 0}
+#share-reply-results .review-contradiction{margin-top:8px}
+.review-contradiction summary{color:var(--iris);cursor:pointer;min-height:38px;align-content:center;font-weight:650}
+.review-contrast-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:6px 0 10px}
+.review-contrast-pair>div{padding:8px;border-inline-start:2px solid var(--iris);background:var(--wash)}
+.review-contrast-pair p,.review-contradiction p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:540px){.review-contrast-pair{grid-template-columns:minmax(0,1fr)}}
 .coverage-gap{color:var(--ember);font-weight:600}
 #share-run-cases{padding:0;list-style:none}
 .review-expectation{padding-block:10px;border-top:1px solid var(--line);overflow-wrap:anywhere}
@@ -3430,7 +3436,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         report:{
           format:"productbrain.behavior-report.v1",
           header:"Echo the manifest revision and packetSha256. Give method (walkthrough, preview or build), environment, buildReference (actual reference or null), observedAt (UTC ISO 8601), and limits.",
-          checks:"Use observations [{caseId,effect,result,steps,observed}]. Effect is expected, preserve or forbidden. Result is match, difference, or not-checked. Report exact visible behavior and the steps used; omit unobserved facts. Match for a forbidden effect means its absence was actually checked; do not infer absence from a different result.",
+          checks:"Use observations [{caseId,effect,result,steps,observed}]. Effect is expected, preserve or forbidden. Result is match, difference, or not-checked. Optionally give evidence {kind,reference,excerpt}, with kind record, screen or screenshot. Describe only the evidence you actually saw; omit credentials and private material. A screenshot of an unrelated visible action does not establish a background effect.",
           abstain:"Open or incomplete cases are not pass criteria. If you cannot observe a result, report not-checked and name the limit. Do not mark the whole packet passed."
         },
         checks,outsideScope
@@ -3885,11 +3891,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
           title.textContent=label+" · "+behaviorEffects[effect];
           note.textContent=expected;
           const observation=observations.get(check.caseId+":"+effect);
-          const covered=!!observation && observation.result!=="not-checked";
+          const weak=observation?.effect==="forbidden" && observation.evidence?.kind==="screenshot";
+          const covered=!!observation && observation.result!=="not-checked" && !weak;
           if(covered)reported++;
           state.className=covered?"minor":"minor coverage-gap";
           state.textContent=covered?behaviorResults[observation.result]+" · not verified":
-            observation?"Reported not checked":"No result reported";
+            weak?"Evidence incomplete · screenshot only":observation?"Reported not checked":"No result reported";
           item.append(title,note,state);
           rows.push(item);
         }
@@ -3910,15 +3917,65 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         !Array.isArray(value.observations)||value.observations.length>6)return false;
       const keys=new Set();
       return value.observations.every(row=>{
-        if(!hasKeys(row,["caseId","effect","result","steps","observed"]) || !isId(row.caseId) ||
+        const keysWithoutEvidence=["caseId","effect","result","steps","observed"];
+        const hasEvidence=hasKeys(row,[...keysWithoutEvidence,"evidence"]);
+        if((!hasKeys(row,keysWithoutEvidence)&&!hasEvidence) || !isId(row.caseId) ||
           !Object.hasOwn(behaviorEffects,row.effect) || !Object.hasOwn(behaviorResults,row.result) ||
           !isText(row.steps,1000) || !isText(row.observed,1500) ||
           (row.result!=="not-checked"&&(!row.steps.trim()||!row.observed.trim())))return false;
+        if(hasEvidence){
+          const evidence=row.evidence;
+          if(!hasKeys(evidence,["kind","reference","excerpt"]) || !["record","screen","screenshot"].includes(evidence.kind) ||
+            !isText(evidence.reference,240)||!evidence.reference.trim()||!isText(evidence.excerpt,1000))return false;
+        }
         const key=row.caseId+":"+row.effect;
         if(keys.has(key))return false;
         keys.add(key);
         return true;
       });
+    }
+    function reportedContradiction(observation){
+      const check=sharePacket.behaviorChecks?.find(value=>value.caseId===observation.caseId);
+      const key={expected:"expected",preserve:"mustPreserve",forbidden:"mustNot"}[observation.effect];
+      if(!check || !key || !check[key])return null;
+      const panel=document.createElement("details"),summary=document.createElement("summary");
+      panel.className="review-contradiction";
+      summary.textContent="Compare expectation and observation";
+      const pair=document.createElement("div");
+      pair.className="review-contrast-pair";
+      const requested={expected:"Expected behavior",preserve:"Must stay true",forbidden:"Must not happen"}[observation.effect];
+      for(const [label,value] of [[requested,check[key]],["Reported observation",observation.observed]]){
+        const block=document.createElement("div"),title=document.createElement("strong"),text=document.createElement("p");
+        title.textContent=label;
+        text.textContent=value;
+        block.append(title,text);
+        pair.append(block);
+      }
+      const recipe=document.createElement("p");
+      recipe.textContent="Steps reported: "+observation.steps;
+      panel.append(summary,pair,recipe);
+      const evidence=observation.evidence;
+      const statement=document.createElement("p");
+      statement.className="minor";
+      if(evidence){
+        const types={record:"Record excerpt",screen:"Screen observation",screenshot:"Screenshot"};
+        statement.textContent=types[evidence.kind]+" · reported, not verified. "+evidence.reference;
+        if(evidence.excerpt){
+          const quote=document.createElement("p");
+          quote.textContent=evidence.excerpt;
+          panel.append(statement,quote);
+        }else panel.append(statement);
+      }else{
+        statement.textContent="No separate evidence reference was supplied.";
+        panel.append(statement);
+      }
+      if(observation.effect==="forbidden" && evidence?.kind==="screenshot"){
+        const caveat=document.createElement("p");
+        caveat.className="minor coverage-gap";
+        caveat.textContent="A screenshot alone doesn’t establish this background effect.";
+        panel.append(caveat);
+      }
+      return panel;
     }
     function renderBehaviorReport(reply){
       const scope=behaviorReportScope(reply,sharePacket);
@@ -3950,6 +4007,10 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         output.textContent=behaviorResults[row.result]+(row.observed?" · "+row.observed:"");
         steps.textContent=row.steps?"Steps: "+row.steps:"No steps supplied.";
         line.append(name,output,steps);
+        if(scope==="matched"&&row.result==="difference"){
+          const detail=reportedContradiction(row);
+          if(detail)line.append(detail);
+        }
         return line;
       });
       if(!rows.length){
