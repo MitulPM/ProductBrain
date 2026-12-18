@@ -1,0 +1,85 @@
+"""A behavior request is scoped, inert and requires an explicit disposable target."""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ENTRY=Path(__file__).resolve().with_name("index.html").as_uri()+"?layout=all"
+KEY="productbrain.decision-lab.draft.v1"
+
+def run():
+    with sync_playwright() as pw:
+        browser=pw.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH") or None)
+        with browser.new_context(offline=True,viewport={"width":390,"height":900},accept_downloads=True) as ctx:
+            p=ctx.new_page()
+            calls=[]
+            p.on("request",lambda r:calls.append(r.url) if r.url.startswith(("http:","https:")) else None)
+            p.set_default_timeout(8000)
+            p.goto(ENTRY)
+            def button(name):return p.get_by_role("button",name=name,exact=True)
+            p.locator("#change").fill("PRIVATE_TITLE")
+            button("Add a case").click()
+            first=p.get_by_role("article",name="Situation 1",exact=True)
+            first.get_by_label("Who is affected?").fill("Preview reviewer")
+            first.get_by_text("Starting condition and action",exact=True).click()
+            first.get_by_label("What is already true?").fill("Has a guest invitation")
+            first.get_by_label("What do they do?").fill("Leave a comment")
+            first.get_by_label("What should happen?").fill("Comment appears in the preview")
+            first.get_by_text("What must stay true?",exact=True).click()
+            first.get_by_label("Prevent this",exact=True).fill("A paid seat is created")
+            first.get_by_label("Keep this",exact=True).fill("PRIVATE_NOTE_NOT_SELECTED")
+            button("Duplicate case").click()
+            second=p.get_by_role("article",name="Situation 2",exact=True)
+            second.get_by_label("Who is affected?").fill("Open policy canary")
+            second.get_by_label("What should happen?").fill("")
+            before=p.evaluate("k=>sessionStorage.getItem(k)",KEY)
+            a,b=[case["id"] for case in json.loads(before)["cases"]]
+            button("Share selected cases").click()
+            d=p.get_by_role("dialog",name="Share selected cases",exact=True)
+            d.get_by_role("checkbox",name="Preview reviewer",exact=True).check()
+            d.get_by_role("checkbox",name="What must not happen · Preview reviewer",exact=True).check()
+            d.get_by_label("What’s this handoff for?",exact=True).select_option("verify")
+            target=d.get_by_label("Disposable environment",exact=True)
+            target.fill("Fictional preview sandbox")
+            assert button("Preview packet").is_disabled()
+            consent=d.get_by_role("checkbox",name="I have separate permission for this disposable environment",exact=True)
+            consent.check()
+            button("Preview packet").click()
+            raw=d.locator("#share-packet-text")
+            raw.wait_for()
+            header,body=raw.input_value().split("\n\n",1)
+            decoded=json.loads(body)
+            plan=decoded["behaviorCheck"]
+            assert json.loads(header)["payloadSha256"]==sha256(body.encode()).hexdigest()
+            assert plan["target"]=={"environment":"Fictional preview sandbox","buildReference":None}
+            assert plan["status"]=="request-only-not-executed"
+            assert plan["checks"]==[{"caseId":a,"expected":"Comment appears in the preview","mustPreserve":None,"mustNot":"A paid seat is created"}]
+            assert plan["outsideScope"]==[]
+            assert b not in body and "PRIVATE_NOTE_NOT_SELECTED" not in body and "PRIVATE_TITLE" not in body
+            assert "grants no access" in plan["scope"] and "Do not change files" in plan["boundaries"] and "deploy" in plan["boundaries"]
+            assert plan["report"]["format"]=="productbrain.behavior-report.v1"
+            assert button("Download packet").is_disabled()
+            target.fill("Renewed fictional disposable scope")
+            assert raw.input_value()=="" and button("Download packet").is_disabled()
+            d.get_by_role("checkbox",name="Open policy canary",exact=True).check()
+            d.get_by_label("Build reference, if known",exact=True).fill("mock-17")
+            button("Preview packet").click()
+            raw.wait_for()
+            current=raw.input_value()
+            plan=json.loads(current.split("\n\n",1)[1])["behaviorCheck"]
+            assert plan["target"]["buildReference"]=="mock-17"
+            assert [x["caseId"] for x in plan["outsideScope"]]==[b]
+            d.get_by_role("checkbox",name="I’ve checked the exact text for private details",exact=True).check()
+            with p.expect_download() as download:
+                button("Download packet").click()
+            assert Path(download.value.path()).read_bytes()==current.encode()
+            for width in (320,390,1440):
+                p.set_viewport_size({"width":width,"height":900})
+                assert d.evaluate("e=>e.scrollWidth<=e.clientWidth")
+            assert not calls and p.evaluate("k=>sessionStorage.getItem(k)",KEY)==before
+        browser.close()
+    print("PASS: explicit authorized disposable target, exact scope, consent and inert agent request; no draft write or outbound requests")
+
+if __name__=="__main__":
+    run()
