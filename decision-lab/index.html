@@ -3828,9 +3828,69 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       }
       downloadText(shareBytes,"text/plain","productbrain-selected-cases.txt");
     });
+    const behaviorEffects={expected:"Expected behavior",preserve:"Protected behavior",forbidden:"Forbidden effect"};
+    const behaviorResults={match:"Reported match",difference:"Reported difference","not-checked":"Not checked"};
+    const normalizedReportTime=value=>typeof value==="string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) &&
+      validInstant(value.replace(/(\d{2}:\d{2}:\d{2})Z$/u,"$1.000Z"));
+    function isBehaviorReport(value){
+      if(!hasKeys(value,["format","revision","packetSha256","method","environment","buildReference","observedAt","limits","observations"]) ||
+        value.format!=="productbrain.behavior-report.v1" || !isId(value.revision) ||
+        typeof value.packetSha256!=="string" || !/^[a-f0-9]{64}$/.test(value.packetSha256) ||
+        !reviewMethodKnown(value.method) || !isText(value.environment,240) || !value.environment.trim() ||
+        (value.buildReference!==null && (!isText(value.buildReference,200)||!value.buildReference.trim())) ||
+        !normalizedReportTime(value.observedAt) || !isText(value.limits,600) ||
+        !Array.isArray(value.observations)||value.observations.length>6)return false;
+      const keys=new Set();
+      return value.observations.every(row=>{
+        if(!hasKeys(row,["caseId","effect","result","steps","observed"]) || !isId(row.caseId) ||
+          !Object.hasOwn(behaviorEffects,row.effect) || !Object.hasOwn(behaviorResults,row.result) ||
+          !isText(row.steps,1000) || !isText(row.observed,1500) ||
+          (row.result!=="not-checked"&&(!row.steps.trim()||!row.observed.trim())))return false;
+        const key=row.caseId+":"+row.effect;
+        if(keys.has(key))return false;
+        keys.add(key);
+        return true;
+      });
+    }
+    function renderBehaviorReport(reply){
+      const current=reply.revision===sharePacket.revision && reply.packetSha256===sharePacket.digest;
+      const unmatched=current && reply.observations.some(row=>!sharePacket.byId.has(row.caseId));
+      shareReplyStatus.textContent=current?
+        "Observations are reported, not independently verified."+(unmatched?" Some case IDs aren’t in this packet.":""):
+        "Historical report · this may describe a different packet.";
+      shareReplyResults.dataset.state=current?"reported":"historical";
+      const metadata=document.createElement("li"),title=document.createElement("strong");
+      const setting=document.createElement("p"),time=document.createElement("p"),limits=document.createElement("p");
+      title.textContent="Reported review";
+      setting.textContent=reviewMethods[reply.method]+" · "+reply.environment+" · "+(reply.buildReference?"Build reported: "+reply.buildReference:"Build unknown");
+      time.textContent="Observed at "+reply.observedAt;
+      limits.textContent=reply.limits.trim()?"Limits: "+reply.limits:"No limits supplied.";
+      metadata.append(title,setting,time,limits);
+      const rows=reply.observations.map(row=>{
+        const line=document.createElement("li"),name=document.createElement("strong");
+        const output=document.createElement("p"),steps=document.createElement("p");
+        const label=!current?row.caseId+" · Historical":
+          sharePacket.byId.has(row.caseId)?(sharePacket.byId.get(row.caseId).trim()||"Selected case"):row.caseId+" · Unmatched";
+        name.textContent=label+" · "+behaviorEffects[row.effect];
+        output.textContent=behaviorResults[row.result]+(row.observed?" · "+row.observed:"");
+        steps.textContent=row.steps?"Steps: "+row.steps:"No steps supplied.";
+        line.append(name,output,steps);
+        return line;
+      });
+      if(!rows.length){
+        const empty=document.createElement("li");
+        empty.textContent="No case observations supplied.";
+        rows.push(empty);
+      }
+      shareReplyResults.replaceChildren(metadata,...rows);
+    }
     function renderShareReply(){
       const reply=shareReplyRecord;
       if(!reply || !sharePacket)return;
+      if(reply.kind==="behavior"){
+        renderBehaviorReport(reply);
+        return;
+      }
       const rows=[];
       if(reply.kind==="plain"){
         rows.push(["Unlinked reply",reply.text]);
@@ -3872,6 +3932,12 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       if(/^[\s]*[\[{]/.test(input)){
         try{
           const reply=JSON.parse(input);
+          if(reply?.format==="productbrain.behavior-report.v1"){
+            if(!isBehaviorReport(reply))throw new Error("Invalid report.");
+            shareReplyRecord={...reply,kind:"behavior"};
+            renderShareReply();
+            return;
+          }
           if(!hasKeys(reply,["format","revision","packetSha256","findings","controlCaseId"]) ||
               reply.format!=="productbrain.handoff-reply.v1" || !isId(reply.revision) ||
               typeof reply.packetSha256!=="string" || !/^[0-9a-f]{64}$/.test(reply.packetSha256) ||

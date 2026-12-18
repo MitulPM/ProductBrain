@@ -74,6 +74,40 @@ def run():
             with p.expect_download() as download:
                 button("Download packet").click()
             assert Path(download.value.path()).read_bytes()==current.encode()
+            hdr=json.loads(current.split("\n\n",1)[0])
+            d.get_by_text("Read an agent reply",exact=True).click()
+            input=d.get_by_label("Paste reply",exact=True)
+            def paste(value):
+                input.fill(value if isinstance(value,str) else json.dumps(value))
+                button("Review reply").click()
+            paste("All passed.")
+            d.get_by_text("Plain text isn’t matched to any case.",exact=True).wait_for()
+            report={
+                "format":"productbrain.behavior-report.v1","revision":hdr["revision"],"packetSha256":hdr["payloadSha256"],
+                "method":"preview","environment":"Renewed fictional disposable scope","buildReference":None,
+                "observedAt":"2026-06-14T09:30:00Z","limits":"Only the comment surface was visited.",
+                "observations":[
+                    {"caseId":a,"effect":"expected","result":"match","steps":"Open a preview link and comment.",
+                     "observed":"The <em>comment</em> was visible."},
+                    {"caseId":b,"effect":"expected","result":"not-checked","steps":"","observed":""}
+                ]
+            }
+            paste(report)
+            d.get_by_text("Observations are reported, not independently verified.",exact=True).wait_for()
+            d.get_by_text("Preview check · Renewed fictional disposable scope · Build unknown",exact=True).wait_for()
+            d.get_by_text("Observed at 2026-06-14T09:30:00Z",exact=True).wait_for()
+            d.get_by_text("Preview reviewer · Expected behavior",exact=True).wait_for()
+            d.get_by_text("Open policy canary · Expected behavior",exact=True).wait_for()
+            assert d.locator("#share-reply-results em").count()==0
+            invalid={**report,"observedAt":"2026-02-30T09:30:00Z"}
+            paste(invalid)
+            d.get_by_text("Couldn’t read this structured reply. The previous review stays here.",exact=True).wait_for()
+            assert d.get_by_text("Reported match · The <em>comment</em> was visible.",exact=True).is_visible()
+            paste({**report,"observations":[report["observations"][0],report["observations"][0]]})
+            assert d.get_by_text("Couldn’t read this structured reply. The previous review stays here.",exact=True).is_visible()
+            paste({**report,"packetSha256":"b"*64})
+            d.get_by_text("Historical report · this may describe a different packet.",exact=True).wait_for()
+            assert d.get_by_text(a+" · Historical · Expected behavior",exact=True).is_visible()
             for width in (320,390,1440):
                 p.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("e=>e.scrollWidth<=e.clientWidth")
