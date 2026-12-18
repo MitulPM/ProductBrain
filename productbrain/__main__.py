@@ -67,7 +67,9 @@ def main():
     receipt.add_argument("--reject", nargs="*", default=[])
     server = commands.add_parser("serve")
     server.add_argument("--port", type=int, default=8000)
-    server.add_argument("--legacy", action="store_true", help="Serve the native compatibility workbench")
+    launch = server.add_mutually_exclusive_group()
+    launch.add_argument("--legacy", action="store_true", help="Serve the native compatibility workbench")
+    launch.add_argument("--workbench", action="store_true", help="Serve the previous React evidence workbench")
     args = parser.parse_args()
     try:
         if args.command == "legacy-dry-run":
@@ -190,13 +192,15 @@ def main():
                     "synthetic": True,
                     "scenarios": [row for row in result["results"] if row["mode"] == "temporal_graph"],
                 }
+        elif args.command == "serve":
+            from .web import DeferredCompatibilityStore, serve
+
+            standalone = not (args.legacy or args.workbench)
+            store = DeferredCompatibilityStore(args.db) if standalone else Store(args.db)
+            serve(store, args.port, legacy=args.legacy, decision_lab=standalone)
+            return 0
         else:
             store = Store(args.db)
-            if args.command == "serve":
-                from .web import serve
-
-                serve(store, args.port, legacy=args.legacy)
-                return 0
             if args.command in {"seed", "update", "import"}:
                 path = {"seed": DATA / "reference.json", "update": DATA / "update.json"}.get(args.command)
                 result = store.ingest(load(path if path is not None else args.path))

@@ -10,10 +10,14 @@ from urllib.request import Request, urlopen
 from productbrain.evaluation import DATA
 from productbrain.proposals import validate
 from productbrain.store import Store
-from productbrain.web import create_server
+from productbrain.web import DECISION_LAB, DECISION_FILES, create_server
 
 
 def main():
+    for name, _ in DECISION_FILES.values():
+        assert (DECISION_LAB / name).is_file(), f"Missing packaged Decision Lab file: {name}"
+    for license_name in ("geist-OFL.txt", "newsreader-OFL.txt"):
+        assert (DECISION_LAB / "fonts" / license_name).is_file(), license_name
     with TemporaryDirectory() as directory:
         store = Store(Path(directory) / "demo.sqlite3")
         store.ingest(json.loads((DATA / "reference.json").read_text()))

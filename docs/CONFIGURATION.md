@@ -4,7 +4,8 @@
 |---|---|
 | `--db PATH` | SQLite file, relative to the current directory if relative. Default `productbrain.sqlite3`. |
 | `serve --port PORT` | Loopback HTTP service, default 8000. |
-| `serve --legacy` | Serve the bundled compatibility UI. |
+| `serve --legacy` | Serve the bundled native compatibility UI. |
+| `serve --workbench` | On the rebuild branch, launch the previous React evidence workbench explicitly. Plain `serve` opens Decision Lab on this branch. |
 | `PRODUCTBRAIN_EMBEDDINGS_DIR` | Optional pinned MiniLM assets for semantic retrieval. |
 | `PRODUCTBRAIN_OPENAI_API_KEY`, `PRODUCTBRAIN_OPENAI_MODEL` | Optional server-only Answer configuration. See [setup](ANSWER_PROVIDER.md). |
 

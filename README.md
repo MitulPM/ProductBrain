@@ -12,6 +12,12 @@ The project is developing toward product knowledge, decision and prioritization 
 
 ## Quickstart
 
+On the development rebuild branch, `productbrain serve` opens the
+[Decision Lab](decision-lab/README.md). The earlier React workbench remains
+available at `/chat` and through `serve --workbench`; `serve --legacy`
+opens the native workbench. The install example below is for the existing
+published 0.0.2 release, not the rebuild branch.
+
 Use Python 3.11 or later and [uv](https://docs.astral.sh/uv/).
 
 ```sh

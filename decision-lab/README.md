@@ -1,13 +1,16 @@
 # ProductBrain Decision Lab
 
-Open `decision-lab/index.html` directly in a browser. This development
-entry runs offline and does not need the legacy server, a database, an account
-or a provider. It is not yet included in the Python package.
+Run `productbrain serve` and open its local address to start Decision Lab.
+You can also open `decision-lab/index.html` directly; the standalone
+workspace doesn't need a database, account or provider. The separate landing
+page is available at `/landing.html`.
 
-The existing `productbrain serve` and `productbrain serve --legacy` commands
-and their URLs are unchanged. For side-by-side development, give the workbench
-a disposable database with `productbrain --db /path/to/scratch.sqlite3 serve --legacy`.
-Decision Lab never reads that file.
+The previous React evidence workbench is still available at `/chat`, with
+existing deep links, or as a separate launch with `productbrain serve --workbench`.
+Use `productbrain serve --legacy` for the native compatibility workbench.
+Package builds include both workbenches and the standalone assets. For
+side-by-side testing, pass an explicit disposable `--db` path to compatibility
+commands. Opening Decision Lab itself doesn't open or initialize that database.
 
 ## Paper & Iris
 

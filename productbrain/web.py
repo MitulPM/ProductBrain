@@ -1,6 +1,10 @@
 """Loopback HTTP adapter for the ProductBrain reviewer and external clients."""
 
+from base64 import b64encode
+from hashlib import sha256
 import json
+import re
+from threading import Lock
 from mimetypes import guess_type
 from datetime import datetime, timezone
 from http.cookies import CookieError, SimpleCookie
@@ -10,6 +14,18 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 STATIC = Path(__file__).with_name("static")
 MODERN = STATIC / "modern"
+DECISION_LAB = STATIC / "decision_lab"
+DECISION_LAB_FALLBACK = Path(__file__).resolve().parent.parent / "decision-lab"
+DECISION_FILES = {
+    "/": ("index.html", "text/html"),
+    "/index.html": ("index.html", "text/html"),
+    "/landing.html": ("landing.html", "text/html"),
+    "/fonts/geist-latin.woff2": ("fonts/geist-latin.woff2", "font/woff2"),
+    "/fonts/newsreader-latin.woff2": ("fonts/newsreader-latin.woff2", "font/woff2"),
+    "/media/desk-wide.webp": ("media/desk-wide.webp", "image/webp"),
+    "/media/desk-phone.webp": ("media/desk-phone.webp", "image/webp"),
+    "/media/sample-decision-brief.md": ("media/sample-decision-brief.md", "text/markdown"),
+}
 MAX_BODY = 2_000_000
 ASSETS = {
     "/components": ("components.html", "text/html"),
@@ -49,7 +65,45 @@ def graph_records(store, filters):
     ]
 
 
-def create_server(store, port=0, *, modern=True):
+def decision_lab_directory():
+    return DECISION_LAB if (DECISION_LAB / "index.html").is_file() else DECISION_LAB_FALLBACK
+
+
+def decision_lab_policy(html):
+    """Allow only the exact shipped inline blocks; the standalone app can't fetch APIs."""
+    normalized = html.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+    def hashes(tag):
+        pattern = rb"<" + tag + rb"(?:\s[^>]*)?>(.*?)</" + tag + rb"\s*>"
+        return " ".join("'sha256-" + b64encode(sha256(block).digest()).decode("ascii") + "'"
+                        for block in re.findall(pattern, normalized, flags=re.DOTALL | re.IGNORECASE)) or "'none'"
+
+    return ("default-src 'none'; connect-src 'none'; img-src 'self' data:; font-src 'self'; "
+            "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
+            f"script-src {hashes(b'script')}; style-src {hashes(b'style')}")
+
+
+class DeferredCompatibilityStore:
+    """The default standalone page does not initialize the evidence database."""
+
+    def __init__(self, path):
+        self.path = path
+        self._opened = None
+        self._lock = Lock()
+
+    def ensure(self):
+        if self._opened is None:
+            with self._lock:
+                if self._opened is None:
+                    from .store import Store
+                    self._opened = Store(self.path)
+        return self._opened
+
+    def __getattr__(self, name):
+        return getattr(self.ensure(), name)
+
+
+def create_server(store, port=0, *, modern=True, decision_lab=False):
     """Create a loopback server without starting its request loop."""
     from .entity_lookup import LookupUnavailable
     from .workbench_review import BrowserReview, COOKIE
@@ -68,14 +122,14 @@ def create_server(store, port=0, *, modern=True):
             # Requests and their error paths may contain source identifiers.
             pass
 
-        def send_body(self, status, data, media_type):
+        def send_body(self, status, data, media_type, *, policy=None, review_cookie=True):
             self.send_response(status)
             self.send_header("Content-Type", f"{media_type}; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-            if (media_type == "text/html" and not browser_reviews.valid(self.review_cookie())
+            self.send_header("Content-Security-Policy", policy or "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+            if (review_cookie and media_type == "text/html" and not browser_reviews.valid(self.review_cookie())
                     and self.headers.get("Sec-Fetch-Site") in ("none", "same-origin")):
                 self.send_header("Set-Cookie", f"{COOKIE}={browser_reviews.mint()}; HttpOnly; SameSite=Strict; Path=/")
             self.end_headers()
@@ -124,8 +178,22 @@ def create_server(store, port=0, *, modern=True):
         def do_GET(self):
             if not self.check_origin():
                 return
-            path = urlsplit(self.path).path
+            target = urlsplit(self.path)
+            path = target.path
             try:
+                if decision_lab and path in DECISION_FILES and not (path == "/" and re.search(r"(?:^|&)session=", target.query)):
+                    name, media_type = DECISION_FILES[path]
+                    file = decision_lab_directory() / name
+                    if not file.is_file():
+                        self.fail(404, "Decision Lab file not found.")
+                        return
+                    content = file.read_bytes()
+                    self.send_body(200, content, media_type,
+                                   policy=decision_lab_policy(content) if media_type == "text/html" else None,
+                                   review_cookie=False)
+                    return
+                if path.startswith("/api/") and isinstance(store, DeferredCompatibilityStore):
+                    store.ensure()
                 if path.startswith("/ui/assets/"):
                     name = path.removeprefix("/ui/assets/")
                     if "/" in name or not name or name.startswith("."):
@@ -205,6 +273,8 @@ def create_server(store, port=0, *, modern=True):
                 return
             path = urlsplit(self.path).path
             try:
+                if path.startswith("/api/") and isinstance(store, DeferredCompatibilityStore):
+                    store.ensure()
                 if path == "/api/v5/workbench/knowledge/source-plan":
                     from .source_plan import plan
                     self.send_json(200, plan(store.path, self.read_json(strict=True)))
@@ -323,10 +393,12 @@ def create_server(store, port=0, *, modern=True):
     return ThreadingHTTPServer(("127.0.0.1", port), Handler)
 
 
-def serve(store, port=8000, *, legacy=False):
-    if not legacy and not (MODERN / "index.html").is_file():
+def serve(store, port=8000, *, legacy=False, decision_lab=False):
+    if decision_lab and not (decision_lab_directory() / "index.html").is_file():
+        raise RuntimeError("Decision Lab assets missing. Build the packaged assets before installing.")
+    if not legacy and not decision_lab and not (MODERN / "index.html").is_file():
         raise RuntimeError("React workbench assets missing. Run npm --prefix web ci and npm --prefix web run build before installing, or use serve --legacy.")
-    with create_server(store, port, modern=not legacy) as server:
+    with create_server(store, port, modern=not legacy, decision_lab=decision_lab) as server:
         print(f"ProductBrain running at http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

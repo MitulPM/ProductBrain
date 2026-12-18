@@ -26,7 +26,14 @@ include-package-data = false
 "productbrain.fixtures" = "data"
 
 [tool.setuptools.package-data]
-productbrain = ["static/*.css", "static/*.html", "static/*.js", "static/modern/index.html", "static/modern/assets/*"]
+productbrain = [
+    "static/*.css", "static/*.html", "static/*.js", "static/modern/index.html", "static/modern/assets/*",
+    "static/decision_lab/index.html", "static/decision_lab/landing.html",
+    "static/decision_lab/fonts/geist-latin.woff2", "static/decision_lab/fonts/newsreader-latin.woff2",
+    "static/decision_lab/fonts/geist-OFL.txt", "static/decision_lab/fonts/newsreader-OFL.txt",
+    "static/decision_lab/media/desk-wide.webp", "static/decision_lab/media/desk-phone.webp",
+    "static/decision_lab/media/sample-decision-brief.md",
+]
 "productbrain.fixtures" = ["*.json", "agent-demo/*.md", "v4-heldout/*.md", "v4-heldout/*.txt", "v4-dialogue-holdout/*.md", "v4-dialogue-holdout/*.txt", "v5-skill-demo/*.md"]
 
 [tool.setuptools.dynamic]
