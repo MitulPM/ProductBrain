@@ -143,14 +143,27 @@ def run():
             assert contradiction.get_by_text("A screenshot alone doesn’t establish this background effect.",exact=True).is_visible()
             assert contradiction.get_by_text("<img> comment visible",exact=True).is_visible()
             assert contradiction.locator("img,a").count()==0
+            assert contradiction.get_by_role("button",name="Draft a fix request",exact=True).count()==0
+            contradiction.get_by_role("button",name="Draft an evidence request",exact=True).click()
+            prompt=contradiction.get_by_label("Evidence request draft · not sent",exact=True).input_value()
+            assert "The screenshot does not establish the background effect." in prompt
+            assert "Must not happen: A paid seat is created" in prompt
+            assert p.evaluate("k=>sessionStorage.getItem(k)",KEY)==before
             if os.environ.get("PB_CONTRADICTION_CAPTURE"):
                 for width in (390,1440):
                     p.set_viewport_size({"width":width,"height":900})
                     contradiction.evaluate("e=>e.scrollIntoView({block:'center'})")
                     d.screenshot(path=f"{os.environ['PB_CONTRADICTION_CAPTURE']}-{width}.png")
-            paste({**report,"observations":[*report["observations"],{**seat_claim,"steps":"Read the mock seat record.",
+            reported_record={**report,"observations":[*report["observations"],{**seat_claim,"steps":"Read the mock seat record.",
                 "observed":"The mock seat record has one more row.",
-                "evidence":{"kind":"record","reference":"fixture row count","excerpt":"Count before 2; after 3"}}]})
+                "evidence":{"kind":"record","reference":"fixture row count","excerpt":"Count before 2; after 3"}}]}
+            paste(reported_record)
+            d.get_by_text("Compare expectation and observation",exact=True).click()
+            contradiction.get_by_role("button",name="Draft a fix request",exact=True).click()
+            fix=contradiction.get_by_label("Fix request draft · not sent",exact=True).input_value()
+            assert "Must not happen: A paid seat is created" in fix and "Reported build: mock-17" in fix
+            assert "Do not change the expected rule." in fix
+            assert p.evaluate("k=>sessionStorage.getItem(k)",KEY)==before
             forbidden.get_by_text("Reported difference · not verified",exact=True).wait_for()
             d.get_by_text("2 of 2 included effects have a reported result.",exact=False).wait_for()
             invalid={**report,"observedAt":"2026-02-30T09:30:00Z"}
@@ -166,6 +179,11 @@ def run():
             for width in (320,390,1440):
                 p.set_viewport_size({"width":width,"height":900})
                 assert d.evaluate("e=>e.scrollWidth<=e.clientWidth")
+            paste(reported_record)
+            d.get_by_text("Compare expectation and observation",exact=True).click()
+            contradiction.get_by_role("button",name="Revisit expectation",exact=True).click()
+            assert first.get_by_label("What should happen?").evaluate("e=>e===document.activeElement")
+            assert first.get_by_label("What should happen?").input_value()=="Comment appears in the preview"
             assert not calls and p.evaluate("k=>sessionStorage.getItem(k)",KEY)==before
         browser.close()
     print("PASS: explicit authorized disposable target, exact scope, consent and inert agent request; no draft write or outbound requests")

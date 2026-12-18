@@ -251,6 +251,10 @@ button.quiet:disabled{color:var(--muted);opacity:.7}
 .review-contrast-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:6px 0 10px}
 .review-contrast-pair>div{padding:8px;border-inline-start:2px solid var(--iris);background:var(--wash)}
 .review-contrast-pair p,.review-contradiction p{white-space:pre-wrap;overflow-wrap:anywhere}
+.correction-choices{margin-block:10px}
+.correction-draft{margin:6px 0}
+.correction-draft textarea{font-size:14px}
+.correction-draft[hidden]{display:none}
 @media(max-width:540px){.review-contrast-pair{grid-template-columns:minmax(0,1fr)}}
 .coverage-gap{color:var(--ember);font-weight:600}
 #share-run-cases{padding:0;list-style:none}
@@ -3685,7 +3689,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
     const shareCoverage=document.querySelector("#share-coverage");
     const shareCoverageSummary=document.querySelector("#share-coverage-summary");
     const shareCoverageRows=document.querySelector("#share-coverage-rows");
-    let sharePacket=null, shareReplyRecord=null;
+    let sharePacket=null, shareReplyRecord=null, afterShareClose=null;
     let shareDraft=null, shareScope=null, shareChoices=[], shareBytes="", shareGeneration=0, shareVerifyGeneration=0;
     function resetSharePreview(){
       shareGeneration++;
@@ -3934,7 +3938,82 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         return true;
       });
     }
-    function reportedContradiction(observation){
+    function appendCorrectionChoices(panel,observation,expected,reply){
+      const actions=document.createElement("div");
+      actions.className="toolbar correction-choices";
+      const follow=document.createElement("section");
+      follow.className="correction-draft";
+      follow.hidden=true;
+      const label=document.createElement("label"),field=document.createElement("textarea"),heading=document.createElement("span");
+      field.readOnly=true;
+      field.rows=6;
+      label.append(heading,field);
+      follow.append(label);
+      const packet=sharePacket,scope=activeDraftKey();
+      const available=()=>panel.isConnected && sharePacket===packet && shareReplyRecord===reply &&
+        behaviorReportScope(reply,packet)==="matched" && shareIsCurrent();
+      const caseEntry=()=>draft.cases.find(item=>item.id===observation.caseId);
+      const offer=(name,callback)=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="quiet";
+        button.textContent=name;
+        button.addEventListener("click",()=>{if(available()&&caseEntry())callback();});
+        actions.append(button);
+        return button;
+      };
+      const effectLabel={expected:"Expected behavior",preserve:"Must stay true",forbidden:"Must not happen"}[observation.effect];
+      const screenshotOnly=observation.effect==="forbidden"&&observation.evidence?.kind==="screenshot";
+      offer("Revisit expectation",()=>{
+        const caseId=observation.caseId;
+        afterShareClose=()=>{
+          if(scope!==activeDraftKey()||!draft.cases.some(item=>item.id===caseId))return false;
+          selectedCases.set(scope,caseId);
+          deskParts.set(scope+"."+caseId,"case");
+          renderDesk();
+          const card=Array.from(situations.children).find(node=>node.dataset.caseId===caseId);
+          if(!card)return false;
+          const editor=card.querySelector("[data-case-canvas]:not([hidden]) [data-edit-clause=outcome]");
+          if(editor)editor.click();
+          else card.querySelector('[data-field="outcome"]').focus();
+          return true;
+        };
+        shareDialog.close();
+      });
+      const showDraft=(title,paragraphs)=>{
+        heading.textContent=title;
+        field.value=paragraphs.join("\n\n");
+        follow.hidden=false;
+        field.focus();
+        field.scrollTop=0;
+      };
+      if(!screenshotOnly)offer("Draft a fix request",()=>{
+        const item=caseEntry();
+        showDraft("Fix request draft · not sent",[
+          "Review this reported mismatch in the authorized disposable environment. Do not change the expected rule.",
+          "Case "+item.id+" · "+(item.actor.trim()||"Selected case"),
+          "When: "+item.condition+"\nAction: "+item.action,
+          effectLabel+": "+expected,
+          "Reported: "+observation.observed+"\nSteps: "+observation.steps,
+          "Reported build: "+reply.buildReference+" · "+reply.environment,
+          "Confirm the discrepancy before proposing a fix. Nothing here is implementation or deployment approval."
+        ]);
+      });
+      offer("Draft an evidence request",()=>{
+        const item=caseEntry();
+        showDraft("Evidence request draft · not sent",[
+          "Please check only the named effect for case "+item.id+" in the separately authorized disposable environment.",
+          effectLabel+": "+expected,
+          "Existing report: "+observation.observed,
+          screenshotOnly?"The screenshot does not establish the background effect. A redacted direct record of the relevant state before and after would help.":
+            "Record exact steps and redacted evidence for the effect. If you cannot observe it, say what is missing rather than inferring a result.",
+          "Reference: "+reply.environment+" · "+reply.buildReference,
+          "Do not include real customer data or change any decision."
+        ]);
+      });
+      panel.append(actions,follow);
+    }
+    function reportedContradiction(observation,reply){
       const check=sharePacket.behaviorChecks?.find(value=>value.caseId===observation.caseId);
       const key={expected:"expected",preserve:"mustPreserve",forbidden:"mustNot"}[observation.effect];
       if(!check || !key || !check[key])return null;
@@ -3975,6 +4054,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         caveat.textContent="A screenshot alone doesn’t establish this background effect.";
         panel.append(caveat);
       }
+      appendCorrectionChoices(panel,observation,check[key],reply);
       return panel;
     }
     function renderBehaviorReport(reply){
@@ -4008,7 +4088,7 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
         steps.textContent=row.steps?"Steps: "+row.steps:"No steps supplied.";
         line.append(name,output,steps);
         if(scope==="matched"&&row.result==="difference"){
-          const detail=reportedContradiction(row);
+          const detail=reportedContradiction(row,reply);
           if(detail)line.append(detail);
         }
         return line;
@@ -4132,7 +4212,9 @@ dialog.evidence blockquote{background:var(--wash);border-color:var(--iris);color
       document.querySelector("#share-verify").open=false;
       resetSharePreview();
       shareCases.replaceChildren();
-      shareOpener.focus();
+      const resume=afterShareClose;
+      afterShareClose=null;
+      if(!resume?.())shareOpener.focus();
     });
     function fileMessage(message, isError = false) {
       fileStatus.textContent = message;
