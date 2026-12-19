@@ -486,6 +486,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     JobFixture,
     #[serde(skip_deserializing)]
+    BehaviorFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -562,6 +564,7 @@ fn draft_request(
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",
         DraftOperation::JobFixture => "job_fixture",
+        DraftOperation::BehaviorFixture => "behavior_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -726,6 +729,14 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
     }
+    if matches!(scenario, "behavior" | "behavior-raw") {
+        let mode = if scenario == "behavior" { "explicit" } else { "raw" };
+        let result = draft_request(app, DraftOperation::BehaviorFixture, Some(serde_json::json!(mode)))?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("behavior_fixture") {
+            return Err("The behavior fixture did not produce its evidence.");
+        }
+        return Ok(result);
+    }
     if scenario == "evidence" {
         return run_evidence_fixture(app);
     }
@@ -860,6 +871,8 @@ fn main() {
         "--draft-smoke-sample" => Some("sample"),
         "--draft-smoke-overview" => Some("overview"),
         "--draft-smoke-discovery" => Some("discovery"),
+        "--draft-smoke-behavior" => Some("behavior"),
+        "--draft-smoke-behavior-raw" => Some("behavior-raw"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
         "--draft-smoke-background" => Some("background"),

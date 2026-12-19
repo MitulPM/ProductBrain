@@ -87,6 +87,14 @@ def main(binary):
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
             "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True}
         print("Installed discovery fixture: bounded root, corrupt and hostile inputs isolated, resume, distinct origins and replay without duplicates.")
+        behavior, raw = invoke(binary, "behavior"), invoke(binary, "behavior-raw")
+        assert behavior["state"] == raw["state"] == "behavior_fixture"
+        assert all(behavior[k] is True for k in ("guest", "enterprise", "editor", "unknown", "all_vs_unspecified", "next_only"))
+        assert (behavior["exception"], behavior["outside"]) == ("applies", "inapplicable")
+        assert [r["evidence"] for r in behavior["reports"]] == [["report-a"], ["report-b"]]
+        assert raw["exception"] == "not_evaluated" and raw["reports"] == behavior["reports"]
+        assert raw["stored"] == behavior["stored"]
+        print("Installed behavior boundary: explicit guest scope, enterprise unknown, protected editor, next-not-series, both reports preserved, and exact raw records reopened with evaluation off.")
     finally:
         marker.unlink()
 
