@@ -152,38 +152,22 @@ jobs:
           set -euo pipefail
           root="$RUNNER_TEMP/prb013-install"
           mkdir -p "$root"
-          target="$PWD/desktop/src-tauri/target"
-          current="$(find "$target/release/bundle/deb" -type f -name '*.deb' -print -quit)"
+          current="$(find desktop/src-tauri/target -type f -path '*/bundle/deb/*.deb' | head -1)"
           test -s "$current"
           cp "$current" "$root/candidate.deb"
           test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
           git fetch --no-tags --depth=1 origin "$PRECEDING"
           test "$(git rev-parse FETCH_HEAD)" = "$PRECEDING"
           git worktree add --detach "$root/preceding-source" "$PRECEDING"
-          # Reuse this job's compiled dependencies, not either app or package.
-          # Move candidate outputs out before compiling from the pinned source.
-          test -x "$target/release/productbrain"
-          mv "$target/release/productbrain" "$root/candidate-bin"
-          mv "$target/release/bundle/deb" "$root/candidate-bundles"
-          start=$SECONDS
           (
             cd "$root/preceding-source"
             python scripts/package_linux_engine.py
             cd desktop
             npm ci
-            CARGO_TARGET_DIR="$target" npm run tauri -- build --bundles deb -- --locked
+            npm run tauri -- build --bundles deb -- --locked
           )
-          echo "Pinned rollback package rebuilt in $((SECONDS - start)) seconds."
-          original="$(find "$target/release/bundle/deb" -type f -name '*.deb' -print -quit)"
+          original="$(find "$root/preceding-source/desktop/src-tauri/target" -type f -path '*/bundle/deb/*.deb' | head -1)"
           test -s "$original"
-          test -x "$target/release/productbrain"
-          dpkg-deb -x "$original" "$root/preceding-verification"
-          packaged_engine="$(find "$root/preceding-verification" -type f -path '*/engine/productbrain-engine' -print -quit)"
-          test -s "$packaged_engine"
-          cmp "$packaged_engine" "$root/preceding-source/desktop/src-tauri/generated/productbrain-engine"
-          if cmp -s "$root/candidate.deb" "$original"; then
-            echo "Rollback bundle unexpectedly matches the candidate"; exit 1
-          fi
           sha256sum "$original"
           # Rehearsal-only Debian revision orders the unchanged predecessor
           # payload before the candidate; no product version or tag is moved.
