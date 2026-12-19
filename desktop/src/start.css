@@ -51,3 +51,31 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 .source-discovery { margin-block: 1.2rem; border-block-start: 1px solid var(--rule); padding-block-start: .75rem; }
 .source-discovery li { overflow-wrap: anywhere; }
 .source-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+
+.names-explorer {
+  display: grid;
+  gap: .625rem;
+  max-inline-size: 42rem;
+}
+.names-explorer form {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+.names-explorer input[type="checkbox"] { inline-size: auto; margin-inline-end: .5rem; }
+.names-results {
+  padding: 0;
+  margin: .75rem 0;
+  list-style: none;
+}
+.names-results li { border-block-start: 1px solid currentColor; }
+.names-results button {
+  display: flex;
+  inline-size: 100%;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  justify-content: space-between;
+  text-align: start;
+}
+.names-results [aria-current="true"] strong { text-decoration: underline; }

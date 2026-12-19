@@ -19,6 +19,7 @@ if __package__:
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
+    from .name_fixture import action as explorer_fixture
     from .job_fixture import action as job_fixture
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
@@ -32,6 +33,7 @@ else:
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
     from overview_api import action as overview
+    from name_fixture import action as explorer_fixture
     from job_fixture import action as job_fixture
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
@@ -195,6 +197,8 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name == "explorer_fixture":
+                        return explorer_fixture(workspace_root, payload, enabled=is_fixture)
                     if name == "read_overview":
                         return overview(workspace_root, payload, is_fixture=is_fixture)
                     if name == "background_fixture":

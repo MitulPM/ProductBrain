@@ -77,7 +77,12 @@ def main(binary):
         assert not (root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json").exists()
         print("Installed background fixture: hidden window restored, default off, wake/revoke gates, clean quit and no autostart.")
         overview = invoke(binary, "overview")
-        assert overview == {"state":"overview", "sparse":True, "scoped":True}, overview
+        assert overview["state"] == "overview", overview
+        assert all(overview[k] is True for k in ("sparse", "scoped", "restored", "cohort_scoped", "incomparable", "links")), overview
+        assert len(overview["original"]) == 32 and len(overview["withdrawal"]) == 32, overview
+        assert overview["original"] != overview["withdrawal"], overview
+        assert invoke(binary, "overview") == overview, "Explorer receipts changed across app restart."
+        print("Installed explorer fixture: two cohorts, aliased name on page two, exact incomparable revisions, focus and scope restored; link and withdrawal receipts survived restart.")
         print("Installed overview fixture: sparse and populated perspectives remained scoped after same-name product switch and a late reply.")
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
             "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True}

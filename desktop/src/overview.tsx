@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { SourceDiscovery } from './discovery';
+import { ExplorerPreview } from './explorer';
 
 const dimensions = [
   ['identity', 'Product identity'], ['customer', 'Customers'], ['behavior', 'Behavior'], ['intent', 'Intent'],
@@ -25,6 +26,8 @@ export function ProductOverview({ onClose, preview = false }: { onClose: () => v
   const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
   const [error, setError] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const browse = useRef<HTMLButtonElement>(null);
+  const [exploring, setExploring] = useState(false);
   useEffect(() => { heading.current?.focus(); }, []);
   useEffect(() => {
     let active = true;
@@ -43,6 +46,10 @@ export function ProductOverview({ onClose, preview = false }: { onClose: () => v
 
   const current = view?.scope === scope ? view : null;
   const populated = current && dimensions.some(([key]) => current.dimensions[key].length > 0);
+  if (preview && exploring) return <ExplorerPreview product={scope} onClose={() => {
+    setExploring(false);
+    requestAnimationFrame(() => browse.current?.focus());
+  }} />;
   return <section className="product-overview" aria-labelledby="overview-heading">
     <h2 id="overview-heading" ref={heading} tabIndex={-1}>Product overview</h2>
     {preview && <label>Switch fictional product
@@ -75,6 +82,7 @@ export function ProductOverview({ onClose, preview = false }: { onClose: () => v
           </details>)}
         </div>
       </>}
+    {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
     {!preview && <SourceDiscovery />}
     <button className="quiet" onClick={onClose}>{preview ? 'Back' : 'Return to draft'}</button>
   </section>;

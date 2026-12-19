@@ -94,7 +94,48 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                         await wait(600);
                         scoped = bOnly && body().includes(cueB) && !body().includes(cueA);
                       }
-                      window.__TAURI_INTERNALS__.invoke('overview_observed', {hasA, scoped});
+                      const until = async cond => {
+                        for (let i=0; i<100 && !cond(); i++) await wait(30);
+                        return !!cond();
+                      };
+                      const row = id => document.querySelector(`[data-identity="${id}"]`);
+                      const exists = async id => until(() => row(id));
+                      if (select) set('fixture-a');
+                      await until(() => body().includes(cueA));
+                      button('Browse all plans')?.click();
+                      const pane = document.querySelector('.names-explorer');
+                      let restored = false, cohortScoped = false, incomparable = false;
+                      if (!pane) await until(() => document.querySelector('.names-explorer'));
+                      const cohort = document.querySelector('.names-explorer select');
+                      const aliases = document.querySelector('.names-explorer input[type="checkbox"]');
+                      const choose = value => {
+                        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(cohort, value);
+                        cohort.dispatchEvent(new Event('change', {bubbles:true}));
+                      };
+                      if (cohort && aliases) {
+                        aliases.click();
+                        choose('general');
+                        cohortScoped = await exists('general-only') && !row('plan-00000') && !row('other-only');
+                        choose('pilot');
+                        if (await until(() => row('plan-00000') && button('Next page'))) {
+                          button('Next page').click();
+                          if (await exists('plan-00006')) {
+                            const onPageTwo = row('plan-00006').innerText.includes('Former name match')
+                              && !row('plan-00000');
+                            row('plan-00006').click();
+                            incomparable = await until(() => document.querySelector('.names-explorer article')?.innerText
+                              .includes('Separate revisions. None selected.'));
+                            button('Back to results')?.click();
+                            restored = await until(() => onPageTwo && document.activeElement === row('plan-00006')
+                              && row('plan-00006').getAttribute('aria-current') === 'true'
+                              && cohort.value === 'pilot' && aliases.checked
+                              && document.querySelector('.names-explorer [role=status]')?.innerText
+                                .includes('Page 2 · sorted by plan ID'));
+                          }
+                        }
+                      }
+                      window.__TAURI_INTERNALS__.invoke('overview_observed', {hasA, scoped, restored,
+                        cohortScoped, incomparable});
                     }
                     void confirm();
                 "#;
@@ -439,7 +480,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
@@ -516,6 +557,7 @@ fn draft_request(
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
         DraftOperation::ReadOverview => "read_overview",
+        DraftOperation::ExplorerFixture => "explorer_fixture",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",
@@ -558,6 +600,13 @@ fn draft_request(
 async fn edit_draft(
     app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if matches!(operation, DraftOperation::ExplorerFixture)
+        && (app.state::<LaunchState>().draft_smoke != "overview" || !draft_fixture_enabled(&app)
+            || !matches!(value.as_ref().and_then(|v| v.get("kind")).and_then(|v| v.as_str()),
+                Some("search" | "exact")))
+    {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
 }
@@ -751,13 +800,21 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
 }
 
 #[tauri::command]
-fn overview_observed(app: AppHandle, has_a: bool, scoped: bool) {
+fn overview_observed(app: AppHandle, has_a: bool, scoped: bool, restored: bool,
+                     cohort_scoped: bool, incomparable: bool) {
     if app.state::<LaunchState>().draft_smoke != "overview" || !draft_fixture_enabled(&app) { return; }
-    let result = serde_json::json!({"state":"overview", "sparse":has_a, "scoped":scoped});
+    let evidence = draft_request(&app, DraftOperation::ExplorerFixture, Some(serde_json::json!({
+        "kind":"exercise", "product":"fixture-a", "cohort":"pilot"
+    }))).unwrap_or(serde_json::Value::Null);
+    let links = ["preserved", "recovery", "incomparable", "scoped"].iter()
+        .all(|key| evidence.get(*key).and_then(|v| v.as_bool()) == Some(true));
+    let result = serde_json::json!({"state":"overview", "sparse":has_a, "scoped":scoped,
+        "restored":restored, "cohort_scoped":cohort_scoped, "incomparable":incomparable,
+        "links":links, "original":evidence.get("original"), "withdrawal":evidence.get("withdrawal")});
     println!("PRODUCTBRAIN_DRAFT {result}");
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
-    app.exit(if has_a && scoped { 0 } else { 1 });
+    app.exit(if has_a && scoped && restored && cohort_scoped && incomparable && links { 0 } else { 1 });
 }
 
 #[tauri::command]
