@@ -490,6 +490,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     HistoryFixture,
     #[serde(skip_deserializing)]
+    RelationsFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -568,6 +570,7 @@ fn draft_request(
         DraftOperation::JobFixture => "job_fixture",
         DraftOperation::BehaviorFixture => "behavior_fixture",
         DraftOperation::HistoryFixture => "history_fixture",
+        DraftOperation::RelationsFixture => "relations_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -732,6 +735,14 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
     }
+    if matches!(scenario, "relations" | "relations-reopen") {
+        let phase = if scenario == "relations" { "trace" } else { "reopen" };
+        let result = draft_request(app, DraftOperation::RelationsFixture, Some(serde_json::json!(phase)))?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("relations_fixture") {
+            return Err("The relationships fixture did not produce its evidence.");
+        }
+        return Ok(result);
+    }
     if matches!(scenario, "history" | "history-reopen") {
         let phase = if scenario == "history" { "import" } else { "reopen" };
         let result = draft_request(app, DraftOperation::HistoryFixture, Some(serde_json::json!(phase)))?;
@@ -886,6 +897,8 @@ fn main() {
         "--draft-smoke-behavior-raw" => Some("behavior-raw"),
         "--draft-smoke-history" => Some("history"),
         "--draft-smoke-history-reopen" => Some("history-reopen"),
+        "--draft-smoke-relations" => Some("relations"),
+        "--draft-smoke-relations-reopen" => Some("relations-reopen"),
         "--evidence-smoke" => Some("evidence"),
         "--grants-smoke" => Some("grants"),
         "--draft-smoke-background" => Some("background"),

@@ -105,6 +105,17 @@ def main(binary):
         }, history
         assert invoke(binary, "history-reopen") == history
         print("Installed history boundary: late memo excluded from earlier knowledge, exact CRLF citation retained, scoped supersession and unknown/open separated after restart.")
+        relations = invoke(binary, "relations")
+        assert relations == {
+            "state":"relations_fixture", "predicate_count":14, "cycle":True, "truncated":True,
+            "indexes":[True,True], "scoped":True, "exact_after_disable":True,
+            "first":["seat-impact","disagreement","edge-000","edge-001","edge-002","edge-003"],
+            "second":["edge-004","edge-005","edge-006","edge-007","edge-008","edge-009"],
+            "reverse":"Prerequisite for", "conflict":"symmetric_conflict", "overlap":"incomparable",
+            "nodes_unique":True, "receipt":[["seat-impact","trial#bill"]],
+        }, relations
+        assert invoke(binary, "relations-reopen") == relations
+        print("Installed relationships boundary: both index directions, stable page two, unique nodes and cycle, explicit cap, incomparable contradiction and exact evidence path retained after restart.")
     finally:
         marker.unlink()
 
