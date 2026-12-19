@@ -18,6 +18,7 @@ if __package__:
     from .relations_fixture import action as relations_fixture
     from .provenance_fixture import exercise as provenance_fixture
     from .retrieval_fixture import action as retrieval_fixture
+    from .coverage_fixture import exercise as coverage_fixture
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .draft_api import action as draft_action
@@ -37,6 +38,7 @@ else:
     from relations_fixture import action as relations_fixture
     from provenance_fixture import exercise as provenance_fixture
     from retrieval_fixture import action as retrieval_fixture
+    from coverage_fixture import exercise as coverage_fixture
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from draft_api import action as draft_action
@@ -207,6 +209,8 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name == "coverage_fixture":
+                        return coverage_fixture() if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "retrieval_fixture":
                         return retrieval_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "provenance_fixture":

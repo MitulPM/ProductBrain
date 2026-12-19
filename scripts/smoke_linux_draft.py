@@ -128,6 +128,11 @@ def main(binary):
         assert all(m["recall_at_3"] == 1.0 and m["p95_ms"] >= 0 for m in retrieval["metrics"]), retrieval
         print("Installed scoped retrieval boundary: foreign and wrong-action rows excluded, exact passage survives index-off, stable page after failure, synthetic metrics: "
               + json.dumps({"metrics":retrieval["metrics"],"bytes":retrieval["bytes"]},sort_keys=True))
+        coverage = invoke(binary, "coverage")
+        assert coverage == {"state":"coverage_fixture","unaffected":True,"revoked":True,"stale":True,
+                            "changed_only":True,"corrupt_local":True,"hidden":True,
+                            "timestamps_only":True,"questions":True}, coverage
+        print("Installed partial knowledge boundary: revoked and stale inputs shown, unaffected source remains usable, only changed dependent refreshed, and rollback shows verified timestamps only.")
     finally:
         marker.unlink()
 

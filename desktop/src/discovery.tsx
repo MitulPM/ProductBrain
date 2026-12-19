@@ -83,6 +83,7 @@ export function SourceDiscovery() {
       </details>
       {results.length > 0 && <details open>
         <summary>Staged files</summary>
+        <p>Staging keeps the original text. It doesn’t verify the product claims in it.</p>
         <ul>{results.map((row, i) => <li key={row.file + i}>{row.file}: {labels[row.state] ?? row.state}</li>)}</ul>
       </details>}
       {results.some(row => row.suggestions?.length) && <details>
