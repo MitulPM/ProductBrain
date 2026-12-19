@@ -14,6 +14,7 @@ from time import monotonic, sleep
 if __package__:
     from .background_fixture import exercise as background_fixture
     from .behavior_fixture import action as behavior_fixture
+    from .history_fixture import action as history_fixture
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .draft_api import action as draft_action
@@ -29,6 +30,7 @@ if __package__:
 else:
     from background_fixture import exercise as background_fixture
     from behavior_fixture import action as behavior_fixture
+    from history_fixture import action as history_fixture
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from draft_api import action as draft_action
@@ -199,6 +201,8 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name == "history_fixture":
+                        return history_fixture(workspace_root, payload, enabled=is_fixture)
                     if name == "behavior_fixture":
                         return behavior_fixture(workspace_root, payload, enabled=is_fixture)
                     if name == "explorer_fixture":

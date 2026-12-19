@@ -95,6 +95,16 @@ def main(binary):
         assert raw["exception"] == "not_evaluated" and raw["reports"] == behavior["reports"]
         assert raw["stored"] == behavior["stored"]
         print("Installed behavior boundary: explicit guest scope, enterprise unknown, protected editor, next-not-series, both reports preserved, and exact raw records reopened with evaluation off.")
+        history = invoke(binary, "history")
+        assert history == {
+            "state":"history_fixture", "earlier":["v1"], "pilot":["v2"], "general":["v1"],
+            "unknown":["v3"], "open":["open"], "exact":True,
+            "stamps":["2026-04-01T00:00:00Z", "2026-04-09T00:00:00Z", "2026-04-09T00:00:00Z"],
+            "receiver":"product-team", "raw":"historical_selector_off",
+            "retained_selection":["v1","v1","v1"],
+        }, history
+        assert invoke(binary, "history-reopen") == history
+        print("Installed history boundary: late memo excluded from earlier knowledge, exact CRLF citation retained, scoped supersession and unknown/open separated after restart.")
     finally:
         marker.unlink()
 
