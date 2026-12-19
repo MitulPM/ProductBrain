@@ -121,6 +121,13 @@ def main(binary):
                            "data":{"state":"origins_fixture","origin_count":1,"unknown":1,"before":True,
                                    "after":True,"reverse":True,"recovery":True}}, origins
         print("Installed evidence provenance: same-name versions compared in WebView, original exact citation reopened, draft edit/focus restored; one origin plus unknown, separate correction and reverse links.")
+        retrieval = invoke(binary, "retrieval")
+        assert retrieval["state"] == "retrieval_fixture", retrieval
+        assert all(retrieval[k] is True for k in ("scope","exact","paging","interrupted")), retrieval
+        assert retrieval["bytes"] > 0 and [m["queries"] for m in retrieval["metrics"]] == [12,36], retrieval
+        assert all(m["recall_at_3"] == 1.0 and m["p95_ms"] >= 0 for m in retrieval["metrics"]), retrieval
+        print("Installed scoped retrieval boundary: foreign and wrong-action rows excluded, exact passage survives index-off, stable page after failure, synthetic metrics: "
+              + json.dumps({"metrics":retrieval["metrics"],"bytes":retrieval["bytes"]},sort_keys=True))
     finally:
         marker.unlink()
 

@@ -563,6 +563,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     ProvenanceFixture,
     #[serde(skip_deserializing)]
+    RetrievalFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -643,6 +645,7 @@ fn draft_request(
         DraftOperation::HistoryFixture => "history_fixture",
         DraftOperation::RelationsFixture => "relations_fixture",
         DraftOperation::ProvenanceFixture => "provenance_fixture",
+        DraftOperation::RetrievalFixture => "retrieval_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -806,6 +809,13 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
+    }
+    if scenario == "retrieval" {
+        let result = draft_request(app, DraftOperation::RetrievalFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("retrieval_fixture") {
+            return Err("The retrieval fixture did not produce its evidence.");
+        }
+        return Ok(result);
     }
     if matches!(scenario, "relations" | "relations-reopen") {
         let phase = if scenario == "relations" { "trace" } else { "reopen" };
@@ -983,6 +993,7 @@ fn main() {
         "--draft-smoke-history" => Some("history"),
         "--draft-smoke-history-reopen" => Some("history-reopen"),
         "--draft-smoke-provenance" => Some("provenance"),
+        "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-relations" => Some("relations"),
         "--draft-smoke-relations-reopen" => Some("relations-reopen"),
         "--evidence-smoke" => Some("evidence"),
