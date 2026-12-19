@@ -33,3 +33,26 @@ class DesktopEvidenceAction(unittest.TestCase):
             self.assertEqual(action(root, "add_evidence", packet(b"content", caption="folder/Policy.md")),
                              {"state": "invalid"})
             self.assertEqual(list(Path(root).iterdir()), [])
+
+class ExplicitRevisionLinkTests(unittest.TestCase):
+    def test_same_name_is_not_lineage_and_linked_old_bytes_remain_exact(self):
+        import base64
+        from tempfile import TemporaryDirectory
+        from engine.python.evidence_api import action
+        with TemporaryDirectory() as root:
+            def add(text, prior=None):
+                return action(root,"add_evidence",{"caption":"Policy.md",
+                              "bytes":base64.b64encode(text).decode(), "replaces":prior})["reference"]
+            def view(revision, flag=True):
+                query = {"reference":revision,"start_line":None,"end_line":None}
+                if flag:
+                    query["include_prior"] = True
+                return action(root,"read_evidence",query)["passage"]
+            before = add(b"Count: 14\r\n")
+            unrelated = add(b"Count: 14\r\n")
+            after = add(b"Count: 12\r\n", before)
+            self.assertNotEqual(before, unrelated)
+            self.assertIsNone(view(unrelated)["prior"])
+            self.assertEqual(view(after)["prior"],before)
+            self.assertNotIn("prior",view(after,False))
+            self.assertEqual(base64.b64decode(view(before)["bytes"]),b"Count: 14\r\n")

@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 
-type Passage = { reference: string; caption: string; bytes: string; lines: number };
+type Passage = { reference: string; caption: string; bytes: string; lines: number; prior?: string | null };
+type Exact = { source: Passage; exact: string };
+function decode(source: Passage): Exact {
+  const bytes = Uint8Array.from(atob(source.bytes), ch => ch.charCodeAt(0));
+  return { source, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+}
 type Reply =
   | { state: 'added'; reference: string }
   | { state: 'passage'; passage: Passage }
@@ -33,9 +38,12 @@ export function EvidenceReader({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const [passage, setPassage] = useState<{ source: Passage; exact: string } | null>(null);
+  const [passage, setPassage] = useState<Exact | null>(null);
+  const [earlier, setEarlier] = useState<Exact | null>(null);
+  const compareHeading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => { citationInput.current?.focus(); }, []);
+  useEffect(() => { if (earlier) compareHeading.current?.focus(); }, [earlier]);
 
   async function attach() {
     if (pending || !file) return;
@@ -59,19 +67,42 @@ export function EvidenceReader({ onClose }: { onClose: () => void }) {
     if (pending || !citation.trim()) return;
     setError('');
     setPassage(null);
+    setEarlier(null);
     setPending(true);
     try {
       const reply = await invoke<Reply>('edit_draft', {
         operation: 'read_evidence', value: { reference: citation.trim(),
           start_line: lineStart === '' ? null : Number(lineStart),
-          end_line: lineEnd === '' ? null : Number(lineEnd) },
+          end_line: lineEnd === '' ? null : Number(lineEnd), include_prior: true },
       });
       if (reply.state === 'passage') {
-        const raw = Uint8Array.from(atob(reply.passage.bytes), ch => ch.charCodeAt(0));
-        setPassage({ source: reply.passage, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw) });
+        setPassage(decode(reply.passage));
         setStatus('Exact cited bytes opened.');
       } else setError(messages[reply.state] ?? 'Couldn’t open this citation.');
     } catch { setError('Couldn’t open this citation. Your draft is unchanged.'); }
+    finally { setPending(false); }
+  }
+
+  async function compare() {
+    const priorRef = passage?.source.prior;
+    const revisedRef = passage?.source.reference;
+    if (pending || !priorRef || !revisedRef) return;
+    setError('');
+    setEarlier(null);
+    setPending(true);
+    try {
+      const request = (ref: string) => invoke<Reply>('edit_draft', {
+        operation: 'read_evidence', value: { reference: ref, start_line: null, end_line: null },
+      });
+      const [before, after] = await Promise.all([request(priorRef), request(revisedRef)]);
+      if (before.state !== 'passage' || after.state !== 'passage') {
+        setError('One exact revision is unavailable. No other source was substituted.');
+        return;
+      }
+      setPassage({ ...decode(after.passage), source: { ...after.passage, prior: priorRef } });
+      setEarlier(decode(before.passage));
+      setStatus('Two revisions of one source. This is not another independent report.');
+    } catch { setError('Couldn’t compare these exact revisions. Your draft is unchanged.'); }
     finally { setPending(false); }
   }
 
@@ -87,11 +118,23 @@ export function EvidenceReader({ onClose }: { onClose: () => void }) {
       <p>Leave both line fields blank to open the whole source.</p>
       <button disabled={!citation.trim()} onClick={() => void open()}>Open citation</button>
     </fieldset>
-    {passage && <div className="passage">
+    {passage && (earlier ? <section aria-labelledby="comparison-title">
+      <h3 id="comparison-title" ref={compareHeading} tabIndex={-1}>Compare revisions</h3>
+      <div className="evidence-comparison">
+        {([[earlier, 'Earlier wording'], [passage, 'Revised wording']] as const).map(([version,label]) =>
+          <article className="passage" key={version.source.reference} aria-label={label}>
+            <h4>{label}</h4><p>{version.source.caption}</p>
+            <p><code>{version.source.reference}</code></p>
+            <pre tabIndex={0}>{version.exact}</pre>
+          </article>)}
+      </div>
+    </section> : <div className="passage">
       <h3>{passage.source.caption}</h3>
       <p><code>{passage.source.reference}</code></p>
       <pre tabIndex={0}>{passage.exact}</pre>
-    </div>}
+      {passage.source.prior && <button className="quiet" disabled={pending}
+        onClick={() => void compare()}>Compare with previous revision</button>}
+    </div>)}
     <details>
       <summary>Attach a text or Markdown source</summary>
       <fieldset disabled={pending}>

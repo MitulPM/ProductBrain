@@ -82,6 +82,9 @@ class EvidenceStore:
         self._db = connection
         with _write(self._db):
             self._db.execute(_TABLE)
+            self._db.execute("""CREATE TABLE IF NOT EXISTS explicit_evidence_revisions (
+                product TEXT NOT NULL, revision TEXT NOT NULL, prior TEXT NOT NULL,
+                PRIMARY KEY(product,revision))""")
 
     def ingest(self, product, caption, raw, prior_reference=None):
         _product(product)
@@ -105,7 +108,22 @@ class EvidenceStore:
                 "INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
                 (product, source, revision, caption, raw, digest, "utf-8", json.dumps(offsets)),
             )
+            if prior_reference is not None:
+                self._db.execute("INSERT INTO explicit_evidence_revisions VALUES (?,?,?)",
+                                 (product, revision, prior_reference))
         return revision + "#text"
+
+    def prior_of(self, product, reference):
+        # Older sources may have a shared identity but no explicit predecessor.
+        # Return unknown rather than guessing a prior from names or upload order.
+        source = self._row(product, reference)[0]
+        revision = _VERSION.fullmatch(reference)[1]
+        result = self._db.execute("""SELECT prior FROM explicit_evidence_revisions
+                                     WHERE product=? AND revision=?""", (product,revision)).fetchone()
+        if result is None:
+            return None
+        prior = result[0]
+        return prior if self._row(product, prior)[0] == source else None
 
     def _row(self, product, reference):
         _product(product)

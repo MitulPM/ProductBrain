@@ -143,6 +143,75 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "provenance" {
+            if let Some(window) = app.get_webview_window("main") {
+                let script = r#"
+                    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+                    const until = async cond => {
+                      for (let i=0; i<110 && !cond(); i++) await pause(35);
+                      return !!cond();
+                    };
+                    const btn = label => [...document.querySelectorAll('button')]
+                      .find(el => el.textContent.trim() === label && !el.disabled);
+                    const set = (element,value,prototype) => {
+                      Object.getOwnPropertyDescriptor(prototype,'value').set.call(element,value);
+                      element.dispatchEvent(new Event('input',{bubbles:true}));
+                    };
+                    const refBox = () => document.querySelector('input[placeholder="version#text"]');
+                    const oldWording = 'Authorized guest wording: 14';
+                    const newWording = 'Corrected guest wording: 12';
+                    const unsaved = 'Keep these exact exclusions in the draft';
+                    async function verify() {
+                      if (!await until(() => btn('Continue'))) return {};
+                      btn('Continue').click();
+                      if (!await until(() => document.querySelector('.draft textarea'))) return {};
+                      const condition = document.querySelector('.draft textarea');
+                      condition.focus();
+                      set(condition,unsaved,HTMLTextAreaElement.prototype);
+                      if (!await until(() => document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes')) return {};
+                      btn('Inspect evidence')?.click();
+                      if (!await until(refBox)) return {};
+                      const fileInput = document.querySelector('.evidence-reader input[type=file]');
+                      const prior = [...document.querySelectorAll('.evidence-reader label')]
+                        .find(el => el.textContent.startsWith('Previous citation')).querySelector('input');
+                      fileInput.closest('details').open = true;
+                      async function attach(text) {
+                        const batch = new DataTransfer();
+                        batch.items.add(new File([text],'Research.md',{type:'text/markdown'}));
+                        fileInput.files = batch.files;
+                        fileInput.dispatchEvent(new Event('change',{bubbles:true}));
+                        if (await until(() => btn('Attach selected file'))) btn('Attach selected file').click();
+                      }
+                      await attach(oldWording);
+                      if (!await until(() => refBox().value)) return {};
+                      const oldRef = refBox().value;
+                      set(prior,oldRef,HTMLInputElement.prototype);
+                      await attach(newWording);
+                      if (!await until(() => refBox().value !== oldRef)) return {};
+                      const newRef = refBox().value;
+                      set(refBox(),oldRef,HTMLInputElement.prototype);
+                      await pause(30);
+                      btn('Open citation')?.click();
+                      const openedOld = await until(() => document.querySelector('.passage pre')?.textContent === oldWording);
+                      set(refBox(),newRef,HTMLInputElement.prototype);
+                      await pause(30);
+                      btn('Open citation')?.click();
+                      if (await until(() => btn('Compare with previous revision'))) btn('Compare with previous revision').click();
+                      const compare = await until(() => document.querySelector('[aria-label="Earlier wording"] pre')
+                        ?.textContent === oldWording && document.querySelector('[aria-label="Revised wording"] pre')
+                        ?.textContent === newWording);
+                      const compareFocus = await until(() => document.activeElement?.id === 'comparison-title');
+                      btn('Return to draft')?.click();
+                      const restored = await until(() => document.activeElement === condition && condition.value === unsaved
+                        && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes');
+                      return {openedOld,compare,compareFocus,restored};
+                    }
+                    void verify().catch(() => ({})).then(v => window.__TAURI_INTERNALS__.invoke('origins_observed',{
+                      openedOld:!!v.openedOld, compare:!!v.compare, compareFocus:!!v.compareFocus, restored:!!v.restored
+                    }));
+                "#;
+                if window.eval(script).is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "sample" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
@@ -492,6 +561,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     RelationsFixture,
     #[serde(skip_deserializing)]
+    ProvenanceFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -571,6 +642,7 @@ fn draft_request(
         DraftOperation::BehaviorFixture => "behavior_fixture",
         DraftOperation::HistoryFixture => "history_fixture",
         DraftOperation::RelationsFixture => "relations_fixture",
+        DraftOperation::ProvenanceFixture => "provenance_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -851,6 +923,19 @@ fn overview_observed(app: AppHandle, has_a: bool, scoped: bool, restored: bool,
 }
 
 #[tauri::command]
+fn origins_observed(app: AppHandle, opened_old: bool, compare: bool, compare_focus: bool, restored: bool) {
+    if app.state::<LaunchState>().draft_smoke != "provenance" || !draft_fixture_enabled(&app) { return; }
+    let data = draft_request(&app, DraftOperation::ProvenanceFixture, None).unwrap_or(serde_json::Value::Null);
+    let result = serde_json::json!({"state":"provenance", "opened_old":opened_old,"compare":compare,
+        "compare_focus":compare_focus,"restored":restored,"data":data});
+    println!("PRODUCTBRAIN_DRAFT {result}");
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if opened_old && compare && compare_focus && restored
+        && data.get("state").and_then(|s|s.as_str()) == Some("origins_fixture") { 0 } else { 1 });
+}
+
+#[tauri::command]
 fn sample_observed(app: AppHandle, visible: bool, returned: bool, local_font: bool) {
     if app.state::<LaunchState>().draft_smoke != "sample" || !draft_fixture_enabled(&app) { return; }
     let storage_recovery = storage_error_fixture();
@@ -897,6 +982,7 @@ fn main() {
         "--draft-smoke-behavior-raw" => Some("behavior-raw"),
         "--draft-smoke-history" => Some("history"),
         "--draft-smoke-history-reopen" => Some("history-reopen"),
+        "--draft-smoke-provenance" => Some("provenance"),
         "--draft-smoke-relations" => Some("relations"),
         "--draft-smoke-relations-reopen" => Some("relations-reopen"),
         "--evidence-smoke" => Some("evidence"),
@@ -918,7 +1004,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

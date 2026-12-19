@@ -44,7 +44,9 @@ def action(workspace, name, value):
                 return {"state": "invalid"}
             _validate(raw)
         elif name == "read_evidence":
-            if set(value) != {"reference", "start_line", "end_line"}:
+            fields = {"reference", "start_line", "end_line"}
+            if (set(value) not in (fields, fields | {"include_prior"})
+                    or type(value.get("include_prior", False)) is not bool):
                 return {"state": "invalid"}
             reference = value["reference"]
             a, b = value["start_line"], value["end_line"]
@@ -69,6 +71,8 @@ def action(workspace, name, value):
                 return {"state": "added", "reference": reference}
             passage = store.passage(product, value["reference"], value["start_line"], value["end_line"])
             result = passage.copy()
+            if value.get("include_prior") is True:
+                result["prior"] = store.prior_of(product, value["reference"])
             result["bytes"] = base64.b64encode(result.pop("raw")).decode("ascii")
             return {"state": "passage", "passage": result}
     except MissingRevision:

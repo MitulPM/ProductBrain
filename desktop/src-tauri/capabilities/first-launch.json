@@ -4,5 +4,5 @@
   "platforms": ["linux"],
   "windows": ["main"],
   "permissions": ["allow-inspect-launch", "allow-first-launch-rendered", "allow-open-workspace", "allow-edit-draft", "allow-draft-focus-observed",
-    "allow-sample-observed", "allow-overview-observed", "allow-choose-discovery-folder", "allow-quit"]
+    "allow-sample-observed", "allow-overview-observed", "allow-origins-observed", "allow-choose-discovery-folder", "allow-quit"]
 }

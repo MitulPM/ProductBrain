@@ -116,6 +116,11 @@ def main(binary):
         }, relations
         assert invoke(binary, "relations-reopen") == relations
         print("Installed relationships boundary: both index directions, stable page two, unique nodes and cycle, explicit cap, incomparable contradiction and exact evidence path retained after restart.")
+        origins = invoke(binary, "provenance")
+        assert origins == {"state":"provenance","opened_old":True,"compare":True,"compare_focus":True,"restored":True,
+                           "data":{"state":"origins_fixture","origin_count":1,"unknown":1,"before":True,
+                                   "after":True,"reverse":True,"recovery":True}}, origins
+        print("Installed evidence provenance: same-name versions compared in WebView, original exact citation reopened, draft edit/focus restored; one origin plus unknown, separate correction and reverse links.")
     finally:
         marker.unlink()
 

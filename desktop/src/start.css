@@ -79,3 +79,10 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
   text-align: start;
 }
 .names-results [aria-current="true"] strong { text-decoration: underline; }
+
+.evidence-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: .875rem;
+}
+.evidence-comparison .passage { min-inline-size: 0; overflow-wrap: anywhere; }
