@@ -273,8 +273,12 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     println!("PRODUCTBRAIN_DRAFT {reply}");
                     let _ = std::io::stdout().flush();
                 }
-                stop_workspace(&handle);
-                handle.exit(if result.is_ok() { 0 } else { 1 });
+                // The disposable CI driver kills this real native process
+                // after the flushed durability marker, not an ordinary user app.
+                if scenario != "continuity-cut" || result.is_err() {
+                    stop_workspace(&handle);
+                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                }
             });
         }
     } else if state.workspace_smoke {
@@ -569,6 +573,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     CoverageFixture,
     #[serde(skip_deserializing)]
+    ContinuityFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -651,6 +657,7 @@ fn draft_request(
         DraftOperation::ProvenanceFixture => "provenance_fixture",
         DraftOperation::RetrievalFixture => "retrieval_fixture",
         DraftOperation::CoverageFixture => "coverage_fixture",
+        DraftOperation::ContinuityFixture => "continuity_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -814,6 +821,15 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
+    }
+    if matches!(scenario, "continuity-cut" | "continuity-reopen") {
+        let phase = if scenario == "continuity-cut" { "prepare" } else { "restore" };
+        let result = draft_request(app, DraftOperation::ContinuityFixture, Some(serde_json::json!(phase)))?;
+        let expected = if scenario == "continuity-cut" { "continuity_ready" } else { "continuity_reopened" };
+        if result.get("state").and_then(|s| s.as_str()) != Some(expected) {
+            return Err("The restart continuity fixture did not produce its evidence.");
+        }
+        return Ok(result);
     }
     if scenario == "coverage" {
         let result = draft_request(app, DraftOperation::CoverageFixture, None)?;
@@ -1007,6 +1023,8 @@ fn main() {
         "--draft-smoke-provenance" => Some("provenance"),
         "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-coverage" => Some("coverage"),
+        "--draft-smoke-continuity-cut" => Some("continuity-cut"),
+        "--draft-smoke-continuity-reopen" => Some("continuity-reopen"),
         "--draft-smoke-relations" => Some("relations"),
         "--draft-smoke-relations-reopen" => Some("relations-reopen"),
         "--evidence-smoke" => Some("evidence"),

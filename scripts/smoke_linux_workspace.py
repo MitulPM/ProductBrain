@@ -28,7 +28,7 @@ def app(binary, hold=False):
         process.stdout.close()
 
 
-def report(process):
+def report(process, marker=MARKER):
     deadline = monotonic() + DEADLINE
     pending = bytearray()
     while deadline > monotonic() and len(pending) < 65536:
@@ -40,8 +40,8 @@ def report(process):
         pending += chunk
         while b"\n" in pending:
             line, pending = pending.split(b"\n", 1)
-            if line.startswith(MARKER):
-                return json.loads(line[len(MARKER):])
+            if line.startswith(marker):
+                return json.loads(line[len(marker):])
     raise AssertionError(f"The installed app did not emit a workspace result; exit={process.poll()}")
 
 

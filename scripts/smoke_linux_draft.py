@@ -4,6 +4,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from time import monotonic, sleep
+
+from smoke_linux_workspace import report as live_report
 
 MARKER = "PRODUCTBRAIN_DRAFT "
 
@@ -133,6 +136,26 @@ def main(binary):
                             "changed_only":True,"corrupt_local":True,"hidden":True,
                             "timestamps_only":True,"questions":True}, coverage
         print("Installed partial knowledge boundary: revoked and stale inputs shown, unaffected source remains usable, only changed dependent refreshed, and rollback shows verified timestamps only.")
+        with subprocess.Popen([binary,"--draft-smoke-continuity-cut"],stdout=subprocess.PIPE,bufsize=0) as native:
+            try:
+                ready = live_report(native,MARKER.encode("ascii"))
+                assert ready["state"] == "continuity_ready" and ready["new"] == ready["old"] + 1, ready
+                assert native.poll() is None, "The app quit before the forced restart."
+                native.kill()
+                assert native.wait(timeout=5) < 0
+            finally:
+                if native.poll() is None:
+                    native.kill()
+        owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
+        deadline = monotonic() + 10
+        while owner.exists() and monotonic() < deadline:
+            sleep(.05)
+        assert not owner.exists(), "The killed app's workspace lease was not released."
+        assert invoke(binary,"continuity-reopen") == {
+            "state":"continuity_reopened","stable_draft":True,"changed_once":True,"control":True,
+            "original_bytes":True,"new_bytes":True,"prior_policy":True,
+        }
+        print("Installed decision continuity: injected write failure, forced native process kill after evidence update, exact original and revised quotes, protected editor and prior policy recovered.")
     finally:
         marker.unlink()
 
