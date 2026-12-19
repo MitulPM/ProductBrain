@@ -164,11 +164,13 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     async function verify() {
                       if (!await until(() => btn('Continue'))) return {};
                       btn('Continue').click();
-                      if (!await until(() => document.querySelector('.draft textarea'))) return {};
+                      if (!await until(() => document.querySelector('.draft textarea:focus')
+                        || document.querySelector('.draft input:focus'))) return {};
                       const condition = document.querySelector('.draft textarea');
                       condition.focus();
                       set(condition,unsaved,HTMLTextAreaElement.prototype);
-                      if (!await until(() => document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes')) return {};
+                      if (!await until(() => document.activeElement === condition
+                        && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes')) return {};
                       btn('Inspect evidence')?.click();
                       if (!await until(refBox)) return {};
                       const fileInput = document.querySelector('.evidence-reader input[type=file]');

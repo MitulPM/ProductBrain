@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
 import { ProductOverview } from './overview';
@@ -29,13 +29,25 @@ export function DraftEditor() {
   const lastField = useRef<HTMLElement | null>(null);
   const evidenceButton = useRef<HTMLButtonElement>(null);
   const overviewButton = useRef<HTMLButtonElement>(null);
-  function closeEvidence() {
-    setEvidenceOpen(false);
-    requestAnimationFrame(() => {
-      const destination = lastField.current?.isConnected ? lastField.current : evidenceButton.current;
-      destination?.focus();
-    });
+  const returnField = useRef<HTMLElement | null>(null);
+  const restoreEvidenceFocus = useRef(false);
+  function openEvidence() {
+    // The opener can take browser focus before click; keep the editing field
+    // independently of that button and of focus elsewhere in the reader.
+    returnField.current = lastField.current;
+    setEvidenceOpen(true);
   }
+  function closeEvidence() {
+    restoreEvidenceFocus.current = true;
+    setEvidenceOpen(false);
+  }
+  useLayoutEffect(() => {
+    if (evidenceOpen || !restoreEvidenceFocus.current) return;
+    restoreEvidenceFocus.current = false;
+    const destination = returnField.current?.isConnected ? returnField.current : evidenceButton.current;
+    destination?.focus({preventScroll:true});
+    if (document.activeElement !== destination) evidenceButton.current?.focus();
+  }, [evidenceOpen]);
 
   useEffect(() => {
     let current = true;
@@ -53,7 +65,7 @@ export function DraftEditor() {
     return () => { current = false; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!body?.active_case || !caseName.current) return;
     caseName.current.focus();
     if (window.location.hash === '#draft-focus-smoke' && draft) {
@@ -118,7 +130,7 @@ export function DraftEditor() {
     <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
     <button onClick={() => void save()} disabled={saving || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
-    <button className="quiet" ref={evidenceButton} onClick={() => setEvidenceOpen(true)}>Inspect evidence</button>
+    <button className="quiet" ref={evidenceButton} onClick={openEvidence}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </div>
