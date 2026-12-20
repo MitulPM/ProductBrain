@@ -96,3 +96,9 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 .investigation-preview footer { margin-top: .6rem; display: flex; gap: .55rem; flex-wrap: wrap; }
 .investigation-preview textarea { display: block; font-family: ui-monospace, monospace; font-size: .83rem; }
 .investigation-preview :focus-visible { outline: 2px solid var(--iris); outline-offset: 3px; }
+
+.material-review { padding-block: .8rem; max-width: 40rem; }
+.material-review section { border-inline-start: 2px solid var(--iris); padding-inline-start: 1rem; }
+.material-review fieldset { margin-block: 1.2rem; }
+.material-review fieldset label { display: flex; align-items: baseline; gap: .6rem; padding-block: .4rem; }
+.material-review footer { display: flex; flex-wrap: wrap; gap: .65rem; }

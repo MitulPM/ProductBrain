@@ -248,6 +248,25 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "material-review-ui" {
+            let handle = app.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                if open_workspace_inner(&handle).phase != "owned" {
+                    handle.exit(2);
+                    return;
+                }
+                if let Some(window) = handle.get_webview_window("main") {
+                    if window.eval("location.hash = 'draft-material-review-smoke';").is_err() {
+                        handle.exit(2);
+                    } else {
+                        std::thread::sleep(Duration::from_secs(18));
+                        println!("PRODUCTBRAIN_DRAFT {{\"state\":\"material_review_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                        let _ = std::io::stdout().flush();
+                        stop_workspace(&handle);
+                        handle.exit(2);
+                    }
+                } else { handle.exit(2); }
+            });
         } else if state.draft_smoke == "investigation-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = "location.hash = 'draft-investigation-smoke';";
@@ -599,6 +618,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     InvestigationFixture,
     #[serde(skip_deserializing)]
+    MaterialReviewFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -686,6 +707,7 @@ fn draft_request(
         DraftOperation::ContextPacketFixture => "context_packet_fixture",
         DraftOperation::PrepareInvestigation => "prepare_investigation",
         DraftOperation::InvestigationFixture => "investigation_fixture",
+        DraftOperation::MaterialReviewFixture => "material_review_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -733,6 +755,30 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+#[tauri::command]
+async fn material_review_probe(app: AppHandle, value: serde_json::Value) -> Result<serde_json::Value, String> {
+    if app.state::<LaunchState>().draft_smoke != "material-review-ui" || !draft_fixture_enabled(&app) {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
+    tauri::async_runtime::spawn_blocking(move || draft_request(&app, DraftOperation::MaterialReviewFixture, Some(value)).map_err(String::from))
+        .await.map_err(|_| "Fixture could not finish.".to_string())?
+}
+
+#[tauri::command]
+fn material_review_observed(app: AppHandle, ok: bool, step: String) {
+    if app.state::<LaunchState>().draft_smoke != "material-review-ui" || !draft_fixture_enabled(&app) {
+        return;
+    }
+    let stage = match step.as_str() {
+        "initial" | "leave-open" | "stale" | "approve" | "recover" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"material_review_ui", "verified":ok, "step":stage}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok {0} else {1});
 }
 
 #[tauri::command]
@@ -1213,6 +1259,7 @@ fn main() {
         "--draft-smoke-operations" => Some("operations"),
         "--draft-smoke-context-packet" => Some("context-packet"),
         "--draft-smoke-investigation-ui" => Some("investigation-ui"),
+        "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),
@@ -1240,7 +1287,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

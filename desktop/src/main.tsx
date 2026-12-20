@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import './start.css';
 import { DraftEditor } from './draft';
 import { installInvestigationSmoke } from './investigation-smoke';
+import { MaterialReviewFixture } from './material-review';
 
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
@@ -14,6 +15,22 @@ type Workspace = { phase: 'owned' | 'joined' | 'unavailable'; message: string };
 function FirstLaunch() {
   const [launch, setLaunch] = useState<Launch | null>(null);
   useEffect(installInvestigationSmoke, []);
+  const [materialFixture, setMaterialFixture] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const open = async () => {
+      if (location.hash !== '#draft-material-review-smoke') return;
+      const reply = await invoke<{ state: string }>('material_review_probe', {
+        value: { action: 'preview' },
+      }).catch(() => null);
+      if (active && reply?.state === 'review') setMaterialFixture(true);
+    };
+    const check = () => void open();
+    window.addEventListener('hashchange', check);
+    check();
+    return () => { active = false; window.removeEventListener('hashchange', check); };
+  }, []);
+
   const [profile, setProfile] = useState<Profile>('blank');
   const [opened, setOpened] = useState(false);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
@@ -59,6 +76,7 @@ function FirstLaunch() {
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [launch]);
 
+  if (materialFixture) return <main><MaterialReviewFixture /></main>;
   return (
     <main>
       <header><span aria-hidden="true" className="mark">P</span> ProductBrain</header>

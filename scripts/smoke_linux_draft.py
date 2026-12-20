@@ -238,6 +238,9 @@ def main(binary):
         assert investigation == {"state": "investigation_fixture", "same_id": True, "local_receipt": True,
                                  "replay_refused": True, "unchanged": True, "scope": True}, investigation
         print("Installed investigation: prepared from the saved case in WebView, inspected and selected Markdown without launch, restored focus, reopened same question, recovered one result after expiry and rejected two replays.")
+        material_review = invoke(binary, "material-review-ui")
+        assert material_review == {"state":"material_review_ui","verified":True,"step":"recover"}
+        print("Installed material review: actual UI showed one question with no default, leave-open preserved dependent work, stale approval refused, an explicit choice generated one receipt, and disabling confirmation preserved it.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10
