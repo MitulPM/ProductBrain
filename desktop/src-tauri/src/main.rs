@@ -827,7 +827,7 @@ struct DraftPeer {
 enum DraftOperation {
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource,
-    PrepareBaseline, ApproveBaseline, ReadBaseline, RecoverBaselineReceipt,
+    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, RecoverBaselineReceipt, ReadBaselineHistory,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -942,7 +942,9 @@ fn draft_request(
         DraftOperation::PrepareBaseline => "prepare_baseline",
         DraftOperation::ApproveBaseline => "approve_baseline",
         DraftOperation::ReadBaseline => "read_baseline",
+        DraftOperation::ReadLocalProductDiff => "read_local_product_diff",
         DraftOperation::RecoverBaselineReceipt => "recover_baseline_receipt",
+        DraftOperation::ReadBaselineHistory => "read_baseline_history",
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",

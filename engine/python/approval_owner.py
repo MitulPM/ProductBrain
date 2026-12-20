@@ -14,16 +14,16 @@ import stat
 
 if __package__:
     from .draft_store import _readonly
-    from .evidence_api import _private_file
+    from .evidence_api import _existing_product, _private_file
     from .evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
     from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
 else:
     from draft_store import _readonly
-    from evidence_api import _private_file
+    from evidence_api import _existing_product, _private_file
     from evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
     from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
 
-_OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt"}
+_OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt","read_baseline_history"}
 _FILE = "local-approvals-v1.sqlite3"
 
 
@@ -87,6 +87,33 @@ class ApprovalOwner:
             db.close()
             raise
 
+    def _history(self,path,product,case_id):
+        if _existing_product(_private_file(self.root,"drafts-v1.sqlite3"))!=product or not path.exists():
+            return {"state":"unavailable"}
+        info=path.lstat()
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
+                 and stat.S_IMODE(info.st_mode)==0o600,"Untrusted approval journal.")
+        with closing(_readonly(path)) as db:
+            _require(db.execute("PRAGMA user_version").fetchone()==(1,),"Unsupported approval store.")
+            rows=db.execute("""SELECT version,receipt,recorded,body FROM approvals
+              WHERE product=? AND case_id=? ORDER BY version DESC LIMIT 21""",(product,case_id)).fetchall()
+        if not rows:
+            return {"state":"unavailable"}
+        history=[]
+        for version,receipt,recorded,value in rows[:20]:
+            stored=json.loads(value)
+            basis,meta=stored["basis"],stored["metadata"]
+            if (stored["principal"]!="local-workspace-owner" or basis["incarnation"]!=self.workspace_binding
+                    or (basis["product"],basis["case_id"])!=(product,case_id)):
+                return {"state":"unavailable"}
+            # Historical decisions retain their original recorded/effective clocks.
+            # Returning metadata is not proof of today's applicability or authority.
+            history.append({"version":version,"receipt":receipt,"recorded_at":recorded,
+                "draft_revision":basis["draft_revision"],"effective_from":meta["effective_from"],
+                "effective_end":meta["effective_end"]})
+        return {"state":"approval_history","product":product,"case_id":case_id,
+                "versions":history,"more":len(rows)>20}
+
     def __call__(self, operation, data):
         if operation not in _OPERATIONS:
             return {"state":"invalid"}
@@ -103,6 +130,8 @@ class ApprovalOwner:
             _exact(data,fields)
             product,case_id=_hex(data["product"]),_hex(data["case_id"])
             path=_private_file(self.root,_FILE)
+            if operation=="read_baseline_history":
+                return self._history(path,product,case_id)
             binding=None
             if operation in ("prepare_baseline","approve_baseline"):
                 revision=data["draft_revision"]

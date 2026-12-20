@@ -1,0 +1,73 @@
+import React,{useEffect,useId,useRef,useState} from 'react';
+import {invoke} from '@tauri-apps/api/core';
+import './approved-product-diff.css';
+
+type Boundary={coverage:'recorded'|'none'|'unknown'; rows:{text:string}[]};
+type Projection={state:'draft_comparison';product:string;case_id:string;coverage:'partial';
+  accepted:{version:number};draft:{revision:number};
+  outcomes:[{status:'outcome_changed'|'outcome_unchanged'|'unknown';reason:string|null;
+    accepted:{outcome:string;conditions:Record<string,string>[]};proposed:{condition:string;outcome:string|null}}];
+  protected:Boundary;excluded:Boundary;open_questions:Boundary;
+  gaps:{kind:'dependencies'|'proposal_evidence'|'other_customer_outcomes';status:string}[]};
+type Scope={product:string;draft:string;case_id:string;revision:number;receipt:string};
+const gaps={
+  dependencies:'Dependencies and potential consequences have not been mapped.',
+  proposal_evidence:'Evidence for the proposed outcome has not been verified.',
+  other_customer_outcomes:'Other customer outcomes have not been classified.',
+};
+function DisclosedBoundary({value,heading,unknown,note,none}:{value:Boundary;heading:string;unknown:string;note:string;none?:string}){
+  if(value.coverage==='none'&&!none)return null;
+  return <section className="approved-diff__section"><h4>{heading}</h4>
+    {value.coverage==='none'?<p>{none}</p>:value.coverage==='unknown'?<p>{unknown}</p>:<><ul>{value.rows.map((row,index)=><li key={index}>{row.text}</li>)}</ul>
+      {note&&<p className="approved-diff__note">{note}</p>}</>}
+  </section>;
+}
+
+export function ApprovedProductDiff({scope,name,onClose}:{scope:Scope;name:string;onClose:()=>void}){
+  const id=useId(),heading=useRef<HTMLHeadingElement>(null);
+  const [state,setState]=useState<Projection|'pending'|'unavailable'>('pending');
+  useEffect(()=>{
+    let active=true;
+    void invoke<Projection|{state:'unavailable'}>('edit_draft',{operation:'read_local_product_diff',value:scope}).then(result=>{
+      if(!active)return;
+      setState(result?.state==='draft_comparison'&&result.product===scope.product&&result.case_id===scope.case_id&&
+        result.draft.revision===scope.revision&&result.outcomes.length===1&&result.coverage==='partial'?result:'unavailable');
+    }).catch(()=>{if(active)setState('unavailable');});
+    return ()=>{active=false;};
+  },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt]);
+  useEffect(()=>{heading.current?.focus();},[]);
+  return <section className="approved-diff" aria-labelledby={id} onKeyDown={event=>{
+    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}
+  }}>
+    <header className="approved-diff__heading"><h4 id={id} ref={heading} tabIndex={-1}>Product Diff</h4><p>{name}</p></header>
+    {state==='pending'?<p role="status">Checking the approved baseline and saved proposal…</p>:
+      state==='unavailable'?<p role="status">No current approved baseline could be compared with this saved case.</p>:(()=>{
+        const [outcome]=state.outcomes;
+        return <>
+          <p className="approved-diff__note">{outcome.status==='outcome_changed'?'The proposed outcome changes. The draft keeps the recorded condition.':
+            outcome.status==='outcome_unchanged'?'The draft keeps the recorded condition and outcome wording.':
+            outcome.reason==='proposal_outcome_not_recorded'?'The proposed outcome is not recorded.':'Customer conditions differ or cannot be compared.'}</p>
+          {outcome.status!=='unknown'&&outcome.proposed.condition&&<p>{outcome.proposed.condition}</p>}
+          <p className="approved-diff__limit">Customer applicability and proposal evidence have not been verified.</p>
+          <dl className="approved-diff__pair">
+            <div><dt>Approved baseline {state.accepted.version}</dt><dd>{outcome.accepted.outcome}</dd>
+              {outcome.status==='unknown'&&<dd className="approved-diff__condition">{outcome.accepted.conditions.map((group,index)=>
+                <span key={index}>{Object.entries(group).map(([field,value])=>field==='condition'?value:`${field}: ${value}`).join(' · ')}</span>)}</dd>}
+            </div>
+            <div><dt>Proposed · Draft {state.draft.revision}</dt><dd>{outcome.proposed.outcome?.trim()||'Not recorded'}</dd>
+              {outcome.status==='unknown'&&<dd className="approved-diff__condition">{outcome.proposed.condition.trim()||'Condition not recorded'}</dd>}
+            </div>
+          </dl>
+          <DisclosedBoundary value={state.protected} heading="Protected outcomes" unknown="Existing protections are unknown." none="The owner identified no protections for this baseline."
+            note="Whether the proposal preserves these outcomes is unverified."/>
+          <DisclosedBoundary value={state.excluded} heading="Excluded from the baseline" unknown="Exclusions are unknown." none="The owner identified no exclusions. Other customer effects are still unverified."
+            note="An exclusion is not proof that a customer is unaffected."/>
+          <DisclosedBoundary value={state.open_questions} heading="Open questions" unknown="Unresolved questions have not been determined." note=""/>
+          <section className="approved-diff__section"><h4>Not established</h4><ul>
+            {state.gaps.map(gap=><li key={gap.kind}>{gaps[gap.kind]}</li>)}</ul></section>
+          <p className="approved-diff__note">Read-only comparison. The proposed change is not approved.</p>
+        </>;
+      })()}
+    <button className="quiet" type="button" onClick={onClose}>Close Product Diff</button>
+  </section>;
+}

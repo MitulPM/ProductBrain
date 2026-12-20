@@ -8,6 +8,7 @@ from unittest import TestCase
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
+from engine.python.local_product_diff import read_local_product_diff
 
 
 class OwnerApprovalTests(TestCase):
@@ -30,13 +31,15 @@ class OwnerApprovalTests(TestCase):
             fields={"product":product,"case_id":case_id}
             data={**fields,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
                   "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
-                    "conditions":[{"role":"guest","enrollment":"next invitation"}],
+                    "conditions":[{"condition":"Next guest invite"}],
                     "outcome":"Guest comments without a paid editor seat.",
                     "protections":{"state":"recorded","items":["Existing paid editors keep access."]},
                     "exclusions":{"state":"recorded","items":["Existing guest invitations."]},
                     "questions":{"state":"recorded","items":["Earlier invite handling unresolved."]},
                     "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
             owner=ApprovalOwner(root,workspace_identity="1:1",session="9"*32,clock=clock)
+            query={**fields,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]}
+            self.assertEqual(read_local_product_diff(root,owner,query),{"state":"unavailable"})
             prepared=owner("prepare_baseline",data)
             self.assertEqual(prepared["state"],"review_required")
             self.assertFalse((root/"local-approvals-v1.sqlite3").exists())
@@ -60,7 +63,31 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(fresh("approve_baseline",changed),{"state":"unavailable"})
             self.assertEqual(fresh("approve_baseline",intent),approved)
             self.assertEqual(fresh("read_baseline",{**view,"product":"d"*32}),{"state":"unavailable"})
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                body["cases"][-1]["outcome"]="Guest can view"
+                current=drafts.save(product,saved["draft"],saved["revision"],body)
+            current_query={**current,"case_id":case_id}
+            before={p.name:p.read_bytes() for p in root.glob("*.sqlite3")}
+            diff=read_local_product_diff(root,fresh,current_query)
+            self.assertEqual(diff["outcomes"][0]["status"],"outcome_changed")
+            self.assertEqual(diff["accepted"]["receipt"],approved["receipt"])
+            self.assertEqual(diff["protected"]["rows"][0]["status"],"fulfillment_unresolved")
+            self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})
+            self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"effective_at":view["effective_at"]}),
+                             {"state":"unavailable"})
+            self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
+            self.assertEqual(read_local_product_diff(root,fresh,current_query),{"state":"unavailable"})
+            fingerprint=(root/"local-approvals-v1.sqlite3").read_bytes()
+            history=fresh("read_baseline_history",fields)
+            self.assertEqual(history["versions"],[{"version":1,"receipt":approved["receipt"],
+                "recorded_at":approved["recorded_at"],"draft_revision":saved["revision"],
+                "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}])
+            self.assertFalse(history["more"])
+            self.assertEqual(fresh("read_baseline_history",{**fields,"product":"d"*32}),{"state":"unavailable"})
+            self.assertEqual(fresh("read_baseline_history",{**fields,"case_id":"d"*32}),{"state":"unavailable"})
+            self.assertEqual((root/"local-approvals-v1.sqlite3").read_bytes(),fingerprint)
+
             self.assertEqual(fresh("recover_baseline_receipt",{**fields,"attempt":intent["attempt"]}),approved)

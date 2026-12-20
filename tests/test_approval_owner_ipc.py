@@ -101,3 +101,12 @@ class InstalledOwnerApproval(TestCase):
                 self.assertEqual(active["selection"]["metadata"]["outcome"],outcome)
                 self.assertEqual(active["selection"]["basis"]["pins"][0]["reference"],ref)
                 self.assertEqual(reopened("prepare_baseline",data),recorded)
+                proposal={**case,"outcome":"Guest can view"}
+                new=reopened("save_draft",{"revision":draft["revision"],"body":{**original["body"],"cases":[proposal]}})
+                query={**{k:new[k] for k in ("product","draft","revision","receipt")},"case_id":case["id"]}
+                with self.assertRaises((LocalPeerError, ConnectionError)):
+                    reopened("read_local_product_diff",query,authenticated=False)
+                diff=reopened("read_local_product_diff",query)
+                self.assertEqual(diff["outcomes"][0]["status"],"outcome_changed")
+                self.assertEqual(diff["accepted"]["receipt"],recorded["receipt"])
+                self.assertEqual(reopened("read_local_product_diff",{**query,"case_id":"0"*32}), {"state":"unavailable"})

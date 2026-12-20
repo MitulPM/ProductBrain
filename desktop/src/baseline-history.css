@@ -1,0 +1,7 @@
+.baseline-history {min-inline-size:0;overflow-wrap:anywhere;}
+.baseline-history h4 {margin:0;font:550 1.375rem/1.2 var(--font-title);}
+.baseline-history ol {list-style:none;padding:0;margin:var(--space-3) 0;}
+.baseline-history li {padding-block:var(--space-3);border-block-start:1px solid var(--rule);}
+.baseline-history h5 {margin:0;font-size:1rem;}
+.baseline-history li p {margin-block:var(--space-1);color:var(--muted);}
+.baseline-history code {user-select:all;}
