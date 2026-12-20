@@ -47,7 +47,7 @@ try {
     assert.ok(facts.fits && facts.width <= width, `Clipping in ${story}: ${JSON.stringify(facts)}`);
     assert.notEqual(facts.focus, 'none');
     assert.equal(facts.theme, colorScheme);
-    assert.equal(facts.motion, '0ms');
+    assert.match(facts.motion, /^0(?:ms|s)$/);
     if (story === 'larger-text') assert.equal(facts.rootFont, 32);
     if (screenshots) await page.screenshot({ path:`${screenshots}/${story}-${width}-${forcedColors}${failedFont?'-no-font':''}.png`, fullPage:true });
     console.log(`${story} at ${width}px: keyboard selection, no clipping, ${facts.theme}, ${forcedColors}, ${facts.rootFont}px root${failedFont ? ', fonts blocked' : ''}`);
