@@ -1,0 +1,103 @@
+"""Same authenticated ordinary owner entrant with source or installed engine."""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+from unittest import TestCase, skipUnless
+from uuid import uuid4
+
+from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, LocalPeerError, _read_frame, _send_frame
+
+ENTRY = Path(__file__).resolve().parents[1] / "engine/python/handshake.py"
+
+
+@contextmanager
+def owner(workspace, runtime):
+    installed=os.getenv("PB_APPROVAL_PACKAGED_ENGINE")
+    command=([str(Path(installed).resolve(strict=True))] if installed else [sys.executable,str(ENTRY)])+["--workspace-owner"]
+    process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+    try:
+        process.stdin.write(json.dumps({"workspace":str(workspace),"runtime":str(runtime)})+"\n")
+        process.stdin.flush()
+        ready,_,_=select.select([process.stdout],[],[],10)
+        if not ready:
+            raise AssertionError("The disposable packaged owner did not start.")
+        status=json.loads(process.stdout.readline())
+        if status["state"]!="owned":
+            raise AssertionError("Could not exercise the disposable owner.")
+        key=json.loads((workspace/".productbrain.owner.json").read_text())["desktop_key"]
+        def send(operation, value, *, authenticated=True):
+            nonce=uuid4().hex
+            request={"version":1,"workspace":status["workspace"],"incarnation":status["incarnation"],
+                     "operation":operation,"nonce":nonce,"value":value}
+            if authenticated:
+                request["key"]=key
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+                conn.settimeout(5)
+                conn.connect(status["endpoint"])
+                _send_frame(conn,request,MAX_DESKTOP_FRAME)
+                reply=_read_frame(conn,MAX_DESKTOP_FRAME)
+            assert reply["operation"]==operation+"_result" and reply["nonce"]==nonce
+            return reply["value"]
+        yield send
+    finally:
+        process.stdin.close()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        process.stdout.close()
+
+
+@skipUnless(sys.platform=="linux","Linux workspace owner transport")
+class InstalledOwnerApproval(TestCase):
+    def test_ordinary_approval_owner_only_and_restart(self):
+        with tempfile.TemporaryDirectory(prefix="pba-") as temp:
+            root=Path(temp)
+            workspace,runtime=root/"workspace",root/"run"
+            workspace.mkdir(mode=0o700); runtime.mkdir(mode=0o700)
+            generation=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+            outcome="Guest comments without a paid editor seat."
+            with owner(workspace,runtime) as send:
+                original=send("read_draft",None)["record"]
+                case={"id":original["body"]["active_case"],"name":"Next invitation",
+                      "condition":"Guest invited after this decision.","outcome":outcome}
+                draft=send("save_draft",{"revision":0,"body":{**original["body"],"cases":[case]}})
+                from base64 import b64encode
+                source=send("add_evidence",{"caption":"Invitations.md","bytes":
+                    b64encode(b"Earlier guests stay protected.\r\nNo new paid seat.\r\n").decode("ascii"),"replaces":None})
+                ref=source["reference"]
+                scope={"product":original["product"],"case_id":case["id"]}
+                data={**scope,"draft":draft["draft"],"draft_revision":draft["revision"],"draft_receipt":draft["receipt"],
+                      "locators":[{"reference":ref,"start_line":2,"end_line":2}],
+                      "metadata":{"conditions":[{"condition":case["condition"]}],"outcome":outcome,
+                        "protections":{"state":"recorded","items":["Earlier guests stay protected."]},
+                        "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                        "effective_from":generation,"effective_end":{"state":"open"}}}
+                with self.assertRaises((LocalPeerError, ConnectionError)):
+                    send("prepare_baseline",data,authenticated=False)
+                prepared=send("prepare_baseline",data)
+                self.assertEqual(prepared["state"],"review_required")
+                self.assertFalse((workspace/"local-approvals-v1.sqlite3").exists())
+                attempt=uuid4().hex
+                confirmation={**data,"choice":"approve_selected","attempt":attempt,"review_digest":prepared["review_digest"]}
+                with self.assertRaises((LocalPeerError, ConnectionError)):
+                    send("approve_baseline",confirmation,authenticated=False)
+                self.assertFalse((workspace/"local-approvals-v1.sqlite3").exists())
+                recorded=send("approve_baseline",confirmation)
+                self.assertEqual(recorded["state"],"recorded")
+            with owner(workspace,runtime) as reopened:
+                recovered=reopened("recover_baseline_receipt",{**scope,"attempt":attempt})
+                self.assertEqual(recovered,recorded)
+                active=reopened("read_baseline",{**scope,"recorded_at":recorded["recorded_at"],"effective_at":generation})
+                self.assertEqual(active["receipt"],recorded["receipt"])
+                self.assertEqual(active["selection"]["metadata"]["outcome"],outcome)
+                self.assertEqual(active["selection"]["basis"]["pins"][0]["reference"],ref)
+                self.assertEqual(reopened("prepare_baseline",data),recorded)

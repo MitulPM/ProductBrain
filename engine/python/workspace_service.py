@@ -30,6 +30,7 @@ if __package__:
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
+    from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .grant_api import LocalAuthority
@@ -59,6 +60,7 @@ else:
     from paired_entrances_fixture import exercise as paired_entrances_fixture
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
+    from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from grant_api import LocalAuthority
@@ -216,8 +218,11 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 discovery = Discovery(workspace_root)
+                approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
 
                 def desktop_action(name, payload):
+                    if name in approval_operations:
+                        return approvals(name,payload)
                     if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source"}:
                         return discovery(name, payload)
                     if name == "discovery_fixture":

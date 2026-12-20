@@ -122,13 +122,18 @@ python_bin="$(command -v python)"
 smoke_ordinary_gui() {
 local work="$RUNNER_TEMP/PB ordinary GUI"
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
-local executable
+local executable baseline_engine= gui_timeout=95
 executable="$(command -v productbrain)"
+if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
+  baseline_engine="${approval_engines[0]:-}"
+  [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
+  gui_timeout=170
+fi
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
   cd "$work"
-  timeout --kill-after=5s 95s sudo unshare --net -- sudo -u "$USER" env \
+  timeout --kill-after=5s "${gui_timeout}s" sudo unshare --net -- sudo -u "$USER" env \
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
@@ -151,9 +156,11 @@ chmod 700 "$work/run"
           echo "UNVERIFIED: private X11 window manager never became ready."
           exit 77
         fi
+        args=("$3")
+        if [[ -n "$4" ]]; then args+=(--baseline-engine "$4"); fi
         env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
-          /usr/bin/python3 -u "$2" "$3"
-      ' -- "$work/tmp" "$driver" "$executable"
+          PB_APPROVAL_PACKAGED_ENGINE="$4" /usr/bin/python3 -u "$2" "${args[@]}"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine"
 )
 }
 
@@ -258,8 +265,20 @@ printf '::endgroup::\n::group::Installed full workspace replay\n'
 time smoke_qualification
 printf '::endgroup::\n'
 
+approval_status=0
 ordinary_status=0
 if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+  printf '::group::Installed owner approval socket qualification (disposable, no agent grant)\n'
+  mapfile -t approval_engines < <(dpkg -L product-brain | grep '/productbrain-engine$')
+  if [[ "${#approval_engines[@]}" == 1 && -x "${approval_engines[0]}" ]]; then
+    timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
+      "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
+      "$(command -v python)" -m unittest discover -s tests -p test_approval_owner_ipc.py || approval_status=$?
+  else
+    echo 'Exact installed approval engine not found.' >&2
+    approval_status=1
+  fi
+  printf '::endgroup::\n'
   printf '::group::Optional ordinary installed GUI qualification\n'
   time smoke_ordinary_gui || ordinary_status=$?
   if [[ "$ordinary_status" == 77 ]]; then
@@ -280,6 +299,9 @@ time rehearse
 printf '::endgroup::\n'
 
 # Preserve the core rollback evidence even if this opt-in experiment fails.
-if [[ "$ordinary_status" != 0 && "$ordinary_status" != 77 ]]; then
+if [[ "$ordinary_status" != 0 && ( "$ordinary_status" != 77 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ) ]]; then
   exit "$ordinary_status"
 fi
+
+# Owner approval requires an exact packaged round trip when requested.
+test "$approval_status" -eq 0
