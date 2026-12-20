@@ -127,7 +127,7 @@ executable="$(command -v productbrain)"
 if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
   [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
-  gui_timeout=170
+  gui_timeout=215
 fi
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
@@ -158,8 +158,14 @@ chmod 700 "$work/run"
         fi
         args=("$3")
         if [[ -n "$4" ]]; then args+=(--baseline-engine "$4"); fi
-        env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
-          PB_APPROVAL_PACKAGED_ENGINE="$4" /usr/bin/python3 -u "$2" "${args[@]}"
+        if [[ -n "$4" ]]; then
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+            PB_APPROVAL_PACKAGED_ENGINE="$4" /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
+        else
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+            /usr/bin/python3 -u "$2" "${args[@]}"
+        fi
       ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine"
 )
 }

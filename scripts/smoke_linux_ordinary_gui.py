@@ -402,6 +402,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
         if addition.get("state")!="added" or not re.fullmatch(r"[0-9a-f]{32}#text",reference):
             raise Failed("Could not seed the exact source through the packaged owner.")
     scope={"product":saved["product"],"case_id":row["id"]}
+    replacement="Guest may comment without editor access"
     ui=Desktop(api,bus_error)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -440,12 +441,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
             return ui.find(root,text,roles) if root else None
         def success():
             return text_node("Baseline approved",{"heading"})
-        ui.activate(process,window,keyboard,"Review saved case")
-        select_item("Saved case",0,1,"e")
-        ui.fill(process,window,keyboard,"Exact citation",reference,
-                authorized_values={"Exact citation":reference})
-        ui.activate(process,window,keyboard,"Read case and citation")
-        ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
+        def open_review():
+            ui.activate(process,window,keyboard,"Review saved case")
+            select_item("Saved case",0,1,"e")
+            ui.fill(process,window,keyboard,"Exact citation",reference,
+                    authorized_values={"Exact citation":reference})
+            ui.activate(process,window,keyboard,"Read case and citation")
+            ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
+        open_review()
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,initial in (("What must stay true","w"),("Who or what is excluded","n"),("Unresolved questions","u")):
             select_item("What is recorded: "+label,0,1,initial)
@@ -486,11 +489,72 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
                         return value
             return None
         visible=ui.wait(process,receipt_text,"The recorded receipt was not visible after disclosure")
+
+        def require_text(text):
+            roles={"paragraph","static","text","label","description term","description value","term","definition","list item"}
+            def present():
+                root=doc()
+                if root is not None:
+                    for node in ui.nodes(root):
+                        if node.getRoleName() not in roles or not ui.has(node,api.STATE_VISIBLE):
+                            continue
+                        if ui.label(node)==text:
+                            return True
+                        try:
+                            if ui.value(node).strip()==text:
+                                return True
+                        except Unsupported:
+                            pass
+                return None
+            ui.wait(process,present,f"Installed comparison did not expose: {text}")
+
+        def check_history():
+            ui.activate(process,window,keyboard,"Approval history")
+            ui.wait(process,lambda:text_node("Approved baseline 1",{"heading"}),"Approval history omitted baseline 1")
+            require_text("Past approvals are kept here even if their evidence changes. This list does not establish what applies now.")
+            show="Show receipt for baseline 1"
+            ui.activate(process,window,keyboard,show)
+            ui.wait(process,lambda:ui.button(window,"Hide receipt for baseline 1",enabled=True),
+                    "History disclosure did not expand")
+            if ui.wait(process,receipt_text,"Approval history did not reveal the receipt")!=visible:
+                raise Failed("Approval history receipt differs from the approval.")
+            if text_node("Approved baseline 2",{"heading"}) is not None:
+                raise Failed("A comparison or draft save created a second approval.")
+            ui.activate(process,window,keyboard,"Close approval history")
+
+        def compare(expected, revision, outcome):
+            ui.activate(process,window,keyboard,"Compare with approved baseline")
+            ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff heading was not exposed")
+            for text in (expected, "Approved baseline 1", f"Proposed · Draft {revision}",
+                         row["outcome"], outcome, protection,
+                         "Whether the proposal preserves these outcomes is unverified.",
+                         "Other customer outcomes have not been classified.",
+                         "Read-only comparison. The proposed change is not approved."):
+                require_text(text)
+            ui.activate(process,window,keyboard,"Close Product Diff")
+
+        ui.activate(process,window,keyboard,"Back to comparison")
+        check_history()
+        compare("The draft keeps the recorded condition and outcome wording.",1,row["outcome"])
+        print("Installed comparison/history: disclosed receipt and same saved wording, explicit coverage limits.",flush=True)
+        ui.activate(process,window,keyboard,"Return to draft")
+        field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
+        if ui.value(field)!=row["outcome"]:
+            raise Failed("The saved baseline outcome was not in the ordinary editor before editing.")
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,"Expected outcome",replacement,authorized_values={"Expected outcome":replacement})
+        ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Edited proposal did not mark the draft dirty")
+        ui.activate(process,window,keyboard,"Save draft")
+        ui.wait(process,lambda:ui.has_status(window,"Saved locally · revision 2"),"The edited proposal was not independently saved")
+        open_review()
+        compare("The proposed outcome changes. The draft keeps the recorded condition.",2,replacement)
+        check_history()
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after approval returned an error.")
-    # Cold start the real owner, not the React receipt card. The product has
-    # no ordinary baseline history screen yet; report that separately.
+    # Cold start the real packaged owner and recheck authority after the
+    # ordinary keyboard-authored proposal, not just the React receipt card.
     with owner(workspace,runtime) as send:
         now=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
         active=send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})
@@ -499,15 +563,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
         data=active["selection"]
         metadata=data["metadata"]
         pin=data["basis"]["pins"]
+        latest=send("read_draft",None)["record"]
+        from copy import deepcopy
+        expected_body=deepcopy(saved["body"])
+        next(row for row in expected_body["cases"] if row["id"]==scope["case_id"])["outcome"]=replacement
+        history=send("read_baseline_history",scope)
+        versions=history.get("versions",[])
+        if (latest["product"]!=saved["product"] or latest["draft"]!=saved["draft"] or
+                latest["receipt"]==saved["receipt"] or latest["revision"]!=2 or latest["body"]!=expected_body or
+                history.get("state")!="approval_history" or len(versions)!=1 or versions[0]["receipt"]!=visible):
+            raise Failed("The proposal or receipt history did not survive cold owner restart.")
         if (metadata["conditions"]!=[{"condition":row["condition"]}] or
                 metadata["outcome"]!=row["outcome"] or metadata["effective_from"]!=BASELINE_FROM or
                 metadata["protections"]!={"state":"recorded","items":[protection]} or
                 metadata["exclusions"]!={"state":"none","items":[]} or metadata["questions"]!={"state":"unknown","items":[]} or
                 metadata["effective_end"]!={"state":"open"} or
                 len(pin)!=1 or pin[0]["reference"]!=reference or pin[0]["digest"]!=sha256(raw).hexdigest() or
-                pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or send("read_draft",None)["record"]!=saved):
+                pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or
+                data["basis"]["draft_revision"]!=saved["revision"] or data["basis"]["draft_receipt"]!=saved["receipt"]):
             raise Failed("Cold owner baseline or saved draft does not match the explicit approval.")
-    print("PASS: ordinary installed keyboard approval after exact evidence; receipt visible and cold owner read unchanged draft.",flush=True)
+    print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
 
 
 def main():
