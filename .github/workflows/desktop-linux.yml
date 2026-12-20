@@ -37,7 +37,7 @@ jobs:
       - name: Build the development desktop installer
         working-directory: desktop
         env:
-          VITE_PB_NATIVE_ADOPTION_QUALIFICATION: ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop' && github.head_ref == 'test/installed-draft-adoption') && '1' || '0' }}
+          VITE_PB_NATIVE_ADOPTION_QUALIFICATION: ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
         run: |
           npm ci --prefer-offline
           npm run typecheck
@@ -45,7 +45,7 @@ jobs:
       - name: Prepare pinned Codex for the synthetic host qualification
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')
-          || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/approved-product-diff-history' || github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || github.head_ref == 'test/installed-draft-adoption'))))
+          || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/approved-product-diff-history' || github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)))))
         shell: bash
         run: |
           set -euo pipefail
@@ -65,19 +65,19 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool openbox x11-utils
       - name: Verify the installed app and rehearse pinned rollback
         env:
-          PB_NATIVE_ADOPTION_QUALIFICATION: ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop' && github.head_ref == 'test/installed-draft-adoption') && '1' || '0' }}
+          PB_NATIVE_ADOPTION_QUALIFICATION: ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
           PB_ORDINARY_BUILD_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || github.head_ref == 'test/installed-draft-adoption'))))) && '1' || '0' }}
+            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)))))) && '1' || '0' }}
           PB_ORDINARY_CODEX_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/approved-product-diff-history' || github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || github.head_ref == 'test/installed-draft-adoption'))))) && '1' || '0' }}
+            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/approved-product-diff-history' || github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)))))) && '1' || '0' }}
           PB_ORDINARY_BASELINE_GUI_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop')) && '1' || '0' }}
           PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || github.head_ref == 'test/installed-draft-adoption')))) && '1' || '0' }}
+            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository))))) && '1' || '0' }}
           PB_ORDINARY_GUI_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop')) && '1' || '0' }}
