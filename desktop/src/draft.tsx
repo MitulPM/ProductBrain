@@ -2,6 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
 import { ProductOverview } from './overview';
+import { ReadFirstCanvas } from './read-first-canvas';
+import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
+import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence } from './read-first-canvas-model';
 
 type Case = { id: string; name: string; condition: string; outcome: string | null };
 type Body = { title: string; active_case: string; cases: Case[] };
@@ -31,6 +34,14 @@ export function DraftEditor() {
   const packetField = useRef<HTMLTextAreaElement>(null);
   const packetTitle = useRef<HTMLHeadingElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [readFirst, setReadFirst] = useState(false);
+  const [canvasSmoke, setCanvasSmoke] = useState(false);
+  const canvasFixtureFail = useRef(false);
+  const canvasReplayStarted = useRef(false);
+  const draftRoot = useRef<HTMLDivElement>(null);
+  const [canvasBusy, setCanvasBusy] = useState(false);
+  const [pinned, setPinned] = useState<PinnedEvidence>();
+  const [exactReopen, setExactReopen] = useState(false);
   const previewOverview = window.location.hash === "#product-overview-smoke";
   const [overviewOpen, setOverviewOpen] = useState(previewOverview);
   const caseName = useRef<HTMLInputElement>(null);
@@ -87,6 +98,25 @@ export function DraftEditor() {
     }
   }, [body?.active_case]);
 
+  useEffect(() => {
+    if (window.location.hash !== '#draft-read-first-canvas-smoke') return;
+    let active = true;
+    void invoke<boolean>('read_first_canvas_probe').then(allowed => {
+      if (allowed && active) {
+        canvasFixtureFail.current = true;
+        setReadFirst(true);
+        setCanvasSmoke(true);
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (canvasSmoke && draft && draftRoot.current && !canvasReplayStarted.current) {
+      canvasReplayStarted.current = true;
+      void verifyReadFirstCanvas(draftRoot.current);
+    }
+  }, [canvasSmoke, draft]);
+
   function change(patch: Partial<Case>) {
     setBody(old => old && { ...old, cases: old.cases.map(row => row.id === old.active_case ? { ...row, ...patch } : row) });
   }
@@ -96,7 +126,7 @@ export function DraftEditor() {
   }, [investigation]);
 
   async function prepareInvestigation() {
-    if (!draft || !body || preparing || draft.revision < 1 || JSON.stringify(body) !== JSON.stringify(draft.body)) return;
+    if (!draft || !body || preparing || draft.revision < 1 || canvasBusy || JSON.stringify(body) !== JSON.stringify(draft.body)) return;
     setPreparing(true);
     setInvestigationStatus('');
     try {
@@ -141,17 +171,48 @@ export function DraftEditor() {
     } finally { setSaving(false); }
   }
 
+  async function saveCanvas(expected: CanvasRevision, next: CanvasBody) {
+    // DraftStore v1 has no action field. Fail closed rather than silently dropping authored text.
+    if (!draft || expected.product !== draft.product || expected.draft !== draft.draft ||
+        expected.revision !== draft.revision || next.cases.some(row => Object.hasOwn(row, 'action'))) {
+      return {state: 'unavailable'} as const;
+    }
+    if (canvasFixtureFail.current) {
+      // Exercise recovery before touching the journal, only in the marked disposable replay.
+      canvasFixtureFail.current = false;
+      return {state: 'unavailable'} as const;
+    }
+    const nativeBody: Body = {...next, cases: [...next.cases]};
+    const reply = await invoke<Reply>('edit_draft', {
+      operation: 'save_draft', value: {revision: expected.revision, body: nativeBody},
+    });
+    if (reply.state === 'conflict') return {state: 'conflict'} as const;
+    if (reply.state !== 'saved') return {state: 'unavailable'} as const;
+    const record: Draft = {...draft, body: nativeBody, revision: reply.revision, receipt: reply.receipt};
+    if (!committedSave(expected, next, record)) return {state: 'unavailable'} as const;
+    setDraft(record);
+    setBody(record.body);
+    setNote(`Saved locally · revision ${record.revision}`);
+    return {state: 'saved', record} as const;
+  }
+
   if (!body || !draft) return loading ? <p role="status">Opening your draft…</p> : <p role="alert">{problem}</p>;
   const selected = body.cases.find(row => row.id === body.active_case);
   if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
   const dirty = JSON.stringify(body) !== JSON.stringify(draft.body);
-  return <div className="draft">
+  return <div className="draft" ref={draftRoot}>
     <div hidden={evidenceOpen || overviewOpen} onFocus={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
         lastField.current = event.target;
       }
     }}>
     <header className="draft-heading"><h2>Decision draft</h2><span>{draft.revision > 0 ? `Revision ${draft.revision}` : 'Not yet saved'}</span></header>
+    <button type="button" className="quiet" aria-pressed={readFirst} disabled={dirty || canvasBusy || saving || preparing}
+      onClick={() => { setProblem(''); setRecovery(false); setReadFirst(value => !value); }}>
+      {readFirst ? 'Use standard editor' : 'Read-first view'}
+    </button>
+    {readFirst ? <ReadFirstCanvas initial={draft} reference={pinned} onEditing={setCanvasBusy} save={saveCanvas}
+      openReference={() => { setExactReopen(true); openEvidence(); }} /> : <>
     <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
       <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
@@ -171,14 +232,16 @@ export function DraftEditor() {
     <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
     <button onClick={() => void save()} disabled={saving || preparing || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
-    <button className="quiet" ref={evidenceButton} onClick={openEvidence}>Inspect evidence</button>
+    {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
+    </>}
+    <button className="quiet" ref={evidenceButton} onClick={() => { setExactReopen(false); openEvidence(); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
-      disabled={saving || preparing || dirty || draft.revision < 1}>
+      disabled={saving || preparing || dirty || canvasBusy || draft.revision < 1}>
       {preparing ? 'Preparing…' : 'Prepare investigation'}
     </button>
     {investigationStatus && <p role="alert">{investigationStatus}</p>}
-    {investigation && !dirty && investigation.revision === draft.revision &&
+    {investigation && !dirty && !canvasBusy && investigation.revision === draft.revision &&
       <aside className="investigation-preview" aria-labelledby="investigation-title">
         <header>
           <p className="eyebrow">Nothing sent</p>
@@ -196,9 +259,9 @@ export function DraftEditor() {
           <button className="quiet" onClick={() => { setInvestigation(null); prepareButton.current?.focus(); }}>Close preview</button>
         </footer>
       </aside>}
-    {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </div>
-    {evidenceOpen && <EvidenceReader onClose={closeEvidence} />}
+    {evidenceOpen && <EvidenceReader onClose={closeEvidence} pinned={exactReopen ? pinned : undefined}
+      onPin={readFirst ? evidence => { setPinned(evidence); closeEvidence(); } : undefined} />}
     {overviewOpen && <ProductOverview preview={previewOverview} onClose={() => {
       setOverviewOpen(false);
       requestAnimationFrame(() => overviewButton.current?.focus());

@@ -245,6 +245,26 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "read-first-canvas-ui" {
+            let script = r#"
+                location.hash = 'draft-read-first-canvas-smoke';
+                const trigger = setInterval(() => {
+                    const button = [...document.querySelectorAll('button')].find(
+                        b => !b.disabled && (b.dataset.pbOnboarding === 'open' || b.textContent.trim() === 'Continue'));
+                    if (button) { clearInterval(trigger); button.click(); }
+                }, 35);
+            "#;
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval(script).is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"read_first_canvas_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                    let _ = std::io::stdout().flush();
+                    stop_workspace(&timeout_app);
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
         } else if state.draft_smoke == "attention-home-ui" {
             let script = r#"
                 location.hash = 'draft-attention-home-smoke';
@@ -871,6 +891,24 @@ fn search_observed(app: AppHandle, ok: bool, step: String) {
 }
 
 #[tauri::command]
+fn read_first_canvas_probe(app: AppHandle) -> bool {
+    app.state::<LaunchState>().draft_smoke == "read-first-canvas-ui" && draft_fixture_enabled(&app)
+}
+
+#[tauri::command]
+fn read_first_canvas_observed(app: AppHandle, ok: bool, step: String) {
+    if !read_first_canvas_probe(app.clone()) { return; }
+    let stage = match step.as_str() {
+        "read-first" | "focus" | "blur" | "recovery" | "save" | "cancel" | "reopen" | "exception" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"read_first_canvas_ui","verified":ok,"step":stage}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok { 0 } else { 1 });
+}
+
+#[tauri::command]
 fn workspace_nav_probe(app: AppHandle) -> bool {
     app.state::<LaunchState>().draft_smoke == "workspace-nav-ui" && draft_fixture_enabled(&app)
 }
@@ -1426,6 +1464,7 @@ fn main() {
         "--draft-smoke-feature-detail-ui" => Some("feature-detail-ui"),
         "--draft-smoke-product-explorer-ui" => Some("product-explorer-ui"),
         "--draft-smoke-attention-home-ui" => Some("attention-home-ui"),
+        "--draft-smoke-read-first-canvas-ui" => Some("read-first-canvas-ui"),
         "--draft-smoke-command-search-ui" => Some("command-search-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
         "--draft-smoke-paired-entrances" => Some("paired-entrances"),
@@ -1456,7 +1495,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, feature_detail_probe, feature_detail_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, feature_detail_probe, feature_detail_observed, read_first_canvas_probe, read_first_canvas_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

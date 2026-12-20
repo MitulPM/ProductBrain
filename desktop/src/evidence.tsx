@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import type { PinnedEvidence } from './read-first-canvas-model';
 
 type Passage = { reference: string; caption: string; bytes: string; lines: number; prior?: string | null };
-type Exact = { source: Passage; exact: string };
-function decode(source: Passage): Exact {
+type Exact = { source: Passage; exact: string; start: number | null; end: number | null };
+function decode(source: Passage, start: number | null = null, end: number | null = null): Exact {
   const bytes = Uint8Array.from(atob(source.bytes), ch => ch.charCodeAt(0));
-  return { source, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
+  return { source, start, end, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
 }
 type Reply =
   | { state: 'added'; reference: string }
@@ -28,13 +29,15 @@ function toBase64(buf: Uint8Array) {
   return btoa(raw);
 }
 
-export function EvidenceReader({ onClose }: { onClose: () => void }) {
+export function EvidenceReader({ onClose, pinned, onPin }: {
+  onClose: () => void; pinned?: PinnedEvidence; onPin?: (evidence: PinnedEvidence) => void;
+}) {
   const citationInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [prior, setPrior] = useState('');
-  const [citation, setCitation] = useState('');
-  const [lineStart, setLineStart] = useState('');
-  const [lineEnd, setLineEnd] = useState('');
+  const [citation, setCitation] = useState(pinned?.id ?? '');
+  const [lineStart, setLineStart] = useState(pinned?.start == null ? '' : String(pinned.start));
+  const [lineEnd, setLineEnd] = useState(pinned?.end == null ? '' : String(pinned.end));
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
@@ -70,13 +73,14 @@ export function EvidenceReader({ onClose }: { onClose: () => void }) {
     setEarlier(null);
     setPending(true);
     try {
+      const start = lineStart === '' ? null : Number(lineStart);
+      const end = lineEnd === '' ? null : Number(lineEnd);
       const reply = await invoke<Reply>('edit_draft', {
-        operation: 'read_evidence', value: { reference: citation.trim(),
-          start_line: lineStart === '' ? null : Number(lineStart),
-          end_line: lineEnd === '' ? null : Number(lineEnd), include_prior: true },
+        operation: 'read_evidence', value: { reference: citation.trim(), start_line: start,
+          end_line: end, include_prior: true },
       });
       if (reply.state === 'passage') {
-        setPassage(decode(reply.passage));
+        setPassage(decode(reply.passage, start, end));
         setStatus('Exact cited bytes opened.');
       } else setError(messages[reply.state] ?? 'Couldn’t open this citation.');
     } catch { setError('Couldn’t open this citation. Your draft is unchanged.'); }
@@ -132,6 +136,14 @@ export function EvidenceReader({ onClose }: { onClose: () => void }) {
       <h3>{passage.source.caption}</h3>
       <p><code>{passage.source.reference}</code></p>
       <pre tabIndex={0}>{passage.exact}</pre>
+      {onPin && (passage.exact.length <= 2000
+        ? <button className="quiet" type="button" onClick={() => {
+            const {source, exact, start, end} = passage;
+            onPin({ id: source.reference, label: source.caption, excerpt: exact,
+              version: source.reference, locator: start === null ? 'Full source' : `Lines ${start}–${end}`,
+              start, end });
+          }}>Pin this passage</button>
+        : <p>Choose a shorter exact line range to pin it in the draft.</p>)}
       {passage.source.prior && <button className="quiet" disabled={pending}
         onClick={() => void compare()}>Compare with previous revision</button>}
     </div>)}

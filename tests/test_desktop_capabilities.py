@@ -22,3 +22,5 @@ class DesktopCapabilitiesTests(unittest.TestCase):
                      if isinstance(key, str) and key.startswith("allow-")}
         self.assertEqual(registered, declared)
         self.assertEqual(declared, permitted)
+        self.assertEqual({"read_first_canvas_probe", "read_first_canvas_observed"} & registered,
+                         {"read_first_canvas_probe", "read_first_canvas_observed"})

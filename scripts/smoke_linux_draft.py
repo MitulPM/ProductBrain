@@ -289,6 +289,10 @@ def main(binary):
             assert all(paired[name] is True for name in ("manual", "scope", "one_evidence_receipt", "stale_denied", "no_agent_approval"))
             assert len(paired["owner_receipt"]) == 64 and paired["work"].startswith("investigation-")
             print("Installed paired entrances: actual Codex scoped read and ProductBrain manual handoff matched the same saved case; explicit isolated owner exception, correlated seat evidence and restart recovery; no direct host launch.")
+        # Last because this explicit UI save intentionally changes the disposable draft.
+        canvas = invoke(binary, "read-first-canvas-ui")
+        assert canvas == {"state":"read_first_canvas_ui","verified":True,"step":"reopen"}, canvas
+        print("Installed read-first canvas: one focused field, blur saved nothing, simulated failure kept local copy, explicit save reopened and second edit canceled.")
     finally:
         marker.unlink()
 

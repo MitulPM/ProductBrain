@@ -1,0 +1,53 @@
+export type CanvasCase = {
+  id: string;
+  name: string;
+  condition: string;
+  action?: string | null;
+  outcome: string | null;
+};
+export type CanvasBody = { title: string; active_case: string; cases: readonly CanvasCase[] };
+export type CanvasRevision = {
+  product: string; draft: string; revision: number; receipt: string | null; body: CanvasBody;
+};
+export type PinnedEvidence = {
+  id: string; label: string; excerpt: string; version: string; locator: string;
+  start: number | null; end: number | null;
+};
+export type CanvasField = 'name' | 'condition' | 'action' | 'outcome';
+
+export function updateCase(body: CanvasBody, id: string, field: CanvasField, value: string): CanvasBody {
+  return { ...body, cases: body.cases.map(row => row.id !== id ? row : {
+    ...row, [field]: (field === 'action' || field === 'outcome') && !value ? null : value,
+  }) };
+}
+
+// Exclude labels, ordering and selected-case presentation from behavior comparison.
+// Unknown and absent legacy action are equivalent, never a claim of implemented behavior.
+const behavior = (row: CanvasCase) => [row.condition, row.action ?? null, row.outcome];
+export function behaviorChanges(before: CanvasBody, after: CanvasBody): string[] {
+  const old = new Map(before.cases.map(row => [row.id, behavior(row)]));
+  const current = new Map(after.cases.map(row => [row.id, behavior(row)]));
+  const ids = new Set([...old.keys(), ...current.keys()]);
+  return [...ids].filter(id => JSON.stringify(old.get(id)) !== JSON.stringify(current.get(id))).sort();
+}
+
+export function portableCopy(saved: CanvasRevision, body: CanvasBody) {
+  return JSON.stringify({format: 'productbrain-draft-copy-v1', based_on_revision: saved.revision, body}, null, 2);
+}
+
+export function hasScope(expected: CanvasRevision, candidate: CanvasRevision) {
+  return expected.product === candidate.product && expected.draft === candidate.draft;
+}
+
+export function committedSave(expected: CanvasRevision, desired: CanvasBody, latest: CanvasRevision) {
+  return hasScope(expected, latest) && latest.revision === expected.revision + 1 &&
+    typeof latest.receipt === 'string' && latest.receipt.length > 0 &&
+    // Server may deserialize object keys in a different order, but case order is meaningful UI.
+    latest.body.title === desired.title && latest.body.active_case === desired.active_case &&
+    latest.body.cases.length === desired.cases.length &&
+    latest.body.cases.every((row, index) => {
+      const incoming = desired.cases[index];
+      return row.id === incoming.id && row.name === incoming.name && row.condition === incoming.condition &&
+        row.action === incoming.action && row.outcome === incoming.outcome;
+    });
+}
