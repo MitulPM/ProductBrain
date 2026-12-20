@@ -157,6 +157,19 @@ class LocalJobs:
             raise JobUnavailable("The saved result no longer matches its receipt.")
         return {"job": ident, "input_digest": digest, "result": json.loads(result), "receipt": receipt}
 
+    def describe(self, ident):
+        """Return one exact input to an already authorized internal consumer."""
+        if not isinstance(ident, str) or not _ID.fullmatch(ident):
+            raise JobUnavailable("Work is unavailable.")
+        found = self.db.execute(
+            "SELECT body,digest,state FROM jobs WHERE id=?", (ident,)).fetchone()
+        if found is None:
+            return None
+        raw, digest, state = found
+        if sha256(raw.encode("ascii")).hexdigest() != digest:
+            raise JobUnavailable("The saved job input no longer matches its digest.")
+        return {"job": ident, "input": json.loads(raw), "input_digest": digest, "state": state}
+
     def drain(self):
         """Cancel remaining work and keep bounded descriptions available to the owner."""
         with _transaction(self.db):

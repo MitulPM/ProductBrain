@@ -24,6 +24,7 @@ if __package__:
     from .context_packet_fixture import exercise as context_packet_fixture
     from .investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from .material_review_fixture import action as material_review_fixture
+    from .agent_reply_fixture import exercise as agent_reply_fixture
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .draft_api import action as draft_action
@@ -49,6 +50,7 @@ else:
     from context_packet_fixture import exercise as context_packet_fixture
     from investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from material_review_fixture import action as material_review_fixture
+    from agent_reply_fixture import exercise as agent_reply_fixture
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from draft_api import action as draft_action
@@ -221,6 +223,8 @@ def run(stream=None, report=None):
                         return {"state": "unavailable"}
                     if name == "prepare_investigation":
                         return prepare_investigation(workspace_root, payload)
+                    if name == "agent_reply_fixture":
+                        return agent_reply_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "material_review_fixture":
                         return material_review_fixture(workspace_root, payload) if is_fixture else {"state":"unavailable"}
                     if name == "investigation_fixture":

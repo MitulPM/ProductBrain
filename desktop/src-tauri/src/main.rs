@@ -620,6 +620,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     MaterialReviewFixture,
     #[serde(skip_deserializing)]
+    AgentReplyFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -708,6 +710,7 @@ fn draft_request(
         DraftOperation::PrepareInvestigation => "prepare_investigation",
         DraftOperation::InvestigationFixture => "investigation_fixture",
         DraftOperation::MaterialReviewFixture => "material_review_fixture",
+        DraftOperation::AgentReplyFixture => "agent_reply_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -957,6 +960,13 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
         }
         let state = if scenario == "mcp-hold" { "mcp_ready" } else { "cli_ready" };
         return Ok(serde_json::json!({"state":state,"reference":reference,"token":grant.get("token")}));
+    }
+    if scenario == "agent-reply" {
+        let result = draft_request(app, DraftOperation::AgentReplyFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("agent_reply_fixture") {
+            return Err("The reply correlation fixture could not complete.");
+        }
+        return Ok(result);
     }
     if scenario == "investigation-replay" {
         let result = draft_request(app, DraftOperation::InvestigationFixture, None)?;
@@ -1260,6 +1270,7 @@ fn main() {
         "--draft-smoke-context-packet" => Some("context-packet"),
         "--draft-smoke-investigation-ui" => Some("investigation-ui"),
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
+        "--draft-smoke-agent-reply" => Some("agent-reply"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),

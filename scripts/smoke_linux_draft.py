@@ -241,6 +241,11 @@ def main(binary):
         material_review = invoke(binary, "material-review-ui")
         assert material_review == {"state":"material_review_ui","verified":True,"step":"recover"}
         print("Installed material review: actual UI showed one question with no default, leave-open preserved dependent work, stale approval refused, an explicit choice generated one receipt, and disabling confirmation preserved it.")
+        reply = invoke(binary, "agent-reply")
+        assert reply == {"state":"agent_reply_fixture","rolled_back":True,"crossed":True,
+                         "expired":True,"history":True,"approval_refused":True,"rollback":True,
+                         "one_effect":True}, reply
+        print("Installed reply correlation: interrupted write rolled back, expired and crossed responses denied, one receipt after two replays, authorized history only, intake disabled with request retained.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10
