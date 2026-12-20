@@ -175,12 +175,15 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     async function verify() {
                       const start = await need('launch', () => document.querySelector('[data-pb-onboarding="open"]:not(:disabled)'));
                       start.click();
+                      await click('draft-entry', 'Open decision draft');
                       const condition = await need('draft', () => {
                         const draft = document.querySelector('.draft');
-                        return draft?.querySelector(':focus') ? draft.querySelector('textarea') : null;
+                        const field = draft?.querySelector('textarea');
+                        return draft?.querySelector(':focus') && rendered(field) ? field : null;
                       });
                       const draft = condition.closest('.draft');
                       condition.focus();
+                      await need('draft-focus', () => document.activeElement === condition);
                       set(condition,unsaved,HTMLTextAreaElement.prototype);
                       await need('unsaved', () => document.activeElement === condition
                         && condition.value === unsaved && draft.querySelector('[role=status]')?.textContent === 'Unsaved changes');
@@ -332,10 +335,18 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
         } else if state.draft_smoke == "read-first-canvas-ui" {
             let script = r#"
                 location.hash = 'draft-read-first-canvas-smoke';
+                let entered = false;
                 const trigger = setInterval(() => {
-                    const button = [...document.querySelectorAll('button')].find(
-                        b => !b.disabled && (b.dataset.pbOnboarding === 'open' || b.textContent.trim() === 'Continue'));
-                    if (button) { clearInterval(trigger); button.click(); }
+                    const button = [...document.querySelectorAll('button')].find(b => !b.disabled &&
+                        (entered ? b.textContent.trim() === 'Open decision draft' :
+                            (b.dataset.pbOnboarding === 'open' || b.textContent.trim() === 'Continue')));
+                    if (!button) return;
+                    button.click();
+                    if (!entered) { entered = true; return; }
+                    clearInterval(trigger);
+                    // The launcher changes the route. Re-enter only the marker-gated
+                    // canvas probe, without remounting the ordinary draft route.
+                    location.hash = 'draft-read-first-canvas-smoke';
                 }, 35);
             "#;
             if let Some(window) = app.get_webview_window("main") {
