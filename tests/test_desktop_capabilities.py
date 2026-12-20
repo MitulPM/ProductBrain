@@ -24,3 +24,16 @@ class DesktopCapabilitiesTests(unittest.TestCase):
         self.assertEqual(declared, permitted)
         self.assertEqual({"read_first_canvas_probe", "read_first_canvas_observed"} & registered,
                          {"read_first_canvas_probe", "read_first_canvas_observed"})
+
+
+    def test_agent_grant_mutations_are_not_webview_operations(self):
+        source = (DESKTOP / "src/main.rs").read_text()
+        enum = re.search(r"enum DraftOperation \{(.*?)\n\}", source, re.S)
+        native = re.search(r"fn draft_request\((.*?)let state =", source, re.S)
+        self.assertIsNotNone(enum)
+        self.assertIsNotNone(native)
+        for name in ("IssueEvidenceGrant", "RevokeEvidenceGrant"):
+            with self.subTest(name=name):
+                self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+"+name+r",")
+                self.assertIn("DraftOperation::"+name,native.group(1))
+        self.assertIn("!draft_fixture_enabled(app)",native.group(1))

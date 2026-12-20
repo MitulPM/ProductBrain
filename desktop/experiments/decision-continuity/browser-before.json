@@ -1,0 +1,219 @@
+{
+  "fixtureOnly": true,
+  "browser": "158.0.8127.0",
+  "phase": "before",
+  "results": [
+    {
+      "touch": false,
+      "reduced": false,
+      "sequence": [
+        "Read-first view",
+        "Inspect evidence",
+        "Open citation",
+        "Pin this passage",
+        "Open source",
+        "Return to draft",
+        "Edit expected outcome",
+        "Inspect evidence",
+        "Return to draft",
+        "Save draft",
+        "Cancel edit",
+        "Select new case"
+      ],
+      "focusRestored": false,
+      "returnedFocus": "Inspect evidence",
+      "sameOrigin": true,
+      "duration": "0.09s",
+      "quoteDuration": "0s",
+      "quoteTransform": "none",
+      "failedBufferPreserved": true,
+      "protectionsUnchanged": true,
+      "horizontalOverflow": false,
+      "pinWidth": {
+        "client": 1040,
+        "scroll": 1025,
+        "wide": []
+      },
+      "returnWidth": {
+        "client": 1040,
+        "scroll": 1025,
+        "wide": []
+      },
+      "origin": {
+        "top": 578.234375,
+        "left": 609.5,
+        "width": 126.640625,
+        "scrollY": 0,
+        "motion": "none",
+        "duration": "0.09s"
+      },
+      "after": {
+        "top": 578.234375,
+        "left": 609.5,
+        "width": 126.640625,
+        "scrollY": 0,
+        "motion": "none",
+        "duration": "0.09s"
+      }
+    },
+    {
+      "touch": false,
+      "reduced": true,
+      "sequence": [
+        "Read-first view",
+        "Inspect evidence",
+        "Open citation",
+        "Pin this passage",
+        "Open source",
+        "Return to draft",
+        "Edit expected outcome",
+        "Inspect evidence",
+        "Return to draft",
+        "Save draft",
+        "Cancel edit",
+        "Select new case"
+      ],
+      "focusRestored": false,
+      "returnedFocus": "Inspect evidence",
+      "sameOrigin": true,
+      "duration": "0s",
+      "quoteDuration": "0s",
+      "quoteTransform": "none",
+      "failedBufferPreserved": true,
+      "protectionsUnchanged": true,
+      "horizontalOverflow": false,
+      "pinWidth": {
+        "client": 1040,
+        "scroll": 1025,
+        "wide": []
+      },
+      "returnWidth": {
+        "client": 1040,
+        "scroll": 1025,
+        "wide": []
+      },
+      "origin": {
+        "top": 578.234375,
+        "left": 609.5,
+        "width": 126.640625,
+        "scrollY": 0,
+        "motion": "none",
+        "duration": "0s"
+      },
+      "after": {
+        "top": 578.234375,
+        "left": 609.5,
+        "width": 126.640625,
+        "scrollY": 0,
+        "motion": "none",
+        "duration": "0s"
+      }
+    },
+    {
+      "touch": true,
+      "reduced": false,
+      "sequence": [
+        "Read-first view",
+        "Inspect evidence",
+        "Open citation",
+        "Pin this passage",
+        "Open source",
+        "Return to draft",
+        "Edit expected outcome",
+        "Inspect evidence",
+        "Return to draft",
+        "Save draft",
+        "Cancel edit",
+        "Select new case"
+      ],
+      "focusRestored": false,
+      "returnedFocus": "Inspect evidence",
+      "sameOrigin": false,
+      "duration": "0.09s",
+      "quoteDuration": "0s",
+      "quoteTransform": "none",
+      "failedBufferPreserved": true,
+      "protectionsUnchanged": true,
+      "horizontalOverflow": false,
+      "pinWidth": {
+        "client": 375,
+        "scroll": 375,
+        "wide": []
+      },
+      "returnWidth": {
+        "client": 375,
+        "scroll": 375,
+        "wide": []
+      },
+      "origin": {
+        "top": 600.859375,
+        "left": 18.75,
+        "width": 126.640625,
+        "scrollY": 630,
+        "motion": "none",
+        "duration": "0.09s"
+      },
+      "after": {
+        "top": 1046.859375,
+        "left": 18.75,
+        "width": 126.640625,
+        "scrollY": 184,
+        "motion": "none",
+        "duration": "0.09s"
+      }
+    },
+    {
+      "touch": true,
+      "reduced": true,
+      "sequence": [
+        "Read-first view",
+        "Inspect evidence",
+        "Open citation",
+        "Pin this passage",
+        "Open source",
+        "Return to draft",
+        "Edit expected outcome",
+        "Inspect evidence",
+        "Return to draft",
+        "Save draft",
+        "Cancel edit",
+        "Select new case"
+      ],
+      "focusRestored": false,
+      "returnedFocus": "Inspect evidence",
+      "sameOrigin": false,
+      "duration": "0s",
+      "quoteDuration": "0s",
+      "quoteTransform": "none",
+      "failedBufferPreserved": true,
+      "protectionsUnchanged": true,
+      "horizontalOverflow": false,
+      "pinWidth": {
+        "client": 375,
+        "scroll": 375,
+        "wide": []
+      },
+      "returnWidth": {
+        "client": 375,
+        "scroll": 375,
+        "wide": []
+      },
+      "origin": {
+        "top": 600.859375,
+        "left": 18.75,
+        "width": 126.640625,
+        "scrollY": 630,
+        "motion": "none",
+        "duration": "0s"
+      },
+      "after": {
+        "top": 1046.859375,
+        "left": 18.75,
+        "width": 126.640625,
+        "scrollY": 184,
+        "motion": "none",
+        "duration": "0s"
+      }
+    }
+  ]
+}

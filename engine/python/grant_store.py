@@ -138,13 +138,20 @@ class GrantStore:
             raise Denied()
         return self._load(sha256(token.encode()).hexdigest(), principal, product, operation, reference, _fields(fields))
 
-    def deliver(self, lease, result):
-        # Check again when queued work is about to return, not only at dispatch.
-        # The owner service serializes this check and reply dispatch against revoke.
+    def require_current(self, lease):
+        """Confirm the exact owner lease immediately before an effect."""
+        if not isinstance(lease, ReadLease):
+            raise Denied()
         current = self._load(lease.token_hash, lease.principal, lease.product, lease.operation,
                              lease.reference, lease.fields)
         if current != lease:
             raise Denied()
+        return current
+
+    def deliver(self, lease, result):
+        # The owner serializes the scoped projection against revocation. This
+        # second check never implies a read already in flight was erased.
+        current = self.require_current(lease)
         if (not isinstance(result, dict) or result.get("reference") != current.reference
                 or any(name not in result for name in current.fields)):
             raise Denied()

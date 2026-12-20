@@ -814,7 +814,11 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    #[serde(skip_deserializing)]
+    IssueEvidenceGrant,
+    #[serde(skip_deserializing)]
+    RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
@@ -864,6 +868,13 @@ fn draft_request(
 ) -> Result<serde_json::Value, &'static str> {
     const OFFLINE: &str = "The workspace is unavailable. Your unsaved edit has not been applied.";
     const LIMIT: usize = 274432;
+    // There is no production owner-confirmation ceremony for these grants.
+    // Only existing native, marker-gated fixture flows may reach the owner IPC.
+    if matches!(operation, DraftOperation::IssueEvidenceGrant | DraftOperation::RevokeEvidenceGrant)
+        && !draft_fixture_enabled(app) {
+        return Err("Evidence grant management is unavailable.");
+    }
+
     let state = app.state::<DraftAccess>();
     let guard = state.0.lock().map_err(|_| OFFLINE)?;
     let incarnation = guard.as_deref().ok_or("Open a local workspace before editing a draft.")?;

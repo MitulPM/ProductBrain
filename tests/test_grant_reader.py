@@ -38,3 +38,15 @@ class GrantReaderTests(unittest.TestCase):
             return {"reference": reference, "caption": "Allowed name", "bytes": "private"}
         self.assertEqual(read(self.request, self.grants, fetch),
                          {"state":"evidence", "fields":{"caption":"Allowed name"}})
+
+    def test_queued_revocation_prevents_starting_read(self):
+        original_authorize = self.grants.authorize
+
+        def authorize_and_revoke(**request):
+            lease = original_authorize(**request)
+            self.grants.revoke(self.owner, self.issued["id"])
+            return lease
+
+        self.grants.authorize = authorize_and_revoke
+        output = read(self.request, self.grants, lambda *_: self.fail("revoked queued read started"))
+        self.assertEqual(output, {"state":"unavailable"})

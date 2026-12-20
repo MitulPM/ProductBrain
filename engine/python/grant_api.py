@@ -103,6 +103,7 @@ class LocalAuthority:
             try:
                 if lease is None or lease.reference != ref or lease.product != authorized.product:
                     raise Denied()
+                self._grants.require_current(lease)
                 raw = self._grants.deliver(lease,self._fetch(lease.product,ref))
                 return {"reference":ref,"revision":ref.split("#",1)[0],"passage":ref,
                         "quote":b64decode(raw["bytes"],validate=True).decode("utf-8","strict")}

@@ -5,6 +5,7 @@ import { InvestigationPreview } from './investigation-preview';
 import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
 import { ReadFirstCanvas } from './read-first-canvas';
+import { captureInteractionReturn, restoreInteractionReturn, type InteractionReturn } from './interaction-return';
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
 import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence } from './read-first-canvas-model';
 
@@ -52,24 +53,21 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const lastField = useRef<HTMLElement | null>(null);
   const evidenceButton = useRef<HTMLButtonElement>(null);
   const overviewButton = useRef<HTMLButtonElement>(null);
-  const returnField = useRef<HTMLElement | null>(null);
-  const restoreEvidenceFocus = useRef(false);
-  function openEvidence() {
-    // The opener can take browser focus before click; keep the editing field
-    // independently of that button and of focus elsewhere in the reader.
-    returnField.current = lastField.current;
+  const evidenceReturn = useRef<InteractionReturn | undefined>(undefined);
+  function openEvidence(opener: HTMLElement, resumeField: boolean) {
+    // A pinned citation returns to its own button, not a detached editor from
+    // an earlier case. The general inspector can still resume the last field.
+    evidenceReturn.current = captureInteractionReturn(opener, resumeField ? lastField.current ?? undefined : undefined);
     setEvidenceOpen(true);
   }
   function closeEvidence() {
-    restoreEvidenceFocus.current = true;
     setEvidenceOpen(false);
   }
   useLayoutEffect(() => {
-    if (evidenceOpen || !restoreEvidenceFocus.current) return;
-    restoreEvidenceFocus.current = false;
-    const destination = returnField.current?.isConnected ? returnField.current : evidenceButton.current;
-    destination?.focus({preventScroll:true});
-    if (document.activeElement !== destination) evidenceButton.current?.focus();
+    if (evidenceOpen || !evidenceReturn.current) return;
+    const frame=evidenceReturn.current;
+    evidenceReturn.current=undefined;
+    restoreInteractionReturn(frame,evidenceButton.current);
   }, [evidenceOpen]);
 
   useEffect(() => {
@@ -214,7 +212,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
       {readFirst ? 'Use standard editor' : 'Read-first view'}
     </button>
     {readFirst ? <ReadFirstCanvas initial={draft} reference={pinned} onEditing={setCanvasBusy} save={saveCanvas}
-      openReference={() => { setExactReopen(true); openEvidence(); }} /> : <>
+      openReference={(_reference,opener) => { setExactReopen(true); openEvidence(opener,false); }} /> : <>
     <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
       <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
@@ -236,7 +234,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
     {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </>}
-    <button className="quiet" ref={evidenceButton} onClick={() => { setExactReopen(false); openEvidence(); }}>Inspect evidence</button>
+    <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(false); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
       disabled={saving || preparing || dirty || canvasBusy || draft.revision < 1}>

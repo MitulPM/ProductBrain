@@ -19,7 +19,7 @@ type Props = {
   /** Only true when the repository can persist, read and export the action field. */
   actionWritable?: boolean;
   save: (expected: CanvasRevision, body: CanvasBody) => Promise<SaveReply>;
-  openReference?: (reference: PinnedEvidence) => void;
+  openReference?: (reference: PinnedEvidence, opener: HTMLButtonElement) => void;
 };
 type Field = CanvasField | 'title';
 type ActiveEdit = { field: Field; caseId: string; text: string };
@@ -201,7 +201,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
         {reference ? <>
           <p>{reference.label}</p><blockquote>{reference.excerpt}</blockquote>
           <p className="read-first__label">{reference.version} · {reference.locator}</p>
-          {openReference && <button type="button" className="quiet" onClick={() => openReference(reference)}>Open source</button>}
+          {openReference && <button type="button" className="quiet" onClick={event => openReference(reference,event.currentTarget)}>Open source</button>}
         </> : <p>No reference pinned.</p>}
       </aside>
     </div>

@@ -13,6 +13,7 @@ def read(request, grants, fetch_exact):
             raise Denied()
         lease = grants.authorize(**request)
         # Use the server-validated lease, never a second caller-provided scope.
+        grants.require_current(lease)
         passage = fetch_exact(lease.product, lease.reference)
         return {"state": "evidence", "fields": grants.deliver(lease, passage)}
     except (Denied, LookupError, OSError):
