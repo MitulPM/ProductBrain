@@ -1,0 +1,42 @@
+name: Codex managed implementation packet qualification
+on:
+  push:
+    branches: [chore/qualify-native-implementation-packet]
+    paths:
+      - .github/workflows/codex-implementation-packet.yml
+      - scripts/smoke_linux_codex_implementation_packet.py
+permissions:
+  contents: read
+jobs:
+  pinned-packet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare the pinned Codex host
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/productbrain-managed-packet"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          "$native" --version
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          echo "PB_MANAGED_PINNED_CODEX=$native" >> "$GITHUB_ENV"
+      - name: Qualify one exact reviewed packet in the actual offline host
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent_net_ns="$(readlink /proc/self/ns/net)"
+          [[ -n "$parent_net_ns" ]]
+          timeout --kill-after=3s 145s sudo unshare --net -- sudo -u "$USER" env \
+            GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. PB_PARENT_NET_NS="$parent_net_ns" \
+            "$(command -v python3)" scripts/smoke_linux_codex_implementation_packet.py "$PB_MANAGED_PINNED_CODEX"
