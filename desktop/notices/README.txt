@@ -35,3 +35,7 @@ See XState-MIT.txt for the upstream notice.
 
 Workspace icons use Lucide React 1.83.0. See Lucide-ISC.txt for the full
 upstream icon and attribution notices.
+
+Search uses the pinned Radix Dialog primitive (MIT); its exact upstream
+license is in Radix-Dialog-MIT.txt. Its transitive runtime version was
+already locked by cmdk.

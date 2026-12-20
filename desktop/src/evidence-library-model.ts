@@ -76,3 +76,9 @@ export function compareEvidenceWords(original: string, correction: string): {
   push(left, end, false); push(right, end, false);
   return { original: left, correction: right, coarse };
 }
+
+/** Opaque identifiers are for lookup and copying, never the source's title. */
+export function evidenceCaption(caption:string,reference:string) {
+  const name=caption.trim();
+  return name && name!==reference.trim() && !/^[a-f0-9]{32}(?:#text)?$/i.test(name) ? name : 'Original evidence';
+}

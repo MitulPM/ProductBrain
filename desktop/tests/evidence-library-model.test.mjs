@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareEvidenceWords, emptyEvidenceFilters, filterEvidence, locatorKey } from '../src/evidence-library-model.ts';
+import { compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, filterEvidence, locatorKey } from '../src/evidence-library-model.ts';
 
 test('identically named records stay distinct and literal/period filters operate only on the applied scope', () => {
   const original = { title:'Policy.md', reference:'original#text', source:'Selected file', observedOn:'2026-01-02' };
@@ -34,4 +34,13 @@ test('empty/equal input, CRLF only and capped alignments do not alter exact text
   assert.equal(diff.coarse, true);
   assert.equal(diff.original.map(x => x.text).join(''), original);
   assert.equal(diff.correction.map(x => x.text).join(''), correction);
+});
+
+
+test('source captions do not promote blank or opaque exact references into headlines', () => {
+  const ref='a'.repeat(32)+'#text';
+  assert.equal(evidenceCaption(' Guest policy.md ',ref),'Guest policy.md');
+  assert.equal(evidenceCaption(' ',ref),'Original evidence');
+  assert.equal(evidenceCaption(ref,ref),'Original evidence');
+  assert.equal(evidenceCaption('b'.repeat(32),ref),'Original evidence');
 });

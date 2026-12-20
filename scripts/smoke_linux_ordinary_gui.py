@@ -137,6 +137,18 @@ class Desktop:
         node = self.find(document, label, {"push button"}, prefix=prefix)
         return node if node is not None and (not enabled or self.has(node, self.api.STATE_SENSITIVE)) else None
 
+    def search_launcher(self, window):
+        document = self.document(window)
+        if document is None:
+            return None
+        # WebKit can expose the native button with aria-haspopup as a popup
+        # button, mapped by AT-SPI to combo box. Keep the action name exact.
+        node = self.find(document, "Search", {"push button", "combo box"})
+        if node is not None and all(self.has(node, state) for state in
+                (self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE)):
+            return node
+        return None
+
     def field(self, window, label):
         document = self.document(window)
         return None if document is None else self.find(document, label, {"entry", "text"})
@@ -166,8 +178,8 @@ class Desktop:
             raise Unsupported("Accessible field text cannot be read.") from error
         return text.getText(0, text.characterCount)
 
-    def tab_to(self, process, window, keyboard, locate, label, *, attempts=55):
-        self.wait(process, locate, f"Missing keyboard target: {label}", unsupported=True)
+    def tab_to(self, process, window, keyboard, locate, label, *, attempts=55, required=False):
+        self.wait(process, locate, f"Missing keyboard target: {label}", unsupported=not required)
         seen = set()
         for _ in range(attempts):
             target = locate()
@@ -182,7 +194,7 @@ class Desktop:
                 seen.add((focused.getRoleName(), self.label(focused)))
             keyboard.key("Tab")
             time.sleep(0.12)
-        if len(seen) >= 2:
+        if required or len(seen) >= 2:
             raise Failed(f"Native Tab changed accessible focus but could not reach {label}.")
         raise Unsupported(f"Native Tab did not expose a usable focus path to {label}.")
 
@@ -313,6 +325,39 @@ def qualify(api, bus_error, binary, cwd):
             return None
 
         ui.wait(second, restored_review_button, "Escape did not restore keyboard focus to the review button")
+        ui.tab_to(second, window, keyboard, lambda: ui.search_launcher(window), "Search", required=True)
+        keyboard.key("Return")
+
+        def search_dialog_with_focus():
+            document = ui.document(window)
+            dialog = ui.find(document, "Find in ProductBrain", {"dialog"}) if document is not None else None
+            if dialog is None or ui.find(dialog, "Close search", {"push button"}) is None:
+                return None
+            for node in ui.nodes(dialog):
+                if node.getRoleName() not in {"combo box", "entry", "text"}:
+                    continue
+                node.clearCache()
+                if ui.has(node, api.STATE_FOCUSED) and ui.has(node, api.STATE_VISIBLE):
+                    return dialog
+            return None
+
+        ui.wait(second, search_dialog_with_focus,
+                "Normal Search did not expose its named modal and focused search control")
+        keyboard.key("Escape")
+
+        def restored_search():
+            document = ui.document(window)
+            if document is None or ui.find(document, "Find in ProductBrain", {"dialog"}) is not None:
+                return None
+            candidate = ui.search_launcher(window)
+            if candidate is not None:
+                candidate.clearCache()
+                if ui.has(candidate, api.STATE_FOCUSED):
+                    return candidate
+            return None
+
+        ui.wait(second, restored_search, "Escape did not dismiss Search and restore its launcher focus")
+        print("Installed Search: named modal exposed, query focused, Escape restored its launcher.", flush=True)
         ui.activate(second, window, keyboard, "Quit")
         if second.wait(timeout=9) != 0:
             raise Failed("Normal Quit after reopen returned an error.")

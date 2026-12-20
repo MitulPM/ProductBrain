@@ -1,9 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  compareEvidenceWords, emptyEvidenceFilters, filterEvidence, locatorKey,
+  compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, filterEvidence, locatorKey,
   type EvidenceCaseLink, type EvidenceFilters, type EvidenceLibraryRow, type EvidenceLocator,
 } from './evidence-library-model';
 import './evidence-library.css';
+import { EvidenceCitationDetails } from './evidence-citation-details';
 
 export type { EvidenceCaseLink, EvidenceLibraryRow, EvidenceLocator } from './evidence-library-model';
 export type EvidenceSnapshot = { rows: readonly EvidenceLibraryRow[]; lastChecked?: string };
@@ -174,9 +175,10 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
         <li key={locatorKey(item)}>
           <button type="button" className="quiet" disabled={pinned || Boolean(initialCitation)}
             aria-current={selected && locatorKey(selected) === locatorKey(item) ? 'true' : undefined}
-            onClick={event => openReader(item, event.currentTarget)}>{item.title}</button>
+            onClick={event => openReader(item, event.currentTarget)}>{evidenceCaption(item.title,item.reference)}</button>
           <p>{item.source}{item.observedOn && <> · <time dateTime={item.observedOn}>{item.observedOn}</time></>}</p>
-          <p><code>{item.reference}</code>{item.startLine !== undefined && <> · Lines {item.startLine}–{item.endLine}</>}</p>
+          {item.startLine !== undefined && <p>Lines {item.startLine}–{item.endLine}</p>}
+          <EvidenceCitationDetails key={item.reference} reference={item.reference} />
           {item.corrects && <p>Revised source</p>}
         </li>)}</ul> : effective ? <p>{rows.length ? 'No matching sources.' : 'No evidence in this view yet.'}</p> :
         refreshState !== 'unavailable' ? <p>No source list is connected to this view. Open an exact citation to read its wording.</p> : null)}
@@ -225,7 +227,8 @@ export function EvidenceWordComparison({ original, correction }: { original: Com
     <div className="evidence-comparison evidence-library__word-pair">
       {([[original, comparison.original, 'Earlier wording', 'Removed'], [correction, comparison.correction, 'Revised wording', 'Added']] as const)
         .map(([version, runs, title, change]) => <article className="passage" aria-label={title} key={version.reference}>
-          <h4>{title}</h4><p>{version.caption} · <code>{version.reference}</code></p>
+          <h4>{title}</h4><p>{evidenceCaption(version.caption,version.reference)}</p>
+          <EvidenceCitationDetails key={version.reference} reference={version.reference} />
           <p>{change} text is marked.</p>
           <pre tabIndex={0}>{runs.map((run, i) => !run.changed ? <React.Fragment key={i}>{run.text}</React.Fragment> :
             change === 'Removed' ? <del key={i} title="Removed" aria-label={'Removed: ' + run.text}>{run.text}</del> :

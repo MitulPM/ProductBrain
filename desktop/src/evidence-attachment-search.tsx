@@ -1,8 +1,10 @@
+import { EvidenceCitationDetails } from './evidence-citation-details';
+import { evidenceCaption } from './evidence-library-model';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { EvidenceLocator } from './evidence-library';
 
-export type SearchableAttachment = {reference:string; source_id:string; caption:string};
+export type SearchableAttachment = {reference:string; source_id:string; caption:string; prior?:string|null};
 type Hit = {reference:string; source_id:string; start_line:number; end_line:number};
 type Matched = {state:'matches'; hits:Hit[]; truncated:boolean};
 type SearchResult = Matched | {state:'invalid'|'unavailable'};
@@ -69,6 +71,17 @@ export function EvidenceAttachmentSearch({product,sources,readerPinned,openExact
     }
   }
 
+  function revisionLabel(source:SearchableAttachment) {
+    const caption=evidenceCaption(source.caption,source.reference);
+    const same=sources.filter(item=>evidenceCaption(item.caption,item.reference)===caption);
+    if(same.length<=1)return caption;
+    if(same.length===2) {
+      const other=same.find(item=>item.reference!==source.reference);
+      if(source.prior===other?.reference)return caption+' · corrected';
+      if(other?.prior===source.reference)return caption+' · earlier';
+    }
+    return caption+' · entry '+(same.findIndex(item=>item.reference===source.reference)+1);
+  }
   return <details className="evidence-attachment-search" onToggle={event=>{
     if(!event.currentTarget.open){resetResults();setQuery('');setSelections([]);}
   }}>
@@ -80,11 +93,11 @@ export function EvidenceAttachmentSearch({product,sources,readerPinned,openExact
         <legend>Revisions to search (up to six)</legend>
         {sources.map(source=>{
           const checked=selections.includes(source.reference);
-          return <label key={source.reference}>
+          return <div key={source.reference}><label>
             <input type="checkbox" checked={checked} disabled={!checked&&selections.length===maxSources}
               onChange={()=>{resetResults();setSelections(checked?selections.filter(item=>item!==source.reference):[...selections,source.reference]);}} />
-            <span>{source.caption} <small>· {source.reference.split('#',1)[0]}</small></span>
-          </label>;
+            <span>{revisionLabel(source)}</span>
+          </label><EvidenceCitationDetails reference={source.reference} /></div>;
         })}
       </fieldset>
       <button type="submit" aria-disabled={loading||!selections.length||!query.trim()}>Find matching lines</button>
@@ -99,8 +112,8 @@ export function EvidenceAttachmentSearch({product,sources,readerPinned,openExact
       return <li key={JSON.stringify([hit.reference,hit.start_line])}>
         <button type="button" className="quiet" disabled={readerPinned} onClick={event=>openExact({
           reference:hit.reference,startLine:hit.start_line,endLine:hit.end_line,
-        },hit.source_id,event.currentTarget)}>{source.caption} · line {hit.start_line}</button>
-        <p><code>{hit.reference}</code></p>
+        },hit.source_id,event.currentTarget)}>{revisionLabel(source)} · line {hit.start_line}</button>
+        <EvidenceCitationDetails reference={hit.reference} />
       </li>;
     })}</ul>}
   </details>;

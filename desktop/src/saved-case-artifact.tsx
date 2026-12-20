@@ -14,7 +14,8 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
   const select=useRef<HTMLSelectElement>(null), result=useRef<HTMLHeadingElement>(null);
   const active=useRef<AbortController|null>(null);
   const [audience,setAudience]=useState<LocalArtifactAudience|''>('');
-  const [preview,setPreview]=useState<Preview>();
+  const [includeQuote,setIncludeQuote]=useState(false);
+  const [preview,setPreview]=useState<{brief:Preview;text:string}>();
   const [error,setError]=useState('');
   const [pending,setPending]=useState(false);
   useLayoutEffect(()=>{select.current?.focus();return ()=>active.current?.abort();},[]);
@@ -33,8 +34,17 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
     try {
       if(!await recheck(request.signal)||request.signal.aborted)return;
       const candidate=prepareSavedCaseArtifact(context,audience);
-      if(candidate.state==='preview')setPreview(candidate);
-      else setError(candidate.reason);
+      if(candidate.state!=='preview'){setError(candidate.reason);return;}
+      const text=[
+        'Unapproved · context only', candidate.output, 'Exact citation: '+candidate.citation,
+        includeQuote ? 'Source quotation (JSON string; line endings preserved): '+JSON.stringify(candidate.quote)
+          : 'Source quotation omitted.',
+      ].join('\n\n');
+      if(new TextEncoder().encode(text).byteLength>16_000){
+        setError('This brief is too long. Leave out the quotation or select a shorter exact passage.');
+        return;
+      }
+      setPreview({brief:candidate,text});
     } catch {
       if(!request.signal.aborted)setError('Couldn’t recheck the case and citation. Try again.');
     } finally {
@@ -53,16 +63,19 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
         <option value="" disabled>Choose an audience</option>
         {localArtifactAudiences.map(value=><option key={value} value={value}>{audienceLabel[value]}</option>)}
       </select></label>
+      <label><input type="checkbox" checked={includeQuote} onChange={event=>{
+        reset();setIncludeQuote(event.target.checked);
+      }} /> Include the exact source quotation</label>
       <button type="submit" disabled={!audience||pending}>Prepare brief</button>
     </form>
     {error&&<p role="alert">{error}</p>}
     {pending&&<p role="status">Rechecking the saved case and citation…</p>}
     {preview&&<article className="passage" aria-labelledby={id+'-result'}>
-      <h5 id={id+'-result'} tabIndex={-1} ref={result}>{audienceLabel[preview.audience]} brief · unapproved draft</h5>
-      <pre tabIndex={0}>{preview.output}</pre>
-      <h6>Exact source wording</h6>
-      <p>{preview.caption} · <code>{preview.citation}</code></p>
-      <pre tabIndex={0}>{preview.quote}</pre>
+      <h5 id={id+'-result'} tabIndex={-1} ref={result}>{audienceLabel[preview.brief.audience]} brief · unapproved draft</h5>
+      <p>Review what you share. Nothing has been sent or approved.</p>
+      <label>Prepared brief
+        <textarea readOnly rows={8} value={preview.text} />
+      </label>
     </article>}
     <button type="button" className="quiet" onClick={close}>Close brief preview</button>
   </section>;

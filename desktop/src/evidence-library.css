@@ -55,7 +55,7 @@
 }
 
 .evidence-attachment-search { margin-block: 12px; }
-.evidence-attachment-search summary { min-block-size: 44px; padding-block: 9px; cursor: pointer; font-weight: 600; }
+.evidence-attachment-search > summary { min-block-size: 44px; padding-block: 9px; cursor: pointer; font-weight: 600; }
 .evidence-attachment-search form > label { display: grid; gap: 4px; align-items: start; }
 .evidence-attachment-search input:not([type=checkbox]) { inline-size: 100%; min-inline-size: 0; font: inherit; }
 .evidence-library .evidence-attachment-search input[type=checkbox] { min-block-size: 0; inline-size: auto; width: auto; flex: none; }
@@ -69,3 +69,8 @@
   .evidence-library__inspect { border-inline-start: 0; padding-inline: 0; }
   .evidence-library__inspect > .evidence-reader { padding-inline: .5rem; }
 }
+
+.evidence-citation-details { margin-block: .35rem; min-inline-size: 0; }
+.evidence-citation-details > summary { cursor: pointer; min-block-size: 44px; align-content: center; }
+.evidence-citation-details > p { margin-block: 0 .5rem; overflow-wrap: anywhere; user-select: text; }
+.evidence-citation-details > span { display: block; }

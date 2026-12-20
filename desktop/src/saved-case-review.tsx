@@ -6,6 +6,7 @@ import { readExactEvidence } from './evidence';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
 import './saved-case-review.css';
+import { compareSavedDraftText } from './saved-draft-comparison';
 
 type SavedCase = { id: string; name: string; condition: string; outcome: string | null };
 export type SavedCaseReviewBasis = {
@@ -106,18 +107,22 @@ function SavedRevision({basis, row, blocked, onStale}: {
     }
   }
   if(basis.revision<2)return null;
+  const rows=older && compareSavedDraftText(older.case,row);
   return <div className="saved-case-review__previous">
     {!older?<button type="button" className="quiet" ref={opener} aria-disabled={blocked||pending}
       onClick={()=>void readPrevious()}>Read previous saved draft</button>:
       <section aria-labelledby={id}>
         <h3 id={id} tabIndex={-1} ref={revisionHeading}>Saved draft revision {older.revision}</h3>
         <p>Unapproved draft · Save date not recorded</p>
-        <dl>
-          <dt>Decision</dt><dd>{older.title||'Untitled decision'}</dd>
-          <dt>Case</dt><dd>{older.case.name||'Unnamed case'}</dd>
-          <dt>Saved condition</dt><dd>{older.case.condition||'Not recorded'}</dd>
-          <dt>Saved expected outcome</dt><dd>{older.case.outcome||'Not recorded'}</dd>
-        </dl>
+        <p>Compare wording only. Customer impact and protections haven’t been checked.</p>
+        {rows?.map(({field,earlier,latest,status})=><div key={field}>
+          <h4>{field==='name'?'Case name':field==='condition'?'Condition':'Expected outcome'}</h4>
+          <div className="saved-case-review__comparison">
+            <dl><dt>Earlier saved draft</dt><dd>{earlier??'Not recorded'}</dd></dl>
+            <dl><dt>Current saved draft</dt><dd>{latest??'Not recorded'}</dd></dl>
+          </div>
+          {status==='changed_text'&&<p>{field==='name'?'Renamed':'Wording differs'}</p>}
+        </div>)}
         <button className="quiet" type="button" onClick={()=>{restoreFocus.current=true;setOlder(undefined);}}>Hide previous saved draft</button>
       </section>}
     {pending&&<p role="status">Reading the previous saved draft…</p>}

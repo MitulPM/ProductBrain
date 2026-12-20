@@ -54,7 +54,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
   // A range opened in a reader does not create another searchable revision.
   // Keep the registry at exactly the same per-visit boundary as the library.
   const unique=new Map<string,SearchableAttachment>();
-  for(const {reference,source_id,caption} of known.current.values())unique.set(reference,{reference,source_id,caption});
+  for(const {reference,source_id,caption,prior} of known.current.values())unique.set(reference,{reference,source_id,caption,prior});
   const sources=[...unique.values()].sort((a,b)=>a.reference.localeCompare(b.reference));
   return <EvidenceLibrary authorityKey={product} snapshot={snapshot}
     scopeLabel="Only sources opened or attached here. Up to 32, for this view only."

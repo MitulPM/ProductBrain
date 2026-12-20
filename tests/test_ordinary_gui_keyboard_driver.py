@@ -51,3 +51,35 @@ class AccessibleFieldIdentityTests(TestCase):
         with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
                 mock.patch.object(ui, "nodes", return_value=[other]):
             self.assertIsNone(ui.focused_same_field(mock.sentinel.window, original, "entry"))
+
+
+class SearchLauncherTests(TestCase):
+    def test_named_search_accepts_webkit_popup_button_role_not_query_or_disabled_button(self):
+        api = mock.Mock(STATE_VISIBLE=1, STATE_SENSITIVE=2, STATE_FOCUSABLE=3)
+        ui = driver.Desktop(api, RuntimeError)
+
+        def control(name, role, states):
+            node = mock.Mock(name=name)
+            node.name = name
+            node.getRoleName.return_value = role
+            node.getState.return_value.contains.side_effect = states.__contains__
+            return node
+
+        query = control("Search by name or ID", "combo box", {1, 2, 3})
+        wrong = control("Search", "entry", {1, 2, 3})
+        for role in ("push button", "combo box"):
+            with self.subTest(role=role):
+                launcher = control("Search", role, {1, 2, 3})
+                with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
+                        mock.patch.object(ui, "nodes", return_value=[query, wrong, launcher]):
+                    self.assertIs(ui.search_launcher(mock.sentinel.window), launcher)
+                    launcher.getState.return_value.contains.side_effect = {1, 3}.__contains__
+                    self.assertIsNone(ui.search_launcher(mock.sentinel.window))
+
+    def test_required_search_missing_is_a_failure_not_unsupported(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        ui = driver.Desktop(mock.Mock(), RuntimeError)
+        with mock.patch.object(driver.time, "monotonic", side_effect=[1, 13]):
+            with self.assertRaisesRegex(driver.Failed, "Missing keyboard target: Search"):
+                ui.tab_to(process, mock.sentinel.window, mock.Mock(), lambda: None, "Search", required=True)
