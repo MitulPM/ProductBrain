@@ -1,11 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import './discovery-review.css';
 
-type FileRow = { file: string; state: string; size?: number; suggestions?: string[] };
+type FileRow = { file: string; state: string; size?: number; suggestions?: string[]; staged?: string };
 type Preview = { state: 'preview'; selection: string; folder: string; files: FileRow[];
   file_limit: number; total_limit: number; truncated: boolean };
 type Stage = { state: 'staging'; files: FileRow[]; done: boolean };
 type Reply = Preview | Stage | { state: 'cancelled' | 'unavailable' | 'discarded' };
+
+type StagedWording = { file: string; text: string; lines: number };
+
+function verifiedWording(reply: unknown, expected: { file: string; staged: string }): StagedWording | undefined {
+  if (!reply || typeof reply !== 'object' || !('state' in reply) || reply.state !== 'staged_passage' ||
+      !('passage' in reply) || !reply.passage || typeof reply.passage !== 'object') return;
+  const value = reply.passage as Record<string, unknown>;
+  if (value.file !== expected.file || value.staged !== expected.staged || value.encoding !== 'utf-8' ||
+      value.start_line !== null || value.end_line !== null ||
+      typeof value.lines !== 'number' || !Number.isSafeInteger(value.lines) || value.lines < 0 || value.lines > 20000 ||
+      typeof value.bytes !== 'string' || value.bytes.length > 174764) return;
+  try {
+    const raw = Uint8Array.from(atob(value.bytes), c => c.charCodeAt(0));
+    if (raw.length > 131072 || raw.includes(0)) return;
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
+    return {file: expected.file, text, lines:value.lines};
+  } catch { return; }
+}
 
 const labels: { [key: string]: string } = {
   selected: 'Ready to stage', unsafe_type: 'Link or unsupported file type', excluded_name: 'Excluded name',
@@ -20,8 +39,46 @@ export function SourceDiscovery() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [review, setReview] = useState<StagedWording | null>(null);
+  const [reviewBusy, setReviewBusy] = useState('');
+  const [reviewError, setReviewError] = useState(false);
   const paused = useRef(false);
-  useEffect(() => () => { paused.current = true; }, []);
+  const reviewGeneration = useRef(0);
+  const reviewOpener = useRef<HTMLButtonElement | null>(null);
+  const reviewTitle = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => () => {
+    paused.current = true;
+    reviewGeneration.current += 1;
+  }, []);
+  useEffect(() => { if (review) reviewTitle.current?.focus(); }, [review]);
+
+  function clearReview(restoreFocus = false) {
+    reviewGeneration.current += 1;
+    setReviewBusy(''); setReview(null); setReviewError(false);
+    if (restoreFocus) reviewOpener.current?.focus();
+  }
+
+  async function inspect(row: FileRow, button: HTMLButtonElement) {
+    if (!preview || busy || !row.staged || !/^[0-9a-f]{32}$/.test(row.staged)) return;
+    const generation = ++reviewGeneration.current;
+    const staged = row.staged;
+    setReview(null); setReviewError(false); setReviewBusy(staged);
+    reviewOpener.current = button;
+    try {
+      const reply = await invoke<unknown>('edit_draft', {
+        operation: 'inspect_staged_source',
+        value: {selection: preview.selection, staged, start_line: null, end_line: null},
+      });
+      if (generation !== reviewGeneration.current) return;
+      const exact = verifiedWording(reply, {file:row.file, staged});
+      if (exact) setReview(exact);
+      else setReviewError(true);
+    } catch {
+      if (generation === reviewGeneration.current) setReviewError(true);
+    } finally {
+      if (generation === reviewGeneration.current) setReviewBusy('');
+    }
+  }
 
   async function choose() {
     if (busy) return;
@@ -29,7 +86,7 @@ export function SourceDiscovery() {
     try {
       const reply = await invoke<Reply>('choose_discovery_folder');
       if (reply.state === 'preview') {
-        setPreview(reply); setResults([]); setDone(false); setStatus('');
+        clearReview(); setPreview(reply); setResults([]); setDone(false); setStatus('');
       } else if (reply.state !== 'cancelled') setStatus('Couldn’t preview this folder. Choose it again.');
     } catch { setStatus('Couldn’t open the folder picker.'); }
     finally { setBusy(false); }
@@ -57,6 +114,7 @@ export function SourceDiscovery() {
 
   async function discard() {
     if (!preview || busy) return;
+    clearReview();
     setBusy(true);
     try {
       const reply = await invoke<Reply>('edit_draft', {
@@ -84,7 +142,22 @@ export function SourceDiscovery() {
       {results.length > 0 && <details open>
         <summary>Staged files</summary>
         <p>Staging keeps the original text. It doesn’t verify the product claims in it.</p>
-        <ul>{results.map((row, i) => <li key={row.file + i}>{row.file}: {labels[row.state] ?? row.state}</li>)}</ul>
+        <ul>{results.map((row, i) => <li key={row.file + i}>
+          {row.file}: {labels[row.state] ?? row.state}
+          {row.staged && <button className="quiet" type="button" disabled={busy || reviewBusy === row.staged}
+            aria-label={'Review staged wording: ' + row.file}
+            onClick={event => void inspect(row, event.currentTarget)}>Review wording</button>}
+        </li>)}</ul>
+        {reviewBusy && <p role="status">Opening staged wording…</p>}
+        {reviewError && <p role="status">Couldn’t verify this staged copy. No other version was opened.</p>}
+        {review && <section className="staged-wording" aria-label="Staged wording" onKeyDown={event => {
+          if (event.key === 'Escape') { event.stopPropagation(); clearReview(true); }
+        }}>
+          <h4 ref={reviewTitle} tabIndex={-1}>{review.file}</h4>
+          <p>Staged copy · {review.lines} {review.lines === 1 ? 'line' : 'lines'} · Not approved</p>
+          {review.text ? <pre tabIndex={0} aria-label="Original staged wording">{review.text}</pre> : <p>This file is empty.</p>}
+          <button className="quiet" type="button" onClick={() => clearReview(true)}>Close staged wording</button>
+        </section>}
       </details>}
       {results.some(row => row.suggestions?.length) && <details>
         <summary>Suggested headings to review</summary>

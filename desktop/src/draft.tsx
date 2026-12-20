@@ -302,7 +302,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
     </div>
     {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}
       onReload={next=>acceptLatestSaved(draft,next)} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
-    {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft"
+    {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" visible={visible}
       onCompareSavedCase={canReview ? compareOpenedCitation : undefined} compareUnavailable={explainReviewUnavailable} /> :
       <EvidenceReader onClose={closeEvidence}
         citation={exactReopen ? { reference:exactReopen.reference, startLine:exactReopen.start ?? undefined, endLine:exactReopen.end ?? undefined } : undefined}

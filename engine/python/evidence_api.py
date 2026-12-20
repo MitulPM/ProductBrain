@@ -4,17 +4,23 @@ import binascii
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+from heapq import nsmallest
 
 if __package__:
     from .draft_store import DraftStore, _id, _readonly
-    from .evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MissingRevision, _VERSION, _validate
+    from .evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
+    from .scoped_retrieval import words
 else:
     from draft_store import DraftStore, _id, _readonly
-    from evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MissingRevision, _VERSION, _validate
+    from evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
+
+    from scoped_retrieval import words
 
 # Keep both directions within the bounded local frame, including envelopes.
 MAX_UPLOAD = 128 * 1024
 MAX_BASE64 = ((MAX_UPLOAD + 2) // 3) * 4
+MAX_SEARCH_REFERENCES = 6
+MAX_SEARCH_HITS = 12
 
 
 def _private_file(root, name):
@@ -39,11 +45,81 @@ def _existing_product(path):
         return tuple(_id(item) for item in row)[0]
 
 
+def _parse_search(value):
+    if value.keys() != {"product", "query", "selections"}:
+        raise ValueError("Choose exact attachments and a lexical query.")
+    product, query, selections = (value[k] for k in ("product", "query", "selections"))
+    if (not isinstance(product, str) or not _PRODUCT.fullmatch(product)
+            or not isinstance(query, str) or not 1 <= len(query) <= 192 or "\0" in query
+            or not isinstance(selections, list) or not 1 <= len(selections) <= MAX_SEARCH_REFERENCES):
+        raise ValueError("Expected a bounded attachment search.")
+    terms = set(words(query))
+    if not 1 <= len(terms) <= 12 or any(len(term) > 48 for term in terms):
+        raise ValueError("Enter one to twelve bounded search terms.")
+    pairs = []
+    references = set()
+    for selected in selections:
+        if not isinstance(selected, dict) or selected.keys() != {"reference", "source_id"}:
+            raise InvalidLocator("Choose an exact attachment revision.")
+        ref, source = selected["reference"], selected["source_id"]
+        if (not isinstance(ref, str) or not _VERSION.fullmatch(ref) or ref in references
+                or not isinstance(source, str) or not _PRODUCT.fullmatch(source)):
+            raise InvalidLocator("Choose a distinct exact revision and its source identity.")
+        pairs.append((ref, source))
+        references.add(ref)
+    return product, terms, pairs
+
+
+def _search_attachments(root, value):
+    # Match only exact validated bytes from attachments the owner named. A
+    # locator is a lead, not approved knowledge or evidence of applicability.
+    expected_product, terms, selections = _parse_search(value)
+    drafts = _private_file(root, "drafts-v1.sqlite3")
+    product = _existing_product(drafts)
+    if product != expected_product:
+        raise MissingRevision("The selected product is no longer active.")
+    evidence = _private_file(root, "evidence-v1.sqlite3")
+    if not evidence.exists():
+        raise MissingRevision("The selected attachments are unavailable.")
+    with closing(_readonly(evidence)) as db:
+        store = EvidenceReader(db)
+        if not store._has_table("evidence_revisions"):
+            raise MissingRevision("The selected attachments are unavailable.")
+        verified = []
+        for reference, source in selections:
+            length = store.byte_length(product, reference)
+            if type(length) is not int or not 0 <= length <= MAX_SOURCE:
+                raise DamagedRevision("The selected attachment is not a valid bounded source.")
+            passage = store.passage(product, reference)
+            if passage["source_id"] != source:
+                raise MissingRevision("The selected attachment identity changed.")
+            verified.append(passage)
+
+        def candidates():
+            for order, passage in enumerate(verified):
+                raw = passage["raw"]
+                for line, (start, end) in enumerate(_line_offsets(raw), start=1):
+                    score = len(terms.intersection(words(raw[start:end].decode("utf-8"))))
+                    if score:
+                        yield (-score, order, line)
+
+        best = nsmallest(MAX_SEARCH_HITS + 1, candidates())
+        hits = [{"reference": verified[order]["reference"],
+                 "source_id": verified[order]["source_id"],
+                 "start_line": line, "end_line": line}
+                for _, order, line in best[:MAX_SEARCH_HITS]]
+    if _existing_product(drafts) != product:
+        raise MissingRevision("The selected product is no longer active.")
+    return {"state": "matches", "hits": hits, "truncated": len(best) > MAX_SEARCH_HITS}
+
+
 def action(workspace, name, value):
     root = Path(workspace)
     if not isinstance(value, dict):
         return {"state": "invalid"}
     try:
+        if name == "search_evidence_attachments":
+            return _search_attachments(root, value)
         if name == "add_evidence":
             if set(value) != {"caption", "bytes", "replaces"}:
                 return {"state": "invalid"}

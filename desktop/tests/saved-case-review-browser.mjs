@@ -67,8 +67,15 @@ try {
           if(fixture.mode==='case')current.body.cases[1].outcome='Unexpected outcome';
           if(fixture.mode==='owner-stale'||(fixture.mode==='prior-stale'&&fixture.evidenceReads>1))return {state:'stale'};
           if(fixture.mode==='owner-unavailable')return {state:'unavailable'};
-          return {state:'saved_case',record:{product:current.product,draft:current.draft,revision:current.revision,
-            receipt:current.receipt,title:current.body.title,case:current.body.cases.find(row=>row.id===args.value.case_id)}};
+          const full={product:current.product,draft:current.draft,revision:current.revision,
+            receipt:current.receipt,title:current.body.title,case:current.body.cases.find(row=>row.id===args.value.case_id)};
+          if(args.value.mode==='previous_saved_case'){
+            if(fixture.mode==='history-slow')await new Promise(resolve=>{fixture.unblock=resolve;});
+            return {state:'previous_saved_case',current:full,previous:{revision:2,title:'Earlier guest decision',
+              case:{...full.case,condition:'Previous review condition',outcome:'Previous review outcome'}}};
+          }
+          if(fixture.mode==='history-stale')return {state:'stale'};
+          return {state:'saved_case',record:full};
         }
         if(args.operation==='read_evidence') {
           fixture.evidenceReads++;
@@ -157,6 +164,33 @@ try {
     assert.equal(await quote.count(),0);
     await close();
     assert.deepEqual(await page.getByRole('group',{name:'Working copy',exact:true}).locator('input,textarea,select').evaluateAll(fields=>fields.map(field=>field.value)),originalValues);
+
+    const historyOpener=review.getByRole('button',{name:'Read previous saved draft',exact:true});
+    const historyHeading=review.getByRole('heading',{name:'Saved draft revision 2',exact:true});
+    await launch(); await mode('present');
+    assert.equal(await historyOpener.count(),0);
+    await choice.selectOption('e'.repeat(32));
+    assert.equal(await page.evaluate(()=>window.fixture.calls.length),0);
+    await historyOpener.press('Enter');
+    await historyHeading.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Saved draft revision 2');
+    await review.getByText('Previous review condition',{exact:true}).waitFor();
+    await review.getByText('Unapproved draft · Save date not recorded',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixture.evidenceReads),0);
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',{...reviewIdentity,mode:'previous_saved_case'}],['read_draft',reviewIdentity],
+    ]);
+    await review.getByRole('button',{name:'Hide previous saved draft',exact:true}).press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Read previous saved draft');
+    await mode('history-slow'); await historyOpener.press('Enter');
+    await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+    await choice.selectOption('d'.repeat(32));
+    await page.evaluate(()=>window.fixture.unblock());
+    assert.equal(await historyHeading.count(),0);
+    await mode('history-stale'); await historyOpener.press('Enter');
+    await review.getByRole('alert').filter({hasText:'The saved draft changed.'}).waitFor();
+    assert.equal(await historyHeading.count(),0);
+    await close();
 
     for(const state of ['product','revision','receipt','case','race','owner-stale','owner-unavailable','missing','damaged','substitute']) {
       await launch(); await mode(state); await choose(); await submit.press('Enter');

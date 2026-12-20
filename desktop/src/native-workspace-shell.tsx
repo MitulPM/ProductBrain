@@ -85,7 +85,7 @@ function renderLocalSurface(surface: WorkspaceSurface) {
   }
   return surface.route.object
     ? <RequestedEvidence surface={surface} />
-    : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" />;
+    : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" visible={surface.visible} />;
 }
 
 export function NativeWorkspaceShell({ enabled = false }: { enabled?: boolean }) {

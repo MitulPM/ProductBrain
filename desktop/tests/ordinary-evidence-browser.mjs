@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft']);
-const evidenceOps=new Set(['add_evidence','read_evidence']);
+const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
@@ -29,7 +29,7 @@ if operation == 'read_attention' and data is None:
     result = read_unchecked()
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
-elif operation in ('add_evidence', 'read_evidence'):
+elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments'):
     result = evidence(root, operation, data)
 else:
     raise ValueError('Unexpected test action')
@@ -42,7 +42,11 @@ const staleReview=reloadReview||process.argv.slice(2).includes('--saved-case-sta
 const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 const previousReview=process.argv.slice(2).includes('--saved-case-previous');
 const billingReview=process.argv.slice(2).includes('--saved-case-billing');
-let afterNextEvidence;
+const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
+const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
+let afterNextEvidence, overrideNextSearch, waitForSearch;
+const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
+const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
   assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
     'Unexpected engine action');
@@ -59,7 +63,7 @@ try{
   // Default Vite production entry only; no alternate fixture component or app source edit.
   await build({root:desktop,configFile:join(desktop,'vite.config.ts'),logLevel:'error',build:{outDir:dist}});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote']});
-  const context=await browser.newContext({viewport:{width:1040,height:840},serviceWorkers:'block'});
+  const context=await browser.newContext({viewport:{width:compact?390:1040,height:840},serviceWorkers:'block'});
   await context.route('**/*',async route=>{
     const url=new URL(route.request().url()),path=resolve(dist,'.'+url.pathname);
     if(url.origin===origin&&path.startsWith(dist+sep)&&contentType[extname(path)]){
@@ -69,7 +73,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  await context.exposeFunction('productbrainBrowserOwner',(command,args)=>{
+  await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
     if(command==='first_launch_rendered') return;
@@ -82,6 +86,10 @@ try{
       const between=afterNextEvidence;
       afterNextEvidence=undefined;
       between();
+    }
+    if(args.operation==='search_evidence_attachments'){
+      if(waitForSearch){const waiting=waitForSearch; waitForSearch=undefined;await waiting;}
+      if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     return answer;
   });
@@ -170,7 +178,7 @@ try{
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
-  if(savedReview||staleReview||transferReview||previousReview||billingReview){
+  if(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
     const select=page.locator('.saved-case-review label').filter({hasText:/^Saved case/}).locator('select');
@@ -356,6 +364,64 @@ try{
       assert.deepEqual(engine('read_draft',null).record,saved);
       assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     }
+    if(artifactReview){
+      const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
+        .map(name=>readFile(join(workspace,name))));
+      const originalFiles=await fingerprints();
+      const initialCalls=actions.length;
+      const open=button('Preview a brief');
+      await open.click();
+      const section=page.getByRole('region',{name:'Preview a brief',exact:true});
+      const role=section.getByRole('combobox',{name:'Audience',exact:true});
+      const prepare=section.getByRole('button',{name:'Prepare brief',exact:true});
+      await focus(role);
+      assert.equal(await role.inputValue(),'');
+      assert.equal(await prepare.isDisabled(),true);
+      assert.deepEqual(await role.locator('option:not(:disabled)').allTextContents(),['Engineering','QA']);
+      assert.equal(await section.locator('article').count(),0);
+      assert.equal(actions.length,initialCalls,'opening does not read or mutate data');
+      const doPreview=async(audience, expected) => {
+        await role.selectOption(audience);
+        assert.equal(await section.locator('article').count(),0,'a role change must immediately invalidate prior output');
+        const start=actions.length;
+        await prepare.click();
+        const title=section.getByRole('heading',{name:expected,exact:true});
+        await focus(title);
+        const blocks=section.locator('article pre');
+        assert.equal(await blocks.count(),2);
+        assert.equal(await blocks.nth(1).textContent(),priorLine,'preserve line ending and exact bytes');
+        const rendered=await blocks.nth(0).textContent();
+        assert.match(rendered,/There is no approved change/);
+        assert.match(rendered,/Protected outcomes have not been checked/);
+        assert.ok(rendered.includes(condition));
+        assert.equal(await section.getByRole('button').count(),2,'preview cannot save, copy, run or send');
+        assert.equal(await section.locator('a').count(),0);
+        assert.ok((await section.locator('article code').textContent()).includes(original+' · Lines 2–2'));
+        const [readBefore,readExact,readAfter,...extra]=actions.slice(start);
+        assert.equal(extra.length,0);
+        verifyScope(readBefore);
+        assert.equal(readExact.operation,'read_evidence');
+        assert.deepEqual(readExact.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+        assert.equal(readExact.answer.passage.source_id,evidenceCall.answer.passage.source_id);
+        verifyScope(readAfter);
+        return rendered;
+      };
+      const engineering=await doPreview('engineering','Engineering brief · unapproved draft');
+      assert.match(engineering,/Dependencies: No dependencies or protected outcomes were reviewed/);
+      assert.doesNotMatch(engineering,/Build and proof:/);
+      const qa=await doPreview('qa','QA brief · unapproved draft');
+      assert.match(qa,/Build and proof: No build or proof was selected/);
+      assert.doesNotMatch(qa,/Rollout:/);
+      assert.notEqual(qa,engineering);
+      const closing=actions.length;
+      await page.keyboard.press('Escape');
+      await focus(open);
+      assert.equal(actions.length,closing);
+      assert.deepEqual(await fingerprints(),originalFiles);
+      assert.deepEqual(engine('read_draft',null).record,saved);
+      assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'no page overflow');
+    }
     if(process.env.PB_BROWSER_CAPTURE){
       // Optional local-only picture of the synthetic case; never a proof gate.
       try {await page.locator('.saved-case-review').screenshot({path:process.env.PB_BROWSER_CAPTURE});}
@@ -375,6 +441,16 @@ try{
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
 
     if(staleReview){
+      await choose(original);
+      let attempt=submit;
+      if(artifactReview){
+        await submit.click();
+        await focus(ack);
+        await button('Preview a brief').click();
+        const section=page.getByRole('region',{name:'Preview a brief',exact:true});
+        await section.getByRole('combobox',{name:'Audience',exact:true}).selectOption('qa');
+        attempt=section.getByRole('button',{name:'Prepare brief',exact:true});
+      }
       // Explicit independent disposable writer. This is NOT a review/GUI
       // capability: it runs only in the opted-in concurrency probe.
       let newer;
@@ -384,11 +460,11 @@ try{
         assert.equal(engine('save_draft',{revision:saved.revision,body}).state,'saved');
         newer=engine('read_draft',null).record;
       };
-      await choose(original);
       const staleStart=actions.length;
-      await submit.click();
+      await attempt.click();
       await focus(page.getByRole('alert').filter({hasText:'The saved draft changed.'}));
       assert.equal(await quote.count(),0);
+      assert.equal(await page.locator('.saved-case-artifact').count(),0);
       assert.deepEqual(actions.slice(staleStart).map(row=>[row.operation,row.answer.state]),
         [['read_draft','saved_case'],['read_evidence','passage'],['read_draft','stale']]);
       assert.ok(newer && newer.receipt!==saved.receipt && newer.revision===saved.revision+1);
@@ -428,13 +504,126 @@ try{
     await page.keyboard.press('Escape');
     await focus(launch);
   }
+  if(compactWorkspace){
+    await page.setViewportSize({width:320,height:640});
+    const nav=page.getByRole('navigation',{name:'Workspace destinations'});
+    const outlet=page.locator('.pb-workspace__outlet');
+    const expectNoClipping=async()=>{
+      assert.deepEqual(await outlet.evaluate(el=>({
+        outletScroll:el.scrollHeight>el.clientHeight+1,
+        pageScroll:document.documentElement.scrollHeight>window.innerHeight,
+        horizontal:document.documentElement.scrollWidth>window.innerWidth+1,
+      })),{outletScroll:false,pageScroll:true,horizontal:false});
+    };
+    const hit=locator=>locator.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      const target=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+      return el===target||el.contains(target);
+    });
+    const settings=button('Settings');
+    const originalCondition = await conditionInput.inputValue();
+    const unsavedCondition = originalCondition + ' Only in the unsaved editor.';
+    await conditionInput.fill(unsavedCondition);
+    await visible(page.getByText('Unsaved changes',{exact:true}));
+    await expectNoClipping();
+    assert.equal(await page.getByLabel('Product',{exact:true}).isVisible(),false,'no redundant product picker for one available workspace');
+    await settings.focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByRole('heading',{name:'Workspace settings'}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Settings');
+    assert.equal(await hit(settings),true);
+
+    const evidence=nav.getByRole('button',{name:'Evidence',exact:true});
+    await evidence.focus();
+    await page.keyboard.press('Enter');
+    await visible(button('Open a citation or attach a file'));
+    await button('Open a citation or attach a file').click();
+    await read(original,2);
+    await visible(passage);
+    assert.equal(await passage.textContent(),priorLine);
+    await expectNoClipping();
+    const backFromReader=button('Return to evidence list');
+    await backFromReader.focus();
+    assert.equal(await hit(backFromReader),true,'focused evidence control stays visibly reachable on narrow views');
+    await page.keyboard.press('Enter');
+    await visible(button('Open a citation or attach a file'));
+    await button('Back').focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByLabel('Decision title'));
+    assert.equal(await conditionInput.inputValue(),unsavedCondition, 'navigation retained the actual unsaved edit');
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1,'navigation did not implicitly save');
+    await conditionInput.fill(originalCondition);
+  }
+  if(attachmentSearch){
+    await page.setViewportSize({width:390,height:700});
+    const fingerprint=()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
+    const before=await fingerprint();
+    await openEvidence();
+    for(const reference of [original,correction]){
+      await read(reference,2);
+      await visible(passage);
+      await button('Return to evidence list').click();
+      if(reference===original)await button('Open a citation or attach a file').click();
+    }
+    const panel=page.locator('.evidence-attachment-search');
+    await panel.locator('summary').click();
+    const query=panel.getByRole('textbox',{name:'Words to find'});
+    const selectOriginal=panel.getByRole('checkbox',{name:new RegExp(original.split('#')[0])});
+    const selectCorrection=panel.getByRole('checkbox',{name:new RegExp(correction.split('#')[0])});
+    const submit=button('Find matching lines');
+    assert.equal(await selectOriginal.isChecked(),false); assert.equal(await selectCorrection.isChecked(),false);
+    await query.fill('Earlier');
+    assert.equal(await submit.getAttribute('aria-disabled'),'true','query text never selects a scope');
+    const beforeSearch=actions.length;
+    await selectCorrection.check();
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await visible(panel.getByText('No matching lines in these revisions.',{exact:true}));
+    assert.equal(actions.length,beforeSearch+1);
+    assert.equal(actions.at(-1).value.selections[0].reference,correction,'did not search known but unselected original');
+    await selectCorrection.uncheck();
+    await selectOriginal.check();
+    await submit.click();
+    const hit=button('Invitations.md · line 2');
+    await visible(hit);
+    const reply=actions.at(-1);
+    assert.equal(reply.operation,'search_evidence_attachments');
+    assert.deepEqual(Object.keys(reply.answer.hits[0]).sort(),['end_line','reference','source_id','start_line']);
+    assert.equal(await panel.locator('pre').count(),0,'no cached quote inside search results');
+    assert.equal(await panel.getByRole('button',{name:'Invitations.md · line 2'}).count(),1);
+    await hit.focus(); await page.keyboard.press('Enter');
+    await visible(passage);
+    assert.equal(await passage.textContent(),priorLine);
+    assert.equal(await page.getByLabel('Citation',{exact:true}).count(),0,'search opens bound exact reader');
+    assert.deepEqual(actions.at(-1).value,{reference:original,start_line:2,end_line:2,include_prior:true});
+    await button('Return to evidence list').click();
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Invitations.md · line 2');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+
+    overrideNextSearch=answer=>({...answer,hits:[{...answer.hits[0],source_id:'f'.repeat(32)}]});
+    await submit.click();
+    await visible(panel.getByRole('alert'));
+    assert.equal(await hit.count(),0,'foreign scope hit withheld');
+    let release;
+    waitForSearch=new Promise(done=>{release=done;});
+    await submit.click();
+    await visible(panel.getByText('Searching selected revisions…',{exact:true}));
+    await selectOriginal.uncheck();
+    await selectCorrection.check();
+    release();
+    await page.waitForFunction(()=>!document.querySelector('.evidence-attachment-search')?.textContent?.includes('Searching selected revisions'));
+    assert.equal(await hit.count(),0,'old results withheld after scope edit');
+    assert.deepEqual(await fingerprint(),before,'search and exact read leave SQLite main files byte-identical');
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview||billingReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_evidence_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
+      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();

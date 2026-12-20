@@ -814,7 +814,8 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    InspectStagedSource,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -929,6 +930,7 @@ fn draft_request(
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
+        DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
         DraftOperation::ReadAttention => "read_attention",
         DraftOperation::AttentionFixture => "attention_fixture",
@@ -957,6 +959,7 @@ fn draft_request(
         DraftOperation::DiscoverPreview => "discover_preview",
         DraftOperation::DiscoverStep => "discover_step",
         DraftOperation::DiscoverDiscard => "discover_discard",
+        DraftOperation::InspectStagedSource => "inspect_staged_source",
     };
     let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "value":value});
