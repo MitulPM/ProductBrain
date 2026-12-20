@@ -30,6 +30,46 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--github-evidence-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_GITHUB_EVIDENCE_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .github_evidence_replay import replay
+        else:
+            from github_evidence_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--completion-counter-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_COMPLETION_COUNTER_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .completion_counter_replay import replay
+        else:
+            from completion_counter_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--selected-file-watch-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_SELECTED_FILE_WATCH_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .selected_file_watch_replay import replay
+        else:
+            from selected_file_watch_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--connector-contract-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_CONNECTOR_CONTRACT_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .connector_contract_replay import replay
+        else:
+            from connector_contract_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
     if sys.argv[1:] == ["--stakeholder-document-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_STAKEHOLDER_DOCUMENT_FIXTURE") != "1":
             return 2

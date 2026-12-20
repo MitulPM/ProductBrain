@@ -159,6 +159,22 @@ def pre_seed(binary, root):
     assert verification == {"state":"build_verification_replay", **dict.fromkeys(flags, True)}, verification
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Build replay opened an ordinary workspace."
     print("Installed packaged build verification: Build 12 seat mismatch, Build 13 audited pass, earlier receipt unchanged; expired/repeated correction denied and one result recovered.")
+    study = invoke(binary, "completion-counter")
+    flags = ("fixture_only", "default_off", "explicit_consent", "agent_and_ui_once", "repeat_excluded",
+             "missing_partial_internal_excluded", "diagnostics_separate", "opt_out_stops", "study_rows_purged",
+             "product_bytes_preserved")
+    assert study == {"state":"completion_counter_replay", **dict.fromkeys(flags, True)}, study
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Study replay opened an ordinary workspace."
+    print("Installed packaged local study: off by default, agent and UI qualify once with scoped proof, diagnostics separately, study purge preserves product bytes.")
+
+
+    connector = invoke(binary, "connector-contract")
+    flags = ("fixture_only", "misbound_identity", "mismatched_grant", "queued_cancelled",
+             "cancelled_not_checkpointed", "revoked_inflight", "retained_typed", "unrelated_available",
+             "redacted", "explicit_tombstone")
+    assert connector == {"state":"connector_contract_replay", **dict.fromkeys(flags, True)}, connector
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Connector replay opened an ordinary workspace."
+    print("Installed connector contract: identity/grant denial, cancellation and revocation, typed dated records, redaction, tombstones and unrelated reads; fake adapter only.")
 
 
     release = invoke(binary, "artifact-release-ui")
@@ -177,13 +193,30 @@ def pre_seed(binary, root):
     assert document == {"state":"stakeholder_document_replay", **dict.fromkeys(flags, True)}, document
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Stakeholder replay opened an ordinary workspace."
     print("Installed stakeholder document: deterministic accessible HTML, eight citations, reviewed public redaction, no send.")
+    refused = subprocess.run([binary, "--draft-smoke-selected-file-watch", "--input=ordinary-workspace"],
+                             capture_output=True, text=True, timeout=12)
+    assert refused.returncode == 2 and MARKER not in refused.stdout, (refused.returncode, refused.stdout)
+    watched = invoke(binary, "selected-file-watch")
+    flags = ("fixture_only", "coalesced", "unstable_denied", "exact_history", "missed_reconciled",
+             "symlink_denied", "revoked_no_effect", "unrelated_unread", "no_daemon")
+    assert watched == {"state":"selected_file_watch_replay", **dict.fromkeys(flags, True)}, watched
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Selected file replay opened an ordinary workspace."
+    print("Installed selected file fixture: one coalesced update, exact original, scoped missed-event recovery, no symlink, post-revoke or daemon effect.")
+
+    github = invoke(binary, "github-evidence")
+    flags = ("fixture_only", "recorded_consent", "exact_build12", "exact_build13", "ci_not_behavior_proof",
+             "crossed_repository", "crossed_sha", "crossed_attempt", "crossed_cursor", "unsafe_link_refused",
+             "inert_excerpt", "revoked", "portable_fallback")
+    assert github == {"state":"github_evidence_replay", **dict.fromkeys(flags, True)}, github
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "GitHub replay opened an ordinary workspace."
+    print("Installed packaged GitHub replay: fake consent and exact immutable builds, wrong scope denied, revocation leaves portable fallback.")
 
 
 def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
     if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification"):
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch"):
             denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                     capture_output=True, text=True, timeout=20)
             assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)

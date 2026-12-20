@@ -1004,7 +1004,8 @@ fn history_lens_observed(app: AppHandle, result: serde_json::Value) {
     let verified = result.get("verified").and_then(|v|v.as_bool()) == Some(true)
         && flags.iter().all(|key| result.get(*key).and_then(|v|v.as_bool()) == Some(true));
     let step = match result.get("step").and_then(|v|v.as_str()) {
-        Some(value @ ("scope" | "previous" | "recorded-cutoff" | "exact-source" | "denied-revision" | "fallback")) => value,
+        Some(value @ ("scope-owner-read" | "scope-owner-shape" | "scope-lens-ready" | "scope-lens-error" | "scope-rail"
+            | "scope-selection" | "previous" | "recorded-cutoff" | "exact-source" | "denied-revision" | "fallback")) => value,
         _ => "unknown",
     };
     let marker = serde_json::json!({"state":"history_lens_ui","verified":verified,"step":step});
@@ -1703,6 +1704,45 @@ const BUILD_VERIFICATION_REPLAY: SealedReplay = SealedReplay {
         "expired_and_replay_denied", "single_completion_recovered"],
 };
 
+const GITHUB_EVIDENCE_REPLAY: SealedReplay = SealedReplay {
+    scenario: "github-evidence",
+    engine_arg: "--github-evidence-fixture",
+    engine_guard: "PB_GITHUB_EVIDENCE_FIXTURE",
+    state: "github_evidence_replay",
+    required_flags: &["fixture_only", "recorded_consent", "exact_build12", "exact_build13",
+        "ci_not_behavior_proof", "crossed_repository", "crossed_sha", "crossed_attempt", "crossed_cursor",
+        "unsafe_link_refused", "inert_excerpt", "revoked", "portable_fallback"],
+};
+
+const COMPLETION_COUNTER_REPLAY: SealedReplay = SealedReplay {
+    scenario: "completion-counter",
+    engine_arg: "--completion-counter-fixture",
+    engine_guard: "PB_COMPLETION_COUNTER_FIXTURE",
+    state: "completion_counter_replay",
+    required_flags: &["fixture_only", "default_off", "explicit_consent", "agent_and_ui_once", "repeat_excluded",
+        "missing_partial_internal_excluded", "diagnostics_separate", "opt_out_stops", "study_rows_purged",
+        "product_bytes_preserved"],
+};
+
+const SELECTED_FILE_WATCH_REPLAY: SealedReplay = SealedReplay {
+    scenario: "selected-file-watch",
+    engine_arg: "--selected-file-watch-fixture",
+    engine_guard: "PB_SELECTED_FILE_WATCH_FIXTURE",
+    state: "selected_file_watch_replay",
+    required_flags: &["fixture_only", "coalesced", "unstable_denied", "exact_history", "missed_reconciled",
+        "symlink_denied", "revoked_no_effect", "unrelated_unread", "no_daemon"],
+};
+
+const CONNECTOR_CONTRACT_REPLAY: SealedReplay = SealedReplay {
+    scenario: "connector-contract",
+    engine_arg: "--connector-contract-fixture",
+    engine_guard: "PB_CONNECTOR_CONTRACT_FIXTURE",
+    state: "connector_contract_replay",
+    required_flags: &["fixture_only", "misbound_identity", "mismatched_grant", "queued_cancelled",
+        "cancelled_not_checkpointed", "revoked_inflight", "retained_typed", "unrelated_available",
+        "redacted", "explicit_tombstone"],
+};
+
 fn run_sealed_replay(app: &AppHandle, replay: &SealedReplay) -> Result<serde_json::Value, &'static str> {
     const FAIL: &str = "The disposable packaged replay is unavailable.";
     const LIMIT: u64 = 2048;
@@ -1759,8 +1799,20 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == STAKEHOLDER_DOCUMENT_REPLAY.scenario {
         return run_sealed_replay(app, &STAKEHOLDER_DOCUMENT_REPLAY);
     }
+    if scenario == CONNECTOR_CONTRACT_REPLAY.scenario {
+        return run_sealed_replay(app, &CONNECTOR_CONTRACT_REPLAY);
+    }
     if scenario == BUILD_VERIFICATION_REPLAY.scenario {
         return run_sealed_replay(app, &BUILD_VERIFICATION_REPLAY);
+    }
+    if scenario == GITHUB_EVIDENCE_REPLAY.scenario {
+        return run_sealed_replay(app, &GITHUB_EVIDENCE_REPLAY);
+    }
+    if scenario == COMPLETION_COUNTER_REPLAY.scenario {
+        return run_sealed_replay(app, &COMPLETION_COUNTER_REPLAY);
+    }
+    if scenario == SELECTED_FILE_WATCH_REPLAY.scenario {
+        return run_sealed_replay(app, &SELECTED_FILE_WATCH_REPLAY);
     }
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
@@ -2094,7 +2146,8 @@ fn run_skill(args: &[std::ffi::OsString]) -> Result<i32, &'static str> {
 
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
-    if args.len() != 1 && args.iter().any(|arg| arg == "--draft-smoke-stakeholder-document") {
+    if args.len() != 1 && args.iter().any(|arg|
+        arg == "--draft-smoke-stakeholder-document" || arg == "--draft-smoke-selected-file-watch" || arg == "--draft-smoke-connector-contract") {
         std::process::exit(2);
     }
     if args.first().is_some_and(|arg| arg == "skill") {
@@ -2170,7 +2223,11 @@ fn main() {
         "--draft-smoke-grouped-approval" => Some("grouped-approval"),
         "--draft-smoke-portable-contract" => Some("portable-contract"),
         "--draft-smoke-stakeholder-document" => Some("stakeholder-document"),
+        "--draft-smoke-selected-file-watch" => Some("selected-file-watch"),
         "--draft-smoke-build-verification" => Some("build-verification"),
+        "--draft-smoke-github-evidence" => Some("github-evidence"),
+        "--draft-smoke-completion-counter" => Some("completion-counter"),
+        "--draft-smoke-connector-contract" => Some("connector-contract"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),

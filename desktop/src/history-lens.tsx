@@ -111,7 +111,8 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
       : 'Not recorded for this view.'}</dd>
   </dl>;
 
-  return <section className="pb-history-lens" aria-labelledby="pb-history-title">
+  return <section className="pb-history-lens" aria-labelledby="pb-history-title"
+    data-history-state={!enabled ? 'disabled' : failed ? 'error' : active ? 'ready' : 'loading'}>
     <h2 id="pb-history-title" ref={heading} tabIndex={-1}>Product history</h2>
     {enabled ? <>
       <form className="pb-history-controls" onSubmit={event => {
@@ -136,12 +137,12 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
         {active.truncated && <p>This history is bounded. Earlier revisions may not be shown.</p>}
         <ol className="pb-history-events">
           {active.events.map(row => <li key={row.revision}><button type="button" className="quiet"
-            aria-current={row.revision === selection || undefined} onClick={() => select(row.revision)}>
+            data-history-event={row.revision} aria-current={row.revision === selection || undefined} onClick={() => select(row.revision)}>
             {row.event_type === 'replacement' ? 'Replacement recorded' : 'Revision recorded'} · {row.revision} · {utcLabel(row.recorded_at)}
           </button></li>)}
         </ol>
         {selected && <article>
-          <h3>Selected revision: {selected.revision}</h3>
+          <h3 data-history-selection={selected.revision}>Selected revision: {selected.revision}</h3>
           {details(selected)}
           <div className="pb-history-controls">
             <button type="button" className="quiet" disabled={position >= active.events.length - 1}

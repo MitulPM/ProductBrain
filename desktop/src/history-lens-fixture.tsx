@@ -1,7 +1,7 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {HistoryLens} from './history-lens';
-import {scopeKey} from './history-lens-model';
+import {matchesView,scopeKey} from './history-lens-model';
 import type {Corrections, HistoryCuts, HistoryRow, HistoryScope, HistoryView, Version} from './history-lens-model';
 
 const NOW = '2026-04-12T00:00:00Z', EARLY = '2026-04-01T00:00:00Z';
@@ -37,19 +37,44 @@ const fill = (field:HTMLInputElement, value:string) => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')?.set?.call(field,value);
   field.dispatchEvent(new Event('input',{bubbles:true}));
 };
-const row = (id:string) => [...holder().querySelectorAll<HTMLButtonElement>('.pb-history-events button')]
-  .find(element => element.textContent?.split(' · ')[1] === id);
-const selected = (id:string) => [...holder().querySelectorAll('h3')].some(h => h.textContent === 'Selected revision: ' + id);
+const row = (id:string) => [...(holder()?.querySelectorAll<HTMLButtonElement>('.pb-history-events button') ?? [])]
+  .find(element => element.dataset.historyEvent === id);
+const selected = (id:string) => [...(holder()?.querySelectorAll<HTMLHeadingElement>('h3[data-history-selection]') ?? [])]
+  .some(h => h.dataset.historySelection === id && h.textContent?.trim() === 'Selected revision: ' + id);
 
 async function replay() {
-  let step = 'scope';
+  let step = 'scope-owner-read';
   try {
-    await until(() => row('r2'));
-    const ownerScope = holder().textContent?.includes('Validity unknown: r3') === true
+    // Distinguish packaged owner IPC and its exact cutoffs from frontend
+    // loading, event identity and focus. No response data is printed.
+    const first = await request<HistoryView>('pilot',true,'snapshot',{effective:NOW,recorded:NOW});
+    step = 'scope-owner-shape';
+    if (first.state !== 'history' || !matchesView(first,scopeFor('pilot'),cuts)
+        || !first.events.some(event => event.revision === 'r2')
+        || !first.unknown.some(event => event.revision === 'r3')
+        || first.applicable.length !== 2) throw new Error('Unexpected scoped fixture snapshot');
+
+    step = 'scope-lens-ready';
+    const pane = await until(() => {
+      const root = holder();
+      return root && (root.dataset.historyState === 'ready' || root.dataset.historyState === 'error') ? root : null;
+    });
+    if (pane.dataset.historyState !== 'ready') {
+      step = 'scope-lens-error';
+      throw new Error('History view was refused');
+    }
+
+    step = 'scope-rail';
+    const r2 = await until(() => row('r2'));
+    await until(() => holder().querySelector('h2') === document.activeElement);
+    const ownerScope = !!r2.textContent?.includes('Replacement recorded')
+      && holder().textContent?.includes('Validity unknown: r3') === true
       && holder().textContent?.includes('Multiple rules are applicable') === true
-      && !row('denied') && !row('internal') && holder().querySelector('h2') === document.activeElement;
-    row('r2')?.click();
-    await until(() => selected('r2'));
+      && !row('denied') && !row('internal');
+
+    step = 'scope-selection';
+    r2.click();
+    await until(() => selected('r2') && row('r2')?.getAttribute('aria-current') === 'true');
     const recipient = holder().textContent?.includes('This receipt only identifies that recipient.') === true;
     step = 'previous';
     (await until(() => button('Read previous revision',holder()))).click();
@@ -61,7 +86,7 @@ async function replay() {
     fill(effective,EARLY.slice(0,-1)); await wait(45);
     fill(recorded,EARLY.slice(0,-1)); await wait(45);
     (await until(() => button('Apply dates',holder()))).click();
-    await until(() => row('r1') && !row('r2'));
+    await until(() => row('r1') && !row('r2') && selected('r1'));
     const earlier = !row('r2') && selected('r1');
     (await until(() => button('Show later corrections separately',holder()))).click();
     await until(() => button('Open correction r2',holder()));
@@ -78,6 +103,7 @@ async function replay() {
       const panel = document.querySelector('[aria-label="Exact verified fixture source"]');
       return panel?.querySelector('pre') ?? undefined;
     });
+    await until(() => document.activeElement?.textContent === 'Original source');
     const exactBytes = bytes.textContent === 'Backdated April 1\r\nPilot guests only.\r\n'
       && document.activeElement?.textContent === 'Original source';
     (await until(() => button('Return to history'))).click();
