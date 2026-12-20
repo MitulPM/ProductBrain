@@ -577,6 +577,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     OperationFixture,
     #[serde(skip_deserializing)]
+    ContextPacketFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -661,6 +663,7 @@ fn draft_request(
         DraftOperation::CoverageFixture => "coverage_fixture",
         DraftOperation::ContinuityFixture => "continuity_fixture",
         DraftOperation::OperationFixture => "operation_fixture",
+        DraftOperation::ContextPacketFixture => "context_packet_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -862,6 +865,13 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
         }
         let state = if scenario == "mcp-hold" { "mcp_ready" } else { "cli_ready" };
         return Ok(serde_json::json!({"state":state,"reference":reference,"token":grant.get("token")}));
+    }
+    if scenario == "context-packet" {
+        let result = draft_request(app, DraftOperation::ContextPacketFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("context_packet_fixture") {
+            return Err("The context packet fixture could not render its local preview.");
+        }
+        return Ok(result);
     }
     if scenario == "operations" {
         let result = draft_request(app, DraftOperation::OperationFixture, None)?;
@@ -1148,6 +1158,7 @@ fn main() {
         "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-coverage" => Some("coverage"),
         "--draft-smoke-operations" => Some("operations"),
+        "--draft-smoke-context-packet" => Some("context-packet"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),
         "--draft-smoke-mcp-host-hold" => Some("mcp-host-hold"),

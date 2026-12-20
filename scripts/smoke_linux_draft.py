@@ -220,6 +220,18 @@ def main(binary):
         assert operations == {"state":"operation_fixture","parity":True,"expiry":True,"strict":True,
                               "reloaded":True,"unchanged":True,"compatible":True}, operations
         print("Installed registry boundary: in-process/JSON parity, invalid self-approval field and expired lease refused, exact evidence unchanged, local reauthorization restores read.")
+        packet = invoke(binary, "context-packet")
+        assert packet["state"] == "context_packet_fixture"
+        assert all(packet[name] is True for name in (
+            "unchanged", "scope", "deterministic", "sensitive_excluded", "atomic_budget"))
+        assert len(packet["digest"]) == 64
+        preview = packet["markdown"]
+        assert "## Original qualifiers" in preview and "only at the next scheduled renewal" in preview
+        assert "Existing editors keep edit access" in preview
+        assert "Guest comments must not add a paid seat" in preview
+        assert "## Open questions" in preview and "## Rejected alternatives" in preview
+        assert "This preview has not been sent" in preview and "BILLING-8137" not in preview
+        print("Installed context packet: exact scoped renewal and seat controls, mandatory budget stop, deterministic digest, unrelated billing excluded, inspected local Markdown.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10
