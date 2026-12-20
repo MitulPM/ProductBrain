@@ -198,6 +198,46 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                     self.assertEqual(search("guests",[current])["state"], "matches")
             self.assertEqual((evidence_path.read_bytes(), draft_path.read_bytes()), state_before)
 
+    def test_owner_staged_review_retires_exact_capability_without_approving(self):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
+                pass
+        except OSError as error:
+            if error.errno in {errno.EPERM, errno.EACCES}:
+                self.skipTest("local environment denies AF_UNIX sockets; ordinary owner IPC not exercised")
+            raise
+        with TemporaryDirectory(prefix="pb-discovery-owner-") as directory:
+            root = Path(directory)
+            workspace, runtime, chosen = root / "workspace", root / "runtime", root / "chosen"
+            for item in (workspace, runtime, chosen):
+                item.mkdir(mode=0o700)
+            exact = "Earlier invite rules — keep this wording.\r\n".encode()
+            (chosen / "policy.md").write_bytes(b"Draft source\r\n" + exact)
+            stage_path = workspace / "discovery-staging-v1.sqlite3"
+            with self.owner(workspace, runtime) as invoke:
+                invoke("read_draft", None)
+                # This source test deliberately passes the path that a native
+                # picker would return; it does not exercise the picker itself.
+                preview = invoke("discover_preview", {"path":str(chosen)})
+                self.assertEqual(preview["state"], "preview")
+                selection = {"selection":preview["selection"]}
+                step = invoke("discover_step", selection)
+                self.assertEqual(step["state"], "staging")
+                locator = {**selection, "staged":step["files"][0]["staged"], "start_line":2, "end_line":2}
+                before = stage_path.read_bytes()
+                for mode in ("no_key", "wrong_key"):
+                    with self.assertRaises((LocalPeerError, EOFError, ConnectionResetError)):
+                        invoke("inspect_staged_source", locator, mode=mode)
+                moved = chosen.rename(root / "moved")
+                viewed = invoke("inspect_staged_source", locator)
+                self.assertEqual(viewed["state"], "staged_passage")
+                self.assertEqual(base64.b64decode(viewed["passage"]["bytes"], validate=True), exact)
+                self.assertEqual(stage_path.read_bytes(), before)
+                self.assertFalse((workspace / "evidence-v1.sqlite3").exists())
+                self.assertEqual(invoke("discover_discard", selection), {"state":"discarded"})
+                self.assertEqual(invoke("inspect_staged_source", locator), {"state":"unavailable"})
+                self.assertEqual((moved / "policy.md").read_bytes(), b"Draft source\r\n" + exact)
+
     def test_ordinary_owner_reads_prior_case_after_restart(self):
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
