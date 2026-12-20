@@ -11,9 +11,9 @@ import time
 
 FIELDS = {
     "Decision title": "Offline decision",
-    "Case name": "Earlier invite",
-    "When": "Guest already invited",
-    "Expected outcome": "Paid editor keeps access",
+    "Case name": "Next guest invitation",
+    "When": "Guest receives a new invitation",
+    "Expected outcome": "Guest can comment without a new paid seat",
 }
 
 
@@ -367,7 +367,7 @@ def qualify(api, bus_error, binary, cwd):
 BASELINE_FROM = "2020-01-02T03:04:05Z"
 
 
-def qualify_baseline(api, bus_error, binary, cwd, engine):
+def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None):
     """Use only normal UI for approval, real packaged owner for setup/recovery."""
     from base64 import b64encode
     from datetime import datetime, timezone
@@ -396,13 +396,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
         row=next(case for case in saved["body"]["cases"] if case["id"]==saved["body"]["active_case"])
         if saved["revision"]!=1 or row["name"]!=FIELDS["Case name"] or row["outcome"]!=FIELDS["Expected outcome"]:
             raise Failed("Expected the real saved keyboard-authored case before adding evidence.")
-        raw=b"Owner review - disposable fixture.\r\nPaid editors keep existing access.\r\n"
+        raw=b"Next invitations can comment without a new paid seat.\r\nPaid editors keep existing access.\r\n"
         addition=send("add_evidence",{"caption":"Owner review.txt","bytes":b64encode(raw).decode("ascii"),"replaces":None})
         reference=addition.get("reference","")
         if addition.get("state")!="added" or not re.fullmatch(r"[0-9a-f]{32}#text",reference):
             raise Failed("Could not seed the exact source through the packaged owner.")
     scope={"product":saved["product"],"case_id":row["id"]}
-    replacement="Guest may comment without editor access"
+    replacement="Guest may comment and react without a new paid seat"
     ui=Desktop(api,bus_error)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -443,7 +443,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
             return text_node("Baseline approved",{"heading"})
         def open_review():
             ui.activate(process,window,keyboard,"Review saved case")
-            select_item("Saved case",0,1,"e")
+            # This fresh disposable draft has exactly one saved case. Use the
+            # closed native select's next choice; opening the platform popup
+            # with Space can leave Tab inside it on some WebKit timings.
+            def case_control():
+                matches=combos("Saved case")
+                return matches[0] if len(matches)==1 else None
+            ui.tab_to(process,window,keyboard,case_control,"Saved case",required=True)
+            keyboard.key("Down")
+            keyboard.key("Tab")
             ui.fill(process,window,keyboard,"Exact citation",reference,
                     authorized_values={"Exact citation":reference})
             ui.activate(process,window,keyboard,"Read case and citation")
@@ -582,6 +590,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
                 pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or
                 data["basis"]["draft_revision"]!=saved["revision"] or data["basis"]["draft_receipt"]!=saved["receipt"]):
             raise Failed("Cold owner baseline or saved draft does not match the explicit approval.")
+        if codex_executable is not None:
+            from smoke_linux_codex_same_approval import qualify_same_approval
+            try:
+                qualify_same_approval(codex_executable,owner=send,scope=scope,
+                                      approval=active,reference=reference,visible_receipt=visible)
+                # Same exact packaged owner after the fresh host exits.
+                if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active or
+                        send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest):
+                    raise Failed("The native host changed local approval, history, or draft.")
+            except (KeyError,ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+                # The detailed app-server errors/payloads are internal to the disposable process.
+                raise Failed("Same-profile native Codex approval proof could not be established.") from None
+            print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
 
@@ -590,7 +611,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline-engine", type=Path, help="Optional exact installed owner for unmarked approval scenario.")
+    parser.add_argument("--same-profile-codex",type=Path,help="Optional hosted-only native Codex chain sharing the installed owner.")
     args = parser.parse_args()
+    if args.same_profile_codex and not args.baseline_engine:
+        parser.error("The native chain requires the same installed baseline scenario.")
     if (os.environ.get("PB_ORDINARY_GUI_SMOKE") != "1" or not os.environ.get("DISPLAY")
             or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
             or not re.fullmatch(r":[0-9]+(?:\.0)?", os.environ["DISPLAY"])
@@ -608,7 +632,8 @@ def main():
         binary=args.binary.resolve(strict=True)
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
-            qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
+                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None)
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77
