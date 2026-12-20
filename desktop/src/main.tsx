@@ -10,6 +10,8 @@ import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark } from './start-choices';
 import { OnboardingFlow } from './onboarding-flow';
+const ProductExplorerFixture = React.lazy(() => import('./product-explorer-fixture')
+  .then(module => ({ default: module.ProductExplorerFixture })));
 
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
@@ -22,9 +24,15 @@ function FirstLaunch() {
   const [materialFixture, setMaterialFixture] = useState(false);
   const [navigationFixture, setNavigationFixture] = useState(false);
   const [searchFixture, setSearchFixture] = useState(false);
+  const [productFixture, setProductFixture] = useState(false);
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-product-explorer-smoke') {
+        const allowed = await invoke<boolean>('product_explorer_probe').catch(() => false);
+        if (active && allowed) setProductFixture(true);
+        return;
+      }
       if (location.hash === '#draft-command-search-smoke') {
         const allowed = await invoke<boolean>('search_probe').catch(()=>false);
         if (active && allowed) setSearchFixture(true);
@@ -81,6 +89,7 @@ function FirstLaunch() {
     if (navigationFixture) void verifyFixtureNavigation();
   }, [navigationFixture]);
 
+  if (productFixture) return <React.Suspense fallback={null}><ProductExplorerFixture /></React.Suspense>;
   if (searchFixture) return <CommandSearchFixture />;
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><WorkspaceNavigationFixture /></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;

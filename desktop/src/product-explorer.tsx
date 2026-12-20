@@ -1,0 +1,291 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { createProductIndex, emptyFilters, perspectives, productSummary, rowsFromDimensions } from './product-explorer-index';
+import type { Dimensions, Filters, ProductRecord, Proof, Sort } from './product-explorer-index';
+import './product-explorer.css';
+
+type Overview = { state: 'overview'; scope: string; request: string; product: string; dimensions: Dimensions };
+type Candidate = Omit<Overview, 'request' | 'state'> & { revision?: string };
+type Correction = { product: string; id: string; revision: string; text: string };
+type SourceReply = { state:'passage'; passage:{ reference:string; caption:string; bytes:string } } | { state:string };
+type Props = {
+  scope?: string;
+  expectedProduct?: string;
+  load?: (scope: string) => Promise<Candidate>;
+  onClose: () => void;
+  onSource?: (record: ProductRecord, proof: Proof) => void;
+  proposeCorrection?: (correction: Correction) => Promise<boolean>;
+  initialFilters?: Partial<Filters>;
+};
+const basisLabels = { observed:'Observed', intended:'Approved intent', implemented:'Implemented', verified:'Verified', measured:'Measured' };
+const proofStates: Record<string,string> = { stale:'Out of date', conflicting:'Conflicting', inapplicable:'Not applicable' };
+const sortOptions: [Sort,string][] = [['name-a-z','Name A–Z'],['name-z-a','Name Z–A'],['type','Type, then name']];
+const kind = (value: string) => value.replaceAll('_', ' ');
+function candidateKey(value: Candidate) {
+  // Older overview API has no snapshot revision. A complete, bounded
+  // response is committed as one immutable adapter snapshot, never mixed.
+  return value.revision || JSON.stringify(value.dimensions);
+}
+async function loadOverview(scope: string): Promise<Candidate> {
+  const request = crypto.randomUUID().replaceAll('-', '');
+  const reply = await invoke<Overview | { state: 'unavailable' }>('edit_draft', {
+    operation: 'read_overview', value: { scope, request },
+  });
+  if (reply.state !== 'overview' || reply.scope !== scope || reply.request !== request) throw new Error('Product overview unavailable');
+  return reply;
+}
+
+export function ProductExplorer(props: Props) {
+  return <ProductWorkspace key={JSON.stringify([props.scope ?? 'current', props.expectedProduct ?? null])} {...props} />;
+}
+
+function ProductWorkspace({
+  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, proposeCorrection, initialFilters,
+}: Props) {
+  const [snapshot, setSnapshot] = useState<Candidate | null>(null);
+  const [waiting, setWaiting] = useState<Candidate | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState(initialFilters ? 'index' : 'overview');
+  const [draftFilters, setDraftFilters] = useState<Filters>({...emptyFilters, ...initialFilters});
+  const [filters, setFilters] = useState<Filters>({...emptyFilters, ...initialFilters});
+  const [sort, setSort] = useState<Sort>('name-a-z');
+  const [pages, setPages] = useState<(string | null)[]>([null]);
+  const [selected, setSelected] = useState<ProductRecord | null>(null);
+  const [last, setLast] = useState<string | null>(null);
+  const [correction, setCorrection] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [sourcePanel, setSourcePanel] = useState<{ref:string; text?:string; caption?:string; missing?:boolean} | null>(null);
+  const sourceHeading = useRef<HTMLHeadingElement>(null);
+  const sourceReturn = useRef<HTMLButtonElement>(null);
+  const sourceTicket = useRef(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const origin = useRef<HTMLButtonElement | null>(null);
+  const browse = useRef<HTMLButtonElement>(null);
+  const inFlight = useRef(false);
+  const mounted = useRef(true);
+  const focusTitle = () => requestAnimationFrame(() => heading.current?.focus());
+
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    load(scope).then(value => {
+      if (!active) return;
+      if (value.scope !== scope || (expectedProduct && value.product !== expectedProduct)) {
+        setSnapshot(null); setUnavailable(true); return;
+      }
+      setSnapshot(value); setUnavailable(false);
+    }).catch(() => { if (active) setUnavailable(true); });
+    return () => { active = false; mounted.current = false; };
+  }, [scope, expectedProduct, load, retry]);
+  useEffect(() => { heading.current?.focus(); }, [mode, selected]);
+
+  const index = useMemo(() => snapshot ? createProductIndex(rowsFromDimensions(snapshot.dimensions), candidateKey(snapshot)) : null, [snapshot]);
+  const summary = useMemo(() => snapshot ? productSummary(snapshot.dimensions) : [], [snapshot]);
+  const page = useMemo(() => index?.read(filters, sort, pages[pages.length - 1]), [index, filters, sort, pages]);
+  const activeRows = page?.state === 'page' ? page.rows : [];
+  const next = page?.state === 'page' ? page.next : null;
+
+  function show(record: ProductRecord, trigger: HTMLButtonElement) {
+    origin.current = trigger;
+    setLast(record.id); setSelected(record); setCorrection(null); setMessage('');
+  }
+
+  function back() {
+    setSelected(null); setCorrection(null); setMessage('');
+    requestAnimationFrame(() => {
+      const original = origin.current;
+      const fallback = [...(results.current?.querySelectorAll('button') ?? [])].find(row => row.dataset.identity === last);
+      (original?.isConnected ? original : fallback ?? heading.current)?.focus();
+    });
+  }
+
+  async function move(to: (string | null)[]) {
+    if (!snapshot || waiting || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      const updated = await load(scope);
+      if (!mounted.current) return;
+      if (updated.scope !== scope || updated.product !== snapshot.product) {
+        // Clear records on permission/scope change instead of retaining a
+        // private previous product while a new grant is being resolved.
+        origin.current = null; setUnavailable(true); setSnapshot(null); setPages([null]); setLast(null);
+        return;
+      }
+      if (candidateKey(updated) !== candidateKey(snapshot)) { setWaiting(updated); return; }
+      setPages(to); setLast(null);
+      requestAnimationFrame(() => results.current?.focus());
+    } catch {
+      if (mounted.current) {
+        // A failed adapter call can represent a revoked grant. Hide the old
+        // snapshot rather than continuing to render previous permissions.
+        origin.current = null; setUnavailable(true); setSnapshot(null); setPages([null]); setLast(null);
+      }
+    } finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+  }
+
+  function rebase() {
+    if (!waiting) return;
+    setPages([null]); setSnapshot(waiting); setWaiting(null); setLast(null);
+    requestAnimationFrame(() => results.current?.focus());
+  }
+
+  async function inspectSource(record: ProductRecord, proof: Proof, trigger: HTMLButtonElement) {
+    if (onSource) { onSource(record, proof); return; }
+    const ticket = ++sourceTicket.current;
+    sourceReturn.current = trigger;
+    setSourcePanel({ref:proof.ref});
+    requestAnimationFrame(() => sourceHeading.current?.focus());
+    try {
+      const reply = await invoke<SourceReply>('edit_draft', { operation:'read_evidence',
+        value:{ reference:proof.ref, start_line:null, end_line:null } });
+      if (!mounted.current || sourceTicket.current !== ticket) return;
+      if (reply.state === 'passage' && 'passage' in reply && reply.passage.reference === proof.ref) {
+        const bytes = Uint8Array.from(atob(reply.passage.bytes), c => c.charCodeAt(0));
+        const text = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
+        setSourcePanel({ref:proof.ref, text, caption:reply.passage.caption});
+        return;
+      }
+    } catch { /* Exact source unavailable; never substitute a different record. */ }
+    if (mounted.current && sourceTicket.current === ticket) setSourcePanel({ref:proof.ref, missing:true});
+  }
+
+  function source(record: ProductRecord, proof: Proof) {
+    return <button type="button" className="quiet explorer-source"
+      onClick={event => void inspectSource(record, proof, event.currentTarget)}>Source: {proof.ref}</button>;
+  }
+
+  async function saveCorrection() {
+    if (!snapshot || !selected || !correction?.trim() || !proposeCorrection || saving) return;
+    setSaving(true); setMessage('');
+    try {
+      const ok = await proposeCorrection({ product: snapshot.product, id: selected.id, revision: selected.revision, text: correction.trim() });
+      if (!mounted.current) return;
+      if (ok) setCorrection(null);
+      setMessage(ok ? 'Correction proposed. The product record is unchanged.' : 'Couldn’t save the proposal. Your text is still here.');
+    } catch { if (mounted.current) setMessage('Couldn’t save the proposal. Your text is still here.'); }
+    finally { if (mounted.current) setSaving(false); }
+  }
+
+  const title = selected ? selected.label : mode === 'overview' ? 'Product overview' : 'Browse product records';
+  return <section className="pb-product-explorer" aria-labelledby="pb-product-title">
+    <div className="explorer-heading">
+      <h2 id="pb-product-title" ref={heading} tabIndex={-1}>{title}</h2>
+      {!selected && !sourcePanel && mode === 'overview' && <button type="button" className="quiet" ref={browse}
+        onClick={() => setMode('index')}>Browse all records</button>}
+    </div>
+    {unavailable ? <>
+      <p role="alert">Couldn’t read this product. Try again or return to your workspace.</p>
+      <button type="button" onClick={() => { setUnavailable(false); setRetry(retry + 1); focusTitle(); }}>Try again</button>
+    </> : !snapshot ? <p role="status">Reading product records…</p> : null}
+
+    {sourcePanel && <section className="explorer-proof" aria-label="Original source">
+      <h3 ref={sourceHeading} tabIndex={-1}>{sourcePanel.caption ?? 'Original source'}</h3>
+      <p><small>{sourcePanel.ref}</small></p>
+      {sourcePanel.missing ? <p role="alert">This exact source can’t be opened here. No other revision was substituted.</p>
+        : sourcePanel.text === undefined ? <p role="status">Opening the exact source…</p>
+        : <pre tabIndex={0}>{sourcePanel.text}</pre>}
+      <button type="button" className="quiet" onClick={() => {
+        sourceTicket.current++; setSourcePanel(null);
+        requestAnimationFrame(() => (sourceReturn.current?.isConnected ? sourceReturn.current : heading.current)?.focus());
+      }}>Back to product record</button>
+    </section>}
+    {snapshot && mode === 'overview' && !selected && <div className="explorer-summary" hidden={!!sourcePanel}>
+      {summary.map(({key, title, rows}) => <article key={key}>
+        <h3>{title}</h3>
+        {!rows.length ? <p className="explorer-unknown">Not recorded.</p> : <ul>{rows.slice(0, 3).map(({record, proof, basis}, i) => <li key={record.id + proof.ref + i}>
+          <button type="button" className="quiet explorer-record-title" onClick={event => show(record, event.currentTarget)}>{record.label}</button>
+          <p>{proof.text}</p>
+          <small>{basisLabels[basis]}{proofStates[proof.state] ? ' · ' + proofStates[proof.state] : ''}</small>
+          {source(record, proof)}
+        </li>)}</ul>}
+        {rows.length > 3 && <button type="button" className="quiet" onClick={() => setMode('index')}>Browse the remaining records</button>}
+      </article>)}
+    </div>}
+
+    {snapshot && mode === 'index' && !selected && <>
+      <form className="explorer-filter" onSubmit={event => {
+        event.preventDefault(); setFilters(draftFilters); setPages([null]); setLast(null);
+      }}>
+        <label>Search<input value={draftFilters.query} onChange={e => setDraftFilters({...draftFilters, query:e.target.value})}
+          placeholder="Name or alias" maxLength={160} /></label>
+        <label>Type<select value={draftFilters.type} onChange={e => setDraftFilters({...draftFilters, type:e.target.value})}>
+          <option value="">All types</option>{[...new Set([...(index?.facets.types ?? []), ...(draftFilters.type ? [draftFilters.type] : [])])]
+            .map(type => <option key={type} value={type}>{kind(type)}</option>)}
+        </select></label>
+        {!!(index?.facets.cohorts.length || draftFilters.cohort) && <label>Cohort<select value={draftFilters.cohort}
+          onChange={e => setDraftFilters({...draftFilters, cohort:e.target.value})}>
+          <option value="">All cohorts</option>{[...new Set([...(index?.facets.cohorts ?? []), ...(draftFilters.cohort ? [draftFilters.cohort] : [])])]
+            .map(cohort => <option key={cohort}>{cohort}</option>)}
+        </select></label>}
+        <button type="submit" className="quiet" disabled={busy || !!waiting}>Apply filters</button>
+        <button type="button" className="quiet" disabled={busy || !!waiting}
+          onClick={() => { setDraftFilters(emptyFilters); setFilters(emptyFilters); setPages([null]); setLast(null); }}>Reset filters</button>
+      </form>
+      <div className="explorer-toolbar">
+        <label>Sort<select value={sort} onChange={e => { setSort(e.target.value as Sort); setPages([null]); setLast(null); }}
+          disabled={busy || !!waiting}>
+          {sortOptions.map(([id, label]) => <option value={id} key={id}>{label}</option>)}
+        </select></label>
+        <div aria-label="Applied filters" className="explorer-chips">
+          {(Object.keys(filters) as (keyof Filters)[]).filter(key => filters[key]).map(key =>
+            <button type="button" className="quiet" key={key} disabled={busy || !!waiting} aria-label={`Remove ${key} filter: ${filters[key]}`}
+              onClick={() => {
+                setDraftFilters({...draftFilters, [key]:''}); setFilters({...filters, [key]:''}); setPages([null]); setLast(null);
+              }}>{filters[key]} ×</button>)}
+        </div>
+      </div>
+      {waiting && <p role="alert">Product records changed. Refresh to keep your filters and sort while starting again at page one.
+        <button type="button" className="quiet" onClick={rebase}>Refresh results</button></p>}
+      {page?.state === 'stale' && !waiting && <p role="alert">This page is no longer available.
+        <button type="button" className="quiet" onClick={() => { setPages([null]); setLast(null); }}>Return to page one with these filters</button></p>}
+      <div ref={results} tabIndex={-1} aria-label="Product search results" className="explorer-results">
+        <p role="status">{busy ? 'Checking for changed records…' : !activeRows.length ? 'No records match these filters.'
+          : `Page ${pages.length} · ${activeRows.length} records${next ? ' · more results available' : ''}`}</p>
+        <ul className="explorer-records">
+          {activeRows.map(({record, match}) => <li key={record.id}>
+            <button type="button" data-identity={record.id} className="quiet" aria-current={last === record.id || undefined}
+              disabled={busy || !!waiting} onClick={event => show(record, event.currentTarget)}>
+              <strong>{record.label}</strong>
+              <span>{kind(record.type)} · {record.id}{record.cohort ? ' · ' + record.cohort : ''}{match ? ' · Alias: ' + match : ''}</span>
+            </button>
+          </li>)}
+        </ul>
+      </div>
+      <nav aria-label="Result pages" className="explorer-pages">
+        <button type="button" className="quiet" disabled={pages.length < 2 || busy || !!waiting}
+          onClick={() => void move(pages.slice(0, -1))}>Previous page</button>
+        <button type="button" className="quiet" disabled={!next || busy || !!waiting}
+          onClick={() => { if (next) void move([...pages, next]); }}>Next page</button>
+      </nav>
+      <button type="button" className="quiet" disabled={busy} onClick={() => {
+        setMode('overview'); requestAnimationFrame(() => browse.current?.focus());
+      }}>Back to overview</button>
+    </>}
+
+    {selected && <article className="explorer-detail" hidden={!!sourcePanel}>
+      <p><small>{kind(selected.type)} · {selected.id} · Revision {selected.revision}</small></p>
+      <dl>{perspectives.map(perspective => <div key={perspective}>
+        <dt>{basisLabels[perspective]}</dt>
+        <dd>{selected.perspectives[perspective].evidence.length ? selected.perspectives[perspective].evidence.map((proof, i) =>
+          <div key={proof.ref + i}><p>{proof.text}</p>{proofStates[proof.state] && <small>{proofStates[proof.state]}</small>}{source(selected, proof)}</div>)
+          : 'Not recorded.'}</dd>
+      </div>)}</dl>
+      {proposeCorrection && (correction === null
+        ? <button type="button" className="quiet" onClick={() => setCorrection('')}>Propose a correction</button>
+        : <form onSubmit={event => { event.preventDefault(); void saveCorrection(); }}>
+          <label>Proposed correction<textarea value={correction} maxLength={2000} rows={3} required
+            onChange={e => setCorrection(e.target.value)} /></label>
+          <button type="submit" disabled={saving || !correction.trim()}>Save proposal for review</button>
+          <button type="button" className="quiet" disabled={saving} onClick={() => setCorrection(null)}>Cancel</button>
+        </form>)}
+      {message && <p role="status">{message}</p>}
+      <button type="button" className="quiet" disabled={saving} onClick={back}>Back to {mode === 'overview' ? 'overview' : 'results'}</button>
+    </article>}
+    {!selected && !sourcePanel && <button type="button" className="quiet" disabled={busy} onClick={onClose}>Return to workspace</button>}
+  </section>;
+}

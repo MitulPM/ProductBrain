@@ -147,6 +147,10 @@ def main(binary):
         assert invoke(binary, "overview") == overview, "Explorer receipts changed across app restart."
         print("Installed explorer fixture: two cohorts, aliased name on page two, exact incomparable revisions, focus and scope restored; link and withdrawal receipts survived restart.")
         print("Installed overview fixture: sparse and populated perspectives remained scoped after same-name product switch and a late reply.")
+        explorer = invoke(binary, "product-explorer-ui")
+        assert explorer["state"] == "product_explorer_ui", explorer
+        assert all(explorer["report"][key] is True for key in ("verified", "sparseSafe", "scoped", "focus", "rebase")), explorer
+        print("Installed explorer: 10,000 disposable records, scoped alias, exact page-two inspection, restored focus and explicit snapshot rebase.")
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
             "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True, "rejected_root_recovered":True,
                                              "draft_unchanged":True}

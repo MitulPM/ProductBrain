@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
 import { EvidenceReader } from './evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
+import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
 import { matchScoped, type Lookup } from './command-search';
@@ -82,10 +83,23 @@ function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
   </section>;
 }
 
+function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
+  const [fallback, setFallback] = useState(false);
+  const fallbackButton = useRef<HTMLButtonElement>(null);
+  if (fallback) return <ProductOverview closeLabel="Back to product overview" onClose={() => {
+    setFallback(false);
+    requestAnimationFrame(() => fallbackButton.current?.focus());
+  }} />;
+  return <>
+    <ProductExplorer expectedProduct={surface.product.product} onClose={surface.goBack} />
+    <button type="button" className="quiet" ref={fallbackButton} onClick={() => setFallback(true)}>Browse source folders and detailed views</button>
+  </>;
+}
+
 function renderLocalSurface(surface: WorkspaceSurface) {
   if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor /></>;
   if (surface.route.destination === 'product') {
-    return surface.route.object ? <RequestedProduct surface={surface} /> : <ProductOverview onClose={surface.goBack} />;
+    return surface.route.object ? <RequestedProduct surface={surface} /> : <LocalProduct key={surface.product.product} surface={surface} />;
   }
   return surface.route.object
     ? <RequestedEvidence surface={surface} />

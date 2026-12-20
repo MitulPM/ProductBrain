@@ -21,7 +21,7 @@ type Result = { state: 'overview'; scope: string; request: string; product: stri
 const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
   inapplicable: 'Not applicable', missing: 'Not recorded', mixed: 'Mixed evidence' };
 
-export function ProductOverview({ onClose, preview = false }: { onClose: () => void; preview?: boolean }) {
+export function ProductOverview({ onClose, preview = false, closeLabel }: { onClose: () => void; preview?: boolean; closeLabel?: string }) {
   const [scope, setScope] = useState(preview ? 'fixture-a' : 'current');
   const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
   const [error, setError] = useState(false);
@@ -84,6 +84,6 @@ export function ProductOverview({ onClose, preview = false }: { onClose: () => v
       </>}
     {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
     {!preview && <SourceDiscovery />}
-    <button className="quiet" onClick={onClose}>{preview ? 'Back' : 'Return to draft'}</button>
+    <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>
   </section>;
 }
