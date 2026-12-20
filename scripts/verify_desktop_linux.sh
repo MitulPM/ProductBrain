@@ -115,6 +115,26 @@ python_bin="$(command -v python)"
 )
 }
 
+# Opt-in qualification; an absent desktop accessibility capability is not a pass.
+smoke_ordinary_gui() {
+local work="$RUNNER_TEMP/PB ordinary GUI"
+local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
+local executable
+executable="$(command -v productbrain)"
+mkdir -p "$work"/{home,cache,data,config,run,tmp}
+chmod 700 "$work/run"
+(
+  cd "$work"
+  timeout --kill-after=5s 95s sudo unshare --net -- sudo -u "$USER" env \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+      env TMPDIR="$work/tmp" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+      /usr/bin/python3 -u "$driver" "$executable"
+)
+}
+
 smoke_draft() {
 set -euo pipefail
 # Isolate the no-marker denial sweep from the read-only fixtures, so a cold
@@ -216,6 +236,16 @@ printf '::endgroup::\n::group::Installed full workspace replay\n'
 time smoke_qualification
 printf '::endgroup::\n'
 
+ordinary_status=0
+if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+  printf '::group::Optional ordinary installed GUI qualification\n'
+  time smoke_ordinary_gui || ordinary_status=$?
+  if [[ "$ordinary_status" == 77 ]]; then
+    echo '::warning::Ordinary GUI qualification unverified: required AT-SPI capability is absent.'
+  fi
+  printf '::endgroup::\n'
+fi
+
 baseline_status=0
 wait "$baseline_pid" || baseline_status=$?
 trap - EXIT
@@ -226,3 +256,8 @@ test "$baseline_status" -eq 0
 printf '::group::Upgrade, uninstall, rollback, wrong architecture and missing WebView\n'
 time rehearse
 printf '::endgroup::\n'
+
+# Preserve the core rollback evidence even if this opt-in experiment fails.
+if [[ "$ordinary_status" != 0 && "$ordinary_status" != 77 ]]; then
+  exit "$ordinary_status"
+fi

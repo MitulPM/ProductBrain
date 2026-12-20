@@ -61,10 +61,11 @@ type ReaderProps = {
   onClose: () => void; returnLabel?: string; citation?: EvidenceLocator;
   correction?: EvidenceLocator; expectedSource?: string;
   onOpened?: (source: OpenedEvidence) => void; readOnly?: boolean; onPin?: (pin: PinnedEvidence) => void;
+  onCompareSavedCase?: (locator: PinnedEvidence) => void; compareUnavailable?: string;
 };
 
 export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citation: initial, correction, expectedSource,
-  onOpened, readOnly = false, onPin }: ReaderProps) {
+  onOpened, readOnly = false, onPin, onCompareSavedCase, compareUnavailable }: ReaderProps) {
   const headingId = useId(), comparisonId = useId();
   const citationInput = useRef<HTMLInputElement>(null);
   const readerHeading = useRef<HTMLHeadingElement>(null);
@@ -186,6 +187,12 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
         onPin({ reference:source.reference, sourceId:source.source_id,
           start:target.startLine ?? null, end:target.endLine ?? null });
       }}>Pin this reference for this session</button>}
+      {onCompareSavedCase && <button type="button" className="quiet" disabled={pending} onClick={() => {
+        const {source,target}=passage;
+        onCompareSavedCase({reference:source.reference,sourceId:source.source_id,
+          start:target.startLine??null,end:target.endLine??null});
+      }}>Compare with a saved case</button>}
+      {compareUnavailable && <p>{compareUnavailable}</p>}
       {passage.source.prior && <button className="quiet" disabled={pending}
         onClick={() => void compare('before')}>Compare with previous revision</button>}
       {correction && passage.source.reference === initial?.reference && <button className="quiet" disabled={pending}

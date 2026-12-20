@@ -63,8 +63,8 @@ try {
           if(fixture.mode==='missing')return {state:'missing'};
           if(fixture.mode==='damaged')return {state:'damaged'};
           if(fixture.mode==='slow')await new Promise(resolve=>{fixture.unblock=resolve;});
-          return {state:'passage',passage:{reference:fixture.mode==='substitute'?'e'.repeat(32)+'#text':ids.reference,
-            source_id:'original',caption:'Review memo',bytes:btoa(denied),lines:3}};
+          return {state:'passage',passage:{reference:fixture.mode==='substitute'?'e'.repeat(32)+'#text':fixture.mode==='manual'?args.value.reference:ids.reference,
+            source_id:['crossed-source','manual'].includes(fixture.mode)?'new-source':'original',caption:'Review memo',bytes:btoa(denied),lines:3}};
         }
         fixture.writes++;
         throw new Error('Unexpected effect');
@@ -149,6 +149,68 @@ try {
     await page.waitForTimeout(50);
     assert.equal(await quote.count(),0);
     assert.equal(await page.evaluate(()=>window.fixture.draftReads),1);
+    assert.equal(await page.evaluate(()=>window.fixture.writes),0);
+    const inspect=page.getByRole('button',{name:'Inspect evidence',exact:true});
+    const evidence=page.getByRole('region',{name:'Evidence workspace'});
+    const compare=evidence.getByRole('button',{name:'Compare with a saved case',exact:true});
+    async function inspectExact() {
+      await mode('present');
+      await inspect.press('Enter');
+      await evidence.getByRole('button',{name:'Open a citation or attach a file'}).press('Enter');
+      await evidence.getByLabel('Citation',{exact:true}).fill(reference);
+      await evidence.getByLabel('First line',{exact:true}).fill('2');
+      await evidence.getByLabel('Last line',{exact:true}).fill('2');
+      await evidence.getByRole('button',{name:'Open citation',exact:true}).press('Enter');
+      await evidence.locator('pre').waitFor();
+    }
+    async function enterReviewWithSource() {
+      await inspectExact();
+      await compare.press('Enter');
+      await heading.waitFor();
+      assert.equal(await choice.inputValue(),'');
+      assert.equal(await submit.isDisabled(),true);
+      assert.equal(await quote.count(),0);
+      assert.deepEqual(await review.getByLabel('Exact citation').inputValue(),reference);
+      assert.equal(await review.getByLabel('First line (optional)').inputValue(),'2');
+      assert.equal(await review.getByLabel('Last line (optional)').inputValue(),'2');
+      assert.equal(await evidence.count(),0);
+      await choice.selectOption('e'.repeat(32));
+    }
+    async function closeTransferred() {
+      await review.getByRole('button',{name:'Return to draft',exact:true}).press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Inspect evidence');
+      assert.equal(await evidence.count(),0);
+    }
+    await enterReviewWithSource();
+    await mode('present');
+    await submit.press('Enter');
+    await quote.waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',reviewIdentity],['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],['read_draft',reviewIdentity],
+    ]);
+    await closeTransferred();
+
+    await enterReviewWithSource();
+    await mode('crossed-source');
+    await submit.press('Enter');
+    await review.getByRole('alert').filter({hasText:'No other source or revision was opened.'}).waitFor();
+    assert.equal(await quote.count(),0);
+    assert.equal(await page.evaluate(()=>window.fixture.draftReads),1);
+    await mode('manual');
+    const alternative='f'.repeat(32)+'#text';
+    await review.getByLabel('Exact citation').fill(alternative);
+    await submit.press('Enter');
+    await quote.waitFor();
+    await review.getByText(alternative,{exact:true}).waitFor();
+    await closeTransferred();
+
+    await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').fill('Unsent draft edit');
+    await inspectExact();
+    assert.equal(await compare.count(),0);
+    await evidence.getByText('Save the draft before comparing this source with a case.').waitFor();
+    await evidence.getByRole('button',{name:'Return to evidence list',exact:true}).press('Escape');
+    await evidence.getByRole('button',{name:'Return to draft',exact:true}).press('Enter');
+    assert.equal(await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').inputValue(),'Unsent draft edit');
     assert.equal(await page.evaluate(()=>window.fixture.writes),0);
     assert.deepEqual(external,[]);
     console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, no mutations/network`);

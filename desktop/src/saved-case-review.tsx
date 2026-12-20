@@ -1,6 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { readExactEvidence } from './evidence';
+import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
 import './saved-case-review.css';
 
@@ -42,16 +43,17 @@ async function sameSavedCase(expected:SavedCaseReviewBasis, selected:SavedCase):
   } catch { return 'unavailable'; }
 }
 
-export function SavedCaseReview({basis,onClose}:{basis:SavedCaseReviewBasis;onClose:()=>void}) {
+export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;onClose:()=>void}) {
   const id=useId();
   const heading=useRef<HTMLHeadingElement>(null), previewHeading=useRef<HTMLHeadingElement>(null);
   const error=useRef<HTMLParagraphElement>(null), selector=useRef<HTMLSelectElement>(null);
   const inputReturn=useRef(false);
   const request=useRef(0);
   const [selected,setSelected]=useState('');
-  const [citation,setCitation]=useState('');
-  const [start,setStart]=useState('');
-  const [end,setEnd]=useState('');
+  const [citation,setCitation]=useState(transferred?.reference??'');
+  const [start,setStart]=useState(transferred?.start?.toString()??'');
+  const [end,setEnd]=useState(transferred?.end?.toString()??'');
+  const [sourceId,setSourceId]=useState(transferred?.sourceId);
   const [message,setMessage]=useState('');
   const [pending,setPending]=useState(false);
   const [preview,setPreview]=useState<Preview>();
@@ -79,7 +81,7 @@ export function SavedCaseReview({basis,onClose}:{basis:SavedCaseReviewBasis;onCl
       const before=await sameSavedCase(basis,row);
       if (operation!==request.current) return;
       if (typeof before==='string'){fail(before);return;}
-      const passage=await readExactEvidence(locator);
+      const passage=await readExactEvidence(locator,sourceId);
       if (operation!==request.current) return;
       if (passage.state!=='passage') {
         setMessage(passage.state==='unavailable'?'Couldn’t reach this citation. Try again.':
@@ -109,12 +111,13 @@ export function SavedCaseReview({basis,onClose}:{basis:SavedCaseReviewBasis;onCl
           {basis.body.cases.map((row,index)=><option key={row.id} value={row.id}>{row.name ? (basis.body.cases.some(other=>other.id!==row.id&&other.name===row.name) ? `${row.name} · Case ${index+1}` : row.name) : `Case ${index+1}`}</option>)}
         </select></label>
         <label>Exact citation<input maxLength={37} value={citation}
-          onChange={event=>{clear();setCitation(event.target.value);}} placeholder="version#text" /></label>
+          onChange={event=>{clear();setSourceId(undefined);setCitation(event.target.value);}} placeholder="version#text" /></label>
+        {sourceId&&<p>Editing the citation or range starts a fresh exact lookup.</p>}
         <div className="evidence-range">
           <label>First line (optional)<input type="number" min={1} max={20000} value={start}
-            onChange={event=>{clear();setStart(event.target.value);}} /></label>
+            onChange={event=>{clear();setSourceId(undefined);setStart(event.target.value);}} /></label>
           <label>Last line (optional)<input type="number" min={1} max={20000} value={end}
-            onChange={event=>{clear();setEnd(event.target.value);}} /></label>
+            onChange={event=>{clear();setSourceId(undefined);setEnd(event.target.value);}} /></label>
         </div>
         <button type="submit" disabled={!selected || !citation.trim()}>Read case and citation</button>
       </fieldset>

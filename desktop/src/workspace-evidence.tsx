@@ -1,10 +1,12 @@
 import React, { useCallback, useRef, useState } from 'react';
 import { EvidenceLibrary, type EvidenceLibraryProps, type EvidenceLocator, type EvidenceSnapshot } from './evidence-library';
 import { locatorKey } from './evidence-library-model';
+import type { PinnedEvidence } from './read-first-canvas-model';
 import { EvidenceReader, readExactEvidence, type OpenedEvidence } from './evidence';
 
 type Props = {
   product: string; onReturn: () => void; callerLabel: string; citation?: EvidenceLocator; expectedSource?: string;
+  onCompareSavedCase?: (locator:PinnedEvidence)=>void; compareUnavailable?: string;
 };
 
 const limit = 32;
@@ -15,7 +17,7 @@ export function WorkspaceEvidence(props: Props) {
   return <OwnerEvidence key={JSON.stringify([props.product,props.expectedSource ?? null,props.citation ?? null])} {...props} />;
 }
 
-function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSource }: Props) {
+function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSource, onCompareSavedCase, compareUnavailable }: Props) {
   const [snapshot, setSnapshot] = useState<EvidenceSnapshot>();
   const known = useRef(new Map<string, OpenedEvidence>());
   const register = useCallback((source: OpenedEvidence) => {
@@ -51,9 +53,10 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
   return <EvidenceLibrary authorityKey={product} snapshot={snapshot}
     scopeLabel="Only sources opened or attached here. Up to 32, for this view only."
     refresh={snapshot ? refresh : undefined} initialCitation={citation} callerLabel={callerLabel} onReturn={onReturn}
-    renderReader={({ citation: target, correction, onClose, returnLabel }) => <EvidenceReader
+    renderReader={({ citation: target, correction, onClose, returnLabel, refreshing }) => <EvidenceReader
       citation={target} correction={correction}
       expectedSource={expectedSource ?? (target ? known.current.get(locatorKey(target))?.source_id : undefined)}
+      onCompareSavedCase={refreshing ? undefined : onCompareSavedCase} compareUnavailable={compareUnavailable}
       readOnly={Boolean(citation)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />;
 }
 

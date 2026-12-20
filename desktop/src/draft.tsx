@@ -38,6 +38,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const packetField = useRef<HTMLTextAreaElement>(null);
   const packetTitle = useRef<HTMLHeadingElement>(null);
   const [reviewOpen,setReviewOpen]=useState(false);
+  const [reviewCitation,setReviewCitation]=useState<PinnedEvidence>();
   const reviewReturn=useRef<InteractionReturn | undefined>(undefined);
   const reviewButton=useRef<HTMLButtonElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -212,6 +213,20 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const selected = body.cases.find(row => row.id === body.active_case);
   if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
   const dirty = JSON.stringify(body) !== JSON.stringify(draft.body);
+  const canReview=Boolean(evidenceLibrary && draft.revision>0 && draft.receipt && !dirty && !saving && !preparing && !canvasBusy);
+  const explainReviewUnavailable=evidenceLibrary && !canReview
+    ? (dirty || draft.revision<1 ? 'Save the draft before comparing this source with a case.' : 'Return to the draft before comparing this source.')
+    : undefined;
+  function compareOpenedCitation(locator:PinnedEvidence) {
+    if (!canReview || !evidenceOpen) return;
+    const frame=evidenceReturn.current;
+    reviewReturn.current=frame && {...frame,preferredField:undefined};
+    evidenceReturn.current=undefined;
+    // Close the old reader; returning must not redisplay a quote that the review may reject.
+    setEvidenceOpen(false);
+    setReviewCitation(locator);
+    setReviewOpen(true);
+  }
   return <div className="draft" ref={draftRoot}>
     <div hidden={evidenceOpen || overviewOpen || reviewOpen} onFocus={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
@@ -249,7 +264,8 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(undefined); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     {evidenceLibrary && draft.revision>0 && draft.receipt && <button type="button" className="quiet" ref={reviewButton}
-      disabled={saving || preparing || dirty || canvasBusy} onClick={event=>{
+      disabled={!canReview} onClick={event=>{
+        setReviewCitation(undefined);
         reviewReturn.current=captureInteractionReturn(event.currentTarget);
         setReviewOpen(true);
       }}>Review saved case</button>}
@@ -263,11 +279,14 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
         context={`Saved case · Revision ${investigation.revision} · No linked evidence · No agent launched or billed`}
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
-    {reviewOpen && <SavedCaseReview basis={draft} onClose={()=>setReviewOpen(false)} />}
-    {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" /> :
+    {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
+    {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft"
+      onCompareSavedCase={canReview ? compareOpenedCitation : undefined} compareUnavailable={explainReviewUnavailable} /> :
       <EvidenceReader onClose={closeEvidence}
         citation={exactReopen ? { reference:exactReopen.reference, startLine:exactReopen.start ?? undefined, endLine:exactReopen.end ?? undefined } : undefined}
         expectedSource={exactReopen?.sourceId} readOnly={Boolean(exactReopen)}
+        onCompareSavedCase={canReview && !exactReopen ? compareOpenedCitation : undefined}
+        compareUnavailable={!exactReopen ? explainReviewUnavailable : undefined}
         onPin={readFirst && !exactReopen ? locator => {
           setPinned({product:draft.product, draft:draft.draft, revision:draft.revision,
             caseId:canvasCase ?? draft.body.active_case, locator});

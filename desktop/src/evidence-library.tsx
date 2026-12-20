@@ -15,7 +15,7 @@ export type EvidenceLibraryProps = {
   snapshot?: EvidenceSnapshot;
   refresh?: (signal: AbortSignal) => Promise<RefreshResult>;
   initialCitation?: EvidenceLocator;
-  renderReader: (props: { citation?: EvidenceLocator; correction?: EvidenceLocator; onClose: () => void; returnLabel: string }) => React.ReactNode;
+  renderReader: (props: { citation?: EvidenceLocator; correction?: EvidenceLocator; onClose: () => void; returnLabel: string; refreshing: boolean }) => React.ReactNode;
   onOpenCase?: (link: EvidenceCaseLink) => void;
   onReturn?: () => void;
   callerLabel?: string;
@@ -196,7 +196,7 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
         {renderReader({
           citation: selected && {reference:selected.reference, startLine:selected.startLine, endLine:selected.endLine},
           correction: correction ? { reference: correction } : undefined,
-          onClose: closeReader, returnLabel: readerLabel,
+          onClose: closeReader, returnLabel: readerLabel, refreshing:refreshState==='pending',
         })}
       </React.Fragment>
       {row?.cases?.length ? <section className="evidence-library__linked" aria-label="Linked cases">
