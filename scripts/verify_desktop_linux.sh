@@ -98,6 +98,8 @@ python_bin="$(command -v python)"
 
 smoke_draft() {
 set -euo pipefail
+local draft_timeout=105
+if [[ -n "${PB_CODEX_FIXTURE_EXE:-}" ]]; then draft_timeout=220; fi
 work="$RUNNER_TEMP/PB draft"
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
@@ -106,12 +108,12 @@ driver="$PWD/scripts/smoke_linux_draft.py"
 python_bin="$(command -v python)"
 (
   cd "$work"
-  timeout 105s sudo unshare --net -- sudo -u "$USER" env \
+  timeout "${draft_timeout}s" sudo unshare --net -- sudo -u "$USER" env \
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
     dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-      env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
+      env TMPDIR="$work/tmp" PB_CODEX_FIXTURE_EXE="${PB_CODEX_FIXTURE_EXE:-}" "$python_bin" "$driver" "$executable"
 )
 }
 

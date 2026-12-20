@@ -1,9 +1,9 @@
 name: Linux desktop development smoke
 on:
   push:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
 permissions:
   contents: read
 jobs:
@@ -40,6 +40,20 @@ jobs:
           npm ci --prefer-offline
           npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
+      - name: Prepare pinned Codex for the synthetic host qualification
+        if: github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host'
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/productbrain-codex-host"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          "$native" --version
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
       - name: Verify the installed app and rehearse pinned rollback
         shell: bash
         run: bash scripts/verify_desktop_linux.sh

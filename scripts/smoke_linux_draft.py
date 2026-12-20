@@ -10,6 +10,7 @@ from time import monotonic, sleep
 from smoke_linux_workspace import report as live_report
 from smoke_linux_mcp import run as mcp_cli
 from smoke_linux_skill import run as installed_skill
+from smoke_linux_codex import run as installed_codex
 
 MARKER = "PRODUCTBRAIN_DRAFT "
 
@@ -227,6 +228,13 @@ def main(binary):
         assert not owner.exists(), "CLI owner did not release its workspace before MCP verification."
         mcp_cli(binary,root)
         installed_skill(binary,root)
+        host = os.environ.get("PB_CODEX_FIXTURE_EXE")
+        if host:
+            deadline = monotonic() + 10
+            while owner.exists() and monotonic() < deadline:
+                sleep(.05)
+            assert not owner.exists(), "MCP fixture owner lifetime overlapped actual-host qualification."
+            installed_codex(binary, root, host)
     finally:
         marker.unlink()
 
