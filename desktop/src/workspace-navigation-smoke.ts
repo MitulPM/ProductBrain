@@ -1,3 +1,4 @@
+import {verifyMeasurementFixture} from './measurement-fixture-smoke';
 import { invoke } from '@tauri-apps/api/core';
 const enabledButton = (label: string) => [...document.querySelectorAll('button')].find(
   node => !node.disabled && !node.closest('[hidden]') && node.textContent?.trim() === label);
@@ -47,6 +48,9 @@ export async function verifyFixtureNavigation() {
     evidence.click();
     step = 'return';
     await until(() => outlet.innerText.includes('Guest access notes'));
+    step = 'measurement';
+    await verifyMeasurementFixture();
+    step = 'return';
     (await until(() => enabledButton('Back'))).click();
     await until(() => document.activeElement === evidence && outlet.scrollTop === savedScroll);
     if (choice.value !== 'annual-renewal') throw Error('Selection lost.');

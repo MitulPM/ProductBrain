@@ -3,13 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import './start.css';
 import { NativeWorkspaceShell } from './native-workspace-shell';
-import { WorkspaceNavigationFixture } from './workspace-navigation-fixture';
 import { CommandSearchFixture } from './command-search-fixture';
 import { verifyFixtureNavigation } from './workspace-navigation-smoke';
 import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark } from './start-choices';
 import { OnboardingFlow } from './onboarding-flow';
+const WorkspaceNavigationFixture = React.lazy(() => import('./workspace-navigation-fixture')
+  .then(module => ({ default: module.WorkspaceNavigationFixture })));
+
 const ProductExplorerFixture = React.lazy(() => import('./product-explorer-fixture')
   .then(module => ({ default: module.ProductExplorerFixture })));
 
@@ -101,7 +103,7 @@ function FirstLaunch() {
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (productFixture) return <React.Suspense fallback={null}><ProductExplorerFixture /></React.Suspense>;
   if (searchFixture) return <CommandSearchFixture />;
-  if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><WorkspaceNavigationFixture /></main>;
+  if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><React.Suspense fallback={null}><WorkspaceNavigationFixture /></React.Suspense></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
   return (
     <main className={opened ? "welcome-shell welcome-shell--workspace" : "welcome-shell"}>

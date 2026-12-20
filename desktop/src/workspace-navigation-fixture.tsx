@@ -1,3 +1,4 @@
+import {MeasurementAcceptanceFixture} from './measurement-fixture';
 import React, { useState } from 'react';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 
@@ -59,6 +60,7 @@ function fixtureSurface(surface: WorkspaceSurface) {
     <h2>Guest access notes</h2>
     <p>Fictional evidence · {surface.route.object ?? 'source catalog'} · revision {surface.product.revision}</p>
     <blockquote>Guest comments don’t add paid seats. An explicit upgrade may change the bill.</blockquote>
+    <MeasurementAcceptanceFixture />
   </section>;
 }
 

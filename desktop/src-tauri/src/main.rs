@@ -946,7 +946,7 @@ fn workspace_nav_probe(app: AppHandle) -> bool {
 fn workspace_nav_observed(app: AppHandle, ok: bool, step: String) {
     if !workspace_nav_probe(app.clone()) { return; }
     let stage = match step.as_str() {
-        "fixture" | "buffer" | "scope" | "return" => step.as_str(),
+        "fixture" | "buffer" | "scope" | "return" | "measurement" => step.as_str(),
         _ => "unknown",
     };
     println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"workspace_nav_ui", "verified":ok, "step":stage}));

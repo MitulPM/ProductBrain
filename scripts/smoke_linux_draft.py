@@ -258,6 +258,7 @@ def main(binary):
         navigation = invoke(binary, "workspace-nav-ui")
         assert navigation == {"state":"workspace_nav_ui","verified":True,"step":"return"}, navigation
         print("Installed workspace navigation: two same-name synthetic products kept scope, then selection, focus, scroll and unsaved draft survived return.")
+        print("Installed measurement fixture: WebView table and chart showed +4 percentage points; a missing denominator and a different cohort cleared comparison; keyboard focus reached the table.")
         attention = invoke(binary, "attention-home-ui")
         assert attention == {"state":"attention_home_ui","verified":True,"step":"fallback"}, attention
         print("Installed attention Home: groups, exact citation, stable repeated scan, deferral retained after policy change, and failed coverage keeps saved work.")
