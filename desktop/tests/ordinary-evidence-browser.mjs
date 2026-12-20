@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
@@ -28,6 +28,8 @@ from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff
+from engine.python.check_review_owner import CheckReviewOwner
+from engine.python.build_report_owner import read_build_reports
 from engine.python.overview_api import action as overview
 request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
@@ -37,6 +39,16 @@ elif operation in ('prepare_baseline','approve_baseline','recover_baseline_recei
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'read_local_product_diff':
     result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data)
+elif operation in ('prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks'):
+    result = CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
+elif operation == 'read_build_verification_history':
+    result = read_build_reports(CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32)),data)
+elif operation == 'qualification_canary_runs':
+    from pathlib import Path
+    sys.path.insert(0,str(Path.cwd() / 'tests'))
+    from test_observed_guest_billing import run_disposable_canaries
+    result = run_disposable_canaries(Path(root),ApprovalOwner(root,workspace_identity='1:1',session='a'*32),
+                                     {'product':data['product'],'case_id':data['case_id']},data['check_receipt'])
 elif operation == 'read_overview':
     result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
@@ -62,7 +74,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||(baselineApproval&&baselineOps.has(operation)),
+  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -894,6 +906,70 @@ try{
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
 
     console.log('Ordinary browser approval: no journal before explicit approval, exact evidence/protection, lost reply reused one receipt, durable read.');
+    await button('Review build expectations').click();
+    const checks=page.getByRole('region',{name:'Build expectations',exact:true});
+    await visible(checks.getByText('Baseline 1. Expectations do not verify a build.',{exact:true}));
+    await checks.getByRole('combobox',{name:'Guest comment outcome',exact:true}).selectOption('true');
+    await checks.getByRole('textbox',{name:'Expected paid seats',exact:true}).fill('10');
+    await button('Review build checks').click();
+    await visible(checks.getByRole('heading',{name:'Review these two checks',exact:true}));
+    await assert.rejects(readFile(join(workspace,'reviewed-checks-v1.sqlite3')),{code:'ENOENT'});
+    await button('Approve these checks').focus();await page.keyboard.press('Enter');
+    await visible(checks.getByRole('heading',{name:'Checks approved',exact:true}));
+    await visible(checks.getByText('A build needs two independent proofs: a comment read-back and a billing record.',{exact:true}));
+    const recorded=actions.find(row=>row.operation==='approve_build_checks');
+    assert.equal(recorded.answer.baseline_receipt,result.answer.receipt);
+    assert.equal(recorded.answer.expected_seats,10);
+    assert.equal(recorded.answer.expected_comment,true);
+    const checkReceipt=checks.getByText(recorded.answer.check_receipt,{exact:true});
+    assert.equal(await checkReceipt.isVisible(),false);
+    await button('Show check receipt').press('Enter');
+    await visible(checkReceipt);
+    assert.equal(await button('Hide check receipt').getAttribute('aria-expanded'),'true');
+    await button('Hide check receipt').press('Enter');
+    assert.equal(await checkReceipt.isVisible(),false);
+    const durable=engine('read_build_checks',{product:saved.product,case_id:saved.body.cases[0].id,
+      baseline_receipt:result.answer.receipt,check_receipt:recorded.answer.check_receipt});
+    assert.deepEqual(durable,recorded.answer);
+    await button('Open observed build results').click();
+    await visible(page.getByText('No runs have been recorded for these approved checks.',{exact:true}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open observed build results');
+    // Only the trusted test harness can collect these two fixed disposable runs.
+    // The production renderer never receives or issues this synthetic permission.
+    const measured=engine('qualification_canary_runs',{product:saved.product,case_id:saved.body.cases[0].id,check_receipt:recorded.answer.check_receipt});
+    assert.equal(measured.runs.length,2);
+    await button('Open observed build results').click();
+    const observed=page.getByRole('region',{name:'Observed builds',exact:true});
+    const mismatch=observed.getByRole('region',{name:'Mismatch',exact:true});
+    const pass=observed.getByRole('region',{name:'All checks matched',exact:true});
+    await visible(mismatch.getByText('Matched · Expected Persisted · Observed Persisted',{exact:true}));
+    await visible(mismatch.getByText('Mismatch · Expected 10 · Observed 11',{exact:true}));
+    await visible(pass.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
+    await visible(observed.getByText('One recorded run has a mismatch.',{exact:true}));
+    assert.equal(await observed.getByRole('heading',{level:5}).first().textContent(),'Mismatch');
+    await mismatch.getByRole('button',{name:/Show build details for run/}).click();
+    await visible(mismatch.getByText('Exact build digest',{exact:true}));
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open observed build results');
+
+
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Review build expectations');
+    await button('Review build expectations').click();
+    await visible(checks.getByRole('heading',{name:'Checks approved',exact:true}));
+    assert.equal(await checks.getByRole('textbox',{name:'Expected paid seats',exact:true}).count(),0);
+    assert.equal(actions.filter(row=>row.operation==='approve_build_checks').length,1);
+    await button('Open observed build results').click();
+    await visible(page.getByText('Mismatch · Expected 10 · Observed 11',{exact:true}));
+
+    console.log('Ordinary typed checks: explicit boolean and seat count, no record before approval, exact durable receipt; no fabricated proof, 11-seat mismatch and 10-seat match both visible after reopening.');
+
+    await button('Close observed builds').click();
+    await button('Close build expectations').click();
     await button('Compare with approved baseline').click();
     await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
     await page.keyboard.press('Escape');
