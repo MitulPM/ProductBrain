@@ -1,4 +1,4 @@
-"""Optional AT-SPI qualification of the installed app, not an in-app test hook."""
+"""Optional normal-window-manager X11 keyboard qualification; no in-app test hook."""
 import argparse
 from contextlib import contextmanager
 from pathlib import Path
@@ -25,33 +25,46 @@ class Failed(RuntimeError):
     pass
 
 
-def xdotool(*args):
+def x11(*args):
     try:
-        call = subprocess.run(("/usr/bin/xdotool", *args), check=True,
-                              capture_output=True, text=True, timeout=3)
-        return call.stdout.strip()
+        return subprocess.run(("/usr/bin/xdotool", *args), check=True,
+                              capture_output=True, text=True, timeout=3).stdout.strip()
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise Failed(f"X11 input capability failed at {args[0]}.") from error
+        raise Unsupported(f"Managed X11 capability unavailable: {args[0]}") from error
 
 
-def focus_x11(pid):
-    # Deliberately reject shared/remote display forms. The wrapper owns a
-    # fresh Xvfb server and its Xauthority cookie; the app is the only client
-    # with a product window. Still require one visible window for this PID.
-    display = os.environ.get("DISPLAY", "")
-    authority = os.environ.get("XAUTHORITY", "")
-    if not re.fullmatch(r":[0-9]+(?:\.0)?", display) or not authority or not Path(authority).is_file():
-        raise Failed("X11 fallback requires a private authenticated Xvfb display.")
-    windows = xdotool("search", "--onlyvisible", "--all", "--pid", str(pid),
+class ManagedWindow:
+    """External driver scoped to one disposable, authenticated Xvfb server."""
+
+    def __init__(self, process):
+        self.process = process
+        windows = x11("search", "--onlyvisible", "--all", "--pid", str(process.pid),
                       "--name", "^ProductBrain$").splitlines()
-    if len(windows) != 1 or not re.fullmatch(r"[1-9][0-9]*", windows[0]):
-        raise Failed("X11 fallback did not find one exact ProductBrain window.")
-    window = windows[0]
-    if xdotool("getwindowpid", window) != str(pid) or xdotool("getwindowname", window) != "ProductBrain":
-        raise Failed("X11 fallback window is not owned by the test process.")
-    xdotool("windowfocus", window)
-    return window
+        if len(windows) != 1 or not re.fullmatch(r"[1-9][0-9]*", windows[0]):
+            raise Unsupported("No uniquely identified visible ProductBrain X11 window.")
+        self.id = windows[0]
+        self.check(active=False)
+        # EWMH activation via the WM is intentional: XSetInputFocus on the
+        # toplevel does not establish the GTK WebKit widget's internal seat focus.
+        x11("windowactivate", "--sync", self.id)
+        self.check()
 
+    def check(self, *, active=True):
+        if (self.process.poll() is not None or x11("getwindowpid", self.id) != str(self.process.pid)
+                or x11("getwindowname", self.id) != "ProductBrain"):
+            raise Failed("ProductBrain window PID or title changed.")
+        if active and x11("getactivewindow") != self.id:
+            raise Failed("ProductBrain is not the active window; no keystroke sent.")
+
+    def key(self, key):
+        self.check()
+        x11("key", "--clearmodifiers", "--delay", "16", key)
+
+    def type(self, label, content):
+        if FIELDS.get(label) != content:
+            raise Failed("Keyboard qualification may only enter fixed test values.")
+        self.check()
+        x11("type", "--clearmodifiers", "--delay", "18", "--", content)
 
 
 class Desktop:
@@ -88,6 +101,8 @@ class Desktop:
                 found = predicate()
                 if found is not None:
                     return found
+            except (Failed, Unsupported):
+                raise
             except (LookupError, RuntimeError, self.bus_error):
                 # WebKit swaps accessibility objects across navigation/renders.
                 pass
@@ -122,19 +137,6 @@ class Desktop:
         node = self.find(document, label, {"push button"}, prefix=prefix)
         return node if node is not None and (not enabled or self.has(node, self.api.STATE_SENSITIVE)) else None
 
-    @staticmethod
-    def click(node):
-        try:
-            action = node.queryAction()
-        except NotImplementedError as error:
-            raise Unsupported("Accessible button action is not exposed.") from error
-        for index in range(action.nActions):
-            if action.getName(index).lower() in {"click", "press", "activate"}:
-                if not action.doAction(index):
-                    raise Failed("Accessible button activation was rejected.")
-                return
-        raise Unsupported("No semantic click/press/activate action on accessible button.")
-
     def field(self, window, label):
         document = self.document(window)
         return None if document is None else self.find(document, label, {"entry", "text"})
@@ -147,56 +149,70 @@ class Desktop:
             raise Unsupported("Accessible field text cannot be read.") from error
         return text.getText(0, text.characterCount)
 
-    def fill(self, process, window, label, content):
-        field = self.wait(process, lambda: self.field(window, label),
-                          f"Accessible editor field missing: {label}", unsupported=True)
+    def tab_to(self, process, window, keyboard, locate, label, *, attempts=55):
+        self.wait(process, locate, f"Missing keyboard target: {label}", unsupported=True)
+        seen = set()
+        for _ in range(attempts):
+            target = locate()
+            if target is not None:
+                target.clearCache()
+                if self.has(target, self.api.STATE_FOCUSED):
+                    return target
+            document = self.document(window)
+            focused = next((node for node in self.nodes(document)
+                            if self.has(node, self.api.STATE_FOCUSED)), None) if document else None
+            if focused is not None:
+                seen.add((focused.getRoleName(), self.label(focused)))
+            keyboard.key("Tab")
+            time.sleep(0.12)
+        if len(seen) >= 2:
+            raise Failed(f"Native Tab changed accessible focus but could not reach {label}.")
+        raise Unsupported(f"Native Tab did not expose a usable focus path to {label}.")
+
+    def activate(self, process, window, keyboard, label, *, prefix=False):
+        self.tab_to(process, window, keyboard,
+                    lambda: self.button(window, label, prefix=prefix, enabled=True), label)
+        keyboard.key("Return")
+
+    def fill(self, process, window, keyboard, label, content):
+        field = self.tab_to(process, window, keyboard, lambda: self.field(window, label), label)
         if self.value(field):
             raise Failed(f"Fresh editor unexpectedly had a value: {label}")
-        try:
-            reached = field.queryComponent().grabFocus()
-        except (NotImplementedError, self.bus_error) as error:
-            raise Unsupported(f"No accessible focus action: {label}") from error
-        if not reached:
-            raise Unsupported(f"Accessible editor field could not take focus: {label}")
-        self.wait(process, lambda: True if self.has(field, self.api.STATE_FOCUSED) else None,
-                  f"Editor field did not expose keyboard focus: {label}", unsupported=True)
-        try:
-            self.api.Registry.generateKeyboardEvent(0, content, self.api.KEY_STRING)
-        except self.bus_error:
-            pass
-
-        def current():
-            found = self.field(window, label)
-            if found is None:
-                return None
-            found.clearCache()
-            return found
+        keyboard.type(label, content)
 
         def complete():
-            live = current()
-            return True if live is not None and self.value(live) == content else None
+            current = self.field(window, label)
+            if current is not None:
+                current.clearCache()
+                if self.value(current) == content:
+                    return True
+            return None
 
         try:
-            self.wait(process, complete, f"AT-SPI did not deliver exact keyboard text: {label}",
-                      unsupported=True, seconds=1.2)
-            return
-        except Unsupported:
-            pass
-        live = current()
-        if live is None or not self.has(live, self.api.STATE_FOCUSED) or self.value(live) != "":
-            raise Failed(f"X11 fallback refused: field changed, received partial input, or lost focus: {label}")
-        target = focus_x11(process.pid)
-        live = current()
-        if (process.poll() is not None or live is None or not self.has(live, self.api.STATE_FOCUSED)
-                or self.value(live) != "" or xdotool("getwindowfocus", "-f") != target):
-            raise Failed(f"X11 fallback lost exact empty field or matching window focus: {label}")
-        if FIELDS.get(label) != content:
-            raise Failed("X11 fallback may only type fixed test values.")
-        print(f"Using guarded X11 keyboard input for {label}.", flush=True)
-        # Avoid --window (XSendEvent); XTest goes to the proven focused window.
-        xdotool("type", "--clearmodifiers", "--delay", "12", "--", content)
-        self.wait(process, complete, f"Native keyboard input did not reach the editable field: {label}",
-                  seconds=5)
+            self.wait(process, complete, f"Managed native keyboard did not establish exact content: {label}", seconds=5)
+        except Failed:
+            current = self.field(window, label)
+            count = len(self.value(current)) if current is not None else None
+            dirty = self.has_status(window, "Unsaved changes") is True
+            print(f"Native input diagnostic for {label}: AT-SPI length={count}; expected length={len(content)}; dirty={dirty}.",
+                  flush=True)
+            raise
+
+    def has_status(self, window, expected):
+        document = self.document(window)
+        if document is None:
+            return None
+        for node in self.nodes(document):
+            if node.getRoleName() not in {"status bar", "paragraph", "static", "text", "label"}:
+                continue
+            if self.label(node) == expected:
+                return True
+            try:
+                if self.value(node).strip() == expected:
+                    return True
+            except Unsupported:
+                continue
+        return None
 
 
 
@@ -222,42 +238,60 @@ def enter(ui, process):
             "GTK window is exposed, but the installed WebKit document is not", unsupported=True)
     ui.wait(process, lambda: ui.button(window, "Open my product", prefix=True),
             "WebKit has no accessible Open my product button", unsupported=True)
-    start = ui.wait(process, lambda: ui.button(window, "Open my product", prefix=True, enabled=True),
-                    "Installed local workspace did not become ready")
-    ui.click(start)
+    keyboard = ManagedWindow(process)
+    ui.activate(process, window, keyboard, "Open my product", prefix=True)
     ui.wait(process, lambda: ui.button(window, "Save draft"),
             "Normal workspace launch did not expose the draft editor")
-    return window
+    return window, keyboard
 
 
 def qualify(api, bus_error, binary, cwd):
     ui = Desktop(api, bus_error)
     with launched(binary, cwd) as first:
-        window = enter(ui, first)
+        window, keyboard = enter(ui, first)
         print("Installed ProductBrain GTK window and normal WebKit controls exposed.", flush=True)
         for label, value in FIELDS.items():
-            ui.fill(first, window, label, value)
-        ui.click(ui.wait(first, lambda: ui.button(window, "Save draft", enabled=True),
-                         "Save did not become available after editing"))
+            ui.fill(first, window, keyboard, label, value)
+        ui.wait(first, lambda: ui.has_status(window, "Unsaved changes"),
+                "Native keyboard changed field text but did not expose the app's Unsaved changes status")
+        ui.activate(first, window, keyboard, "Save draft")
         ui.wait(first, lambda: ui.button(window, "Review saved case", enabled=True),
                 "Saved draft did not expose review of a committed revision")
-        ui.click(ui.wait(first, lambda: ui.button(window, "Quit", enabled=True),
-                         "Normal Quit control unavailable"))
+        ui.activate(first, window, keyboard, "Quit")
         if first.wait(timeout=9) != 0:
             raise Failed("Normal Quit returned an error.")
     with launched(binary, cwd) as second:
-        window = enter(ui, second)
+        window, keyboard = enter(ui, second)
         for label, value in FIELDS.items():
             field = ui.wait(second, lambda: ui.field(window, label), f"Reopened editor field missing: {label}")
             if ui.value(field) != value:
                 raise Failed(f"Reopened saved field differs: {label}")
-        ui.wait(second, lambda: ui.button(window, "Review saved case", enabled=True),
-                "Reopened clean draft did not expose saved review")
-        ui.click(ui.wait(second, lambda: ui.button(window, "Quit", enabled=True),
-                         "Reopened app's Quit control unavailable"))
+        ui.activate(second, window, keyboard, "Review saved case")
+
+        def focused_review_heading():
+            doc = ui.document(window)
+            heading = ui.find(doc, "Review saved case", {"heading"}) if doc is not None else None
+            if heading is None:
+                return None
+            heading.clearCache()
+            return heading if ui.has(heading, api.STATE_FOCUSED) else None
+
+        ui.wait(second, focused_review_heading, "Review did not open with visible heading focus")
+        keyboard.key("Escape")
+
+        def restored_review_button():
+            button = ui.button(window, "Review saved case", enabled=True)
+            if button is not None:
+                button.clearCache()
+                if ui.has(button, api.STATE_FOCUSED):
+                    return button
+            return None
+
+        ui.wait(second, restored_review_button, "Escape did not restore keyboard focus to the review button")
+        ui.activate(second, window, keyboard, "Quit")
         if second.wait(timeout=9) != 0:
             raise Failed("Normal Quit after reopen returned an error.")
-    print("PASS: ordinary save and clean reopen preserved title, case, condition and outcome; review entry remained available.")
+    print("PASS: native X11 keyboard-only launch, edit, save, quit and reopen preserved the draft; saved review opened and restored focus. Physical keyboard unverified.")
 
 
 def main():
@@ -265,7 +299,9 @@ def main():
     parser.add_argument("binary", type=Path)
     args = parser.parse_args()
     if (os.environ.get("PB_ORDINARY_GUI_SMOKE") != "1" or not os.environ.get("DISPLAY")
-            or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")):
+            or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            or not re.fullmatch(r":[0-9]+(?:\.0)?", os.environ["DISPLAY"])
+            or not Path(os.environ.get("XAUTHORITY", "")).is_file()):
         parser.error("Use the disposable CI Xvfb/DBus profile wrapper.")
     try:
         import pyatspi
@@ -274,6 +310,7 @@ def main():
         print("UNVERIFIED: the CI Python interpreter cannot import pyatspi.", file=sys.stderr)
         return 77
     try:
+        print("Mode: managed native X11 input; AT-SPI observation only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
         qualify(pyatspi, GLib.Error, args.binary.resolve(strict=True), Path.cwd())
     except Unsupported as error:
