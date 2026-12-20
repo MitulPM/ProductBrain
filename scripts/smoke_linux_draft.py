@@ -246,6 +246,9 @@ def main(binary):
                          "expired":True,"history":True,"approval_refused":True,"rollback":True,
                          "one_effect":True}, reply
         print("Installed reply correlation: interrupted write rolled back, expired and crossed responses denied, one receipt after two replays, authorized history only, intake disabled with request retained.")
+        navigation = invoke(binary, "workspace-nav-ui")
+        assert navigation == {"state":"workspace_nav_ui","verified":True,"step":"return"}, navigation
+        print("Installed workspace navigation: two same-name synthetic products kept scope, then selection, focus, scroll and unsaved draft survived return.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10

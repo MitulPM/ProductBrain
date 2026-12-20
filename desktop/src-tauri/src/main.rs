@@ -251,6 +251,10 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "workspace-nav-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-workspace-nav-smoke';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "material-review-ui" {
             let handle = app.clone();
             tauri::async_runtime::spawn_blocking(move || {
@@ -764,6 +768,24 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+#[tauri::command]
+fn workspace_nav_probe(app: AppHandle) -> bool {
+    app.state::<LaunchState>().draft_smoke == "workspace-nav-ui" && draft_fixture_enabled(&app)
+}
+
+#[tauri::command]
+fn workspace_nav_observed(app: AppHandle, ok: bool, step: String) {
+    if !workspace_nav_probe(app.clone()) { return; }
+    let stage = match step.as_str() {
+        "fixture" | "buffer" | "scope" | "return" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"workspace_nav_ui", "verified":ok, "step":stage}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok { 0 } else { 1 });
 }
 
 #[tauri::command]
@@ -1287,6 +1309,7 @@ fn main() {
         "--draft-smoke-context-packet" => Some("context-packet"),
         "--draft-smoke-investigation-ui" => Some("investigation-ui"),
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
+        "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
         "--draft-smoke-paired-entrances" => Some("paired-entrances"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
@@ -1316,7 +1339,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

@@ -129,3 +129,5 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 @media (forced-colors: active) {
   .welcome-option:has(:checked) { box-shadow: none; }
 }
+
+.welcome-shell--workspace { max-inline-size: 76rem; }

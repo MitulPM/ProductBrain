@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import './start.css';
-import { DraftEditor } from './draft';
+import { NativeWorkspaceShell } from './native-workspace-shell';
+import { WorkspaceNavigationFixture } from './workspace-navigation-fixture';
+import { verifyFixtureNavigation } from './workspace-navigation-smoke';
 import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark, StartChoices, type StartProfile } from './start-choices';
@@ -16,9 +18,15 @@ function FirstLaunch() {
   const [launch, setLaunch] = useState<Launch | null>(null);
   useEffect(installInvestigationSmoke, []);
   const [materialFixture, setMaterialFixture] = useState(false);
+  const [navigationFixture, setNavigationFixture] = useState(false);
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-workspace-nav-smoke') {
+        const allowed = await invoke<boolean>('workspace_nav_probe').catch(() => false);
+        if (active && allowed) setNavigationFixture(true);
+        return;
+      }
       if (location.hash !== '#draft-material-review-smoke') return;
       const reply = await invoke<{ state: string }>('material_review_probe', {
         value: { action: 'preview' },
@@ -76,9 +84,14 @@ function FirstLaunch() {
     return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
   }, [launch]);
 
+  useEffect(() => {
+    if (navigationFixture) void verifyFixtureNavigation();
+  }, [navigationFixture]);
+
+  if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><WorkspaceNavigationFixture /></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
   return (
-    <main className="welcome-shell">
+    <main className={opened && profile === 'blank' ? "welcome-shell welcome-shell--workspace" : "welcome-shell"}>
       <header className="welcome-wordmark"><RecordMark /> ProductBrain</header>
       <section className="welcome-body" aria-labelledby="title">
         {!opened ? <StartChoices value={profile} onChange={setProfile}
@@ -89,7 +102,7 @@ function FirstLaunch() {
           : !opened && <p className="welcome-status" role="status">{launch ? 'Nothing has been imported.' : 'Opening ProductBrain…'}</p>}
         {opened && (profile === 'example'
           ? <aside aria-label="Fictional example"><h2>Guest comments</h2><p>Guests can comment. Existing editors keep their access. A comment must not add a paid seat.</p><small>Fictional example. Nothing is saved.</small></aside>
-          : <DraftEditor />)}
+          : <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} />)}
         {workspace?.phase === 'unavailable' && <p role="alert">{workspace.message}</p>}
         <footer className="welcome-footer">
           {opened
