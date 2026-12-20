@@ -605,6 +605,38 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         check_history()
         compare("The draft keeps the recorded condition and outcome wording.",1,row["outcome"])
         print("Installed comparison/history: disclosed receipt and same saved wording, explicit coverage limits.",flush=True)
+        # Use the exact approved revision before the independently edited
+        # draft below. This is owner-pasted synthetic text, not a Codex reply.
+        pasted = "A newly invited guest can add one comment."
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        ui.activate(process,window,keyboard,"Preview approved implementation packet")
+        ui.activate(process,window,keyboard,"Review pasted wording")
+        ui.wait(process,lambda:text_node("Review pasted wording",{"heading"}),"Pasted wording review did not open")
+        ui.fill(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
+        ui.activate(process,window,keyboard,"Stage wording for review")
+        ui.wait(process,lambda:text_node("Review proposed outcome",{"heading"}),"Pasted wording did not reach review")
+        for value in ("Pasted wording · Not approved","Approved baseline 1",pasted,row["outcome"],protection):
+            require_text(value)
+        private_capture(capture_dir,keyboard,"06-pasted-outcome-review")
+        if ui.button(window,"Use in draft",enabled=True) is not None:
+            raise Failed("The pasted preview exposed a draft write without editor reconciliation.")
+        keyboard.key("Escape")
+        def paste_focus():
+            button=ui.button(window,"Review pasted wording",enabled=True)
+            if button is not None:
+                button.clearCache()
+                if ui.has(button,api.STATE_FOCUSED):
+                    return button
+            return None
+        ui.wait(process,paste_focus,"Pasted review did not restore the exact launcher focus")
+        keyboard.key("Return")
+        ui.wait(process,lambda:text_node("Review proposed outcome",{"heading"}),"Staged wording did not reopen")
+        require_text(pasted)
+        ui.activate(process,window,keyboard,"Back to implementation packet")
+        ui.activate(process,window,keyboard,"Close implementation packet")
+        ui.activate(process,window,keyboard,"Close Product Diff")
+        check_history()
+        print("PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS",flush=True)
         ui.activate(process,window,keyboard,"Return to draft")
         field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
         if ui.value(field)!=row["outcome"]:
