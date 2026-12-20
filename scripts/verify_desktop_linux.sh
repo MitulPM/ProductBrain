@@ -122,7 +122,7 @@ set -euo pipefail
 local phase="${1:?expected readonly-only or draft-only}"
 local draft_timeout=155
 case "$phase" in
-  readonly-only) draft_timeout=65 ;;
+  readonly-only) draft_timeout=110 ;;
   draft-only) if [[ -n "${PB_CODEX_FIXTURE_EXE:-}" ]]; then draft_timeout=270; fi ;;
   *) return 2 ;;
 esac

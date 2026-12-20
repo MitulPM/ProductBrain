@@ -166,6 +166,14 @@ def pre_seed(binary, root):
     assert study == {"state":"completion_counter_replay", **dict.fromkeys(flags, True)}, study
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Study replay opened an ordinary workspace."
     print("Installed packaged local study: off by default, agent and UI qualify once with scoped proof, diagnostics separately, study purge preserves product bytes.")
+    reconsideration = invoke(binary, "aggregate-reconsideration")
+    flags = ("fixture_only", "delta_exact", "comparison_suppressed", "threshold_question_once", "two_episodes",
+             "reasoning_linked", "partial_reset_blocked", "wrong_and_expired_denied", "suspended_history_retained",
+             "no_policy_change")
+    assert reconsideration == {"state":"aggregate_reconsideration_replay", **dict.fromkeys(flags, True)}, reconsideration
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Aggregate replay opened an ordinary workspace."
+    print("Installed packaged aggregate reconsideration: +4pp, one scoped threshold question, two episodes, and no policy write; expired, wrong and partial data denied.")
+
 
 
     connector = invoke(binary, "connector-contract")
@@ -202,6 +210,15 @@ def pre_seed(binary, root):
     assert watched == {"state":"selected_file_watch_replay", **dict.fromkeys(flags, True)}, watched
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Selected file replay opened an ordinary workspace."
     print("Installed selected file fixture: one coalesced update, exact original, scoped missed-event recovery, no symlink, post-revoke or daemon effect.")
+    refused = subprocess.run([binary, "--draft-smoke-durable-connector-sync", "--input=ordinary-workspace"],
+                             capture_output=True, text=True, timeout=12)
+    assert refused.returncode == 2 and MARKER not in refused.stdout, (refused.returncode, refused.stdout)
+    sync = invoke(binary, "durable-connector-sync")
+    flags = ("fixture_only", "atomic_restart", "last_good_retained", "expired_fence_refused",
+             "one_revision", "reply_loss_replay", "account_isolated")
+    assert sync == {"state":"durable_connector_sync_replay", **dict.fromkeys(flags, True)}, sync
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Sync replay opened an ordinary workspace."
+    print("Installed durable sync fixture: truncated page rolled back, fenced stale worker refused, last-good preserved, exact restart across two accounts.")
 
     github = invoke(binary, "github-evidence")
     flags = ("fixture_only", "recorded_consent", "exact_build12", "exact_build13", "ci_not_behavior_proof",
@@ -211,12 +228,26 @@ def pre_seed(binary, root):
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "GitHub replay opened an ordinary workspace."
     print("Installed packaged GitHub replay: fake consent and exact immutable builds, wrong scope denied, revocation leaves portable fallback.")
 
+    notion = invoke(binary, "notion-references")
+    flags = ("fixture_only", "exact_original", "exact_revised", "stable_reference", "ordered_selected_segments",
+             "nested_withheld", "moved_page_denied", "paused_local_exact", "wrong_revision_denied", "revoked_denied")
+    assert notion == {"state":"notion_references_replay", **dict.fromkeys(flags, True)}, notion
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Notion replay opened an ordinary workspace."
+    print("Installed packaged Notion replay: exact selected fixture citations, nested data withheld, retained original through pause, revocation denied.")
+
+    linear = invoke(binary, "linear-intent")
+    flags = ("fixture_only", "exact_original", "edited_attribution", "selected_backlink",
+             "closed_not_deployment", "unauthorized_selection", "inert_prose", "unbound_fallback")
+    assert linear == {"state":"linear_intent_replay", **dict.fromkeys(flags, True)}, linear
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Linear replay opened an ordinary workspace."
+    print("Installed packaged Linear replay: attributed exact versions, selected backlink withdrawal, closed is not deployment, scoped denial and unbound manual fallback.")
+
 
 def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
     if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch"):
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent"):
             denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                     capture_output=True, text=True, timeout=20)
             assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)

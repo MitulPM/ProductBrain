@@ -1744,6 +1744,44 @@ const CONNECTOR_CONTRACT_REPLAY: SealedReplay = SealedReplay {
         "redacted", "explicit_tombstone"],
 };
 
+const NOTION_REFERENCES_REPLAY: SealedReplay = SealedReplay {
+    scenario: "notion-references",
+    engine_arg: "--notion-references-fixture",
+    engine_guard: "PB_NOTION_REFERENCES_FIXTURE",
+    state: "notion_references_replay",
+    required_flags: &["fixture_only", "exact_original", "exact_revised", "stable_reference",
+        "ordered_selected_segments", "nested_withheld", "moved_page_denied", "paused_local_exact",
+        "wrong_revision_denied", "revoked_denied"],
+};
+
+const DURABLE_CONNECTOR_SYNC_REPLAY: SealedReplay = SealedReplay {
+    scenario: "durable-connector-sync",
+    engine_arg: "--durable-connector-sync-fixture",
+    engine_guard: "PB_DURABLE_CONNECTOR_SYNC_FIXTURE",
+    state: "durable_connector_sync_replay",
+    required_flags: &["fixture_only", "atomic_restart", "last_good_retained", "expired_fence_refused",
+        "one_revision", "reply_loss_replay", "account_isolated"],
+};
+
+const AGGREGATE_RECONSIDERATION_REPLAY: SealedReplay = SealedReplay {
+    scenario: "aggregate-reconsideration",
+    engine_arg: "--aggregate-reconsideration-fixture",
+    engine_guard: "PB_AGGREGATE_RECONSIDERATION_FIXTURE",
+    state: "aggregate_reconsideration_replay",
+    required_flags: &["fixture_only", "delta_exact", "comparison_suppressed", "threshold_question_once",
+        "two_episodes", "reasoning_linked", "partial_reset_blocked", "wrong_and_expired_denied",
+        "suspended_history_retained", "no_policy_change"],
+};
+
+const LINEAR_INTENT_REPLAY: SealedReplay = SealedReplay {
+    scenario: "linear-intent",
+    engine_arg: "--linear-intent-fixture",
+    engine_guard: "PB_LINEAR_INTENT_FIXTURE",
+    state: "linear_intent_replay",
+    required_flags: &["fixture_only", "exact_original", "edited_attribution", "selected_backlink",
+        "closed_not_deployment", "unauthorized_selection", "inert_prose", "unbound_fallback"],
+};
+
 fn run_sealed_replay(app: &AppHandle, replay: &SealedReplay) -> Result<serde_json::Value, &'static str> {
     const FAIL: &str = "The disposable packaged replay is unavailable.";
     const LIMIT: u64 = 2048;
@@ -1806,14 +1844,26 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == BUILD_VERIFICATION_REPLAY.scenario {
         return run_sealed_replay(app, &BUILD_VERIFICATION_REPLAY);
     }
+    if scenario == LINEAR_INTENT_REPLAY.scenario {
+        return run_sealed_replay(app, &LINEAR_INTENT_REPLAY);
+    }
     if scenario == GITHUB_EVIDENCE_REPLAY.scenario {
         return run_sealed_replay(app, &GITHUB_EVIDENCE_REPLAY);
     }
     if scenario == COMPLETION_COUNTER_REPLAY.scenario {
         return run_sealed_replay(app, &COMPLETION_COUNTER_REPLAY);
     }
+    if scenario == DURABLE_CONNECTOR_SYNC_REPLAY.scenario {
+        return run_sealed_replay(app, &DURABLE_CONNECTOR_SYNC_REPLAY);
+    }
     if scenario == SELECTED_FILE_WATCH_REPLAY.scenario {
         return run_sealed_replay(app, &SELECTED_FILE_WATCH_REPLAY);
+    }
+    if scenario == NOTION_REFERENCES_REPLAY.scenario {
+        return run_sealed_replay(app, &NOTION_REFERENCES_REPLAY);
+    }
+    if scenario == AGGREGATE_RECONSIDERATION_REPLAY.scenario {
+        return run_sealed_replay(app, &AGGREGATE_RECONSIDERATION_REPLAY);
     }
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
@@ -2148,7 +2198,7 @@ fn run_skill(args: &[std::ffi::OsString]) -> Result<i32, &'static str> {
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.len() != 1 && args.iter().any(|arg|
-        arg == "--draft-smoke-stakeholder-document" || arg == "--draft-smoke-selected-file-watch" || arg == "--draft-smoke-connector-contract") {
+        arg == "--draft-smoke-stakeholder-document" || arg == "--draft-smoke-selected-file-watch" || arg == "--draft-smoke-connector-contract" || arg == "--draft-smoke-durable-connector-sync" || arg == "--draft-smoke-linear-intent") {
         std::process::exit(2);
     }
     if args.first().is_some_and(|arg| arg == "skill") {
@@ -2225,9 +2275,13 @@ fn main() {
         "--draft-smoke-portable-contract" => Some("portable-contract"),
         "--draft-smoke-stakeholder-document" => Some("stakeholder-document"),
         "--draft-smoke-selected-file-watch" => Some("selected-file-watch"),
+        "--draft-smoke-durable-connector-sync" => Some("durable-connector-sync"),
         "--draft-smoke-build-verification" => Some("build-verification"),
         "--draft-smoke-github-evidence" => Some("github-evidence"),
+        "--draft-smoke-notion-references" => Some("notion-references"),
+        "--draft-smoke-linear-intent" => Some("linear-intent"),
         "--draft-smoke-completion-counter" => Some("completion-counter"),
+        "--draft-smoke-aggregate-reconsideration" => Some("aggregate-reconsideration"),
         "--draft-smoke-connector-contract" => Some("connector-contract"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),

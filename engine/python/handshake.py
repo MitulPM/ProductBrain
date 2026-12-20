@@ -30,6 +30,46 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--notion-references-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_NOTION_REFERENCES_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .notion_references_replay import replay
+        else:
+            from notion_references_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--durable-connector-sync-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_DURABLE_CONNECTOR_SYNC_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .durable_connector_sync_replay import replay
+        else:
+            from durable_connector_sync_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--aggregate-reconsideration-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_AGGREGATE_RECONSIDERATION_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .aggregate_reconsideration_replay import replay
+        else:
+            from aggregate_reconsideration_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--linear-intent-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_LINEAR_INTENT_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .linear_intent_replay import replay
+        else:
+            from linear_intent_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
     if sys.argv[1:] == ["--github-evidence-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_GITHUB_EVIDENCE_FIXTURE") != "1":
             return 2

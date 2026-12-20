@@ -23,6 +23,10 @@ class InstalledFixtureDispatch(unittest.TestCase):
             ("--github-evidence-fixture", "PB_GITHUB_EVIDENCE_FIXTURE", "github_evidence_replay"),
             ("--selected-file-watch-fixture", "PB_SELECTED_FILE_WATCH_FIXTURE", "selected_file_watch_replay"),
             ("--connector-contract-fixture", "PB_CONNECTOR_CONTRACT_FIXTURE", "connector_contract_replay"),
+            ("--durable-connector-sync-fixture", "PB_DURABLE_CONNECTOR_SYNC_FIXTURE", "durable_connector_sync_replay"),
+            ("--notion-references-fixture", "PB_NOTION_REFERENCES_FIXTURE", "notion_references_replay"),
+            ("--aggregate-reconsideration-fixture", "PB_AGGREGATE_RECONSIDERATION_FIXTURE", "aggregate_reconsideration_replay"),
+            ("--linear-intent-fixture", "PB_LINEAR_INTENT_FIXTURE", "linear_intent_replay"),
         ]
         with tempfile.TemporaryDirectory() as directory:
             for mode, key, expected in modes:
