@@ -265,6 +265,10 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     timeout_app.exit(2);
                 });
             } else { app.exit(2); }
+        } else if state.draft_smoke == "command-search-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-command-search-smoke';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "workspace-nav-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-workspace-nav-smoke';").is_err() { app.exit(2); }
@@ -803,6 +807,23 @@ fn attention_home_observed(app: AppHandle, ok: bool, step: String) {
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok { 0 } else { 1 });
+}
+
+#[tauri::command]
+fn search_probe(app: AppHandle) -> bool {
+    app.state::<LaunchState>().draft_smoke == "command-search-ui" && draft_fixture_enabled(&app)
+}
+
+#[tauri::command]
+fn search_observed(app: AppHandle, ok: bool, step: String) {
+    if !search_probe(app.clone()) { return; }
+    let stage = match step.as_str() {
+        "shortcut" | "ambiguous" | "return" | "fallback" | "revoke" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"command_search_ui","verified":ok,"step":stage}));
+    let _ = std::io::stdout().flush();
+    app.exit(if ok {0} else {1});
 }
 
 #[tauri::command]
@@ -1359,6 +1380,7 @@ fn main() {
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-attention-home-ui" => Some("attention-home-ui"),
+        "--draft-smoke-command-search-ui" => Some("command-search-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
         "--draft-smoke-paired-entrances" => Some("paired-entrances"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
@@ -1388,7 +1410,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import './start.css';
 import { NativeWorkspaceShell } from './native-workspace-shell';
 import { WorkspaceNavigationFixture } from './workspace-navigation-fixture';
+import { CommandSearchFixture } from './command-search-fixture';
 import { verifyFixtureNavigation } from './workspace-navigation-smoke';
 import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
@@ -20,9 +21,15 @@ function FirstLaunch() {
   useEffect(installInvestigationSmoke, []);
   const [materialFixture, setMaterialFixture] = useState(false);
   const [navigationFixture, setNavigationFixture] = useState(false);
+  const [searchFixture, setSearchFixture] = useState(false);
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-command-search-smoke') {
+        const allowed = await invoke<boolean>('search_probe').catch(()=>false);
+        if (active && allowed) setSearchFixture(true);
+        return;
+      }
       if (location.hash === '#draft-workspace-nav-smoke') {
         const allowed = await invoke<boolean>('workspace_nav_probe').catch(() => false);
         if (active && allowed) setNavigationFixture(true);
@@ -74,6 +81,7 @@ function FirstLaunch() {
     if (navigationFixture) void verifyFixtureNavigation();
   }, [navigationFixture]);
 
+  if (searchFixture) return <CommandSearchFixture />;
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><WorkspaceNavigationFixture /></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
   return (

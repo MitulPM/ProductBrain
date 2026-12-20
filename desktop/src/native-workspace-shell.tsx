@@ -5,13 +5,15 @@ import { EvidenceReader } from './evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
+import { CommandPalette } from './command-palette';
+import { matchScoped, type Lookup } from './command-search';
 import { exactEvidenceRequest } from './workspace-navigation';
 
 type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
 type LocalDraft = {
   product: string;
   revision: number;
-  body: { active_case: string; cases: LocalCase[] };
+  body: { title: string; active_case: string; cases: LocalCase[] };
 };
 type DraftReply = { state: 'draft'; record: LocalDraft } | { state: 'invalid' | 'unavailable' };
 type Passage = { reference: string; source_id: string; caption: string; bytes: string };
@@ -99,6 +101,7 @@ function VerifiedLocalWorkspace() {
   const [identity, setIdentity] = useState<{ product: string; revision: number }>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [prepared, setPrepared] = useState('');
   useEffect(() => {
     let current = true;
     setFailed(false);
@@ -113,15 +116,31 @@ function VerifiedLocalWorkspace() {
     return { product, title: 'Local product', revision: String(identity.revision) };
   }, [identity]);
 
+  const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
+    const saved = await readLocalDraft();
+    if (signal.aborted || saved.product !== scope.product) return [];
+    const title = saved.body.title.trim();
+    return matchScoped(scope, [
+      ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
+      ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
+        ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
+      })),
+    ], query);
+  }, []);
   if (failed) return <div>
     <p role="status">Couldn’t open the local workspace.</p>
     <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
   </div>;
   if (!identity) return <p role="status">Opening the local workspace…</p>;
 
-  return <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
+  return <><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
+    scopeLabel="This local workspace" lookup={lookup} prepare={setPrepared}
+    inspect={row => <p>{row.context}. Open the saved draft in Home to continue.</p>} />
+    {prepared && <aside role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
+      <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
+    <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
     readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Local product' }]}
     render={renderLocalSurface} settings={<section>
       <h2>Workspace settings</h2><p>Local workspace. No account connection is needed.</p>
-    </section>} />;
+    </section>} /></>;
 }

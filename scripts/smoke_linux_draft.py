@@ -253,6 +253,9 @@ def main(binary):
         attention = invoke(binary, "attention-home-ui")
         assert attention == {"state":"attention_home_ui","verified":True,"step":"fallback"}, attention
         print("Installed attention Home: groups, exact citation, stable repeated scan, deferral retained after policy change, and failed coverage keeps saved work.")
+        search = invoke(binary, "command-search-ui")
+        assert search == {"state":"command_search_ui","verified":True,"step":"revoke"}, search
+        print("Installed command search: keyboard shortcut, ambiguous former names, keyboard inspection and query return, native form fallback and revocation clear.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10
