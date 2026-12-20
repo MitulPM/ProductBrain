@@ -117,11 +117,16 @@ python_bin="$(command -v python)"
 
 smoke_draft() {
 set -euo pipefail
-# Each process still has its own watchdog. Allow the cumulative driver
-# enough time to report and enforce all navigational acceptance probes.
+# Read-only UI qualification and durable-workspace checks use different
+# disposable profiles and budgets. Individual process watchdogs are unchanged.
+local phase="${1:?expected readonly-only or draft-only}"
 local draft_timeout=155
-if [[ -n "${PB_CODEX_FIXTURE_EXE:-}" ]]; then draft_timeout=270; fi
-work="$RUNNER_TEMP/PB draft"
+case "$phase" in
+  readonly-only) draft_timeout=65 ;;
+  draft-only) if [[ -n "${PB_CODEX_FIXTURE_EXE:-}" ]]; then draft_timeout=270; fi ;;
+  *) return 2 ;;
+esac
+work="$RUNNER_TEMP/PB $phase"
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 executable="$(command -v productbrain)"
@@ -134,7 +139,7 @@ python_bin="$(command -v python)"
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
     dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-      env TMPDIR="$work/tmp" PB_CODEX_FIXTURE_EXE="${PB_CODEX_FIXTURE_EXE:-}" "$python_bin" -u "$driver" "$executable"
+      env TMPDIR="$work/tmp" PB_CODEX_FIXTURE_EXE="${PB_CODEX_FIXTURE_EXE:-}" "$python_bin" -u "$driver" "$executable" "--$phase"
 )
 }
 
@@ -198,8 +203,10 @@ printf '::group::Installed offline first launch\n'
 time smoke_first_launch
 printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
 time smoke_workspace
+printf '::endgroup::\n::group::Installed read-only UI fixtures\n'
+time smoke_draft readonly-only
 printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
-time smoke_draft
+time smoke_draft draft-only
 printf '::endgroup::\n::group::Installed full workspace replay\n'
 time smoke_qualification
 printf '::endgroup::\n'

@@ -47,14 +47,14 @@ async function verify(root:HTMLElement) {
     root.querySelector('.investigation-preview h3')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
     result.focus=await until(()=>document.activeElement===button('Preview investigation')&&!root.querySelector('.investigation-preview'));
     const paths=[
-      ['disjoint','Different audiences or conditions','Enterprise guests cannot comment.\n'],
-      ['unknown','We can’t establish whether these claims conflict','Some guests cannot comment.\n'],
-      ['same','These claims agree','Annual guests can comment.\n'],
-      ['fallback','Original passages · not compared','Annual guests cannot comment.\n'],
+      ['disjoint','disjoint','Different audiences or conditions','Enterprise guests cannot comment.\n'],
+      ['unknown','unresolved','We can’t establish whether these claims conflict','Some guests cannot comment.\n'],
+      ['same','same','These claims agree','Annual guests can comment.\n'],
+      ['fallback','fallback','Original passages · not compared','Annual guests cannot comment.\n'],
     ] as const;
-    for(const [scenario,heading,excerpt] of paths) {
+    for(const [scenario,reportKey,heading,excerpt] of paths) {
       button('Fixture: '+scenario)?.click();
-      result[scenario]=await until(()=>rendered()?.querySelector('h2')?.textContent===heading && !button('Preview investigation')
+      result[reportKey]=await until(()=>rendered()?.querySelector('h2')?.textContent===heading && !button('Preview investigation')
         && originals().includes(excerpt) && originals().length===2 && !root.querySelector('.investigation-preview'));
     }
     button('Fixture: denied')?.click();

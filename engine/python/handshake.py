@@ -30,6 +30,26 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--grouped-approval-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_GROUPED_APPROVAL_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .grouped_approval_replay import replay
+        else:
+            from grouped_approval_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key, value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--portable-contract-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_PORTABLE_CONTRACT_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .portable_contract_replay import replay
+        else:
+            from portable_contract_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key, value in outcome.items() if key != "state") else 1
     if sys.argv[1:] == ["--dependency-graph-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_DEPENDENCY_GRAPH_FIXTURE") != "1":
             return 2

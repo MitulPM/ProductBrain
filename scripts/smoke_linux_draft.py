@@ -103,44 +103,73 @@ def context_cli(binary, root):
     print("Installed CLI: display-free stdin query, exact JSON response, no grant in argv or diagnostics; truncated/cross-workspace inputs refused and original evidence unchanged.")
 
 
-def main(binary):
+def pre_seed(binary, root):
+    sample = invoke(binary, "sample")
+    assert sample == {"state":"sample", "visible":True, "returned":True, "focus":True, "local_font":True, "storage_recovery":True}, sample
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
+    print("Installed first-launch example: offline font, no workspace seeded, and actual ENOSPC recovery diagnostic.")
+    for compact, phase in [(False, "signature-review-ui"), (True, "signature-review-compact-ui")]:
+        signature = invoke(binary, phase)
+        assert signature["state"] == "signature_review_ui" and signature["compact"] is compact, signature
+        assert signature["verified"] is True and len(signature["report"]) == 9, signature
+        assert all(signature["report"].values()), signature
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Signature fixture created a workspace."
+    print("Installed signature review fixture: four outcomes on desktop and 320px, exact source and focus, stale selection, fixed table, no writer.")
+    relations = invoke(binary, "relationship-graph-ui")
+    assert relations["state"] == "relationship_graph_ui" and relations["verified"] is True, relations
+    assert all(relations["report"][key] is True for key in ("engine", "ordered", "exactSource", "focus", "expanded",
+                                                           "graphParity", "compact", "fallback", "returnFocus")), relations
+    print("Installed relationship replay: stateless packaged dependency trace, exact evidence and focus; bounded graph/list parity and compact fallback.")
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Relationship fixture created a workspace."
+    conflict = invoke(binary, "claim-conflict-ui")
+    assert conflict["state"] == "claim_conflict_ui" and conflict["verified"] is True, conflict
+    assert len(conflict["report"]) == 9 and all(conflict["report"].values()), conflict
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Claim conflict fixture created a workspace."
+    print("Installed claim comparison: exact paired passages, context gate, inspection-only handoff and denial; no workspace writer.")
+    comparison = invoke(binary, "opportunity-comparison-ui")
+    assert comparison["state"] == "opportunity_comparison_ui" and comparison["verified"] is True, comparison
+    assert len(comparison["report"]) == 12 and all(value is True for value in comparison["report"].values()), comparison
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Opportunity comparison fixture created a workspace."
+    print("Installed opportunity comparison fixture: same-name scope, cited brief, observed threshold, no rank/write, desktop and mobile focus.")
+    grouped = invoke(binary, "grouped-approval")
+    assert grouped == {"state":"grouped_approval_replay","fixture_only":True,
+        "stale_bytes":True,"stale_generation":True,"crossed_scope":True,"extra_or_missing_case":True,
+        "denied_no_effect":True,"single_winner":True,"rollback":True,"exact_read_only_lookup":True,
+        "original_unchanged":True}, grouped
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Grouped replay opened an ordinary workspace."
+    print("Installed packaged grouped replay: stale/extra/crossed requests wrote nothing, SQL race recorded once, injected receipt failure rolled back completely; exact lookup only.")
+
+    artifact = invoke(binary, "artifact-studio-ui")
+    assert artifact["state"] == "artifact_studio_ui" and artifact["verified"] is True and artifact["step"] == "done", artifact
+    assert len(artifact["report"]) == 8 and all(artifact["report"].values()), artifact
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Artifact Studio fixture created a workspace."
+    print("Installed Artifact Studio: QA to investor withheld private wording, kept safeguards, blocked an unreviewed recipient and restored focus.")
+    portable = invoke(binary, "portable-contract")
+    flags = ("fixture_only", "reopened_exact", "payload_mutation_denied", "qualifier_change_stale",
+             "crossed_scope", "expired_reply", "required_coverage", "scope_and_check_parity", "seat_protection",
+             "open_stays_blocked", "literal_markdown", "formula_neutralized", "audience_redacted",
+             "gherkin_disabled", "transfer_disabled")
+    assert portable == {"state":"portable_contract_replay", **dict.fromkeys(flags, True)}, portable
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Portable replay opened an ordinary workspace."
+    print("Installed packaged portable contract: exact local reopen, stale/scope/expiry denial, shared protected Markdown/JSON/CSV, no send.")
+
+
+def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
-    for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui"):
-        denied = subprocess.run([binary, "--draft-smoke-" + scenario],
-                                capture_output=True, text=True, timeout=20)
-        assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
-    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
+    if not draft_only:
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract"):
+            denied = subprocess.run([binary, "--draft-smoke-" + scenario],
+                                    capture_output=True, text=True, timeout=20)
+            assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
     with marker.open("x", encoding="utf-8") as handle:
         handle.write("fixture!\n")
     try:
-        sample = invoke(binary, "sample")
-        assert sample == {"state":"sample", "visible":True, "returned":True, "focus":True, "local_font":True, "storage_recovery":True}, sample
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
-        print("Installed first-launch example: offline font, no workspace seeded, and actual ENOSPC recovery diagnostic.")
-        for compact, phase in [(False, "signature-review-ui"), (True, "signature-review-compact-ui")]:
-            signature = invoke(binary, phase)
-            assert signature["state"] == "signature_review_ui" and signature["compact"] is compact, signature
-            assert signature["verified"] is True and len(signature["report"]) == 9, signature
-            assert all(signature["report"].values()), signature
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Signature fixture created a workspace."
-        print("Installed signature review fixture: four outcomes on desktop and 320px, exact source and focus, stale selection, fixed table, no writer.")
-        relations = invoke(binary, "relationship-graph-ui")
-        assert relations["state"] == "relationship_graph_ui" and relations["verified"] is True, relations
-        assert all(relations["report"][key] is True for key in ("engine", "ordered", "exactSource", "focus", "expanded",
-                                                               "graphParity", "compact", "fallback", "returnFocus")), relations
-        print("Installed relationship replay: stateless packaged dependency trace, exact evidence and focus; bounded graph/list parity and compact fallback.")
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Relationship fixture created a workspace."
-        conflict = invoke(binary, "claim-conflict-ui")
-        assert conflict["state"] == "claim_conflict_ui" and conflict["verified"] is True, conflict
-        assert len(conflict["report"]) == 9 and all(conflict["report"].values()), conflict
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Claim conflict fixture created a workspace."
-        print("Installed claim comparison: exact paired passages, context gate, inspection-only handoff and denial; no workspace writer.")
-        comparison = invoke(binary, "opportunity-comparison-ui")
-        assert comparison["state"] == "opportunity_comparison_ui" and comparison["verified"] is True, comparison
-        assert len(comparison["report"]) == 12 and all(value is True for value in comparison["report"].values()), comparison
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Opportunity comparison fixture created a workspace."
-        print("Installed opportunity comparison fixture: same-name scope, cited brief, observed threshold, no rank/write, desktop and mobile focus.")
+        if not draft_only:
+            pre_seed(binary, root)
+        if readonly_only:
+            return
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")
@@ -343,4 +372,8 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    args = sys.argv[1:]
+    mode = args[1] if len(args) == 2 else ""
+    if not 1 <= len(args) <= 2 or mode not in ("", "--readonly-only", "--draft-only"):
+        raise SystemExit("Usage: smoke_linux_draft.py BINARY [--readonly-only|--draft-only]")
+    main(args[0], readonly_only=mode == "--readonly-only", draft_only=mode == "--draft-only")

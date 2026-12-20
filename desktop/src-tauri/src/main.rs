@@ -378,6 +378,17 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-relationship-graph-smoke';").is_err() { app.exit(2); }
             } else { app.exit(2); }
+        } else if state.draft_smoke == "artifact-studio-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-artifact-studio-smoke';").is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"artifact_studio_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                    let _ = std::io::stdout().flush();
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
         } else if state.draft_smoke == "claim-conflict-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-claim-conflict-smoke';").is_err() { app.exit(2); return; }
@@ -1134,6 +1145,32 @@ fn relationship_graph_observed(app: AppHandle, result: serde_json::Value) {
 }
 
 #[tauri::command]
+fn artifact_studio_probe(app: AppHandle) -> bool {
+    let state = app.state::<LaunchState>();
+    state.draft_smoke == "artifact-studio-ui" && matches!(state.result, Launch::Ready { .. })
+        && draft_fixture_enabled(&app)
+}
+
+#[tauri::command]
+fn artifact_studio_observed(app: AppHandle, result: serde_json::Value, step: String) {
+    if !artifact_studio_probe(app.clone()) { return; }
+    let mut report = serde_json::Map::new();
+    for key in ["qaExact", "selectText", "invalidated", "redacted", "protected", "noEffect", "blocked", "returnFocus"] {
+        report.insert(key.to_owned(), serde_json::Value::Bool(result.get(key).and_then(|v|v.as_bool()) == Some(true)));
+    }
+    let verified = report.values().all(|flag| flag.as_bool() == Some(true));
+    let phase = match step.as_str() {
+        "setup" | "qa-preview" | "qa-focus" | "select-text" | "invalidate" | "investor-preview" |
+        "recipient-denied" | "return-focus" | "done" => step.as_str(),
+        _ => "unknown",
+    };
+    let marker = serde_json::json!({"state":"artifact_studio_ui","verified":verified,"step":phase,"report":report});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    app.exit(if verified {0} else {1});
+}
+
+#[tauri::command]
 async fn claim_conflict_fixture(app: AppHandle) -> Result<serde_json::Value, &'static str> {
     let state = app.state::<LaunchState>();
     if !draft_fixture_enabled(&app) || !matches!(state.result, Launch::Ready { .. }) ||
@@ -1580,7 +1617,88 @@ fn run_grant_fixture(app: &AppHandle) -> Result<serde_json::Value, &'static str>
         "revocation":true, "unrelated_read":true}))
 }
 
+struct SealedReplay {
+    scenario: &'static str,
+    engine_arg: &'static str,
+    engine_guard: &'static str,
+    state: &'static str,
+    required_flags: &'static [&'static str],
+}
+
+const GROUPED_APPROVAL_REPLAY: SealedReplay = SealedReplay {
+    scenario: "grouped-approval",
+    engine_arg: "--grouped-approval-fixture",
+    engine_guard: "PB_GROUPED_APPROVAL_FIXTURE",
+    state: "grouped_approval_replay",
+    required_flags: &["fixture_only", "stale_bytes", "stale_generation", "crossed_scope",
+        "extra_or_missing_case", "denied_no_effect", "single_winner", "rollback",
+        "exact_read_only_lookup", "original_unchanged"],
+};
+
+const PORTABLE_CONTRACT_REPLAY: SealedReplay = SealedReplay {
+    scenario: "portable-contract",
+    engine_arg: "--portable-contract-fixture",
+    engine_guard: "PB_PORTABLE_CONTRACT_FIXTURE",
+    state: "portable_contract_replay",
+    required_flags: &["fixture_only", "reopened_exact", "payload_mutation_denied", "qualifier_change_stale",
+        "crossed_scope", "expired_reply", "required_coverage", "scope_and_check_parity", "seat_protection",
+        "open_stays_blocked", "literal_markdown", "formula_neutralized", "audience_redacted", "gherkin_disabled",
+        "transfer_disabled"],
+};
+
+fn run_sealed_replay(app: &AppHandle, replay: &SealedReplay) -> Result<serde_json::Value, &'static str> {
+    const FAIL: &str = "The disposable packaged replay is unavailable.";
+    const LIMIT: u64 = 2048;
+    if app.state::<LaunchState>().draft_smoke != replay.scenario || !draft_fixture_enabled(app) {
+        return Err(FAIL);
+    }
+    let resource = app.path().resolve(RESOURCE, BaseDirectory::Resource).map_err(|_| FAIL)?;
+    let (private, executable) = stage_engine(&resource)?;
+    let mut child = Command::new(executable).arg(replay.engine_arg)
+        .current_dir(private.path()).process_group(0)
+        .env_clear().env("TMPDIR", private.path()).env(replay.engine_guard, "1")
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .spawn().map_err(|_| FAIL)?;
+    let output = child.stdout.take().ok_or(FAIL)?;
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = output.take(LIMIT + 1).read_to_end(&mut bytes);
+        let _ = tx.send((result, bytes));
+    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) => return Err(FAIL),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL); }
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(FAIL);
+            }
+        }
+    }
+    let (read, bytes) = rx.recv_timeout(Duration::from_secs(1)).map_err(|_| FAIL)?;
+    if read.is_err() || bytes.len() as u64 > LIMIT { return Err(FAIL); }
+    let result: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| FAIL)?;
+    let fields = result.as_object().ok_or(FAIL)?;
+    if fields.len() != replay.required_flags.len() + 1 ||
+        fields.get("state").and_then(|value| value.as_str()) != Some(replay.state) ||
+        !replay.required_flags.iter().all(|key| fields.get(*key).and_then(|value| value.as_bool()) == Some(true)) {
+        return Err(FAIL);
+    }
+    Ok(result)
+}
+
 fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Value, &'static str> {
+    if scenario == GROUPED_APPROVAL_REPLAY.scenario {
+        return run_sealed_replay(app, &GROUPED_APPROVAL_REPLAY);
+    }
+    if scenario == PORTABLE_CONTRACT_REPLAY.scenario {
+        return run_sealed_replay(app, &PORTABLE_CONTRACT_REPLAY);
+    }
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
@@ -1979,8 +2097,11 @@ fn main() {
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
         "--draft-smoke-opportunity-comparison-ui" => Some("opportunity-comparison-ui"),
         "--draft-smoke-relationship-graph-ui" => Some("relationship-graph-ui"),
+        "--draft-smoke-artifact-studio-ui" => Some("artifact-studio-ui"),
         "--draft-smoke-claim-conflict-ui" => Some("claim-conflict-ui"),
         "--draft-smoke-review-lifecycle-ui" => Some("review-lifecycle-ui"),
+        "--draft-smoke-grouped-approval" => Some("grouped-approval"),
+        "--draft-smoke-portable-contract" => Some("portable-contract"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),
@@ -2021,7 +2142,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, history_lens_probe, history_lens_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, history_lens_probe, history_lens_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

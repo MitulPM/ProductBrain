@@ -37,6 +37,9 @@ const OpportunityComparisonNativeFixture = React.lazy(() => import('./opportunit
 const HistoryLensFixture = React.lazy(() => import('./history-lens-fixture')
   .then(module => ({default:module.HistoryLensFixture})));
 
+const ArtifactStudioNativeFixture = React.lazy(() => import('./artifact-studio-native-fixture')
+  .then(module => ({default:module.ArtifactStudioNativeFixture})));
+
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
   | { state: 'unavailable'; app_version: string; reason: string };
@@ -57,9 +60,16 @@ function FirstLaunch() {
   const [lifecycleFixture,setLifecycleFixture] = useState(false);
   const [signatureFixture,setSignatureFixture] = useState<SignatureFixturePacket>();
   const [claimConflictFixture,setClaimConflictFixture] = useState<ConflictFixturePacket>();
+  const [artifactStudioFixture,setArtifactStudioFixture] = useState(false);
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-artifact-studio-smoke') {
+        const allowed = await invoke<boolean>('artifact_studio_probe').catch(() => false);
+        if (active && location.hash === '#draft-artifact-studio-smoke' && allowed) setArtifactStudioFixture(true);
+        return;
+      }
+      setArtifactStudioFixture(false);
       if (location.hash === '#draft-relationship-graph-smoke') {
         const packet = await invoke<RelationshipFixturePacket>('relationship_graph_fixture').catch(() => null);
         if(active&&location.hash==='#draft-relationship-graph-smoke'&&packet?.state==='dependency_graph_replay')
@@ -182,6 +192,7 @@ function FirstLaunch() {
   if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
   if (opportunityFixture) return <React.Suspense fallback={null}><OpportunityComparisonNativeFixture /></React.Suspense>;
   if (historyLensFixture) return <React.Suspense fallback={null}><HistoryLensFixture /></React.Suspense>;
+  if (artifactStudioFixture) return <React.Suspense fallback={null}><ArtifactStudioNativeFixture /></React.Suspense>;
   if (claimConflictFixture) return <React.Suspense fallback={null}><ClaimConflictNativeFixture packet={claimConflictFixture} /></React.Suspense>;
   if (lifecycleFixture) return <React.Suspense fallback={null}><ReviewLifecycleFixture /></React.Suspense>;
   if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
