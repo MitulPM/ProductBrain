@@ -1,3 +1,4 @@
+import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './implementation-packet-preview.css';
@@ -28,7 +29,7 @@ function BoundaryText({title,value,unknown,none}:{title:string;value:Boundary;un
     value.state==='none'?none:unknown}</dd></div>;
 }
 
-export function ImplementationPacketPreview({name,selection,onClose}:{name:string;selection:ImplementationPacketSelection;onClose:()=>void}){
+export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:ImplementationPacketSelection;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<{reply:Reply;key:string}|'pending'|'unavailable'>('pending');
   const [paste,setPaste]=useState<string>();
@@ -49,7 +50,7 @@ export function ImplementationPacketPreview({name,selection,onClose}:{name:strin
     }).catch(()=>{if(active)setState('unavailable');});
     return ()=>{active=false;};
   },[selectionKey]);
-  if(paste&&packet&&reply&&paste===reply.packet_digest)return <PastedOutcomeReview key={selectionKey} name={name}
+  if(paste&&packet&&reply&&paste===reply.packet_digest)return <PastedOutcomeReview onUsePastedOutcome={onUsePastedOutcome} key={selectionKey} name={name}
     selection={{packet:selection,packet_digest:reply.packet_digest}} onClose={()=>{returnFromPaste.current=true;setPaste(undefined);}}/>;
   return <section aria-labelledby={id} className="implementation-packet" onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}

@@ -188,6 +188,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_NATIVE_DRAFT_ADOPTION_PASS "$1/ordinary-baseline.log"
           if [[ "$chain" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS "$1/ordinary-baseline.log"
           fi

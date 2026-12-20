@@ -10,6 +10,8 @@ import { captureInteractionReturn, restoreInteractionReturn, type InteractionRet
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
 import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence, type SessionEvidencePin } from './read-first-canvas-model';
 
+import {createDraftAdoptionReconciler,readDraftAdoptionRecord,sameDraftAdoptionBody,type DraftAdoptionCurrent,type DraftAdoptionTicket} from './draft-adoption-reconciliation';
+
 type Case = { id: string; name: string; condition: string; outcome: string | null };
 type Body = { title: string; active_case: string; cases: Case[] };
 type Draft = { product: string; draft: string; revision: number; receipt: string | null; body: Body };
@@ -23,7 +25,7 @@ type Investigation =
   | { state: 'prepared'; case: string; question: string; packet: string; revision: number }
   | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
 
-export function DraftEditor({ evidenceLibrary = false, visible = true }: { evidenceLibrary?: boolean; visible?:boolean } = {}) {
+export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdoptionCandidate = false }: { evidenceLibrary?: boolean; visible?:boolean; enableAdoptionCandidate?:boolean } = {}) {
   const fieldId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState<Body | null>(null);
@@ -42,6 +44,23 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
   const [reviewCitation,setReviewCitation]=useState<PinnedEvidence>();
   const [canvasReload,setCanvasReload]=useState(0);
   const currentReview=useRef<{draft:Draft;clean:boolean} | null>(null);
+  // Owned by the editor, not the packet view (which navigation may unmount).
+  const [adoptionGate,setAdoptionGate]=useState<'ready'|'pending'|'refresh'>('ready');
+  const adoptionBusy=useRef(false), adoptionEpoch=useRef<object>({});
+  const adoptionLive=useRef<DraftAdoptionCurrent|null>(null);
+  const adoptionVisible=useRef(false);
+  const adoptedOutcomeField=useRef<HTMLTextAreaElement>(null);
+  const adoptionFocusPending=useRef(false);
+  useLayoutEffect(()=>{
+    if(adoptionGate==='ready'&&visible&&adoptionFocusPending.current&&adoptedOutcomeField.current){
+      adoptionFocusPending.current=false;adoptedOutcomeField.current.focus();
+    }
+  },[adoptionGate,visible]);
+  const [reconcileAdoption]=useState(()=>createDraftAdoptionReconciler({
+    current:()=>adoptionLive.current,
+    adopt:value=>invoke('edit_draft',{operation:'adopt_pasted_proposal',value}),
+    latest:value=>invoke('edit_draft',{operation:'read_draft',value}),
+  }));
   const reviewReturn=useRef<InteractionReturn | undefined>(undefined);
   const reviewButton=useRef<HTMLButtonElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -85,6 +104,61 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
     } : null;
     return ()=>{currentReview.current=null;};
   },[draft,body,reviewOpen,visible,saving,preparing,canvasBusy]);
+
+  useLayoutEffect(()=>{
+    adoptionVisible.current=visible;
+    adoptionLive.current=draft?.receipt&&body&&enableAdoptionCandidate ? {
+      epoch:adoptionEpoch.current,saved:{...draft,receipt:draft.receipt},edited:body,
+      ready:!saving&&!preparing&&!canvasBusy&&!readFirst,
+    } : null;
+    return ()=>{adoptionLive.current=null;};
+  },[draft,body,visible,enableAdoptionCandidate,saving,preparing,canvasBusy,readFirst]);
+
+  function installAdoptionHead(next:NonNullable<ReturnType<typeof readDraftAdoptionRecord>>,confirmed:boolean) {
+    adoptionFocusPending.current=adoptionVisible.current;
+    setDraft(next);setBody(next.body);
+    setPinned(undefined);setExactReopen(undefined);setCanvasCase(undefined);setCanvasReload(value=>value+1);
+    setInvestigation(null);setInvestigationStatus('');setRecovery(false);setProblem('');
+    setNote(confirmed?`Saved to draft · revision ${next.revision}. Not approved.`:
+      `Loaded saved revision ${next.revision}. The proposed save wasn’t confirmed.`);
+  }
+  async function acceptPastedOutcome(input:Omit<DraftAdoptionTicket,'expected'>) {
+    const live=adoptionLive.current;
+    if(!currentReview.current?.clean||!adoptionVisible.current||!live?.ready||adoptionBusy.current||adoptionGate!=='ready')return;
+    const expected=live.saved;
+    adoptionBusy.current=true;setAdoptionGate('pending');setProblem('');
+    reviewReturn.current=undefined;setReviewCitation(undefined);setReviewOpen(false);
+    try {
+      const result=await reconcileAdoption({...input,expected});
+      if(!adoptionLive.current)return;
+      // Do not replace a switched/dirty editor even if the server was able to finish.
+      if(result.state==='confirmed')installAdoptionHead(result.record,true);
+      else if(result.state==='unconfirmed'&&result.observed)installAdoptionHead(result.observed,false);
+      else if(result.state==='context-changed'||result.state==='unconfirmed'){
+        setAdoptionGate('refresh');return;
+      }
+      else setNote('No proposal was applied from this review.');
+      setAdoptionGate('ready');
+    }finally{adoptionBusy.current=false;}
+  }
+  async function refreshAfterAdoption() {
+    const live=adoptionLive.current;
+    if(!live?.ready||!adoptionVisible.current||adoptionBusy.current||!sameDraftAdoptionBody(live.saved.body,live.edited))return;
+    const {product,draft,revision,receipt}=live.saved;
+    adoptionBusy.current=true;setAdoptionGate('pending');
+    try {
+      const read=readDraftAdoptionRecord(await invoke('edit_draft',{operation:'read_draft',value:{product,draft,mode:'latest_saved'}}));
+      const current=adoptionLive.current;
+      if(read&&current?.epoch===live.epoch&&current.saved.product===product&&current.saved.draft===draft&&
+        current.saved.revision===revision&&current.saved.receipt===receipt&&sameDraftAdoptionBody(live.saved.body,current.edited)&&
+        read.product===product&&read.draft===draft&&(read.revision>revision||
+          (read.revision===revision&&read.receipt===receipt&&sameDraftAdoptionBody(read.body,live.saved.body)))){
+        installAdoptionHead(read,false);setAdoptionGate('ready');return;
+      }
+    }catch{/* Stay quarantined rather than edit a possibly stale head. */}
+    finally{adoptionBusy.current=false;}
+    if(adoptionLive.current)setAdoptionGate('refresh');
+  }
 
   function acceptLatestSaved(expected:Draft,next:Draft) {
     const latest=currentReview.current;
@@ -236,6 +310,16 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
     return {state: 'saved', record} as const;
   }
 
+  if(adoptionGate!=='ready')return <section className="draft" aria-label="Draft recovery">
+    <h2 tabIndex={-1} ref={node=>{if(node&&visible)node.focus();}}>Decision draft</h2>
+    {adoptionGate==='pending'?<p role="status">Checking the saved draft…</p>:<>
+      <p role="status">The proposed save wasn’t confirmed. Reload the saved draft before editing.</p>
+      {draft&&body&&!sameDraftAdoptionBody(draft.body,body)?
+        <label>Unsaved draft copy<textarea readOnly rows={6} value={JSON.stringify({
+          format:'productbrain-draft-copy-v1',based_on_revision:draft.revision,body},null,2)}/></label>:
+        <button type="button" onClick={()=>void refreshAfterAdoption()}>Reload saved draft</button>}
+    </>}
+  </section>;
   if (!body || !draft) return loading ? <p role="status">Opening your draft…</p> : <p role="alert">{problem}</p>;
   const selected = body.cases.find(row => row.id === body.active_case);
   if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
@@ -293,7 +377,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
       </div>
       <div className="draft-field">
         <label id={`${fieldId}-outcome-label`} htmlFor={`${fieldId}-outcome`}>Expected outcome</label>
-        <textarea id={`${fieldId}-outcome`} aria-labelledby={`${fieldId}-outcome-label`} maxLength={4096}
+        <textarea id={`${fieldId}-outcome`} ref={adoptedOutcomeField} aria-labelledby={`${fieldId}-outcome-label`} maxLength={4096}
           value={selected.outcome ?? ''} onChange={e => change({ outcome: e.target.value || null })} />
       </div>
       <p>Leave the outcome blank if it’s undecided. Saving a draft doesn’t approve a change.</p>
@@ -327,7 +411,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
     {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}
-      onReload={next=>acceptLatestSaved(draft,next)} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
+      onUsePastedOutcome={enableAdoptionCandidate&&!readFirst?acceptPastedOutcome:undefined} onReload={next=>acceptLatestSaved(draft,next)} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" visible={visible}
       onCompareSavedCase={canReview ? compareOpenedCitation : undefined} compareUnavailable={explainReviewUnavailable} /> :
       <EvidenceReader onClose={closeEvidence}

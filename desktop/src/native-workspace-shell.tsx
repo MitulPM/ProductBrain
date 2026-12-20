@@ -93,7 +93,7 @@ function LocalHome({surface}: {surface:WorkspaceSurface}) {
       })}>Open decision draft</button>
     </div>}
     {(draftVisited||inDraft)&&<div hidden={!inDraft}>
-      <DraftEditor evidenceLibrary visible={surface.visible&&inDraft} />
+      <DraftEditor evidenceLibrary visible={surface.visible&&inDraft} enableAdoptionCandidate />
     </div>}
   </>;
 }

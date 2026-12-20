@@ -1,3 +1,4 @@
+import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './approved-product-diff.css';
@@ -25,7 +26,7 @@ function DisclosedBoundary({value,heading,unknown,note,none}:{value:Boundary;hea
 }
 
 type Citation={reference:string;start_line:number|null;end_line:number|null};
-export function ApprovedProductDiff({scope,name,citation,onClose}:{scope:Scope;name:string;citation:Citation;onClose:()=>void}){
+export function ApprovedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:{scope:Scope;name:string;citation:Citation;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
@@ -41,7 +42,7 @@ export function ApprovedProductDiff({scope,name,citation,onClose}:{scope:Scope;n
     return ()=>{active=false;};
   },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt]);
   useEffect(()=>{heading.current?.focus();},[]);
-  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview name={name}
+  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
       baseline_version:state.accepted.version,citation,check_receipt:null}}
     onClose={()=>{returnToOpener.current=true;setOpenPacket(false);}}/>;
