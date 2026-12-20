@@ -38,7 +38,7 @@ def exact_evidence(reference, start_line, end_line):
             "text": "\n".join(lines[handle.start_line - 1:handle.end_line]) + "\n"}
 
 
-def golden_diff(*, mode="semantic"):
+def golden_diff(*, mode="semantic", revised=False):
     product, feature = "fixture-firline", "guest-commenting"
     guest_policy = EvidenceRef("fixture-guest-policy#text", 2, 2)
     earlier_policy = EvidenceRef("fixture-guest-policy#text", 3, 3)
@@ -60,9 +60,10 @@ def golden_diff(*, mode="semantic"):
         case("earlier-invites", "Earlier invitations", earlier, "Open invitation", "Keep earlier access", earlier_policy, disallowed),
         editor, admin,
     ))
-    proposal = Snapshot(product, feature, "proposal-2", "explicit-invitation-cohorts", True, (
+    proposal = Snapshot(product, feature, "proposal-3" if revised else "proposal-2", "explicit-invitation-cohorts", True, (
         case("new-guests", "New guests", guests, "Open invitation", "Comment without using a paid seat", guest_proposal, disallowed),
-        case("earlier-invites", "Earlier invitations", earlier, "Open invitation", None, earlier_unknown, disallowed),
+        case("earlier-invites", "Earlier invitations", earlier, "Open invitation",
+             "Keep earlier access" if revised else None, earlier_policy if revised else earlier_unknown, disallowed),
         editor, admin,
     ))
     controls = (
@@ -72,3 +73,22 @@ def golden_diff(*, mode="semantic"):
                 product, feature, required_outcome=editor.outcome, evidence=(stable_roles,)),
     )
     return {**compare(base, proposal, controls, mode=mode), "fixture": True}
+
+
+def signature_fixture():
+    """Bounded, stateless smoke payload; reads only source literals above."""
+    comparison = golden_diff()
+    refreshed = golden_diff(revised=True)
+    raw = golden_diff(mode="raw")
+    originals = {}
+    for snapshot in (comparison, refreshed):
+        source_rows = [value for row in snapshot["rows"] for value in (row["before"], row["after"]) if value]
+        for record in [*source_rows, *snapshot["controls"]]:
+            for citation in record["evidence"]:
+                handle = (citation["reference"], citation["start_line"], citation["end_line"])
+                exact = exact_evidence(*handle)
+                if exact["state"] != "fixture_evidence":
+                    raise ValueError("The comparison fixture lost an original.")
+                originals[handle] = {**exact, "caption": ORIGINALS[handle[0]][0].removeprefix("# ")}
+    return {"state": "signature_fixture", "comparison": comparison, "refreshed": refreshed,
+            "fixed_rows": raw["rows"], "originals": list(originals.values())}

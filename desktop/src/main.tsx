@@ -9,6 +9,9 @@ import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark } from './start-choices';
 import { OnboardingFlow } from './onboarding-flow';
+import type { SignatureFixturePacket } from './signature-review-native-fixture';
+const SignatureReviewNativeFixture = React.lazy(() => import('./signature-review-native-fixture')
+  .then(module => ({default:module.SignatureReviewNativeFixture})));
 const WorkspaceNavigationFixture = React.lazy(() => import('./workspace-navigation-fixture')
   .then(module => ({ default: module.WorkspaceNavigationFixture })));
 
@@ -35,9 +38,17 @@ function FirstLaunch() {
   const [featureFixture, setFeatureFixture] = useState(false);
   const [productFixture, setProductFixture] = useState(false);
   const [settingsFixture,setSettingsFixture] = useState(false);
+  const [signatureFixture,setSignatureFixture] = useState<SignatureFixturePacket>();
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-signature-review-smoke') {
+        const packet = await invoke<SignatureFixturePacket>('signature_review_fixture').catch(() => undefined);
+        if (active && location.hash === '#draft-signature-review-smoke' && packet?.state === 'signature_fixture')
+          setSignatureFixture(packet);
+        return;
+      }
+      setSignatureFixture(undefined);
       if (location.hash === '#draft-workspace-settings-smoke') {
         const allowed = await invoke<boolean>('workspace_settings_probe').catch(() => false);
         if (active && allowed) setSettingsFixture(true);
@@ -121,6 +132,7 @@ function FirstLaunch() {
     if (navigationFixture) void verifyFixtureNavigation();
   }, [navigationFixture]);
 
+  if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;
   if (productFixture) return <React.Suspense fallback={null}><ProductExplorerFixture /></React.Suspense>;

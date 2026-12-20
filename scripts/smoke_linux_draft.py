@@ -106,6 +106,10 @@ def context_cli(binary, root):
 def main(binary):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
+    denied = subprocess.run([binary, "--draft-smoke-signature-review-ui"],
+                            capture_output=True, text=True, timeout=20)
+    assert denied.returncode == 2 and MARKER not in denied.stdout, (denied.returncode, denied.stdout, denied.stderr)
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
     with marker.open("x", encoding="utf-8") as handle:
         handle.write("fixture!\n")
     try:
@@ -113,6 +117,13 @@ def main(binary):
         assert sample == {"state":"sample", "visible":True, "returned":True, "focus":True, "local_font":True, "storage_recovery":True}, sample
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
         print("Installed first-launch example: offline font, no workspace seeded, and actual ENOSPC recovery diagnostic.")
+        for compact, phase in [(False, "signature-review-ui"), (True, "signature-review-compact-ui")]:
+            signature = invoke(binary, phase)
+            assert signature["state"] == "signature_review_ui" and signature["compact"] is compact, signature
+            assert signature["verified"] is True and len(signature["report"]) == 9, signature
+            assert all(signature["report"].values()), signature
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Signature fixture created a workspace."
+        print("Installed signature review fixture: four outcomes on desktop and 320px, exact source and focus, stale selection, fixed table, no writer.")
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")

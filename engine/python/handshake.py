@@ -1,5 +1,6 @@
 """Version negotiation for the bundled local process; no workspace I/O."""
 import json
+import os
 import platform
 import re
 import sys
@@ -29,6 +30,15 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--signature-review-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_SIGNATURE_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .product_diff_fixture import signature_fixture
+        else:
+            from product_diff_fixture import signature_fixture
+        print(json.dumps(signature_fixture(), separators=(",", ":")))
+        return 0
     if sys.argv[1:2] == ["--skill"] and sys.platform == "linux":
         if __package__:
             from .skill_install import main as skill

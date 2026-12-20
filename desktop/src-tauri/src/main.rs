@@ -11,7 +11,7 @@ use std::{
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
-use tauri::{path::BaseDirectory, AppHandle, Manager, State};
+use tauri::{path::BaseDirectory, AppHandle, LogicalSize, Manager, State};
 
 const ENGINE_VERSION: &str = "0.0.3-dev";
 const RESOURCE: &str = "engine/productbrain-engine";
@@ -316,6 +316,19 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     println!("PRODUCTBRAIN_DRAFT {{\"state\":\"attention_home_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
                     let _ = std::io::stdout().flush();
                     stop_workspace(&timeout_app);
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
+        } else if matches!(state.draft_smoke, "signature-review-ui" | "signature-review-compact-ui") {
+            if let Some(window) = app.get_webview_window("main") {
+                let width = if state.draft_smoke == "signature-review-compact-ui" { 320.0 } else { 1080.0 };
+                if window.set_size(LogicalSize::new(width, 760.0)).is_err()
+                    || window.eval("location.hash = 'draft-signature-review-smoke';").is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"signature_review_ui\",\"verified\":false}}");
+                    let _ = std::io::stdout().flush();
                     timeout_app.exit(2);
                 });
             } else { app.exit(2); }
@@ -873,6 +886,62 @@ fn attention_home_observed(app: AppHandle, ok: bool, step: String) {
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok { 0 } else { 1 });
+}
+
+#[tauri::command]
+async fn signature_review_fixture(app: AppHandle) -> Result<serde_json::Value, &'static str> {
+    let state = app.state::<LaunchState>();
+    if !draft_fixture_enabled(&app) || !matches!(state.result, Launch::Ready { .. }) ||
+        !matches!(state.draft_smoke, "signature-review-ui" | "signature-review-compact-ui") {
+        return Err("This comparison fixture is unavailable.");
+    }
+    let compact = state.draft_smoke == "signature-review-compact-ui";
+    let resource = app.path().resolve(RESOURCE, BaseDirectory::Resource)
+        .map_err(|_| "The comparison fixture is unavailable.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        const LIMIT: u64 = 64 * 1024;
+        let (private, executable) = stage_engine(&resource)?;
+        let mut child = Command::new(executable).arg("--signature-review-fixture")
+            .current_dir(private.path()).env_clear().env("TMPDIR", private.path())
+            .env("PB_SIGNATURE_FIXTURE", "1")
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .spawn().map_err(|_| "The comparison fixture is unavailable.")?;
+        let mut bytes = Vec::new();
+        let read = child.stdout.take()
+            .map(|out| out.take(LIMIT + 1).read_to_end(&mut bytes));
+        if !matches!(read, Some(Ok(_))) || bytes.len() as u64 > LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("The comparison fixture is unavailable.");
+        }
+        if !child.wait().ok().is_some_and(|status| status.success()) {
+            return Err("The comparison fixture is unavailable.");
+        }
+        let mut payload: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "The comparison fixture is unavailable.")?;
+        if payload.get("state").and_then(|value| value.as_str()) != Some("signature_fixture") {
+            return Err("The comparison fixture is unavailable.");
+        }
+        payload["compact"] = serde_json::Value::Bool(compact);
+        Ok(payload)
+    }).await.map_err(|_| "The comparison fixture is unavailable.")?
+}
+
+#[tauri::command]
+fn signature_review_observed(app: AppHandle, result: serde_json::Value) {
+    if !draft_fixture_enabled(&app) || !matches!(app.state::<LaunchState>().draft_smoke,
+        "signature-review-ui" | "signature-review-compact-ui") { return; }
+    let compact = app.state::<LaunchState>().draft_smoke == "signature-review-compact-ui";
+    let mut report = serde_json::Map::new();
+    for key in ["fourCases", "layout", "protections", "exactOriginal", "evidenceFocus", "stalePreview",
+        "selectionUnapproved", "fixedFallback", "callerFocus"] {
+        report.insert(key.to_owned(), serde_json::Value::Bool(result.get(key).and_then(|v|v.as_bool()) == Some(true)));
+    }
+    let verified = report.values().all(|flag| flag.as_bool() == Some(true));
+    let marker = serde_json::json!({"state":"signature_review_ui","compact":compact,"verified":verified,"report":report});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    app.exit(if verified {0} else {1});
 }
 
 #[tauri::command]
@@ -1562,6 +1631,8 @@ fn main() {
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
+        "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
+        "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),
         "--draft-smoke-workspace-qualification-reopen" => Some("workspace-qualification-reopen"),
         "--draft-smoke-feature-detail-ui" => Some("feature-detail-ui"),
@@ -1598,7 +1669,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {
