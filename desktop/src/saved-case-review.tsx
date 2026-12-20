@@ -4,6 +4,7 @@ import { DraftVerificationCheck } from './draft-verification-check';
 import { SavedCaseArtifact } from './saved-case-artifact';
 import { readExactEvidence } from './evidence';
 import { EvidenceCitationDetails } from './evidence-citation-details';
+import { PendingOutcomeComparison,type PendingOutcomeProjection,type PendingOutcomeReview,type PendingOutcomeChoice } from './pending-outcome-comparison';
 import { ApprovedProductDiff } from './approved-product-diff';
 import { BaselineHistory } from './baseline-history';
 import { ReviewBuildExpectations } from './review-build-expectations';
@@ -136,8 +137,18 @@ function SavedRevision({basis, row, blocked, onStale}: {
   </div>;
 }
 
-export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
-  basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;
+export type PendingOutcomeScope = {product:string;draft:string;revision:number;receipt:string;case_id:string};
+export type PendingOutcomeHandoff = {
+  scope:PendingOutcomeScope;
+  /** Stable within one authenticated snapshot; replace on any authority/basis change. */
+  result:PendingOutcomeProjection|PendingOutcomeReview;
+  saving?:boolean;
+  /** Owner adapter revalidates current clean draft and authority before a revision-checked save. */
+  onUseInDraft?:(scope:PendingOutcomeScope,choice:PendingOutcomeChoice)=>void;
+};
+
+export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome}:{
+  basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;pendingOutcome?:PendingOutcomeHandoff;
   onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;
 }) {
   const id=useId();
@@ -164,7 +175,12 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   const buildButton=useRef<HTMLButtonElement>(null),buildReturn=useRef(false);
   const [buildOpen,setBuildOpen]=useState(false);
   useLayoutEffect(()=>{if(!buildOpen&&buildReturn.current){buildReturn.current=false;buildButton.current?.focus();}},[buildOpen]);
-  const toolOpen=checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
+  const proposalButton=useRef<HTMLButtonElement>(null),proposalReturn=useRef(false);
+  const [openedProposal,setOpenedProposal]=useState<PendingOutcomeHandoff['result']>();
+  useLayoutEffect(()=>{
+    if(!openedProposal&&proposalReturn.current){proposalReturn.current=false;(proposalButton.current??previewHeading.current)?.focus();}
+  },[openedProposal]);
+  const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
   const request=useRef(0);
   const [selected,setSelected]=useState('');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -183,7 +199,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
-    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
+    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -212,7 +228,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     if(baselineBusy)return;
     baselineReturn.current=true;setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setBaselineOpen(false);
   }
-  function clear() {setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -326,6 +342,13 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     return true;
   }
 
+  const scope=pendingOutcome?.scope;
+  const matched=visible&&!stale&&preview&&scope&&basis.receipt&&
+    scope.product===basis.product&&scope.draft===basis.draft&&scope.revision===basis.revision&&
+    scope.receipt===basis.receipt&&scope.case_id===preview.saved.id ? pendingOutcome : undefined;
+  const openMatch=openedProposal&&matched?.result===openedProposal?matched:undefined;
+  const closeProposal=()=>{proposalReturn.current=true;setOpenedProposal(undefined);};
+  const useProposal=openMatch?.onUseInDraft;
   const selectedCase=basis.body.cases.find(row=>row.id===selected);
   return <section aria-labelledby={id} className="saved-case-review"
     onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();if(baselineOpen)closeBaseline();else close();}}}>
@@ -359,11 +382,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     {pending&&<p role="status">Checking the saved revision and citation…</p>}
     {message&&<p tabIndex={-1} ref={error} role="alert">{message}</p>}
     {preview&&<section aria-labelledby={id+'-preview'}>
-      <header className="saved-case-review__case-header" hidden={diffOpen||historyOpen||buildOpen}>
+      <header className="saved-case-review__case-header" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen}>
         <h3 tabIndex={-1} ref={previewHeading} id={id+'-preview'}>{preview.saved.name||'Unnamed case'}</h3>
         <p>Protections and build evidence were not checked.</p>
       </header>
-      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={diffOpen||historyOpen||buildOpen}>
+      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen}>
         <div>
           <h4>What the draft says</h4>
           <dl>
@@ -403,6 +426,10 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
           onClose={closeBaseline} pendingApproval={baselineBusy}
           renderApprovalAction={candidate=><BaselineApprovalAction preview={candidate} onBusy={setBaselineBusy}
             onRecorded={receipt=>{setBaselineBusy(false);setBaselineReceipt(receipt);}}/>} />
+      : openedProposal ? (openMatch?.result.state==='draft-review-required'
+        ? <PendingOutcomeComparison name={preview.saved.name} result={openMatch.result} saving={openMatch.saving} onClose={closeProposal}
+          onUseInDraft={useProposal?choice=>useProposal(openMatch.scope,choice):undefined}/>
+        : <PendingOutcomeComparison name={preview.saved.name} result={openMatch?.result??{state:'unavailable'}} onClose={closeProposal}/>)
       : diffOpen && basis.receipt ? <ApprovedProductDiff name={preview.saved.name}
         citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
@@ -416,6 +443,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
           saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote}}
           recheck={signal=>recheckReviewed(signal,'brief')} onClose={()=>{artifactReturn.current=true;setArtifactOpen(false);}} /> :
         <div className="saved-case-review__actions">
+          {matched&&<button type="button" className="quiet" ref={proposalButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setOpenedProposal(matched.result);}}>Review proposed outcome</button>}
           <button type="button" className="quiet" ref={diffButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setDiffOpen(true);}}>Compare with approved baseline</button>
           <button type="button" className="quiet" ref={historyButton} disabled={previousPending}
@@ -436,7 +465,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     <div className="saved-case-review__actions">
       {stale&&<button type="button" aria-disabled={reloading} onClick={()=>void reload()}>Load latest saved draft</button>}
       {preview&&<button type="button" className="quiet" disabled={previousPending||toolOpen} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
-      <button type="button" className="quiet" disabled={baselineBusy} onClick={close}>Return to draft</button>
+      <button type="button" className="quiet" disabled={baselineBusy||openMatch?.saving} onClick={close}>Return to draft</button>
     </div>
   </section>;
 }

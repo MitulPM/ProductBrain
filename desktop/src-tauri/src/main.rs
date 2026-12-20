@@ -828,6 +828,7 @@ enum DraftOperation {
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
+    StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
     PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, RecoverBaselineReceipt, ReadBaselineHistory,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
@@ -946,6 +947,9 @@ fn draft_request(
         DraftOperation::ReadCurrentBuildChecks => "read_current_build_checks",
         DraftOperation::ReadBuildVerificationHistory => "read_build_verification_history",
         DraftOperation::PreviewImplementationPacket => "preview_implementation_packet",
+        DraftOperation::StagePastedProposal => "stage_pasted_proposal",
+        DraftOperation::ReviewPastedProposal => "review_pasted_proposal",
+        DraftOperation::AdoptPastedProposal => "adopt_pasted_proposal",
         DraftOperation::PrepareBaseline => "prepare_baseline",
         DraftOperation::ApproveBaseline => "approve_baseline",
         DraftOperation::ReadBaseline => "read_baseline",
