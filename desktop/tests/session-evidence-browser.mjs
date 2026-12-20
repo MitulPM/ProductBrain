@@ -42,9 +42,9 @@ try {
         if(cmd==='open_workspace')return {phase:'owned',message:''};
         if(cmd==='first_launch_rendered')return;
         if(cmd!=='edit_draft')return null;
-        if(args.operation==='read_draft')return {state:'draft',record};
+        if(args.operation==='read_draft')return {state:'draft',record:structuredClone(record)};
         if(args.operation==='save_draft'){
-          fixture.writes++; record.revision++; record.body=args.value.body;
+          fixture.writes++; record.revision++; record.body=structuredClone(args.value.body);
           return {state:'saved',revision:record.revision,receipt:'second'};
         }
         if(args.operation==='read_evidence') {
@@ -85,6 +85,7 @@ try {
       await button('Open source').press('Enter');
       await page.getByRole('alert').filter({hasText:state==='missing'?'No other version':'No quote was substituted'}).waitFor();
       assert.equal(await quote.count(),0);
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Read the original evidence');
       await button('Return to draft').press('Enter');
       await page.waitForFunction(()=>document.activeElement?.textContent==="Open source");
     }
@@ -98,6 +99,11 @@ try {
     await page.getByText('Saved revision 2',{exact:true}).waitFor();
     assert.equal(await button('Open source').count(),0);
     assert.equal(await page.evaluate(()=>window.fixture.writes),1);
+    await button('Use standard editor').click();
+    await page.getByRole('group',{name:'Working copy',exact:true}).waitFor();
+    await button('Inspect evidence').click();
+    await page.getByRole('heading',{name:'Evidence',exact:true}).waitFor();
+    assert.equal(await quote.count(),0);
     assert.deepEqual(external,[]);
     console.log(`${width}px: case and revision scope, exact read-only reopen, focus return, missing and crossed source denied, no network`);
     await context.close();

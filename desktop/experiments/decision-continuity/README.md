@@ -21,6 +21,8 @@ Desktop 1040×900 keyboard and mobile 375×800 touch, each in normal and reduced
 
 Interpret the change **within** each route, not the absolute initial scroll position across builds. All corrected runs had identical action sequences, no page overflow, no quote transform or transition, unchanged exact protection wording, and the same failed-save recovery. The existing general inspector still returned to the active dirty field after inspecting evidence. See [baseline evidence](browser-before.json) and [corrected evidence](browser-after.json).
 
+The checked-in before/after JSON files remain the historical PRB-084 result. The replay also supports the newer case-scoped temporary reference: it checks that the exact locator remains on its own case and that no excerpt is cached beside the draft.
+
 The fake IPC returns immutable fixture evidence and a simulated unavailable save. This does not validate storage recovery on an installed app, native keyboard forwarding, assistive technology, or broader visual regressions. Installed replay is pending. Roll back by reverting the small return-frame helper and its two callers; the color-only/zero-duration CSS remains unchanged.
 
 ## Reproduce

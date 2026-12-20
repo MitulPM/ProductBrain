@@ -27,7 +27,9 @@ async function replay(page,touch,reduced) {
             wide:[...document.querySelectorAll('body *')].filter(node=>node.getBoundingClientRect().right>root.clientWidth+.51)
                   .slice(0,12).map(node=>[node.tagName,node.className,Math.round(node.getBoundingClientRect().right)])};
   });
-  const pin=page.locator('.read-first__reference blockquote');
+  const cachedQuote=page.locator('.read-first__reference blockquote');
+  const pin=page.locator('.read-first__reference code');
+  const version='fixture-guest-policy-v1#text';
   const source=page.getByRole('button',{name:'Open source',exact:true});
   const viewport=async element=>element.evaluate(node=>{
     const rect=node.getBoundingClientRect();
@@ -40,8 +42,18 @@ async function replay(page,touch,reduced) {
   await activate('Inspect evidence');
   await page.getByLabel('Citation',{exact:true}).fill('fixture-guest-policy-v1#text');
   await activate('Open citation');
-  await activate('Pin this passage');
-  assert.equal(await pin.textContent(),exact);
+  const temporary=page.getByRole('button',{name:'Pin this reference for this session',exact:true});
+  const legacy=page.getByRole('button',{name:'Pin this passage',exact:true});
+  await temporary.or(legacy).waitFor();
+  const caseScoped=await temporary.count()>0;
+  await activate(caseScoped?'Pin this reference for this session':'Pin this passage');
+  const assertPin=async ()=>{
+    if(caseScoped) {
+      assert.equal(await pin.textContent(),version);
+      assert.equal(await cachedQuote.count(),0);
+    } else assert.equal(await cachedQuote.textContent(),exact);
+  };
+  await assertPin();
   const pinWidth=await bodyWidth();
   await source.scrollIntoViewIfNeeded();
   const origin=await viewport(source);
@@ -55,7 +67,7 @@ async function replay(page,touch,reduced) {
   // The exact reference's revision and the ordinary return action remain inspectable.
   assert.match(await page.locator('.evidence-reader .passage code').textContent(),/fixture-guest-policy-v1#text/);
   await activate('Return to draft');
-  assert.equal(await pin.textContent(),exact);
+  await assertPin();
   const after=await viewport(source);
   const returnedFocus=await page.locator(':focus').textContent();
   const focusRestored=returnedFocus?.trim()==='Open source';
@@ -86,13 +98,18 @@ async function replay(page,touch,reduced) {
   await activate('Save draft');
   assert.match(await page.locator('.read-first [role="alert"]').textContent(),/Your edits are still here/);
   assert.match(await page.locator('.read-first textarea[readonly]').inputValue(),/simulated edit/);
-  assert.equal(await pin.textContent(),exact);
+  await assertPin();
   if(touch) await activate('Cancel edit'); else {await active.press('Escape');sequence.push('Cancel edit');}
   assert.equal(await edit.evaluate(node=>node===document.activeElement),true);
   await page.locator('.read-first select').selectOption('new-invites');
   sequence.push('Select new case');
   assert.match(await page.locator('.read-first').innerText(),/Guests can leave comments/);
-  assert.equal(await pin.textContent(),exact);
+  if(caseScoped) {
+    assert.equal(await pin.count(),0);
+    assert.equal(await cachedQuote.count(),0);
+    await page.locator('.read-first select').selectOption('earlier-invites');
+    await assertPin();
+  } else await assertPin();
   return {touch,reduced,sequence,focusRestored,returnedFocus,sameOrigin,
     duration:after.duration,quoteDuration:during.duration,quoteTransform:during.motion,
     failedBufferPreserved:true,protectionsUnchanged:true,horizontalOverflow:pinWidth.scroll>pinWidth.client || returnWidth.scroll>returnWidth.client,pinWidth,returnWidth,origin,after};

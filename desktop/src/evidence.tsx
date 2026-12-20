@@ -58,6 +58,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
   onOpened, readOnly = false, onPin }: ReaderProps) {
   const headingId = useId(), comparisonId = useId();
   const citationInput = useRef<HTMLInputElement>(null);
+  const readerHeading = useRef<HTMLHeadingElement>(null);
   const passageHeading = useRef<HTMLHeadingElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [prior, setPrior] = useState('');
@@ -73,8 +74,10 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
   const request = useRef(0);
 
   useEffect(() => {
-    if (initial) void openCitation(initial);
-    else citationInput.current?.focus();
+    if (initial) {
+      readerHeading.current?.focus();
+      void openCitation(initial);
+    } else citationInput.current?.focus();
     return () => { request.current++; };
     // All callers key the reader by exact locator and authority.
   }, []);
@@ -146,7 +149,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
   }
 
   return <section className="evidence-reader" aria-labelledby={headingId}>
-    <h2 id={headingId}>Read the original evidence</h2>
+    <h2 id={headingId} ref={readerHeading} tabIndex={-1}>Read the original evidence</h2>
     {!readOnly && <fieldset disabled={pending}>
       <legend>Open an exact citation</legend>
       <label>Citation<input ref={citationInput} value={citation} onChange={ev => setCitation(ev.target.value)} placeholder="version#text" /></label>
