@@ -9,6 +9,7 @@ type FolderReply = Preview | { state: 'cancelled' | 'unavailable' };
 type Ambiguity = { name: string; files: string[] };
 type Destination = 'start' | 'sample' | 'connect' | 'import' | 'review';
 type Entry = 'empty' | 'import';
+type Launcher = 'sample' | 'connect' | 'import';
 export type OnboardingOperations = {
   choose: () => Promise<FolderReply>;
   stage: (selection: string) => Promise<Step | { state: 'unavailable' }>;
@@ -70,7 +71,10 @@ export function OnboardingFlow({
   const [staging, setStaging] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const action = useRef<HTMLElement | null>(null);
+  const returnTo = useRef<Launcher | null>(null);
+  const sampleButton = useRef<HTMLButtonElement>(null);
+  const connectButton = useRef<HTMLButtonElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const startButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
@@ -80,13 +84,18 @@ export function OnboardingFlow({
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (view === 'start' && returnFocus.current) {
-      (action.current ?? startButton.current)?.focus();
+      // The old launcher node unmounts when the destination opens. Resolve
+      // its logical identity against the newly committed start view.
+      const name = returnTo.current;
+      const target = name === 'sample' ? sampleButton.current
+        : name === 'connect' ? connectButton.current : name === 'import' ? importButton.current : startButton.current;
+      (target && !target.disabled ? target : heading.current)?.focus();
       returnFocus.current = false;
     } else heading.current?.focus();
   }, [view]);
 
-  function show(next: Destination, trigger?: HTMLElement) {
-    if (trigger) action.current = trigger;
+  function show(next: Destination) {
+    if (view === 'start' && (next === 'sample' || next === 'connect' || next === 'import')) returnTo.current = next;
     if (next === 'start') returnFocus.current = true;
     setError(''); setNotice(''); setView(next);
   }
@@ -182,15 +191,15 @@ export function OnboardingFlow({
           <strong>Open my product</strong><span>Start locally. No files or accounts needed.</span>
         </button></li>
         <li><button type="button" className="quiet" disabled={!localReady || busy}
-          onClick={event => show('import', event.currentTarget)}>
+          ref={importButton} onClick={() => show('import')}>
           <strong>Import product notes</strong><span>Review text and Markdown from a folder you choose.</span>
         </button></li>
-        <li><button type="button" className="quiet" disabled={busy} onClick={event => show('connect', event.currentTarget)}>
+        <li><button type="button" className="quiet" disabled={busy} ref={connectButton} onClick={() => show('connect')}>
           <strong>Connect an agent</strong><span>See what’s available before granting access.</span>
         </button></li>
       </ul>
       <p className="pb-onboarding-example"><button type="button" data-pb-onboarding="sample" className="quiet" disabled={busy}
-        onClick={event => show('sample', event.currentTarget)}>Explore a fictional example</button></p>
+        ref={sampleButton} onClick={() => show('sample')}>Explore a fictional example</button></p>
     </>}
 
     {view === 'sample' && <aside aria-label="Fictional example" className="pb-onboarding-note">
