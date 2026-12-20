@@ -156,6 +156,10 @@ def main(binary):
             "original_bytes":True,"new_bytes":True,"prior_policy":True,
         }
         print("Installed decision continuity: injected write failure, forced native process kill after evidence update, exact original and revised quotes, protected editor and prior policy recovered.")
+        operations = invoke(binary,"operations")
+        assert operations == {"state":"operation_fixture","parity":True,"expiry":True,"strict":True,
+                              "reloaded":True,"unchanged":True,"compatible":True}, operations
+        print("Installed registry boundary: in-process/JSON parity, invalid self-approval field and expired lease refused, exact evidence unchanged, local reauthorization restores read.")
     finally:
         marker.unlink()
 

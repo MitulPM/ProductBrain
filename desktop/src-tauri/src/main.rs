@@ -575,6 +575,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     ContinuityFixture,
     #[serde(skip_deserializing)]
+    OperationFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -658,6 +660,7 @@ fn draft_request(
         DraftOperation::RetrievalFixture => "retrieval_fixture",
         DraftOperation::CoverageFixture => "coverage_fixture",
         DraftOperation::ContinuityFixture => "continuity_fixture",
+        DraftOperation::OperationFixture => "operation_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -821,6 +824,13 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
+    }
+    if scenario == "operations" {
+        let result = draft_request(app, DraftOperation::OperationFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("operation_fixture") {
+            return Err("The operation registry fixture did not produce its evidence.");
+        }
+        return Ok(result);
     }
     if matches!(scenario, "continuity-cut" | "continuity-reopen") {
         let phase = if scenario == "continuity-cut" { "prepare" } else { "restore" };
@@ -1023,6 +1033,7 @@ fn main() {
         "--draft-smoke-provenance" => Some("provenance"),
         "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-coverage" => Some("coverage"),
+        "--draft-smoke-operations" => Some("operations"),
         "--draft-smoke-continuity-cut" => Some("continuity-cut"),
         "--draft-smoke-continuity-reopen" => Some("continuity-reopen"),
         "--draft-smoke-relations" => Some("relations"),
