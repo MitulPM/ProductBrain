@@ -93,7 +93,7 @@ try{
   page.on('pageerror',error=>console.error('Page error:', String(error)));
   const button=(name)=>page.getByRole('button',{name,exact:true});
   const visible=(locator)=>locator.waitFor({state:'visible'});
-  const conditionInput=page.locator('label').filter({hasText:/^When/}).locator('textarea');
+  const conditionInput=page.getByRole('textbox',{name:'When',exact:true});
   const condition='The guest was invited before the policy changed.';
   const priorLine='Earlier invitations must be reviewed before changing access. ₹\r\n';
   const changed='New invitations only.\n';
@@ -131,9 +131,21 @@ try{
   }
   await page.goto(origin+'/index.html');
   await openDraft();
-  await page.getByLabel('Decision title').fill('Guest invitation conditions');
-  await page.getByLabel('Case name').fill('Earlier invitations');
-  await conditionInput.fill(condition);
+  for (const [name, value] of [['Decision title','Guest invitation conditions'],
+    ['Case name','Earlier invitations'],['When',condition],['Expected outcome','Tentatively preserve access']]) {
+    const textbox=page.getByRole('textbox',{name,exact:true});
+    await visible(textbox);
+    const id=await textbox.getAttribute('id');
+    assert.ok(id);
+    assert.equal(await textbox.evaluate(node=>node.labels[0].control===node&&
+      node.getAttribute('aria-labelledby')===node.labels[0].id),true);
+    await textbox.focus();
+    await page.keyboard.type(value);
+    assert.equal(await textbox.inputValue(),value);
+    assert.equal(await textbox.getAttribute('id'),id);
+    assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
+  }
+  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('');
   await button('Save draft').click();
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;

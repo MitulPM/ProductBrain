@@ -141,6 +141,23 @@ class Desktop:
         document = self.document(window)
         return None if document is None else self.find(document, label, {"entry", "text"})
 
+    def focused_same_field(self, window, original, role):
+        document = self.document(window)
+        if document is None:
+            return None
+        # Reading the exact previously named object is legitimate only while
+        # it remains inside the same document, as the same editable, visible,
+        # focused object. Never select another field by role or expected text.
+        for node in self.nodes(document):
+            if node != original:
+                continue
+            node.clearCache()
+            if (node.getRoleName() == role and role in {"entry", "text"}
+                    and all(self.has(node, state) for state in (self.api.STATE_VISIBLE,
+                        self.api.STATE_SHOWING, self.api.STATE_FOCUSED, self.api.STATE_EDITABLE))):
+                return node
+        return None
+
     @staticmethod
     def value(field):
         try:
@@ -178,24 +195,31 @@ class Desktop:
         field = self.tab_to(process, window, keyboard, lambda: self.field(window, label), label)
         if self.value(field):
             raise Failed(f"Fresh editor unexpectedly had a value: {label}")
+        role = field.getRoleName()
         keyboard.type(label, content)
 
         def complete():
-            current = self.field(window, label)
-            if current is not None:
-                current.clearCache()
-                if self.value(current) == content:
-                    return True
-            return None
+            # Whether the desktop still gives the editor its label or not,
+            # verify exact characters from the original live control.
+            current = self.focused_same_field(window, field, role)
+            if current is None or self.value(current) != content:
+                return None
+            named = self.field(window, label)
+            if named != current:
+                print(f"ACCESSIBILITY GAP: {label} no longer resolves by name during native edit; "
+                      "exact text read only from the original still-focused control.", flush=True)
+            return True
 
         try:
             self.wait(process, complete, f"Managed native keyboard did not establish exact content: {label}", seconds=5)
         except Failed:
-            current = self.field(window, label)
+            current = self.focused_same_field(window, field, role)
+            named = self.field(window, label)
             count = len(self.value(current)) if current is not None else None
             dirty = self.has_status(window, "Unsaved changes") is True
-            print(f"Native input diagnostic for {label}: AT-SPI length={count}; expected length={len(content)}; dirty={dirty}.",
-                  flush=True)
+            print(f"Native input diagnostic for {label}: exact same focused editable={current is not None}; "
+                  f"named original={named == field}; AT-SPI length={count}; expected length={len(content)}; "
+                  f"dirty={dirty}.", flush=True)
             raise
 
     def has_status(self, window, expected):

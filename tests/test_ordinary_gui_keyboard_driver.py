@@ -32,3 +32,22 @@ class ManagedWindowTests(TestCase):
             with self.assertRaisesRegex(driver.Unsupported, "uniquely identified"):
                 driver.ManagedWindow(process)
             x11.assert_called_once()
+
+
+class AccessibleFieldIdentityTests(TestCase):
+    def test_fallback_requires_original_visible_editable_and_focused_node(self):
+        api = mock.Mock(STATE_VISIBLE=1, STATE_SHOWING=2, STATE_FOCUSED=3, STATE_EDITABLE=4)
+        ui = driver.Desktop(api, RuntimeError)
+        original = mock.Mock()
+        other = mock.Mock()
+        original.getRoleName.return_value = other.getRoleName.return_value = "entry"
+        other.getState.return_value.contains.return_value = True
+        original.getState.return_value.contains.return_value = True
+        with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
+                mock.patch.object(ui, "nodes", return_value=[other, original]):
+            self.assertIs(ui.focused_same_field(mock.sentinel.window, original, "entry"), original)
+            original.getState.return_value.contains.side_effect = lambda state: state != api.STATE_FOCUSED
+            self.assertIsNone(ui.focused_same_field(mock.sentinel.window, original, "entry"))
+        with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
+                mock.patch.object(ui, "nodes", return_value=[other]):
+            self.assertIsNone(ui.focused_same_field(mock.sentinel.window, original, "entry"))
