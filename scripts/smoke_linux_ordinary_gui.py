@@ -313,6 +313,38 @@ def qualify(api, bus_error, binary, cwd):
             return None
 
         ui.wait(second, restored_review_button, "Escape did not restore keyboard focus to the review button")
+        ui.activate(second, window, keyboard, "Search", prefix=True)
+
+        def search_dialog_with_focus():
+            document = ui.document(window)
+            dialog = ui.find(document, "Find in ProductBrain", {"dialog"}) if document is not None else None
+            if dialog is None or ui.find(dialog, "Close search", {"push button"}) is None:
+                return None
+            for node in ui.nodes(dialog):
+                if node.getRoleName() not in {"combo box", "entry", "text"}:
+                    continue
+                node.clearCache()
+                if ui.has(node, api.STATE_FOCUSED) and ui.has(node, api.STATE_VISIBLE):
+                    return dialog
+            return None
+
+        ui.wait(second, search_dialog_with_focus,
+                "Normal Search did not expose its named modal and focused search control")
+        keyboard.key("Escape")
+
+        def restored_search():
+            document = ui.document(window)
+            if document is None or ui.find(document, "Find in ProductBrain", {"dialog"}) is not None:
+                return None
+            candidate = ui.button(window, "Search", prefix=True, enabled=True)
+            if candidate is not None:
+                candidate.clearCache()
+                if ui.has(candidate, api.STATE_FOCUSED):
+                    return candidate
+            return None
+
+        ui.wait(second, restored_search, "Escape did not dismiss Search and restore its launcher focus")
+        print("Installed Search: named modal exposed, query focused, Escape restored its launcher.", flush=True)
         ui.activate(second, window, keyboard, "Quit")
         if second.wait(timeout=9) != 0:
             raise Failed("Normal Quit after reopen returned an error.")

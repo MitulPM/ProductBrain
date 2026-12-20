@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
 import { formerName, sameScope, searchKey, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
 import { WorkspaceIcon } from './workspace-icons';
+import { FixedDialog, FixedDialogRoot, FixedDialogTrigger } from './ui/fixed-dialog';
 import './command-palette.css';
 
 type Props = {
@@ -32,11 +33,9 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   const [composing, setComposing] = useState(false);
   const navigated = useRef(false);
   const launcher = useRef<HTMLButtonElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const details = useRef<HTMLHeadingElement>(null);
   const nativeRows = useRef<HTMLUListElement>(null);
-  const heading = useId();
   const { product, cohort, authority } = scope;
   const stableScope = useMemo(() => ({ product, cohort, authority }), [product, cohort, authority]);
   const term = (native ? submitted : query).trim();
@@ -54,14 +53,6 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     return () => window.removeEventListener('keydown', listener);
   }, []);
   useEffect(() => {
-    const node = dialog.current;
-    if (!open || !node) return;
-    if (typeof node.showModal === 'function') node.showModal();
-    else node.setAttribute('open', '');
-    input.current?.focus();
-    return () => { if (node.open && typeof node.close === 'function') node.close(); };
-  }, [open]);
-  useEffect(() => {
     if (!open || !term || composing) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -77,7 +68,6 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     setSelected(null);
     setOpen(false);
     navigated.current = false;
-    requestAnimationFrame(() => launcher.current?.focus());
   }
   function choose(item: ScopedSearchItem) {
     if (!sameScope(item, stableScope)) return;
@@ -98,10 +88,17 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     : rows.length === 24 ? 'Showing up to 24 matches. Narrow your search to check for others.'
     : rows.length ? `${rows.length} match${rows.length === 1 ? '' : 'es'}` : 'No matches in this scope.';
   const itemText = (row: ScopedSearchItem) => <>{row.label} · {row.context ?? row.kind}{formerName(row, term) && ' · Former name'}</>;
-  return <>
-    <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}><WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd>Ctrl / ⌘ K</kbd></button>
-    {open && <dialog ref={dialog} aria-labelledby={heading} className="command-palette" onCancel={event => { event.preventDefault(); if (selected) back(); else close(); }}>
-      <h2 id={heading}>Find in ProductBrain</h2><p>{scopeLabel}</p>
+  return <FixedDialogRoot open={open} onOpenChange={next=>{if(next)setOpen(true);else close();}}>
+    <FixedDialogTrigger asChild>
+      <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-keyshortcuts="Control+K Meta+K">
+        <WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd>Ctrl / ⌘ K</kbd>
+      </button>
+    </FixedDialogTrigger>
+    <FixedDialog className="command-palette" title="Find in ProductBrain" description={scopeLabel}
+      onOpenAutoFocus={event=>{if(input.current){event.preventDefault();input.current.focus();}}}
+      onCloseAutoFocus={event=>{event.preventDefault();if(launcher.current?.isConnected)launcher.current.focus();}}
+      onEscapeKeyDown={event=>{if(selected){event.preventDefault();back();}}}
+      onPointerDownOutside={event=>event.preventDefault()}>
       <button type="button" className="quiet" onClick={close}>Close search</button>
       <div hidden={!!selected}>
         {native ? <><form role="search" onSubmit={event => { event.preventDefault(); if (!composing) setSubmitted(query); }}>
@@ -136,6 +133,6 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
       </div>
       {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected)}
         <button type="button" onClick={back}>Back to results</button></section>}
-    </dialog>}
-  </>;
+    </FixedDialog>
+  </FixedDialogRoot>;
 }

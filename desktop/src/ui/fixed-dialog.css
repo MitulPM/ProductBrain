@@ -1,0 +1,43 @@
+.pb-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(25, 17, 36, .53);
+}
+.pb-dialog__content {
+  position: fixed;
+  overflow-y: auto;
+  z-index: 41;
+  inset-block-start: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  inline-size: min(44rem, calc(100% - 2rem));
+  max-block-size: calc(100vh - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius-panel);
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+.pb-dialog__content h2 { margin-block-start: 0; }
+
+@media (max-width: 45rem) {
+  .pb-dialog__content {
+    left: 0;
+    inset-block-start: auto;
+    inset-block-end: 0;
+    transform: none;
+    inline-size: 100%;
+    max-block-size: calc(100vh - 1rem);
+    max-block-size: calc(100dvh - 1rem);
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .pb-dialog__overlay { background: Canvas; opacity: .8; }
+  .pb-dialog__content { border-color: ButtonText; }
+}

@@ -1,5 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { EvidenceCitationDetails } from './evidence-citation-details';
+import { evidenceCaption } from './evidence-library-model';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import { EvidenceWordComparison, type EvidenceLocator } from './evidence-library';
 
@@ -179,8 +181,9 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
         correction={{...comparison.after.source, exact: comparison.after.exact}} />
       <button type="button" className="quiet" onClick={() => setComparison(null)}>Back to the exact citation</button>
     </section> : <div className="passage">
-      <h3 ref={passageHeading} tabIndex={-1}>{passage.source.caption}</h3>
-      <p><code>{passage.source.reference}</code></p>
+      <h3 ref={passageHeading} tabIndex={-1}>{evidenceCaption(passage.source.caption,passage.source.reference)}</h3>
+      {passage.target.startLine!==undefined && <p>Lines {passage.target.startLine}–{passage.target.endLine}</p>}
+      <EvidenceCitationDetails key={passage.source.reference} reference={passage.source.reference} />
       <pre tabIndex={0}>{passage.exact}</pre>
       {onPin && <button className="quiet" type="button" onClick={() => {
         const { source, target } = passage;
