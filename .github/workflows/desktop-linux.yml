@@ -1,9 +1,9 @@
 name: Linux desktop development smoke
 on:
   push:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, scripts/smoke_linux_ordinary_gui.py, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, scripts/smoke_linux_ordinary_gui.py, .github/workflows/desktop-linux.yml]
 permissions:
   contents: read
 jobs:
@@ -41,7 +41,12 @@ jobs:
           npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
       - name: Prepare pinned Codex for the synthetic host qualification
-        if: github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host' || github.ref_name == 'feat/prb033-paired-entrances' || github.head_ref == 'feat/prb033-paired-entrances'
+        if: >-
+          (github.event_name == 'push'
+          && (github.ref_name == 'develop' || github.ref_name == 'chore/qualify-integrated-native'
+          || github.ref_name == 'chore/qualify-consolidated-native'))
+          || github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host'
+          || github.ref_name == 'feat/prb033-paired-entrances' || github.head_ref == 'feat/prb033-paired-entrances'
         shell: bash
         run: |
           set -euo pipefail
@@ -55,10 +60,14 @@ jobs:
           fi
           echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
       - name: Prepare optional installed accessibility driver
-        if: github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification'
-        run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool
+        if: >-
+          github.event_name == 'push' && (github.ref_name == 'chore/qualify-integrated-native'
+          || github.ref_name == 'chore/qualify-consolidated-native')
+        run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool openbox x11-utils
       - name: Verify the installed app and rehearse pinned rollback
         env:
-          PB_ORDINARY_GUI_SMOKE: ${{ github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification' && '1' || '0' }}
+          PB_ORDINARY_GUI_SMOKE: >-
+            ${{ github.event_name == 'push' && (github.ref_name == 'chore/qualify-integrated-native'
+            || github.ref_name == 'chore/qualify-consolidated-native') && '1' || '0' }}
         shell: bash
         run: bash scripts/verify_desktop_linux.sh

@@ -23,7 +23,8 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
 .draft { margin: 1.2rem 0; max-width: 44rem; }
 .draft-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .6rem; }
 .draft-heading span { font-size: .82rem; }
-.draft label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin: .6rem 0; }
+.draft label, .draft-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; margin: .6rem 0; }
+.draft .draft-field > label { display: block; margin: 0; }
 .draft input, .draft select, .draft textarea { width: 100%; min-width: 0; padding: .55rem; font: inherit; border: 1px solid var(--color-control); background: Canvas; color: CanvasText; border-radius: .3rem; }
 .draft textarea { resize: vertical; }
 .draft button { margin: .2rem .5rem .2rem 0; }

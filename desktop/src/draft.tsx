@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
 import { InvestigationPreview } from './investigation-preview';
@@ -24,6 +24,7 @@ type Investigation =
   | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
 
 export function DraftEditor({ evidenceLibrary = false, visible = true }: { evidenceLibrary?: boolean; visible?:boolean } = {}) {
+  const fieldId = useId();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState<Body | null>(null);
   const [loading, setLoading] = useState(true);
@@ -263,13 +264,33 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
       openReference={(reference,opener) => { setExactReopen(reference); openEvidence(opener,false); }} /> : <>
     <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
-      <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
-      <label>Case<select value={body.active_case} onChange={e => setBody({ ...body, active_case: e.target.value })}>
-        {body.cases.map((row, i) => <option key={row.id} value={row.id}>{row.name || `Case ${i + 1}`}</option>)}
-      </select></label>
-      <label>Case name<input ref={caseName} maxLength={512} value={selected.name} onChange={e => change({ name: e.target.value })} /></label>
-      <label>When<textarea maxLength={4096} value={selected.condition} onChange={e => change({ condition: e.target.value })} /></label>
-      <label>Expected outcome<textarea maxLength={4096} value={selected.outcome ?? ''} onChange={e => change({ outcome: e.target.value || null })} /></label>
+      <div className="draft-field">
+        <label id={`${fieldId}-title-label`} htmlFor={`${fieldId}-title`}>Decision title</label>
+        <input id={`${fieldId}-title`} aria-labelledby={`${fieldId}-title-label`} maxLength={512}
+          value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} />
+      </div>
+      <div className="draft-field">
+        <label id={`${fieldId}-case-label`} htmlFor={`${fieldId}-case`}>Case</label>
+        <select id={`${fieldId}-case`} aria-labelledby={`${fieldId}-case-label`} value={body.active_case}
+          onChange={e => setBody({ ...body, active_case: e.target.value })}>
+          {body.cases.map((row, i) => <option key={row.id} value={row.id}>{row.name || `Case ${i + 1}`}</option>)}
+        </select>
+      </div>
+      <div className="draft-field">
+        <label id={`${fieldId}-name-label`} htmlFor={`${fieldId}-name`}>Case name</label>
+        <input id={`${fieldId}-name`} aria-labelledby={`${fieldId}-name-label`} ref={caseName} maxLength={512}
+          value={selected.name} onChange={e => change({ name: e.target.value })} />
+      </div>
+      <div className="draft-field">
+        <label id={`${fieldId}-condition-label`} htmlFor={`${fieldId}-condition`}>When</label>
+        <textarea id={`${fieldId}-condition`} aria-labelledby={`${fieldId}-condition-label`} maxLength={4096}
+          value={selected.condition} onChange={e => change({ condition: e.target.value })} />
+      </div>
+      <div className="draft-field">
+        <label id={`${fieldId}-outcome-label`} htmlFor={`${fieldId}-outcome`}>Expected outcome</label>
+        <textarea id={`${fieldId}-outcome`} aria-labelledby={`${fieldId}-outcome-label`} maxLength={4096}
+          value={selected.outcome ?? ''} onChange={e => change({ outcome: e.target.value || null })} />
+      </div>
       <p>Leave the outcome blank if it’s undecided. Saving a draft doesn’t approve a change.</p>
       {body.cases.length < 50 && <button className="quiet" onClick={() => {
         const id = crypto.randomUUID().replaceAll('-', '');
