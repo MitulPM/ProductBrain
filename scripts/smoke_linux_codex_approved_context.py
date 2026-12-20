@@ -3,7 +3,7 @@
 The harness makes the explicit owner calls with fictional inputs; it is not
 a model turn, automatic product approval, ordinary host grant or public dispatch.
 """
-from contextlib import closing
+from contextlib import closing,contextmanager
 from datetime import datetime,timezone
 from hashlib import sha256
 import json
@@ -23,6 +23,35 @@ from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from smoke_linux_codex import codex,host_read,selected_tools,start_thread,TOOL
 from smoke_linux_codex_broker import broker
+
+
+@contextmanager
+def managed_host(executable, root, profile, project, owner, binding):
+    # A fresh, single disposable profile and host instance per dispatch.
+    profile.mkdir(mode=0o700,exist_ok=True)
+    addr=root/"broker.sock"
+    worker=Path(__file__).with_name("smoke_linux_codex_broker_worker.py").resolve()
+    (profile/"config.toml").write_text(f'[projects.{json.dumps(str(project))}]\ntrust_level = "trusted"\n'
+              '[mcp_servers.productbrain]\n'
+              f'command = {json.dumps(sys.executable)}\n'
+              f'args = {json.dumps([str(worker),str(addr)])}\n'
+              f'cwd = {json.dumps(str(project))}\n'
+              'startup_timeout_sec = 8\ntool_timeout_sec = 10\n')
+    with broker(addr,lambda ref:read_context(owner,binding,ref)) as (pin,records), codex(executable,profile,project,on_start=pin) as (request,version):
+        thread=start_thread(request,project)
+        assert TOOL in selected_tools(request,thread)
+        yield lambda ref:host_read(request,thread,ref),records,version
+
+
+def accepted_packet(reply,reference,case_id,receipt,metadata):
+    result=reply.get("structuredContent",{})
+    packet=json.loads(result["quote"])
+    assert (result["reference"],packet["case"],packet["decision"])==(reference,case_id,
+        {"receipt":receipt["receipt"],"version":receipt["version"]})
+    for key in ("conditions","outcome","protections","exclusions","questions"):
+        assert packet[key]==metadata[key],key
+    assert packet["citation"]=={"reference":reference,"start_line":2,"end_line":2}
+    assert set(packet)=={"schema","case","decision","conditions","outcome","protections","exclusions","questions","citation","scope_limits"}
 
 
 def main():
@@ -61,35 +90,51 @@ def main():
                                             "review_digest":proposed["review_digest"]})
         assert accepted["state"]=="recorded"
         binding=ReadBinding(product,case_id,accepted["receipt"],accepted["version"],reference,monotonic()+65)
-        addr=root/"broker.sock"
-        worker=Path(__file__).with_name("smoke_linux_codex_broker_worker.py").resolve()
-        (profile/"config.toml").write_text(f'[projects.{json.dumps(str(project))}]\ntrust_level = "trusted"\n'
-                  '[mcp_servers.productbrain]\n'
-                  f'command = {json.dumps(sys.executable)}\n'
-                  f'args = {json.dumps([str(worker),str(addr)])}\n'
-                  f'cwd = {json.dumps(str(project))}\n'
-                  'startup_timeout_sec = 8\ntool_timeout_sec = 10\n')
-        with broker(addr,lambda ref:read_context(owner,binding,ref)) as (pin,records), codex(executable,profile,project,on_start=pin) as (request,version):
-            thread=start_thread(request,project)
-            assert TOOL in selected_tools(request,thread)
-            reply=host_read(request,thread,reference)
-            result=reply.get("structuredContent",{})
-            packet=json.loads(result["quote"])
-            assert (result["reference"],packet["case"],packet["decision"])==(reference,case_id,
-                {"receipt":accepted["receipt"],"version":accepted["version"]})
-            assert packet["outcome"]==case["outcome"] and packet["protections"]==data["metadata"]["protections"]
-            assert packet["exclusions"]==data["metadata"]["exclusions"] and packet["questions"]==data["metadata"]["questions"]
-            assert packet["citation"]=={"reference":reference,"start_line":2,"end_line":2}
-            assert set(packet)=={"schema","case","decision","conditions","outcome","protections","exclusions","questions","citation","scope_limits"}
-            wrong_ref=uuid4().hex+"#text"
-            assert host_read(request,thread,wrong_ref).get("isError") is True
-            # A legitimate local correction blocks the same original ref even
-            # while the same real host and local transport binding remain alive.
+        first_broker=root/"first"
+        first_broker.mkdir(mode=0o700)
+        with managed_host(executable,first_broker,profile,project,owner,binding) as (read,records,version):
+            accepted_packet(read(reference),reference,case_id,accepted,data["metadata"])
+            assert read(uuid4().hex+"#text").get("isError") is True
+            if os.environ.get("PB_CODEX_PROPOSAL_STAGING_PROBE")!="1":
+                with closing(sqlite3.connect(source_path)) as db:
+                    EvidenceStore(db).ingest(product,"Guest restrictions.md",b"Corrected scope is under review.\n",reference)
+                assert read(reference).get("isError") is True
+                assert records==[("managed",True),("managed",False),("managed",False)],records
+                print(f"Actual offline Codex {version} read one real disposable approval and exact citation; crossed ref and revised evidence denied. Scripted calls, no model or user grant.",flush=True)
+                return
+
+            # A harness-authored proposal is staged locally by the owner. The
+            # native Codex read itself has no tool to edit draft or product.
+            edited={**case,"outcome":"Guest can comment and react without a paid seat."}
+            with closing(DraftStore(workspace/"drafts-v1.sqlite3")) as drafts:
+                changed=drafts.save(product,draft,saved["revision"],{**base["body"],"cases":[edited]})
+            follow={**data,"draft_revision":changed["revision"],"draft_receipt":changed["receipt"],
+                    "metadata":{**data["metadata"],"outcome":edited["outcome"]}}
+            pending=owner("prepare_baseline",follow)
+            assert pending["state"]=="review_required"
+            attempt=uuid4().hex
+            decision={**follow,"attempt":attempt,"review_digest":pending["review_digest"]}
+            assert owner("approve_baseline",{**decision,"choice":"defer"})=={"state":"unavailable"}
+            accepted_packet(read(reference),reference,case_id,accepted,data["metadata"])
+            approved=owner("approve_baseline",{**decision,"choice":"approve_selected"})
+            assert approved["state"]=="recorded" and approved["version"]==accepted["version"]+1
+            assert approved["receipt"]!=accepted["receipt"]
+            assert owner("approve_baseline",{**decision,"choice":"approve_selected"})==approved
+            # The old host never silently receives the newly approved scope.
+            assert read(reference).get("isError") is True
+            assert records==[("managed",True),("managed",False),("managed",True),("managed",False)],records
+
+        # Explicit independent dispatch selection for this disposable host only.
+        next_binding=ReadBinding(product,case_id,approved["receipt"],approved["version"],reference,monotonic()+65)
+        next_broker=root/"second";next_broker.mkdir(mode=0o700)
+        with managed_host(executable,next_broker,root/"new-profile",project,owner,next_binding) as (read,records,version):
+            accepted_packet(read(reference),reference,case_id,approved,follow["metadata"])
+            assert read(uuid4().hex+"#text").get("isError") is True
             with closing(sqlite3.connect(source_path)) as db:
                 EvidenceStore(db).ingest(product,"Guest restrictions.md",b"Corrected scope is under review.\n",reference)
-            assert host_read(request,thread,reference).get("isError") is True
-            assert records==[("managed",True),("managed",False),("managed",False)],records
-            print(f"Actual offline Codex {version} read one real disposable approval and exact citation; crossed ref and revised evidence denied. Scripted calls, no model or user grant.",flush=True)
+            assert read(reference).get("isError") is True
+            assert records==[("managed",True),("managed",False),("managed",False)], records
+            print(f"Actual offline Codex {version}: original approved context, separately staged and explicitly reviewed scripted proposal, one new receipt, stale dispatch denied, fresh host retrieves only the new revision. Crossed ref and correction denied. No model, account, or ordinary host grant.",flush=True)
 
 
 if __name__=="__main__":

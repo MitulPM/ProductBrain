@@ -45,3 +45,10 @@ jobs:
           timeout --kill-after=3s 120s sudo unshare --net -- sudo -u "$USER" env \
             GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python3)" scripts/smoke_linux_codex_approved_context.py "$PB_MANAGED_PINNED_CODEX"
+      - name: Qualify scripted staging and fresh native handoff after owner confirmation
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=3s 150s sudo unshare --net -- sudo -u "$USER" env \
+            GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 PB_CODEX_PROPOSAL_STAGING_PROBE=1 \
+            "$(command -v python3)" scripts/smoke_linux_codex_approved_context.py "$PB_MANAGED_PINNED_CODEX"
