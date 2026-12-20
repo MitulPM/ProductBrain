@@ -1,5 +1,5 @@
 .saved-case-review { min-inline-size: 0; container-type: inline-size; }
-.saved-case-review .draft-heading { margin-block-end: var(--space-3); }
+.saved-case-review .draft-heading { margin-block-end: var(--space-2); border-block-end: 1px solid var(--rule); }
 .saved-case-review .draft-heading h2 { margin-block: 0; }
 .saved-case-review .draft-heading span { color: var(--muted); }
 .saved-case-review > section { background: transparent; padding: var(--space-4) 0 var(--space-2); }
@@ -14,7 +14,22 @@
 .saved-case-review__comparison h4 { margin-block: 0 var(--space-2); }
 .saved-case-review__comparison article p { overflow-wrap: anywhere; }
 .saved-case-review__source { margin-block: var(--space-2) 0; }
-.saved-case-review__reference { margin-block: var(--space-1) 0; color: var(--muted); font-size: .82rem; }
+/* The review is a document first, not another form. The source keeps its
+   original line breaks and remains independently scrollable by keyboard. */
+.saved-case-review__case-header { border-block-end: 1px solid var(--rule); padding-block-end: var(--space-3); }
+.saved-case-review__case-header h3 { margin: 0; font-size: clamp(1.5rem, 1.15rem + 1.4cqi, 2rem); }
+.saved-case-review__case-header p { margin: var(--space-1) 0 0; color: var(--muted); font-size: .875rem; font-weight: 500; }
+.saved-case-review__case-comparison { padding-block: var(--space-3); gap: var(--space-4); }
+.saved-case-review__case-comparison dt { color: var(--muted); font-size: .875rem; margin-block-end: var(--space-1); }
+.saved-case-review dd.saved-case-review__outcome { font-size: 1.125rem; line-height: 1.5; }
+.saved-case-review__case-comparison .passage { min-inline-size: 0; margin: 0; }
+.saved-case-review__case-comparison .passage pre {
+  border: 0; border-inline-start: 2px solid var(--iris); background: var(--color-canvas);
+  margin-block: var(--space-2); padding: var(--space-2) var(--space-3);
+  font: 400 .9375rem/1.6 var(--font-reading);
+}
+.saved-case-review__case-comparison .evidence-citation-details { margin-block-end: var(--space-3); }
+.saved-case-review__case-comparison .evidence-citation-details code { overflow-wrap: anywhere; white-space: normal; }
 .saved-case-review__actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .draft .saved-case-review__actions button { margin: 0; }
 @container (min-width: 34rem) {
