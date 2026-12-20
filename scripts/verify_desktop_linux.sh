@@ -12,6 +12,9 @@ mapfile -d '' candidates < <(find desktop/src-tauri/target -type f -path '*/bund
 [[ "${#candidates[@]}" == 1 ]]
 test -s "${candidates[0]}"
 cp "${candidates[0]}" "$root/candidate.deb"
+printf 'Candidate package: %s\n' "$(basename "${candidates[0]}")"
+dpkg-deb -f "$root/candidate.deb" Package Version Architecture
+printf 'Candidate package SHA-256: %s\n' "$(sha256sum "$root/candidate.deb" | cut -d' ' -f1)"
 test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
 
 smoke_first_launch() {
@@ -129,9 +132,28 @@ chmod 700 "$work/run"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-      env TMPDIR="$work/tmp" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
-      /usr/bin/python3 -u "$driver" "$executable"
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
+      bash -c '
+        set -euo pipefail
+        openbox --sm-disable &
+        wm=$!
+        trap "kill $wm 2>/dev/null || true" EXIT
+        available=false
+        for _ in {1..45}; do
+          if ! kill -0 "$wm" 2>/dev/null; then break; fi
+          if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id # 0x[1-9a-f]"; then
+            available=true
+            break
+          fi
+          sleep .1
+        done
+        if [[ "$available" != true ]]; then
+          echo "UNVERIFIED: private X11 window manager never became ready."
+          exit 77
+        fi
+        env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+          /usr/bin/python3 -u "$2" "$3"
+      ' -- "$work/tmp" "$driver" "$executable"
 )
 }
 
@@ -241,7 +263,7 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
   printf '::group::Optional ordinary installed GUI qualification\n'
   time smoke_ordinary_gui || ordinary_status=$?
   if [[ "$ordinary_status" == 77 ]]; then
-    echo '::warning::Ordinary GUI qualification unverified: required AT-SPI capability is absent.'
+    echo '::warning::Ordinary GUI qualification unverified: required managed X11 or AT-SPI capability is absent.'
   fi
   printf '::endgroup::\n'
 fi

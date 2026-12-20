@@ -20,8 +20,10 @@ const query = <T extends HTMLElement>(selector: string) => document.querySelecto
 const shown = (e: HTMLElement) => !e.closest('[hidden]') && !!e.getClientRects().length;
 const button = (label: string, scope = document.body) => [...scope.querySelectorAll<HTMLButtonElement>('button')]
   .find(b => b.textContent?.trim() === label && !b.disabled && shown(b));
-const input = <T extends HTMLInputElement | HTMLTextAreaElement>(caption: string, scope: HTMLElement) => [...scope.querySelectorAll('label')]
-  .find(label => label.textContent?.trim() === caption)?.querySelector<T>('input,textarea');
+const input = <T extends HTMLInputElement | HTMLTextAreaElement>(caption: string, scope: HTMLElement) => {
+  const control = [...scope.querySelectorAll('label')].find(label => label.textContent?.trim() === caption)?.control;
+  return control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement ? control as T : undefined;
+};
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until<T>(find: () => T | undefined | null | false) {
   for (let i = 0; i < 95; i++) {
