@@ -1,4 +1,4 @@
-import React, {useEffect,useRef,useState} from 'react';
+import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {HistoryLens} from './history-lens';
 import {matchesView,scopeKey} from './history-lens-model';
@@ -22,6 +22,8 @@ function checked<T extends {scope:HistoryScope}>(reply:T | Denied, scope:History
   return reply;
 }
 const holder = () => document.querySelector<HTMLElement>('.pb-history-lens')!;
+const scopeResolved = (group:Group) => document.querySelector('[data-history-fixture-scope]')?.getAttribute('data-history-fixture-scope') === group
+  && holder()?.dataset.historyState === 'ready';
 const button = (label:string, root:ParentNode = document) => [...root.querySelectorAll<HTMLButtonElement>('button')]
   .find(b => !b.disabled && b.textContent?.trim() === label && !b.closest('[hidden]'));
 const wait = (ms:number) => new Promise(resolve => setTimeout(resolve,ms));
@@ -44,6 +46,7 @@ const selected = (id:string) => [...(holder()?.querySelectorAll<HTMLHeadingEleme
 
 async function replay() {
   let step = 'scope-owner-read';
+  const flags: Record<string, boolean> = {};
   try {
     // Distinguish packaged owner IPC and its exact cutoffs from frontend
     // loading, event identity and focus. No response data is printed.
@@ -67,7 +70,7 @@ async function replay() {
     step = 'scope-rail';
     const r2 = await until(() => row('r2'));
     await until(() => holder().querySelector('h2') === document.activeElement);
-    const ownerScope = !!r2.textContent?.includes('Replacement recorded')
+    flags.ownerScope = !!r2.textContent?.includes('Replacement recorded')
       && holder().textContent?.includes('Validity unknown: r3') === true
       && holder().textContent?.includes('Multiple rules are applicable') === true
       && !row('denied') && !row('internal');
@@ -75,7 +78,7 @@ async function replay() {
     step = 'scope-selection';
     r2.click();
     await until(() => selected('r2') && row('r2')?.getAttribute('aria-current') === 'true');
-    const recipient = holder().textContent?.includes('This receipt only identifies that recipient.') === true;
+    flags.recipient = holder().textContent?.includes('This receipt only identifies that recipient.') === true;
     step = 'previous';
     (await until(() => button('Read previous revision',holder()))).click();
     await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r1');
@@ -87,57 +90,68 @@ async function replay() {
     fill(recorded,EARLY.slice(0,-1)); await wait(45);
     (await until(() => button('Apply dates',holder()))).click();
     await until(() => row('r1') && !row('r2') && selected('r1'));
-    const earlier = !row('r2') && selected('r1');
+    flags.earlier = !row('r2') && selected('r1');
     (await until(() => button('Show later corrections separately',holder()))).click();
     await until(() => button('Open correction r2',holder()));
-    const separate = !row('r2') && selected('r1') && holder().textContent?.includes('Recorded after this cutoff') === true;
+    flags.separate = !row('r2') && selected('r1') && holder().textContent?.includes('Recorded after this cutoff') === true;
 
-    step = 'exact-source';
+    step = 'exact-source-input';
     const exactInput = await until(() => holder().querySelector<HTMLInputElement>('input[maxlength="120"]'));
     fill(exactInput,'r2'); await wait(45);
     (await until(() => button('Read exact version',holder()))).click();
+    step = 'exact-source-revision';
     await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r2');
     const citationButton = await until(() => button('Open exact citation',holder()));
     citationButton.focus(); citationButton.click();
+    step = 'exact-source-panel';
     const bytes = await until(() => {
       const panel = document.querySelector('[aria-label="Exact verified fixture source"]');
       return panel?.querySelector('pre') ?? undefined;
     });
+    step = 'exact-source-focus';
     await until(() => document.activeElement?.textContent === 'Original source');
-    const exactBytes = bytes.textContent === 'Backdated April 1\r\nPilot guests only.\r\n'
+    flags.exactBytes = bytes.textContent === 'Backdated April 1\r\nPilot guests only.\r\n'
       && document.activeElement?.textContent === 'Original source';
     (await until(() => button('Return to history'))).click();
-    const restored = await until(() => document.activeElement === citationButton);
+    step = 'exact-source-return';
+    flags.restored = await until(() => document.activeElement === citationButton);
     (await until(() => button('Close exact version',holder()))).click();
+    step = 'exact-source-now';
     (await until(() => button('Return to now',holder()))).click();
-    const current = await until(() => selected('r2') && !!row('r2'));
+    flags.current = await until(() => selected('r2') && !!row('r2'));
     step = 'denied-revision';
     (await until(() => button('Restricted pilot fixture'))).click();
-    await until(() => row('r1') && !row('r2'));
+    await until(() => scopeResolved('restricted-pilot') && row('r1') && !row('r2'));
     const pilotVersion = await request<Version>('pilot',true,'exact',{revision:'r2'});
     if (pilotVersion.state !== 'exact') throw new Error('Authorized version missing');
     const denied = await request<never>('restricted-pilot',true,'source',{revision:'r2',citation:pilotVersion.row.citation});
     const forged = await request<never>('pilot',true,'source',{revision:'r2',citation:'forged#text'});
-    const hidden = denied.state === 'unavailable' && forged.state === 'unavailable'
+    flags.hidden = denied.state === 'unavailable' && forged.state === 'unavailable'
       && !row('r2') && holder().textContent?.includes('Applicable: r1') === true;
     (await until(() => button('General fixture'))).click();
-    await until(() => row('r1') && !row('r2'));
-    const preserved = holder().textContent?.includes('Applicable: r1') === true;
+    await until(() => scopeResolved('general') && row('r1') && !row('r2'));
+    flags.preserved = holder().textContent?.includes('Applicable: r1') === true;
 
-    step = 'fallback';
+    step = 'fallback-switch';
     (await until(() => button('Disable time lens'))).click();
     await until(() => holder().textContent?.includes('Time filters are off'));
+    step = 'fallback-owner-state';
     const fallback = await request<{state:'time_lens_disabled'}>('general',false,'snapshot',{effective:NOW,recorded:NOW});
-    fill(holder().querySelector<HTMLInputElement>('input[maxlength="120"]')!,'r1');
+    if (fallback.state !== 'time_lens_disabled') throw new Error('Owner did not confirm disabled dates');
+    step = 'fallback-exact-input';
+    const fallbackInput = await until(() => holder()?.querySelector<HTMLInputElement>('input[maxlength="120"]'));
+    fill(fallbackInput,'r1');
     await wait(55);
     (await until(() => button('Read exact version',holder()))).click();
-    const fallbackExact = await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r1')
+    step = 'fallback-exact-read';
+    flags.fallbackExact = await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r1')
       && !!fallback && 'state' in fallback && fallback.state === 'time_lens_disabled';
+    step = 'fallback-return-focus';
     (await until(() => button('Back to product',holder()))).click();
-    const back = await until(() => document.activeElement === button('Open product history'));
-    const flags = {ownerScope,recipient,earlier,separate,exactBytes,restored,current,hidden,preserved,fallbackExact,back};
+    flags.back = await until(() => document.activeElement === button('Open product history'));
+    step = 'fallback';
     return {step,verified:Object.values(flags).every(Boolean),...flags};
-  } catch { return {step,verified:false}; }
+  } catch { return {step,verified:false,...flags}; }
 }
 
 export function HistoryLensFixture() {
@@ -152,6 +166,15 @@ export function HistoryLensFixture() {
   const launcher = useRef<HTMLButtonElement>(null);
   const requestGeneration = useRef(0);
   const started = useRef(false);
+  const previouslyShowingSource = useRef(false);
+  useLayoutEffect(() => {
+    if (source) sourceHeading.current?.focus();
+    else if (previouslyShowingSource.current) origin.current?.focus();
+    previouslyShowingSource.current = source !== null;
+  }, [source]);
+  useLayoutEffect(() => {
+    if (!open) launcher.current?.focus();
+  }, [open]);
 
   useEffect(() => {
     if (started.current) return;
@@ -168,7 +191,7 @@ export function HistoryLensFixture() {
       const result = checked(await request<Source>(group,enabled,'source',{revision:row.revision,citation:row.citation}),scope);
       if (ticket !== requestGeneration.current) return;
       if (result.state !== 'source' || result.revision !== row.revision || result.citation !== row.citation) throw new Error('Wrong exact source');
-      setSource(result); requestAnimationFrame(() => sourceHeading.current?.focus());
+      setSource(result);
     } catch { if (ticket === requestGeneration.current) setSourceUnavailable(true); }
   }
 
@@ -176,7 +199,7 @@ export function HistoryLensFixture() {
   return <main className="welcome-shell welcome-shell--workspace">
     <p>Disposable History Lens fixture</p>
     {!open ? <button type="button" ref={launcher} onClick={() => setOpen(true)}>Open product history</button> : <>
-      <div hidden={!!source}>
+      <div hidden={!!source} data-history-fixture-scope={group}>
         <button type="button" onClick={() => switchTo('general')}>General fixture</button>
         <button type="button" onClick={() => switchTo('restricted-pilot')}>Restricted pilot fixture</button>
         <button type="button" onClick={() => { requestGeneration.current++; setEnabled(false); }}>Disable time lens</button>
@@ -189,13 +212,13 @@ export function HistoryLensFixture() {
             return checked(await request<Corrections>(group,enabled,'later',{recorded}),requested,signal);
           }}
           openSource={(requested,row) => void openSource(requested,row)}
-          onBack={() => { setOpen(false); requestAnimationFrame(() => launcher.current?.focus()); }} />
+          onBack={() => setOpen(false)} />
         {sourceUnavailable && <p role="alert">This exact source is unavailable.</p>}
       </div>
       {source && <aside aria-label="Exact verified fixture source">
         <h2 ref={sourceHeading} tabIndex={-1}>Original source</h2>
         <pre tabIndex={0}>{source.text}</pre>
-        <button type="button" onClick={() => { setSource(null); requestAnimationFrame(() => origin.current?.focus()); }}>Return to history</button>
+        <button type="button" onClick={() => setSource(null)}>Return to history</button>
       </aside>}
     </>}
   </main>;
