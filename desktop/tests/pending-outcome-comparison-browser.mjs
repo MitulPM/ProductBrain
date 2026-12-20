@@ -30,7 +30,7 @@ try{
      wording:mode==='same'?'unchanged':'changed',protections:{owner_state:'recorded',owner_items:['No paid seat'],proposal_preservation:'unverified'},
      exclusions:{owner_state:'none',owner_items:[],proposal_applicability:'unverified'},
      questions:{owner_state:'unknown',owner_items:[],proposal_resolution:'unverified'}};
-   if(mode==='pasted'||mode?.startsWith('editor-')){
+   if(mode?.startsWith('pasted')||mode?.startsWith('editor-')){
      const product='a'.repeat(32),case_id='b'.repeat(32),baseline_receipt='c'.repeat(32);
      const citation={reference:'e'.repeat(32)+'#text',start_line:null,end_line:null};
      const sel={product,case_id,baseline_receipt,baseline_version:2,citation,check_receipt:null};
@@ -68,7 +68,7 @@ try{
        window.calls.push(args);
        if(args.operation==='preview_implementation_packet')return {state:'implementation_packet',packet,packet_digest:'f'.repeat(64)};
        if(args.operation==='stage_pasted_proposal'){stored=args.value.submission.outcome;throw Error('simulate lost response after staging');}
-       if(args.operation==='review_pasted_proposal')return stored?{state:'draft-review-required',review_digest:'e'.repeat(64),
+       if(args.operation==='review_pasted_proposal')return mode==='pasted-stale'?{state:'unavailable'}:stored?{state:'draft-review-required',review_digest:'e'.repeat(64),
          comparison:{...comparison,proposal:{...comparison.proposal,outcome:stored}}}:{state:'no-pasted-proposal'};
        throw Error('Unexpected effect '+args.operation);
      }};
@@ -120,7 +120,9 @@ try{
    const use=page.getByRole('button',{name:'Use in draft'});
    for(const mode of ['review','same','read']){
      await page.goto('https://example.invalid/index.html?mode='+mode);
-     await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+     const initialOpen=page.getByRole('button',{name:'Review proposed outcome'}); await initialOpen.waitFor();
+     await page.keyboard.press('Tab');assert(await initialOpen.evaluate(e=>e===document.activeElement));
+     await page.keyboard.press('Enter');
      await heading.waitFor();
      assert(await heading.evaluate(e=>e===document.activeElement));
      assert.equal(await page.locator('.approved-diff__pair').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width===320?1:2);
@@ -160,6 +162,14 @@ try{
      assert(await page.getByRole('heading',{name:'Guest invitation'}).evaluate(e=>e===document.activeElement));
      assert(!(await page.evaluate(()=>window.closedReview)));
    }
+   await page.goto('https://example.invalid/index.html?mode=pasted-stale');
+   await page.getByRole('button',{name:'Review pasted wording'}).click();
+   await page.getByRole('heading',{name:'Proposal unavailable'}).waitFor();
+   assert.equal(await page.getByRole('textbox',{name:'Proposed outcome'}).count(),0);
+   assert.equal(await page.getByRole('button',{name:'Stage wording for review'}).count(),0);
+   assert.equal(await use.count(),0);
+   await page.keyboard.press('Escape');
+   assert(await page.getByRole('button',{name:'Review pasted wording'}).evaluate(e=>e===document.activeElement));
    await page.goto('https://example.invalid/index.html?mode=pasted');
    const pasted=page.getByRole('button',{name:'Review pasted wording'});
    await pasted.focus();await page.keyboard.press('Enter');

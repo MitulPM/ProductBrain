@@ -600,10 +600,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 check_packet()
                 ui.activate(process,window,keyboard,"Preview approved implementation packet")
                 ui.activate(process,window,keyboard,"Review pasted wording")
-                require_text("This packet can’t be reviewed for the current saved case. Reopen the case to check the latest approval.")
-                if (ui.button(window,"Use in draft",enabled=True) is not None or
+                ui.wait(process,lambda:text_node("Proposal unavailable",{"heading"}),
+                        "Stale proposal did not settle to the inaccessible state")
+                if (ui.button(window,"Use in draft") is not None or
                         ui.field(window,"Proposed outcome") is not None or
-                        ui.button(window,"Stage wording for review",enabled=True) is not None):
+                        ui.button(window,"Stage wording for review") is not None):
                     raise Failed("A stale revision still offered proposal staging or adoption.")
                 keyboard.key("Escape")
                 ui.activate(process,window,keyboard,"Close implementation packet")
@@ -711,6 +712,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or
                 data["basis"]["draft_revision"]!=saved["revision"] or data["basis"]["draft_receipt"]!=saved["receipt"]):
             raise Failed("Cold owner baseline or saved draft does not match the explicit approval.")
+        request={**scope,"baseline_receipt":visible,"baseline_version":active["version"],
+                 "citation":{key:pin[0][key] for key in ("reference","start_line","end_line")},"check_receipt":None}
+        current_packet=send("preview_implementation_packet",request)
+        if current_packet.get("state")!="implementation_packet" or send("review_pasted_proposal",{
+                "selection":{"packet":request,"packet_digest":current_packet["packet_digest"]}
+        }) != {"state":"unavailable"}:
+            raise Failed("Cold owner allowed a proposal from the obsolete draft revision.")
         print("PRODUCTBRAIN_NATIVE_DRAFT_ADOPTION_PASS",flush=True)
         if codex_executable is not None:
             from smoke_linux_codex_same_approval import qualify_same_approval

@@ -59,7 +59,7 @@ export function PastedOutcomeReview({name,selection,onClose,onUsePastedOutcome}:
   return <section className="implementation-packet" aria-labelledby={id} onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();if(!busy.current)onClose();}
   }}>
-    <header className="implementation-packet__heading"><h4 id={id} ref={heading} tabIndex={-1}>Review pasted wording</h4><p>{name}</p></header>
+    <header className="implementation-packet__heading"><h4 id={id} ref={heading} tabIndex={-1}>{state==='unavailable'?'Proposal unavailable':'Review pasted wording'}</h4><p>{name}</p></header>
     <p>Paste only the proposed customer outcome. Its source won’t be verified. Nothing is sent, approved, or applied to the draft.</p>
     {state==='loading'?<p role="status">Checking for staged wording…</p>:state==='unavailable'?<p role="status">This packet can’t be reviewed for the current saved case. Reopen the case to check the latest approval.</p>:<form onSubmit={e=>{e.preventDefault();void stage();}}>
       <label>Proposed outcome<textarea value={outcome} onChange={e=>setOutcome(e.target.value)}
