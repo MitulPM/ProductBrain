@@ -124,6 +124,11 @@ local work="$RUNNER_TEMP/PB ordinary GUI"
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
+local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
+if [[ "$packet_chain" == 1 ]]; then
+  [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
+  parent_net="$(readlink /proc/self/ns/net)" || return 1
+fi
 executable="$(command -v productbrain)"
 if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
@@ -140,6 +145,7 @@ if [[ "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   build_chain=1
   gui_timeout=$((gui_timeout + 108))
 fi
+[[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -176,12 +182,16 @@ chmod 700 "$work/run"
         if [[ -n "$4" ]]; then
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
-            PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PYTHONDONTWRITEBYTECODE=1 \
+            PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE="$9" \
+            PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS "$1/ordinary-baseline.log"
           if [[ "$chain" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS "$1/ordinary-baseline.log"
+          fi
+          if [[ "$9" == 1 ]]; then
+            grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS "$1/ordinary-baseline.log"
           fi
           if [[ "$7" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS "$1/ordinary-baseline.log"
@@ -193,7 +203,7 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "${args[@]}"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net"
 )
 }
 
@@ -300,7 +310,7 @@ printf '::endgroup::\n'
 
 approval_status=0
 ordinary_status=0
-if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ) &&
+if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" == 1 ) &&
       "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 ]]; then
   echo 'Hosted receipt chains require the ordinary installed GUI gate.' >&2
   exit 1

@@ -1,4 +1,4 @@
-import React, {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React, {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {HistoryLens} from './history-lens';
 import {matchesView,scopeKey} from './history-lens-model';
@@ -79,6 +79,13 @@ async function replay() {
     r2.click();
     await until(() => selected('r2') && row('r2')?.getAttribute('aria-current') === 'true');
     flags.recipient = holder().textContent?.includes('This receipt only identifies that recipient.') === true;
+    step = 'original-source-return';
+    const originalButton = await until(() => button('Open original citation',holder()));
+    originalButton.click();
+    await until(() => document.activeElement?.textContent === 'Original source');
+    (await until(() => button('Return to history'))).click();
+    await until(() => document.activeElement === originalButton);
+
     step = 'previous';
     (await until(() => button('Read previous revision',holder()))).click();
     await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r1');
@@ -102,7 +109,7 @@ async function replay() {
     step = 'exact-source-revision';
     await until(() => holder().querySelector('.pb-history-exact h3')?.textContent === 'Exact version: r2');
     const citationButton = await until(() => button('Open exact citation',holder()));
-    citationButton.focus(); citationButton.click();
+    citationButton.click();
     step = 'exact-source-panel';
     const bytes = await until(() => {
       const panel = document.querySelector('[aria-label="Exact verified fixture source"]');
@@ -169,7 +176,11 @@ export function HistoryLensFixture() {
   const previouslyShowingSource = useRef(false);
   useLayoutEffect(() => {
     if (source) sourceHeading.current?.focus();
-    else if (previouslyShowingSource.current) origin.current?.focus();
+    else if (previouslyShowingSource.current) {
+      const trigger = origin.current;
+      origin.current = null;
+      if (trigger?.isConnected && !trigger.closest('[hidden]')) trigger.focus();
+    }
     previouslyShowingSource.current = source !== null;
   }, [source]);
   useLayoutEffect(() => {
@@ -182,10 +193,16 @@ export function HistoryLensFixture() {
     void replay().then(result => invoke('history_lens_observed',{result}));
   }, []);
 
-  async function openSource(requestScope:HistoryScope,row:HistoryRow) {
+  // Opening a source does not change scope; keep the history request stable
+  // so the selected entry and its focus target survive the return.
+  const load = useCallback(async (requested:HistoryScope,cutoff:HistoryCuts,signal:AbortSignal) =>
+    checked(await request<HistoryView>(group,enabled,'snapshot',
+      {effective:cutoff.effective,recorded:cutoff.recorded}),requested,signal), [group,enabled]);
+
+  async function openSource(requestScope:HistoryScope,row:HistoryRow,trigger:HTMLButtonElement) {
     if (scopeKey(requestScope) !== scopeKey(scope)) return;
     const ticket = ++requestGeneration.current;
-    origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    origin.current = trigger;
     setSourceUnavailable(false);
     try {
       const result = checked(await request<Source>(group,enabled,'source',{revision:row.revision,citation:row.citation}),scope);
@@ -204,14 +221,13 @@ export function HistoryLensFixture() {
         <button type="button" onClick={() => switchTo('restricted-pilot')}>Restricted pilot fixture</button>
         <button type="button" onClick={() => { requestGeneration.current++; setEnabled(false); }}>Disable time lens</button>
         <HistoryLens key={scopeKey(scope)+enabled} scope={scope} current={cuts} enabled={enabled}
-          load={async (requested,cutoff,signal) => checked(await request<HistoryView>(group,enabled,'snapshot',
-            {effective:cutoff.effective,recorded:cutoff.recorded}),requested,signal)}
+          load={load}
           loadExact={async (requested,id,signal) => checked(await request<Version>(group,enabled,'exact',{revision:id}),requested,signal)}
           loadCorrections={async (requested,recorded,now,signal) => {
             if (now !== NOW) throw new Error('Wrong qualification clock');
             return checked(await request<Corrections>(group,enabled,'later',{recorded}),requested,signal);
           }}
-          openSource={(requested,row) => void openSource(requested,row)}
+          openSource={(requested,row,trigger) => void openSource(requested,row,trigger)}
           onBack={() => setOpen(false)} />
         {sourceUnavailable && <p role="alert">This exact source is unavailable.</p>}
       </div>

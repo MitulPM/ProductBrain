@@ -1063,7 +1063,7 @@ fn history_lens_observed(app: AppHandle, result: serde_json::Value) {
     let step = match result.get("step").and_then(|v|v.as_str()) {
         Some(value @ ("scope-owner-read" | "scope-owner-shape" | "scope-lens-ready" | "scope-lens-error" | "scope-rail"
             | "scope-selection" | "previous" | "recorded-cutoff" | "exact-source-input" | "exact-source-revision" | "exact-source-panel" | "exact-source-focus"
-            | "exact-source-return" | "exact-source-now" | "denied-revision" | "fallback-switch" | "fallback-owner-state" | "fallback-exact-input" | "fallback-exact-read" | "fallback-return-focus" | "fallback")) => value,
+            | "original-source-return" | "exact-source-return" | "exact-source-now" | "denied-revision" | "fallback-switch" | "fallback-owner-state" | "fallback-exact-input" | "fallback-exact-read" | "fallback-return-focus" | "fallback")) => value,
         _ => "unknown",
     };
     let assertions: serde_json::Map<String, serde_json::Value> = flags.iter()

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { canonicalUtc, displaySelection, matchesView, scopeKey } from './history-lens-model';
 import type { Corrections, HistoryCuts, HistoryRow, HistoryScope, HistoryView, Version } from './history-lens-model';
 import './history-lens.css';
@@ -10,7 +10,7 @@ type Props = {
   load: (scope:HistoryScope, cuts:HistoryCuts, abort:AbortSignal) => Promise<HistoryView>;
   loadExact: (scope:HistoryScope, revision:string, abort:AbortSignal) => Promise<Version>;
   loadCorrections?: (scope:HistoryScope, cutoff:string, now:string, abort:AbortSignal) => Promise<Corrections>;
-  openSource: (scope:HistoryScope, row:HistoryRow) => void;
+  openSource: (scope:HistoryScope, row:HistoryRow, trigger:HTMLButtonElement) => void;
   onBack: () => void;
 };
 export function HistoryLens(props: Props) {
@@ -58,6 +58,8 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
     return () => controller.abort();
   }, [contextKey,cuts.effective,cuts.recorded,enabled,load]);
 
+  useLayoutEffect(() => { if (exact) exactHeading.current?.focus(); }, [exact]);
+
   function move(next: HistoryCuts) {
     correctionsRequest.current?.abort(); setBusyLate(false); setLate(null); setLateFailed(false);
     setCuts(next); setForm({effective:asLocal(next.effective),recorded:asLocal(next.recorded)});
@@ -75,7 +77,6 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
           || (result.row.cohort !== 'all' && result.row.cohort !== scope.cohort) || result.row.recorded_at > current.recorded
           || (result.row.receipt && result.row.receipt.received_at > current.recorded)) throw new Error('Unauthorized version');
       setExact(result.row);
-      requestAnimationFrame(() => exactHeading.current?.focus());
     } catch { if (!controller.signal.aborted) setExactError('This version isn’t available in your current scope. No other version was substituted.'); }
     finally { if (!controller.signal.aborted) setBusyExact(false); }
   }
@@ -151,7 +152,7 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
               onClick={() => select(active.events[position - 1].revision)}>Next event</button>
             {selected.previous_revision && <button type="button" className="quiet" disabled={busyExact}
               onClick={() => void openExact(selected.previous_revision!)}>Read previous revision</button>}
-            <button type="button" className="quiet" onClick={() => openSource(scope,selected)}>Open original citation</button>
+            <button type="button" className="quiet" onClick={event => openSource(scope,selected,event.currentTarget)}>Open original citation</button>
           </div>
         </article>}
         {!latest && loadCorrections && <aside>
@@ -176,7 +177,7 @@ function ScopedHistory({scope,current,enabled,load,loadExact,loadCorrections,ope
       <h3 tabIndex={-1} ref={exactHeading}>Exact version: {exact.revision}</h3>
       <p>This version is separate from your date filters.</p>
       {details(exact)}
-      <button type="button" className="quiet" onClick={() => openSource(scope,exact)}>Open exact citation</button>
+      <button type="button" className="quiet" onClick={event => openSource(scope,exact,event.currentTarget)}>Open exact citation</button>
       <button type="button" className="quiet" onClick={() => { setExact(null); revisionInput.current?.focus(); }}>Close exact version</button>
     </article>}
     <button type="button" className="quiet" onClick={onBack}>Back to product</button>
