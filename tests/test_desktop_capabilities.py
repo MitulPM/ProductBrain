@@ -1,0 +1,24 @@
+"""Fail the fast repository suite before building an unwired desktop command."""
+import json
+from pathlib import Path
+import re
+import unittest
+
+DESKTOP = Path(__file__).resolve().parents[1] / "desktop/src-tauri"
+
+
+class DesktopCapabilitiesTests(unittest.TestCase):
+    def test_first_launch_allowlist_matches_native_command_manifest(self):
+        source = (DESKTOP / "src/main.rs").read_text()
+        manifest = (DESKTOP / "build.rs").read_text()
+        capability = json.loads((DESKTOP / "capabilities/first-launch.json").read_text())
+        handler = re.search(r"tauri::generate_handler!\[(.*?)\]", source, re.S)
+        commands = re.search(r"\.commands\(&\[(.*?)\]\)", manifest, re.S)
+        self.assertIsNotNone(handler)
+        self.assertIsNotNone(commands)
+        registered = {word.strip() for word in handler.group(1).split(",") if word.strip()}
+        declared = set(re.findall(r'"([a-z][a-z_]+)"', commands.group(1)))
+        permitted = {key.removeprefix("allow-").replace("-", "_") for key in capability["permissions"]
+                     if isinstance(key, str) and key.startswith("allow-")}
+        self.assertEqual(registered, declared)
+        self.assertEqual(declared, permitted)
