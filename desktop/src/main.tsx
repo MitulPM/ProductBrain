@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import './start.css';
 import { DraftEditor } from './draft';
+import { installInvestigationSmoke } from './investigation-smoke';
 
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
@@ -12,6 +13,7 @@ type Workspace = { phase: 'owned' | 'joined' | 'unavailable'; message: string };
 
 function FirstLaunch() {
   const [launch, setLaunch] = useState<Launch | null>(null);
+  useEffect(installInvestigationSmoke, []);
   const [profile, setProfile] = useState<Profile>('blank');
   const [opened, setOpened] = useState(false);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);

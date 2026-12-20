@@ -1,0 +1,54 @@
+import { invoke } from '@tauri-apps/api/core';
+
+const HASH = '#draft-investigation-smoke';
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
+const button = (label: string) => [...document.querySelectorAll('button')].find(
+  element => element.textContent?.trim() === label && !element.disabled);
+const packet = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Investigation Markdown"]');
+async function until<T>(check: () => T | undefined | null | false): Promise<T> {
+  for (let i = 0; i < 90; i++) {
+    const result = check();
+    if (result) return result;
+    await wait(35);
+  }
+  throw new Error('The expected control did not appear.');
+}
+
+export function installInvestigationSmoke() {
+  let starting = false;
+  async function run() {
+    if (starting || location.hash !== HASH) return;
+    starting = true;
+    // A crafted URL fragment cannot operate the real UI on its own.
+    if (!await invoke<boolean>('investigation_observed', { ok: null, step: 'start' }).catch(() => false)) return;
+    let step = 'open-workspace';
+    let ok = false;
+    try {
+      (await until(() => button('Continue'))).click();
+      step = 'prepare';
+      (await until(() => button('Prepare investigation'))).click();
+      step = 'preview';
+      const first = (await until(packet)).value;
+      const pane = document.querySelector<HTMLElement>('.investigation-preview');
+      if (!pane?.innerText.includes('Nothing sent') || !pane.innerText.includes('No agent launched'))
+        throw new Error('Expected outbound boundary was missing.');
+      step = 'select';
+      (await until(() => button('Select Markdown'))).click();
+      await until(() => document.activeElement === packet() && packet()?.selectionEnd === first.length);
+      step = 'restore-focus';
+      (await until(() => button('Close preview'))).click();
+      await until(() => document.activeElement === button('Prepare investigation'));
+      step = 'reopen-identical';
+      (await until(() => button('Prepare investigation'))).click();
+      ok = (await until(packet)).value === first
+        && first.includes('most consequential gap') && first.includes('editor');
+    } catch {
+      // Native runner reports the failed phase, not case data or DOM contents.
+    }
+    await invoke('investigation_observed', { ok, step }).catch(() => {});
+  }
+  const checkHash = () => void run();
+  window.addEventListener('hashchange', checkHash);
+  checkHash();
+  return () => window.removeEventListener('hashchange', checkHash);
+}

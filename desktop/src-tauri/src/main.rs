@@ -250,43 +250,7 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             }
         } else if state.draft_smoke == "investigation-ui" {
             if let Some(window) = app.get_webview_window("main") {
-                let script = r#"
-                  (() => {
-                    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-                    const byLabel = text => [...document.querySelectorAll('button')].find(
-                      b => b.textContent.trim() === text && !b.disabled);
-                    async function until(get) {
-                      for(let i=0; i<100; i++) { const result=get(); if(result) return result; await pause(35); }
-                      throw Error('Control not ready.');
-                    }
-                    let step = 'open-workspace';
-                    async function check() {
-                      (await until(() => byLabel('Continue'))).click();
-                      step = 'prepare';
-                      (await until(() => byLabel('Prepare investigation'))).click();
-                      step = 'preview';
-                      const read = () => document.querySelector('textarea[aria-label="Investigation Markdown"]');
-                      const first = (await until(read)).value;
-                      const pane = document.querySelector('.investigation-preview');
-                      if (!pane.innerText.includes('Nothing sent') || !pane.innerText.includes('No agent launched'))
-                        return false;
-                      step = 'select';
-                      (await until(() => byLabel('Select Markdown'))).click();
-                      if (!await until(() => document.activeElement === read() && read().selectionEnd === first.length))
-                        return false;
-                      step = 'restore-focus';
-                      (await until(() => byLabel('Close preview'))).click();
-                      if (!await until(() => document.activeElement === byLabel('Prepare investigation')))
-                        return false;
-                      step = 'reopen-identical';
-                      (await until(() => byLabel('Prepare investigation'))).click();
-                      return (await until(read)).value === first
-                        && first.includes('most consequential gap') && first.includes('editor');
-                    }
-                    const report = ok => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok, step});
-                    check().then(report, () => report(false));
-                  })();
-                "#;
+                let script = "location.hash = 'draft-investigation-smoke';";
                 if window.eval(script).is_err() {
                     println!("PRODUCTBRAIN_DRAFT {{\"state\":\"investigation_ui\",\"verified\":false,\"step\":\"eval\"}}");
                     app.exit(2);
@@ -772,10 +736,18 @@ async fn edit_draft(
 }
 
 #[tauri::command]
-fn investigation_observed(app: AppHandle, ok: bool, step: String) {
+fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String) -> bool {
     if app.state::<LaunchState>().draft_smoke != "investigation-ui" || !draft_fixture_enabled(&app) {
-        return;
+        return false;
     }
+    let Some(ok) = ok else {
+        if step == "start" {
+            println!("PRODUCTBRAIN_INVESTIGATION test-started");
+            let _ = std::io::stdout().flush();
+            return true;
+        }
+        return false;
+    };
     let stage = match step.as_str() {
         "open-workspace" | "prepare" | "preview" | "select" | "restore-focus" | "reopen-identical" => step.as_str(),
         _ => "unknown",
@@ -784,6 +756,7 @@ fn investigation_observed(app: AppHandle, ok: bool, step: String) {
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok {0} else {1});
+    true
 }
 
 #[tauri::command]
