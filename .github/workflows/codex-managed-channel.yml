@@ -1,0 +1,40 @@
+name: Codex managed-child feasibility
+on:
+  push:
+    branches: [chore/qualify-codex-managed-channel]
+    paths:
+      - .github/workflows/codex-managed-channel.yml
+      - scripts/smoke_linux_codex*.py
+permissions:
+  contents: read
+jobs:
+  pinned-channel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare the pinned Codex host
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/productbrain-managed-host"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          "$native" --version
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          echo "PB_MANAGED_PINNED_CODEX=$native" >> "$GITHUB_ENV"
+      - name: Test actual offline stdio host and reject unrelated peer
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=3s 120s sudo unshare --net -- sudo -u "$USER" env \
+            GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python3)" scripts/smoke_linux_codex_broker.py "$PB_MANAGED_PINNED_CODEX"

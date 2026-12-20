@@ -18,7 +18,7 @@ class HostUnavailable(RuntimeError):
 
 
 @contextmanager
-def codex(executable, profile, cwd):
+def codex(executable, profile, cwd, *, on_start=None):
     private_runtime = profile / "run"
     private_runtime.mkdir(mode=0o700, exist_ok=True)
     config = {
@@ -63,6 +63,8 @@ def codex(executable, profile, cwd):
             raise HostUnavailable(f"Codex did not respond to {method}.")
 
         try:
+            if on_start is not None:
+                on_start(child.pid)
             hello = request("initialize", {"clientInfo": {"name": "productbrain-local-smoke", "version": "1"}})
             assert "result" in hello, "Codex could not initialize."
             request("initialized", notification=True)
