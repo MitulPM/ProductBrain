@@ -1,0 +1,156 @@
+"""Owner-only adapter from committed local drafts and selected original bytes.
+
+Use only inside the serialized desktop-owner dispatcher. The renderer carries
+locators and an opaque selection hash, not evidence bytes, principal or grant.
+A read/prepare with no journal does not create one.
+"""
+from contextlib import closing
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+
+if __package__:
+    from .draft_store import _readonly
+    from .evidence_api import _private_file
+    from .evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
+    from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
+else:
+    from draft_store import _readonly
+    from evidence_api import _private_file
+    from evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
+    from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
+
+_OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt"}
+_FILE = "local-approvals-v1.sqlite3"
+
+
+class ApprovalOwner:
+    def __init__(self, root, *, workspace_identity, session, clock=None):
+        self.root=Path(root)
+        self.workspace_binding=sha256(workspace_identity.encode("ascii")).hexdigest()[:32]
+        self.session=_hex(session)
+        self.clock=clock
+
+    def _basis(self, product, case_id, locators, *, pinned=None):
+        with closing(_readonly(_private_file(self.root,"drafts-v1.sqlite3"))) as db:
+            _require(db.execute("PRAGMA user_version").fetchone()==(1,),"No local draft schema.")
+            row=db.execute("""SELECT r.draft,r.revision,r.receipt,r.body FROM draft_workspace w
+                     JOIN draft_heads h ON (h.product,h.draft)=(w.product,w.draft)
+                     JOIN draft_revisions r ON (r.product,r.draft)=(h.product,h.draft)
+                     WHERE w.slot=1 AND w.product=? AND r.revision=COALESCE(?,h.revision)
+                     AND length(CAST(r.body AS BLOB))<=262144""",
+                     (product,pinned["draft_revision"] if pinned else None)).fetchone()
+        _require(row is not None,"No permitted saved draft in this product.")
+        draft,revision,receipt,body=row
+        rows=[case for case in json.loads(body)["cases"] if case["id"]==case_id]
+        _require(len(rows)==1,"Missing exact case.")
+        case={k:rows[0][k] for k in ("name","condition","outcome")}
+        _require(type(locators) is list and 1<=len(locators)<=16,"Choose exact evidence passages.")
+        pins=[]
+        with closing(_readonly(_private_file(self.root,"evidence-v1.sqlite3"))) as db:
+            reader=EvidenceReader(db)
+            for locator in locators:
+                _exact(locator, ("reference","start_line","end_line"))
+                ref,start,end=(locator[k] for k in ("reference","start_line","end_line"))
+                size=reader.byte_length(product,ref)
+                _require(type(size) is int and 0<=size<=MAX_SOURCE,"Evidence byte budget exceeded.")
+                exact=reader.passage(product,ref,start,end)
+                has_replacement=reader._has_table("explicit_evidence_revisions") and db.execute(
+                    "SELECT 1 FROM explicit_evidence_revisions WHERE product=? AND prior=? LIMIT 1",
+                    (product,ref)).fetchone()
+                _require(not has_replacement,"The evidence has an explicitly linked correction.")
+                pins.append({**locator,"source_id":exact["source_id"],"source_head":ref,
+                             "digest":sha256(exact["raw"]).hexdigest()})
+        return {"product":product,"draft":draft,"case_id":case_id,"draft_revision":revision,"draft_receipt":receipt,
+                "draft_digest":sha256(body.encode("utf-8")).hexdigest(),"incarnation":self.workspace_binding,
+                "evidence_generation":_digest(pins),"pins":pins,"draft_case":case}
+
+    def _active_basis(self, pinned):
+        locators=[{key:pin[key] for key in ("reference","start_line","end_line")} for pin in pinned["pins"]]
+        live=self._basis(pinned["product"],pinned["case_id"],locators,pinned=pinned)
+        _require(live["draft_digest"]==pinned["draft_digest"] and live["draft_receipt"]==pinned["draft_receipt"],
+                 "The recorded draft basis cannot be verified.")
+        return live
+
+    def _open(self,path):
+        info=path.lstat()
+        _require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
+                 and stat.S_IMODE(info.st_mode)==0o600,"Untrusted approval journal.")
+        db=sqlite3.connect(path.absolute().as_uri()+"?mode=rw",uri=True,isolation_level=None,timeout=3)
+        try:
+            db.execute("PRAGMA trusted_schema=OFF")
+            return db
+        except BaseException:
+            db.close()
+            raise
+
+    def __call__(self, operation, data):
+        if operation not in _OPERATIONS:
+            return {"state":"invalid"}
+        try:
+            fields={"product","case_id"}
+            if operation in ("prepare_baseline","approve_baseline"):
+                fields|={"metadata","locators","draft","draft_revision","draft_receipt"}
+            if operation=="approve_baseline":
+                fields|={"choice","attempt","review_digest"}
+            elif operation=="recover_baseline_receipt":
+                fields.add("attempt")
+            elif operation=="read_baseline":
+                fields|={"recorded_at","effective_at"}
+            _exact(data,fields)
+            product,case_id=_hex(data["product"]),_hex(data["case_id"])
+            path=_private_file(self.root,_FILE)
+            binding=None
+            if operation in ("prepare_baseline","approve_baseline"):
+                revision=data["draft_revision"]
+                _require(type(revision) is int and 0<revision<2**63,"Missing saved draft revision.")
+                shown=(_hex(data["draft"]),revision,_hex(data["draft_receipt"]))
+                binding=_digest({"draft":shown,"locators":data["locators"]})
+
+            def observe(p,c):
+                current=self._basis(p,c,data["locators"])
+                _require(tuple(current[k] for k in ("draft","draft_revision","draft_receipt"))==shown,
+                         "The visible saved draft has changed.")
+                _require(current["draft_case"]["outcome"]==data["metadata"]["outcome"],
+                         "The reviewed outcome differs from the saved case.")
+                return current
+
+            def journal(db):
+                return LocalApprovalStore(db,principal="local-workspace-owner",observe=observe,
+                    review_session=self.session,observe_accepted=self._active_basis,clock=self.clock,request_binding=binding)
+
+            if not path.exists():
+                if operation in ("read_baseline","recover_baseline_receipt"):
+                    return {"state":"unavailable"}
+                with closing(sqlite3.connect(":memory:",isolation_level=None)) as db:
+                    prepared=journal(db).prepare(product,case_id,data["metadata"])
+                if operation=="prepare_baseline":
+                    return prepared
+                _require(data["choice"]=="approve_selected","No implicit approval.")
+                _hex(data["attempt"]); _hex(data["review_digest"],64)
+                if prepared["review_digest"]!=data["review_digest"]:
+                    raise StaleApproval("Review the exact current selection.")
+                # Create only after matching an explicit action and a live
+                # selection; the single workspace owner serializes operations.
+                with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb"):
+                    pass
+
+            with closing(self._open(path)) as db:
+                store=journal(db)
+                if operation=="approve_baseline":
+                    return store.approve(product,case_id,choice=data["choice"],attempt=data["attempt"],
+                        review_digest=data["review_digest"],metadata=data["metadata"])
+                if operation=="prepare_baseline":
+                    return store.prepare(product,case_id,data["metadata"])
+                if operation=="recover_baseline_receipt":
+                    return store.receipt(product,case_id,data["attempt"]) or {"state":"unavailable"}
+                return store.read(product,case_id,data["recorded_at"],data["effective_at"])
+        except StaleApproval:
+            return {"state":"review_again"}
+        except (InvalidApproval, DamagedRevision, InvalidLocator, MissingRevision, OSError,
+                sqlite3.Error, KeyError, TypeError, ValueError):
+            # Do not expose private paths, source byte contents or SQLite diagnostics.
+            return {"state":"unavailable"}

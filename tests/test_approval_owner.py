@@ -1,0 +1,66 @@
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.draft_store import DraftStore
+from engine.python.evidence_store import EvidenceStore
+
+
+class OwnerApprovalTests(TestCase):
+    def test_ordinary_sqlite_draft_and_correction_block_stale_review_without_losing_receipt(self):
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            case_id="c"*32
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                empty=drafts.initial()
+                body=empty["body"]
+                body["cases"].append({"id":case_id,"name":"Invitation behavior","condition":"Next guest invite",
+                                      "outcome":"Guest comments without a paid editor seat."})
+                body["active_case"]=case_id
+                saved=drafts.save(empty["product"],empty["draft"],0,body)
+            product=saved["product"]
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                source=EvidenceStore(db)
+                ref=source.ingest(product,"Invitations.md",b"Policy\r\nExisting paid editors keep access.\r\n")
+            clock=lambda:datetime(2026,12,20,17,tzinfo=timezone.utc)
+            fields={"product":product,"case_id":case_id}
+            data={**fields,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                  "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
+                    "conditions":[{"role":"guest","enrollment":"next invitation"}],
+                    "outcome":"Guest comments without a paid editor seat.",
+                    "protections":{"state":"recorded","items":["Existing paid editors keep access."]},
+                    "exclusions":{"state":"recorded","items":["Existing guest invitations."]},
+                    "questions":{"state":"recorded","items":["Earlier invite handling unresolved."]},
+                    "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+            owner=ApprovalOwner(root,workspace_identity="1:1",session="9"*32,clock=clock)
+            prepared=owner("prepare_baseline",data)
+            self.assertEqual(prepared["state"],"review_required")
+            self.assertFalse((root/"local-approvals-v1.sqlite3").exists())
+            intent={**data,"choice":"approve_selected","review_digest":prepared["review_digest"],"attempt":"1"*32}
+            fresh=ApprovalOwner(root,workspace_identity="1:1",session="a"*32,clock=clock)
+            self.assertEqual(fresh("approve_baseline",intent),{"state":"review_again"})
+            no_choice={**intent,"choice":"save"}
+            self.assertEqual(owner("approve_baseline",no_choice),{"state":"unavailable"})
+            self.assertFalse((root/"local-approvals-v1.sqlite3").exists())
+            approved=owner("approve_baseline",intent)
+            self.assertEqual(approved["state"],"recorded")
+            self.assertEqual((root/"local-approvals-v1.sqlite3").stat().st_mode & 0o777,0o600)
+
+            # Restart the owner without rebuilding, rerunning or granting anything.
+            self.assertEqual(fresh("recover_baseline_receipt",{**fields,"attempt":intent["attempt"]}),approved)
+            view={**fields,"recorded_at":"2026-12-20T17:00:00Z","effective_at":"2026-12-20T17:00:00Z"}
+            active=fresh("read_baseline",view)
+            self.assertEqual(active["receipt"],approved["receipt"])
+            self.assertEqual(active["selection"]["basis"]["pins"][0]["reference"],ref)
+            changed={**intent,"locators":[{"reference":ref,"start_line":1,"end_line":1}]}
+            self.assertEqual(fresh("approve_baseline",changed),{"state":"unavailable"})
+            self.assertEqual(fresh("approve_baseline",intent),approved)
+            self.assertEqual(fresh("read_baseline",{**view,"product":"d"*32}),{"state":"unavailable"})
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
+            self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
+            self.assertEqual(fresh("recover_baseline_receipt",{**fields,"attempt":intent["attempt"]}),approved)

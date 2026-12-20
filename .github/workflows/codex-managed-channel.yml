@@ -38,3 +38,10 @@ jobs:
           timeout --kill-after=3s 120s sudo unshare --net -- sudo -u "$USER" env \
             GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 \
             "$(command -v python3)" scripts/smoke_linux_codex_broker.py "$PB_MANAGED_PINNED_CODEX"
+      - name: Retrieve an actual disposable approval through the native host
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=3s 120s sudo unshare --net -- sudo -u "$USER" env \
+            GITHUB_ACTIONS=true PATH="$PATH" PYTHONDONTWRITEBYTECODE=1 \
+            "$(command -v python3)" scripts/smoke_linux_codex_approved_context.py "$PB_MANAGED_PINNED_CODEX"

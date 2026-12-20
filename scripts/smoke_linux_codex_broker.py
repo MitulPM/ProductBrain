@@ -45,7 +45,7 @@ def from_owner(peer,pinned):
 
 
 @contextmanager
-def broker(path):
+def broker(path, resolve=None):
     listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
     listener.bind(str(path))
     os.chmod(path,0o600)
@@ -81,7 +81,13 @@ def broker(path):
                         line=stream.readline(256)
                     request=json.loads(line)
                     matched=(uid==os.getuid() and bool(pinned) and from_owner(pid,pinned[0]))
-                    result=({"reference":REFERENCE,"quote":QUOTE} if matched and request=={"reference":REFERENCE} else {})
+                    result={}
+                    if matched and isinstance(request,dict) and set(request)=={"reference"}:
+                        reference=request["reference"]
+                        if resolve is not None:
+                            result=resolve(reference)
+                        elif reference==REFERENCE:
+                            result={"reference":REFERENCE,"quote":QUOTE}
                     results.append(("managed" if matched else "denied",bool(result)))
                     conn.sendall(json.dumps(result).encode("ascii")+b"\n")
                 except (OSError,ValueError):
