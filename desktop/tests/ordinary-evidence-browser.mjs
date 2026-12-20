@@ -41,6 +41,7 @@ const reloadReview=process.argv.slice(2).includes('--saved-case-reload');
 const staleReview=reloadReview||process.argv.slice(2).includes('--saved-case-stale');
 const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 const previousReview=process.argv.slice(2).includes('--saved-case-previous');
+const billingReview=process.argv.slice(2).includes('--saved-case-billing');
 let afterNextEvidence;
 function engine(operation,value) {
   assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
@@ -169,7 +170,7 @@ try{
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
-  if(savedReview||staleReview||transferReview||previousReview){
+  if(savedReview||staleReview||transferReview||previousReview||billingReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
     const select=page.locator('.saved-case-review label').filter({hasText:/^Saved case/}).locator('select');
@@ -310,6 +311,51 @@ try{
     assert.deepEqual(evidenceCall.value,{reference:original,start_line:2,end_line:2,include_prior:true});
     assert.equal(Buffer.from(evidenceCall.answer.passage.bytes,'base64').toString(),priorLine);
     verifyScope(after);
+    if(billingReview){
+      const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
+        .map(name=>readFile(join(workspace,name))));
+      const beforeChecklist=await fingerprints();
+      const checklistStart=actions.length;
+      const draftCheck=button('Draft a verification check');
+      await draftCheck.click();
+      const form=page.locator('.draft-verification');
+      const preset=form.getByRole('combobox',{name:'Verification check',exact:true});
+      const seats=form.getByRole('textbox',{name:'Expected paid seats',exact:true});
+      const independent=form.getByRole('checkbox',{name:'Require an independent billing-seat record'});
+      assert.equal(await preset.inputValue(),'','no verification preset should be selected');
+      assert.equal(await seats.count(),0);
+      assert.equal(await independent.count(),0);
+      assert.equal(actions.length,checklistStart,'opening a check must not query or write');
+      await preset.selectOption('paid-seat-equality');
+      assert.equal(await seats.inputValue(),'');
+      assert.equal(await independent.isChecked(),false);
+      await seats.fill('10');
+      await independent.check();
+      assert.equal(actions.length,checklistStart,'choosing the expected value does not run the check');
+      await button('Prepare checklist').click();
+      const result=page.getByRole('region',{name:'Draft check · not approved or run',exact:true});
+      await visible(result);
+      await visible(result.getByText('Paid seats should equal 10.',{exact:true}));
+      await visible(result.getByText(original,{exact:true}));
+      await visible(result.getByText('Lines 2–2',{exact:false}));
+      await visible(result.getByText('The cited wording is context, not billing proof.',{exact:false}));
+      assert.deepEqual(await result.getByRole('button').allTextContents(),['Close checklist']);
+      const [checkBefore,quoted,checkAfter,...more]=actions.slice(checklistStart);
+      assert.equal(more.length,0);
+      verifyScope(checkBefore);
+      assert.equal(quoted.operation,'read_evidence');
+      assert.deepEqual(quoted.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+      assert.equal(quoted.answer.passage.source_id,evidenceCall.answer.passage.source_id);
+      assert.equal(Buffer.from(quoted.answer.passage.bytes,'base64').toString(),priorLine);
+      verifyScope(checkAfter);
+      const closeStart=actions.length;
+      await button('Close checklist').click();
+      await focus(draftCheck);
+      assert.equal(actions.length,closeStart);
+      assert.deepEqual(await fingerprints(),beforeChecklist);
+      assert.deepEqual(engine('read_draft',null).record,saved);
+      assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    }
     if(process.env.PB_BROWSER_CAPTURE){
       // Optional local-only picture of the synthetic case; never a proof gate.
       try {await page.locator('.saved-case-review').screenshot({path:process.env.PB_BROWSER_CAPTURE});}
@@ -386,9 +432,9 @@ try{
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview||billingReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
+      unchanged_receipt_on_review:true,...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();

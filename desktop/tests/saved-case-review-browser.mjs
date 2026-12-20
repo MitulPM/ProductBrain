@@ -234,6 +234,73 @@ try {
     await review.getByText(alternative,{exact:true}).waitFor();
     await closeTransferred();
 
+    const checkButton=review.getByRole('button',{name:'Draft a verification check',exact:true});
+    const checklist=review.getByRole('region',{name:'Draft check · not approved or run',exact:true});
+    const preset=review.getByRole('combobox',{name:'Verification check',exact:true});
+    const seats=review.getByRole('textbox',{name:'Expected paid seats',exact:true});
+    const independent=review.getByRole('checkbox',{name:'Require an independent billing-seat record'});
+    const prepare=review.getByRole('button',{name:'Prepare checklist',exact:true});
+    async function previewForCheck() {
+      await launch(); await mode('present'); await choose();
+      assert.equal(await checkButton.count(),0);
+      await submit.press('Enter'); await checkButton.waitFor();
+      assert.equal(await checklist.count(),0);
+    }
+    async function readyCheck() {
+      await checkButton.press('Enter');
+      assert.equal(await preset.inputValue(),'');
+      assert.equal(await seats.count(),0);
+      await preset.selectOption('paid-seat-equality');
+      assert.equal(await seats.inputValue(),'');
+      assert.equal(await independent.isChecked(),false);
+      await seats.fill('10'); await independent.check();
+    }
+    await previewForCheck();
+    await mode('present'); await checkButton.press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.tagName==='SELECT');
+    await prepare.press('Enter');
+    await review.getByRole('alert').filter({hasText:'Choose the paid-seat count check.'}).waitFor();
+    assert.equal(await preset.inputValue(),'');
+    await preset.selectOption('paid-seat-equality');
+    assert.equal(await seats.inputValue(),'');
+    assert.equal(await independent.isChecked(),false);
+    for(const count of ['', '10.5', '1e2', '-1', '100001', '010']){
+      await seats.fill(count); await prepare.press('Enter');
+      await review.getByRole('alert').filter({hasText:'Enter a whole number from 0 to 100,000.'}).waitFor();
+    }
+    await seats.fill('10'); await prepare.press('Enter');
+    await review.getByRole('alert').filter({hasText:'Confirm that this check needs an independent billing-seat record.'}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls),[]);
+    await independent.check(); await prepare.press('Enter');
+    await checklist.getByText('Paid seats should equal 10.',{exact:true}).waitFor();
+    await checklist.getByText('Editor protection · Revision 3',{exact:false}).waitFor();
+    await checklist.getByText(reference,{exact:true}).waitFor();
+    await checklist.getByText('Lines 2–2',{exact:false}).waitFor();
+    await checklist.getByText('The cited wording is context, not billing proof.',{exact:false}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',reviewIdentity],['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],['read_draft',reviewIdentity],
+    ]);
+    await checklist.getByRole('button',{name:'Close checklist'}).press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Draft a verification check');
+    await readyCheck(); await mode('slow');
+    await prepare.press('Enter');
+    await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+    await review.getByRole('button',{name:'Cancel check'}).press('Escape');
+    await page.evaluate(()=>window.fixture.unblock());
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Draft a verification check');
+    assert.equal(await checklist.count(),0);
+    assert.equal(await page.evaluate(()=>window.fixture.draftReads),1);
+    await close();
+
+    for(const failed of ['crossed-source','missing','race']){
+      await previewForCheck(); await readyCheck(); await mode(failed); await prepare.press('Enter');
+      await review.getByRole('alert').filter({hasText:failed==='race'?
+        'The saved draft changed.':'The exact citation couldn’t be rechecked.'}).waitFor();
+      assert.equal(await checklist.count(),0);
+      assert.equal(await quote.count(),0);
+      await close();
+    }
+
     const previousButton=review.getByRole('button',{name:'Read previous version',exact:true});
     const previousHeading=review.getByRole('heading',{name:'Earlier wording from the same source',exact:true});
     const previousRef='8'.repeat(32)+'#text';
@@ -368,7 +435,7 @@ try {
     assert.equal(await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').inputValue(),'Unsent draft edit');
     assert.equal(await page.evaluate(()=>window.fixture.writes),0);
     assert.deepEqual(external,[]);
-    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, optional exact predecessor, scoped saved reload, no mutations/network`);
+    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, optional exact predecessor, scoped saved reload, verification authoring, no mutations/network`);
     await context.close();
   }
 }finally{

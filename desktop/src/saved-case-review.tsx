@@ -1,5 +1,6 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { DraftVerificationCheck } from './draft-verification-check';
 import { readExactEvidence } from './evidence';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
@@ -59,6 +60,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   const inputReturn=useRef(false);
   const previousHeading=useRef<HTMLHeadingElement>(null), previousButton=useRef<HTMLButtonElement>(null);
   const previousReturn=useRef(false);
+  const checkButton=useRef<HTMLButtonElement>(null), checkReturn=useRef(false);
+  const [checkOpen,setCheckOpen]=useState(false);
   const request=useRef(0);
   const [selected,setSelected]=useState('');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -77,7 +80,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
-    request.current++; setPending(false); setPreviousPending(false); setReloading(false);
+    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -90,7 +93,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     else if(previousReturn.current){previousReturn.current=false;previousButton.current?.focus();}
   },[previous]);
 
-  function clear() {setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  useLayoutEffect(()=>{
+    if(!checkOpen&&checkReturn.current){checkReturn.current=false;checkButton.current?.focus();}
+  },[checkOpen]);
+
+  function clear() {setCheckOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -184,6 +191,24 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     } finally {if(isCurrent())setPreviousPending(false);}
   }
 
+  async function recheckForDraft(signal:AbortSignal) {
+    if(!visible||!checkOpen||!preview||signal.aborted)return false;
+    const reviewed=preview;
+    const before=await sameSavedCase(basis,reviewed.saved);
+    if(signal.aborted)return false;
+    if(typeof before==='string'){denyBasis(before);return false;}
+    const source=await readExactEvidence(reviewed.locator,reviewed.sourceId);
+    if(signal.aborted)return false;
+    const after=await sameSavedCase(basis,reviewed.saved);
+    if(signal.aborted)return false;
+    if(typeof after==='string'){denyBasis(after);return false;}
+    if(source.state!=='passage'||source.exact.exact!==reviewed.quote) {
+      clear();setMessage('The exact citation couldn’t be rechecked. Reopen it before drafting a verification check.');
+      return false;
+    }
+    return true;
+  }
+
   return <section aria-labelledby={id} className="saved-case-review"
     onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();close();}}}>
     <header className="draft-heading">
@@ -228,8 +253,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
             {preview.locator.startLine!==undefined ? ` · Lines ${preview.locator.startLine}–${preview.locator.endLine}` : ' · Whole source'}</p>
           <p className="saved-case-review__reference"><code>{preview.locator.reference}</code></p>
           <pre tabIndex={0}>{preview.quote}</pre>
-          {preview.prior&&!previous&&<button className="quiet" type="button" ref={previousButton} aria-disabled={previousPending}
-            onClick={()=>void inspectPrevious()}>Read previous version</button>}
+          {preview.prior&&!previous&&<button className="quiet" type="button" ref={previousButton} aria-disabled={previousPending||checkOpen}
+            onClick={()=>{if(!checkOpen)void inspectPrevious();}}>Read previous version</button>}
           {previousPending&&<p role="status">Checking the linked version…</p>}
           {previousNotice&&<p role="status">{previousNotice}</p>}
           {previous&&<div className="saved-case-review__previous" aria-labelledby={id+'-previous'}>
@@ -242,12 +267,16 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
         </article>
       </div>
       <p>Protections and build evidence were not checked.</p>
+      {checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
+        recheck={recheckForDraft} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
+        <button type="button" className="quiet" ref={checkButton} disabled={previousPending}
+          onClick={()=>{setPrevious(undefined);setPreviousNotice('');setCheckOpen(true);}}>Draft a verification check</button>}
     </section>}
     {reloadError&&<p role="alert">{reloadError}</p>}
     {reloading&&<p role="status">Loading the saved draft…</p>}
     <div className="saved-case-review__actions">
       {stale&&<button type="button" aria-disabled={reloading} onClick={()=>void reload()}>Load latest saved draft</button>}
-      {preview&&<button type="button" className="quiet" disabled={previousPending} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
+      {preview&&<button type="button" className="quiet" disabled={previousPending||checkOpen} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
       <button type="button" className="quiet" onClick={close}>Return to draft</button>
     </div>
   </section>;
