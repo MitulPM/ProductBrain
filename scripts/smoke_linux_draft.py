@@ -233,7 +233,7 @@ def main(binary):
         assert "This preview has not been sent" in preview and "BILLING-8137" not in preview
         print("Installed context packet: exact scoped renewal and seat controls, mandatory budget stop, deterministic digest, unrelated billing excluded, inspected local Markdown.")
         overview_packet = invoke(binary, "investigation-ui")
-        assert overview_packet == {"state": "investigation_ui", "verified": True, "step": "reopen-identical"}
+        assert overview_packet == {"state": "investigation_ui", "verified": True, "step": "reopen-identical", "case": "e" * 32}
         investigation = invoke(binary, "investigation-replay")
         assert investigation == {"state": "investigation_fixture", "same_id": True, "local_receipt": True,
                                  "replay_refused": True, "unchanged": True, "scope": True}, investigation
@@ -260,7 +260,17 @@ def main(binary):
             while owner.exists() and monotonic() < deadline:
                 sleep(.05)
             assert not owner.exists(), "MCP fixture owner lifetime overlapped actual-host qualification."
-            installed_codex(binary, root, host)
+            codex_trace = installed_codex(binary, root, host)
+            deadline = monotonic() + 10
+            while owner.exists() and monotonic() < deadline:
+                sleep(.05)
+            assert not owner.exists(), "Host fixture owner did not release the workspace."
+            paired = invoke(binary, "paired-entrances")
+            assert paired["state"] == "paired_entrances_fixture"
+            assert paired["case"] == overview_packet["case"] == codex_trace["case"] and codex_trace["observed"]
+            assert all(paired[name] is True for name in ("manual", "scope", "one_evidence_receipt", "stale_denied", "no_agent_approval"))
+            assert len(paired["owner_receipt"]) == 64 and paired["work"].startswith("investigation-")
+            print("Installed paired entrances: actual Codex scoped read and ProductBrain manual handoff matched the same saved case; explicit isolated owner exception, correlated seat evidence and restart recovery; no direct host launch.")
     finally:
         marker.unlink()
 

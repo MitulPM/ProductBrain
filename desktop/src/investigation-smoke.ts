@@ -20,8 +20,9 @@ export function installInvestigationSmoke() {
     if (starting || location.hash !== HASH) return;
     starting = true;
     // A crafted URL fragment cannot operate the real UI on its own.
-    if (!await invoke<boolean>('investigation_observed', { ok: null, step: 'start' }).catch(() => false)) return;
+    if (!await invoke<boolean>('investigation_observed', { ok: null, step: 'start', caseId: null }).catch(() => false)) return;
     let step = 'open-workspace';
+    let caseId: string | null = null;
     let ok = false;
     try {
       (await until(() => button('Continue'))).click();
@@ -29,6 +30,7 @@ export function installInvestigationSmoke() {
       (await until(() => button('Prepare investigation'))).click();
       step = 'preview';
       const first = (await until(packet)).value;
+      caseId = first.match(/"cohort": "([a-f0-9]{32})"/)?.[1] ?? null;
       const pane = document.querySelector<HTMLElement>('.investigation-preview');
       // WebKit applies text-transform to innerText (the eyebrow is uppercase).
       const visibleCopy = pane?.innerText.toLowerCase();
@@ -42,14 +44,14 @@ export function installInvestigationSmoke() {
       await until(() => document.activeElement === button('Prepare investigation'));
       step = 'reopen-identical';
       (await until(() => button('Prepare investigation'))).click();
-      ok = (await until(packet)).value === first
+      ok = caseId !== null && (await until(packet)).value === first
         && first.includes('most consequential gap')
         && first.includes('Case: Pilot guest comments') && first.includes('Expected: Guest can comment')
         && !first.includes('Case: Paid editor');
     } catch {
       // Native runner reports the failed phase, not case data or DOM contents.
     }
-    await invoke('investigation_observed', { ok, step }).catch(() => {});
+    await invoke('investigation_observed', { ok, step, caseId }).catch(() => {});
   }
   const checkHash = () => void run();
   window.addEventListener('hashchange', checkHash);

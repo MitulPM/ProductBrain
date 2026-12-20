@@ -22,18 +22,26 @@ def exercise(workspace):
         return {"state":"unavailable"}
 
 
-def _exercise(db_path):
-    packet = sha256(b"Synthetic control: guests can comment; no paid seat is added.").hexdigest()
-    bind = Binding("owner-initial", "fixture-product", 4, packet, "local-fixture-agent", ("guest-case",))
+def linked(workspace, binding, work):
+    try:
+        with TemporaryDirectory(prefix="paired-reply-proof-", dir=workspace) as folder:
+            return _exercise(Path(folder) / "jobs.sqlite3", binding, work)
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        return {"state":"unavailable"}
+
+
+def _exercise(db_path, bind=None, work="reply-case-fixture"):
+    if bind is None:
+        packet = sha256(b"Synthetic control: guests can comment; no paid seat is added.").hexdigest()
+        bind = Binding("owner-initial", "fixture-product", 4, packet, "local-fixture-agent", ("guest-case",))
     access = Session(bind.workspace, bind.product, bind.agent,
                      frozenset({"submit-evidence","read-history","read-request"}), frozenset(bind.cases), 2000)
     current = [bind]
     clock = [1000]
-    work = "reply-case-fixture"
 
     def wire(lease):
-        return {"work":work, "claim":lease.fence, "packet":packet,
-                "observations":[{"case":"guest-case","observation":"Charge behavior remains unverified."}]}
+        return {"work":work, "claim":lease.fence, "packet":bind.packet,
+                "observations":[{"case":bind.cases[0],"observation":"Synthetic seat check: seat count stayed the same."}]}
 
     class Interrupted(RuntimeError):
         pass
@@ -71,7 +79,7 @@ def _exercise(db_path):
         approved = denied(lambda: gateway.submit(access, bind, next_lease, wire(next_lease) | {"approval":True}))
         receipt = gateway.submit(access, bind, next_lease, wire(next_lease))
         replays = [gateway.submit(access, bind, next_lease, wire(next_lease)) for _ in range(2)]
-        current[0] = replace(bind, revision=5)
+        current[0] = replace(bind, revision=bind.revision+1)
         stale = denied(lambda: gateway.submit(access, bind, next_lease, wire(next_lease)))
         history = gateway.history(access, bind, work)
         restricted = denied(lambda: gateway.history(replace(access, cases=frozenset()), bind, work))

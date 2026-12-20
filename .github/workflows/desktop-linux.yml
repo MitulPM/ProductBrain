@@ -41,7 +41,7 @@ jobs:
           npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
       - name: Prepare pinned Codex for the synthetic host qualification
-        if: github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host'
+        if: github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host' || github.ref_name == 'feat/prb033-paired-entrances' || github.head_ref == 'feat/prb033-paired-entrances'
         shell: bash
         run: |
           set -euo pipefail

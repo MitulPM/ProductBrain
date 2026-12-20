@@ -5,9 +5,11 @@ import sqlite3
 
 if __package__:
     from .draft_store import DraftStore
+    from .continuity_fixture import CASE as GUEST_CASE
     from .material_review import MaterialReview, PROTECTED, ReviewUnavailable, Work
 else:
     from draft_store import DraftStore
+    from continuity_fixture import CASE as GUEST_CASE
     from material_review import MaterialReview, PROTECTED, ReviewUnavailable, Work
 
 WORK = (Work("compose-invite-rules", "earlier-invitations"),
@@ -35,7 +37,7 @@ def action(workspace, value):
                 _safe(workspace, "material-review-fixture-v1.sqlite3"), isolation_level=None)) as db:
             current = drafts.initial()
             if current["revision"] == 0:
-                case = current["body"]["active_case"]
+                case = GUEST_CASE
                 sample = {"title":"Guest access", "active_case":case, "cases":[
                     {"id":case, "name":"Guest comments", "condition":"A guest follows an earlier invite",
                      "outcome":"Paid editors keep edit rights. Guest comments don't add a paid seat."},

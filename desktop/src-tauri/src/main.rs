@@ -622,6 +622,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     AgentReplyFixture,
     #[serde(skip_deserializing)]
+    PairedEntrancesFixture,
+    #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
     DiscoveryFixture,
@@ -711,6 +713,7 @@ fn draft_request(
         DraftOperation::InvestigationFixture => "investigation_fixture",
         DraftOperation::MaterialReviewFixture => "material_review_fixture",
         DraftOperation::AgentReplyFixture => "agent_reply_fixture",
+        DraftOperation::PairedEntrancesFixture => "paired_entrances_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -785,7 +788,7 @@ fn material_review_observed(app: AppHandle, ok: bool, step: String) {
 }
 
 #[tauri::command]
-fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String) -> bool {
+fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String, case_id: Option<String>) -> bool {
     if app.state::<LaunchState>().draft_smoke != "investigation-ui" || !draft_fixture_enabled(&app) {
         return false;
     }
@@ -801,7 +804,8 @@ fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String) -> boo
         "open-workspace" | "prepare" | "preview" | "select" | "restore-focus" | "reopen-identical" => step.as_str(),
         _ => "unknown",
     };
-    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"investigation_ui", "verified":ok, "step":stage}));
+    let case = case_id.filter(|id| is_hex_id(id));
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"investigation_ui", "verified":ok, "step":stage, "case":case}));
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok {0} else {1});
@@ -952,14 +956,24 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
             if [&second_grant, &expires].iter().any(|lease| lease.get("state").and_then(|value| value.as_str()) != Some("issued")) {
                 return Err("The additional disposable host leases were not issued.");
             }
+            let draft = draft_request(app, DraftOperation::ReadDraft, None)?;
+            let case = draft["record"]["body"]["active_case"].as_str().filter(|id| is_hex_id(id))
+                .ok_or("No scoped host fixture case.")?;
             return Ok(serde_json::json!({"state":"mcp_host_ready",
-                "reference":reference,"token":grant.get("token"),
+                "reference":reference,"token":grant.get("token"),"case":case,
                 "second_reference":second_ref,"second_token":second_grant.get("token"),
                 "expired_token":expires.get("token"),"expires":expires.get("expires"),
             }));
         }
         let state = if scenario == "mcp-hold" { "mcp_ready" } else { "cli_ready" };
         return Ok(serde_json::json!({"state":state,"reference":reference,"token":grant.get("token")}));
+    }
+    if scenario == "paired-entrances" {
+        let result = draft_request(app, DraftOperation::PairedEntrancesFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("paired_entrances_fixture") {
+            return Err("The shared synthetic scenario did not reconcile.");
+        }
+        return Ok(result);
     }
     if scenario == "agent-reply" {
         let result = draft_request(app, DraftOperation::AgentReplyFixture, None)?;
@@ -1271,6 +1285,7 @@ fn main() {
         "--draft-smoke-investigation-ui" => Some("investigation-ui"),
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
+        "--draft-smoke-paired-entrances" => Some("paired-entrances"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),

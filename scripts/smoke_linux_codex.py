@@ -150,6 +150,8 @@ def run(app, root, executable):
                 report = owner_report(owner, b"PRODUCTBRAIN_DRAFT ")
                 assert report.get("state") == "mcp_host_ready"
                 ref = report["reference"]
+                case = report["case"]
+                assert isinstance(case, str) and len(case) == 32
                 second_ref = report["second_reference"]
                 assert second_ref != ref
                 write_lease(lease, report["token"])
@@ -228,6 +230,7 @@ def run(app, root, executable):
                 print(f"Installed Codex host {version}: two independently scoped exact reads, crossed reference "
                       "and forged owner action refused; expired lease refused, owner-issued access restored the "
                       "same quote; separate project and missing binary have no tool; settings preserved. No model turn.")
+                return {"case": case, "observed": True}
             finally:
                 if owner.poll() is None:
                     owner.kill()
