@@ -29,6 +29,12 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:2] == ["--skill"] and sys.platform == "linux":
+        if __package__:
+            from .skill_install import main as skill
+        else:
+            from skill_install import main as skill
+        return skill(sys.argv[2:])
     if sys.argv[1:] == ["--mcp-stdio"] and sys.platform == "linux":
         if __package__:
             from .mcp_stdio import main as mcp

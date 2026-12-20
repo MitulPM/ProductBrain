@@ -9,6 +9,7 @@ from time import monotonic, sleep
 
 from smoke_linux_workspace import report as live_report
 from smoke_linux_mcp import run as mcp_cli
+from smoke_linux_skill import run as installed_skill
 
 MARKER = "PRODUCTBRAIN_DRAFT "
 
@@ -225,6 +226,7 @@ def main(binary):
             sleep(.05)
         assert not owner.exists(), "CLI owner did not release its workspace before MCP verification."
         mcp_cli(binary,root)
+        installed_skill(binary,root)
     finally:
         marker.unlink()
 

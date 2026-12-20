@@ -20,7 +20,7 @@ def run():
         subprocess.run(
             [sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--clean",
              "--name", "productbrain-engine", "--distpath", str(home / "dist"),
-             str(SOURCE)],
+             "--add-data", f"{SOURCE.parent / 'agent_skill'}:agent_skill", str(SOURCE)],
             cwd=home, check=True,
         )
         binary = home / "dist/productbrain-engine"

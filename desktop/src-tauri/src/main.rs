@@ -1056,8 +1056,31 @@ fn headless_engine(mcp: bool) -> Result<i32, &'static str> {
     Ok(status.code().unwrap_or(5))
 }
 
+fn run_skill(args: &[std::ffi::OsString]) -> Result<i32, &'static str> {
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let base = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default())
+        .map_err(|_| "The local engine is unavailable.")?;
+    let (private, executable) = stage_engine(&base.join(RESOURCE))?;
+    let status = Command::new(executable).arg("--skill").args(args)
+        .current_dir(private.path()).env_clear().env("TMPDIR", private.path())
+        .stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit())
+        .status().map_err(|_| "The local engine could not start.")?;
+    Ok(status.code().unwrap_or(5))
+}
+
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "skill") {
+        if args.len() == 2 && args[1] == "--help" {
+            println!("Usage: productbrain skill preview|install|uninstall HOST ABSOLUTE_PROJECT [CONFIRMATION]");
+            return;
+        }
+        let code = run_skill(&args[1..]).unwrap_or_else(|_| {
+            eprintln!("ProductBrain skill: temporarily unavailable.");
+            5
+        });
+        std::process::exit(code);
+    }
     if args.first().is_some_and(|arg| arg == "context") {
         if args.len() == 2 && args[1] == "--help" {
             println!("Usage: productbrain context read < request.json");
