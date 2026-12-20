@@ -151,6 +151,10 @@ def main(binary):
         assert explorer["state"] == "product_explorer_ui", explorer
         assert all(explorer["report"][key] is True for key in ("verified", "sparseSafe", "scoped", "focus", "rebase")), explorer
         print("Installed explorer: 10,000 disposable records, scoped alias, exact page-two inspection, restored focus and explicit snapshot rebase.")
+        feature = invoke(binary, "feature-detail-ui")
+        assert feature["state"] == "feature_detail_ui", feature
+        assert all(feature["report"][key] is True for key in ("verified", "unchangedGuard", "originals", "deniedHidden", "missingSafe", "readOnly")), feature
+        print("Installed feature fixture: unchanged editor safeguard, scoped exception, two contradictory originals, restricted metadata withheld, missing evidence and read-only scenario.")
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
             "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True, "rejected_root_recovered":True,
                                              "draft_unchanged":True}

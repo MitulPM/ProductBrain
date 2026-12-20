@@ -98,6 +98,6 @@ export function ProductExplorerFixture() {
   useEffect(() => { void replay().then(result => invoke('product_explorer_observed', {result})); }, []);
   return <main className="welcome-shell welcome-shell--workspace">
     <p>Disposable explorer fixture</p>
-    <ProductExplorer scope="synthetic-scope" expectedProduct={product} load={load} onClose={() => {}} />
+    <ProductExplorer useFeatureView={false} scope="synthetic-scope" expectedProduct={product} load={load} onClose={() => {}} />
   </main>;
 }

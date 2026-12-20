@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { createProductIndex, emptyFilters, perspectives, productSummary, rowsFromDimensions } from './product-explorer-index';
 import type { Dimensions, Filters, ProductRecord, Proof, Sort } from './product-explorer-index';
 import './product-explorer.css';
+import { FeatureDetail } from './feature-detail';
+import { exactScopedFeature, fromScopedOverview } from './feature-detail-model';
 
 type Overview = { state: 'overview'; scope: string; request: string; product: string; dimensions: Dimensions };
 type Candidate = Omit<Overview, 'request' | 'state'> & { revision?: string };
@@ -16,6 +18,8 @@ type Props = {
   onSource?: (record: ProductRecord, proof: Proof) => void;
   proposeCorrection?: (correction: Correction) => Promise<boolean>;
   initialFilters?: Partial<Filters>;
+  initialFeature?: { id:string; revision?:string };
+  useFeatureView?: boolean;
 };
 const basisLabels = { observed:'Observed', intended:'Approved intent', implemented:'Implemented', verified:'Verified', measured:'Measured' };
 const proofStates: Record<string,string> = { stale:'Out of date', conflicting:'Conflicting', inapplicable:'Not applicable' };
@@ -36,11 +40,11 @@ async function loadOverview(scope: string): Promise<Candidate> {
 }
 
 export function ProductExplorer(props: Props) {
-  return <ProductWorkspace key={JSON.stringify([props.scope ?? 'current', props.expectedProduct ?? null])} {...props} />;
+  return <ProductWorkspace key={JSON.stringify([props.scope ?? 'current', props.expectedProduct ?? null, props.initialFeature?.id, props.initialFeature?.revision])} {...props} />;
 }
 
 function ProductWorkspace({
-  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, proposeCorrection, initialFilters,
+  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, proposeCorrection, initialFilters, initialFeature, useFeatureView = true,
 }: Props) {
   const [snapshot, setSnapshot] = useState<Candidate | null>(null);
   const [waiting, setWaiting] = useState<Candidate | null>(null);
@@ -53,6 +57,7 @@ function ProductWorkspace({
   const [sort, setSort] = useState<Sort>('name-a-z');
   const [pages, setPages] = useState<(string | null)[]>([null]);
   const [selected, setSelected] = useState<ProductRecord | null>(null);
+  const [legacyFeature, setLegacyFeature] = useState(false);
   const [last, setLast] = useState<string | null>(null);
   const [correction, setCorrection] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,9 +83,12 @@ function ProductWorkspace({
         setSnapshot(null); setUnavailable(true); return;
       }
       setSnapshot(value); setUnavailable(false);
+      if (initialFeature) {
+        setSelected(exactScopedFeature(Object.values(value.dimensions).flat(), initialFeature));
+      }
     }).catch(() => { if (active) setUnavailable(true); });
     return () => { active = false; mounted.current = false; };
-  }, [scope, expectedProduct, load, retry]);
+  }, [scope, expectedProduct, load, retry, initialFeature?.id, initialFeature?.revision]);
   useEffect(() => { heading.current?.focus(); }, [mode, selected]);
 
   const index = useMemo(() => snapshot ? createProductIndex(rowsFromDimensions(snapshot.dimensions), candidateKey(snapshot)) : null, [snapshot]);
@@ -91,10 +99,11 @@ function ProductWorkspace({
 
   function show(record: ProductRecord, trigger: HTMLButtonElement) {
     origin.current = trigger;
-    setLast(record.id); setSelected(record); setCorrection(null); setMessage('');
+    setLast(record.id); setSelected(record); setLegacyFeature(false); setCorrection(null); setMessage('');
   }
 
   function back() {
+    if (initialFeature) { onClose(); return; }
     setSelected(null); setCorrection(null); setMessage('');
     requestAnimationFrame(() => {
       const original = origin.current;
@@ -171,6 +180,17 @@ function ProductWorkspace({
     finally { if (mounted.current) setSaving(false); }
   }
 
+  const feature = snapshot && selected && !legacyFeature && useFeatureView
+    ? fromScopedOverview(selected, snapshot.product) : null;
+  if (snapshot && initialFeature && !selected) return <section aria-label="Requested feature">
+    <p role="status">This exact feature is unavailable. No other record was opened.</p>
+    <button type="button" className="quiet" onClick={onClose}>Return to previous view</button>
+  </section>;
+  if (feature) return <div className="pb-product-explorer">
+    <FeatureDetail view={feature} readExact={()=>null} prepareWhatIf={()=>{}}
+      onBack={back}/>
+    <button type="button" className="quiet" onClick={()=>setLegacyFeature(true)}>Open original product record</button>
+  </div>;
   const title = selected ? selected.label : mode === 'overview' ? 'Product overview' : 'Browse product records';
   return <section className="pb-product-explorer" aria-labelledby="pb-product-title">
     <div className="explorer-heading">
@@ -267,7 +287,7 @@ function ProductWorkspace({
       }}>Back to overview</button>
     </>}
 
-    {selected && <article className="explorer-detail" hidden={!!sourcePanel}>
+    {snapshot && selected && <article className="explorer-detail" hidden={!!sourcePanel}>
       <p><small>{kind(selected.type)} · {selected.id} · Revision {selected.revision}</small></p>
       <dl>{perspectives.map(perspective => <div key={perspective}>
         <dt>{basisLabels[perspective]}</dt>

@@ -99,6 +99,10 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
 function renderLocalSurface(surface: WorkspaceSurface) {
   if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor /></>;
   if (surface.route.destination === 'product') {
+    if (surface.route.object && surface.route.kind === 'feature') {
+      return <ProductExplorer expectedProduct={surface.product.product}
+        initialFeature={{id:surface.route.object,revision:surface.route.revision}} onClose={surface.goBack} />;
+    }
     return surface.route.object ? <RequestedProduct surface={surface} /> : <LocalProduct key={surface.product.product} surface={surface} />;
   }
   return surface.route.object
