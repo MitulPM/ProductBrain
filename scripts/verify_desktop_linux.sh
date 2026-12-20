@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Disposable hosted CI only. The two source trees and Cargo target trees are
-# independent. Only the runner-local compiler cache and downloaded dependencies
-# are shared; no package or compiler output is uploaded or hydrated across runs.
+# independent. Only ordinary downloaded package inputs are reused; no compiled
+# package or compiler output is uploaded or restored across runs.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true ]]
 readonly PRECEDING=802a99fdd15b4e1ed4e310c5ee612fdfa295b3ab
@@ -124,7 +124,7 @@ git worktree add --detach "$root/preceding-source" "$PRECEDING"
   python scripts/package_linux_engine.py
   cd desktop
   npm ci --prefer-offline
-  nice -n 10 npm run tauri -- build --bundles deb -- --locked
+  npm run tauri -- build --bundles deb -- --locked
 )
 mapfile -d '' originals < <(find "$root/preceding-source/desktop/src-tauri/target" -type f -path '*/bundle/deb/*.deb' -print0)
 [[ "${#originals[@]}" == 1 ]]
@@ -186,10 +186,6 @@ printf '::group::Pinned rollback package build\n'
 cat "$root/baseline-build.log"
 printf '::endgroup::\n'
 test "$baseline_status" -eq 0
-if [[ "${RUSTC_WRAPPER:-}" == /usr/bin/sccache ]]; then
-  /usr/bin/sccache --show-stats || true
-fi
-
 printf '::group::Upgrade, uninstall, rollback, wrong architecture and missing WebView\n'
 time rehearse
 printf '::endgroup::\n'

@@ -23,7 +23,7 @@ jobs:
       - name: Install Linux desktop build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11 sccache
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11
           rustup toolchain install 1.94.0 --profile minimal
           rustup override set 1.94.0
       - name: Build the isolated engine and run the guard tests
@@ -34,25 +34,10 @@ jobs:
           export PB_TEST_ENGINE_SHA256="$(sha256sum "$PB_TEST_ENGINE" | cut -d' ' -f1)"
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml --test packaged_handshake -- --ignored
-      - name: Enable a runner-local release compiler cache
-        shell: bash
-        run: |
-          set -euo pipefail
-          export SCCACHE_DIR="$RUNNER_TEMP/productbrain-sccache"
-          mkdir -m 700 "$SCCACHE_DIR"
-          if /usr/bin/sccache --start-server; then
-            {
-              echo "SCCACHE_DIR=$SCCACHE_DIR"
-              echo "RUSTC_WRAPPER=/usr/bin/sccache"
-              echo "CARGO_INCREMENTAL=0"
-            } >> "$GITHUB_ENV"
-          else
-            echo "::warning::Local compiler cache did not start; continuing with clean uncached builds."
-          fi
       - name: Build the development desktop installer
         working-directory: desktop
         run: |
-          npm ci
+          npm ci --prefer-offline
           npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
       - name: Verify the installed app and rehearse pinned rollback
