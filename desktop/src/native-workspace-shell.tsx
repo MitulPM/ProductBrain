@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceSettings, readLocalDiagnostics } from './workspace-settings';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
@@ -18,6 +18,8 @@ type LocalDraft = {
   body: { title: string; active_case: string; cases: LocalCase[] };
 };
 type DraftReply = { state: 'draft'; record: LocalDraft } | { state: 'invalid' | 'unavailable' };
+
+const WhatIfFixture = lazy(() => import('./what-if-fixture').then(module => ({default:module.WhatIfFixture})));
 
 const legacySmoke = new Set([
   '#draft-focus-smoke', '#draft-investigation-smoke', '#draft-material-review-smoke',
@@ -70,7 +72,10 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
 }
 
 function renderLocalSurface(surface: WorkspaceSurface) {
-  if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor evidenceLibrary /></>;
+  if (surface.route.destination === 'home') return <>
+    {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
+    <AttentionHome /><DraftEditor evidenceLibrary />
+  </>;
   if (surface.route.destination === 'product') {
     if (surface.route.object && surface.route.kind === 'feature') {
       return <ProductExplorer expectedProduct={surface.product.product}

@@ -148,98 +148,123 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
                     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-                    const until = async cond => {
-                      for (let i=0; i<110 && !cond(); i++) await pause(35);
-                      return !!cond();
-                    };
-                    const btn = label => [...document.querySelectorAll('button')]
-                      .find(el => el.textContent.trim() === label && !el.disabled);
+                    const report = {openedOld:false, compare:false, compareFocus:false, restored:false};
+                    let step = 'launch';
+                    const rendered = el => el && el.isConnected && el.getClientRects().length > 0;
+                    const btn = (label, root = document) => [...root.querySelectorAll('button')]
+                      .find(el => el.textContent.trim() === label && !el.disabled && rendered(el));
+                    async function need(phase, cond) {
+                      step = phase;
+                      for (let i=0; i<110; i++) {
+                        const value = cond();
+                        if (value) return value;
+                        await pause(35);
+                      }
+                      throw Error('Fixture phase incomplete.');
+                    }
+                    async function click(phase, label, root = document) {
+                      (await need(phase, () => btn(label, root))).click();
+                    }
                     const set = (element,value,prototype) => {
                       Object.getOwnPropertyDescriptor(prototype,'value').set.call(element,value);
                       element.dispatchEvent(new Event('input',{bubbles:true}));
                     };
-                    const refBox = () => document.querySelector('input[placeholder="version#text"]');
                     const oldWording = 'Authorized guest wording: 14';
                     const newWording = 'Corrected guest wording: 12';
                     const unsaved = 'Keep these exact exclusions in the draft';
                     async function verify() {
-                      if (!await until(() => document.querySelector('[data-pb-onboarding="open"]:not(:disabled)'))) return {};
-                      document.querySelector('[data-pb-onboarding="open"]:not(:disabled)').click();
-                      if (!await until(() => document.querySelector('.draft textarea:focus')
-                        || document.querySelector('.draft input:focus'))) return {};
-                      const condition = document.querySelector('.draft textarea');
+                      const start = await need('launch', () => document.querySelector('[data-pb-onboarding="open"]:not(:disabled)'));
+                      start.click();
+                      const condition = await need('draft', () => {
+                        const draft = document.querySelector('.draft');
+                        return draft?.querySelector(':focus') ? draft.querySelector('textarea') : null;
+                      });
+                      const draft = condition.closest('.draft');
                       condition.focus();
                       set(condition,unsaved,HTMLTextAreaElement.prototype);
-                      if (!await until(() => document.activeElement === condition
-                        && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes')) return {};
-                      btn('Inspect evidence')?.click();
-                      if (!await until(() => refBox() || btn('Open a citation or attach a file'))) return {};
-                      const library = document.querySelector('.evidence-library');
-                      if (!refBox()) btn('Open a citation or attach a file')?.click();
-                      if (!await until(refBox)) return {};
-                      const fileInput = document.querySelector('.evidence-reader input[type=file]');
-                      const prior = [...document.querySelectorAll('.evidence-reader label')]
-                        .find(el => el.textContent.startsWith('Previous citation')).querySelector('input');
+                      await need('unsaved', () => document.activeElement === condition
+                        && condition.value === unsaved && draft.querySelector('[role=status]')?.textContent === 'Unsaved changes');
+                      await click('library', 'Inspect evidence', draft);
+                      const library = await need('library', () => draft.querySelector('.evidence-library'));
+                      await click('reader', 'Open a citation or attach a file', library);
+                      const refBox = () => library.querySelector('.evidence-reader input[placeholder="version#text"]');
+                      await need('reader', refBox);
+                      const fileInput = await need('reader', () => library.querySelector('.evidence-reader input[type=file]'));
+                      const prior = [...library.querySelectorAll('.evidence-reader label')]
+                        .find(el => el.textContent.startsWith('Previous citation'))?.querySelector('input');
+                      if (!prior) throw Error('Missing provenance inputs.');
                       fileInput.closest('details').open = true;
-                      async function attach(text) {
+                      async function attach(phase,text) {
+                        step = phase;
                         const batch = new DataTransfer();
                         batch.items.add(new File([text],'Research.md',{type:'text/markdown'}));
                         fileInput.files = batch.files;
                         fileInput.dispatchEvent(new Event('change',{bubbles:true}));
-                        if (await until(() => btn('Attach selected file'))) btn('Attach selected file').click();
+                        await click(phase, 'Attach selected file', library);
                       }
-                      await attach(oldWording);
-                      if (!await until(() => refBox().value)) return {};
-                      const oldRef = refBox().value;
+                      await attach('attach-original',oldWording);
+                      const oldRef = await need('attach-original', () => refBox()?.value || null);
                       set(prior,oldRef,HTMLInputElement.prototype);
-                      await attach(newWording);
-                      if (!await until(() => refBox().value !== oldRef)) return {};
-                      const newRef = refBox().value;
+                      await pause(35);
+                      await attach('attach-correction',newWording);
+                      const newRef = await need('attach-correction', () => {
+                        const value = refBox()?.value;
+                        return value && value !== oldRef ? value : null;
+                      });
                       set(refBox(),oldRef,HTMLInputElement.prototype);
-                      await pause(30);
-                      btn('Open citation')?.click();
-                      const openedOld = await until(() => document.querySelector('.passage pre')?.textContent === oldWording);
+                      await pause(35);
+                      await click('read-original','Open citation',library);
+                      await need('read-original',() => library.querySelector('.passage pre')?.textContent === oldWording);
+                      report.openedOld = true;
+
                       set(refBox(),newRef,HTMLInputElement.prototype);
-                      await pause(30);
-                      btn('Open citation')?.click();
-                      if (await until(() => btn('Compare with previous revision'))) btn('Compare with previous revision').click();
-                      const compare = await until(() => document.querySelector('[aria-label="Earlier wording"] pre')
-                        ?.textContent === oldWording && document.querySelector('[aria-label="Revised wording"] pre')
-                        ?.textContent === newWording);
-                      const compareFocus = await until(() => document.activeElement?.hasAttribute('data-evidence-comparison'));
-                      const wordMarks = !!document.querySelector('.evidence-comparison del') && !!document.querySelector('.evidence-comparison ins');
-                      let libraryReplay = !library;
-                      if (library) {
-                        btn('Return to evidence list')?.click();
-                        const find = reference => [...library.querySelectorAll('.evidence-library__rows li')]
-                          .find(row => row.querySelector('code')?.textContent === reference)?.querySelector('button');
-                        if (!await until(() => find(oldRef) && find(newRef))) return {};
-                        btn('Filter sources')?.click();
-                        const query = library.querySelector('.evidence-library__filters input');
-                        if (!query) return {};
-                        set(query,'no matching source',HTMLInputElement.prototype);
-                        if (!find(oldRef) || !find(newRef)) return {};
-                        btn('Cancel')?.click();
-                        if (!await until(() => document.activeElement === btn('Filter sources'))) return {};
-                        btn('Refresh sources')?.click();
-                        if (!await until(() => library.querySelector('[role=status] time'))) return {};
-                        const oldRow = find(oldRef);
-                        oldRow?.click();
-                        if (!await until(() => document.querySelector('.passage pre')?.textContent === oldWording)) return {};
-                        btn('Compare with corrected revision')?.click();
-                        if (!await until(() => document.querySelector('[aria-label="Earlier wording"] pre')
-                            ?.textContent === oldWording && document.querySelector('[aria-label="Revised wording"] pre')
-                            ?.textContent === newWording)) return {};
-                        btn('Return to evidence list')?.click();
-                        libraryReplay = await until(() => document.activeElement === oldRow);
-                      }
-                      btn('Return to draft')?.click();
-                      const restored = await until(() => document.activeElement === condition && condition.value === unsaved
-                        && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes');
-                      return {openedOld,compare:compare && wordMarks && libraryReplay,compareFocus,restored};
+                      await pause(35);
+                      await click('read-correction','Open citation',library);
+                      await need('read-correction',() => library.querySelector('.passage pre')?.textContent === newWording);
+                      const compared = () => library.querySelector('[aria-label="Earlier wording"] pre')?.textContent === oldWording
+                        && library.querySelector('[aria-label="Revised wording"] pre')?.textContent === newWording
+                        && !!library.querySelector('.evidence-comparison del') && !!library.querySelector('.evidence-comparison ins');
+                      const comparisonFocused = () => library.querySelector('[data-evidence-comparison]') === document.activeElement;
+                      await click('compare-backward','Compare with previous revision',library);
+                      await need('compare-backward',compared);
+                      await need('compare-focus',comparisonFocused);
+                      report.compareFocus = true;
+
+                      await click('list','Return to evidence list',library);
+                      const find = reference => [...library.querySelectorAll('.evidence-library__rows li')]
+                        .find(row => row.querySelector('code')?.textContent === reference)?.querySelector('button');
+                      await need('list',() => !library.querySelector('.evidence-reader') && rendered(find(oldRef)) && rendered(find(newRef)));
+                      await click('stage-filters','Filter sources',library);
+                      const query = await need('stage-filters',() => library.querySelector('.evidence-library__filters input'));
+                      set(query,'no matching source',HTMLInputElement.prototype);
+                      // A programmatic click dispatches the event; React paints/commits
+                      // the controlled input and its surrounding controls asynchronously.
+                      await pause(35);
+                      if (!find(oldRef) || !find(newRef) || query.value !== 'no matching source') throw Error('Staged filters changed the list.');
+                      await click('cancel-filters','Cancel',library);
+                      await need('cancel-filters',() => !library.querySelector('.evidence-library__filters')
+                        && document.activeElement === btn('Filter sources',library) && find(oldRef) && find(newRef));
+                      await click('refresh','Refresh sources',library);
+                      await need('refresh',() => library.querySelector('[role=status] time') && find(oldRef) && find(newRef));
+                      const oldRow = await need('read-row',() => rendered(find(oldRef)) && find(oldRef));
+                      oldRow.click();
+                      await need('read-row',() => library.querySelector('.passage pre')?.textContent === oldWording);
+                      await click('compare-forward','Compare with corrected revision',library);
+                      await need('compare-forward',compared);
+                      await need('compare-focus',comparisonFocused);
+                      await click('row-focus','Return to evidence list',library);
+                      await need('row-focus',() => !library.querySelector('.evidence-reader') && document.activeElement === oldRow);
+                      report.compare = true;
+
+                      await click('draft-focus','Return to draft',library);
+                      await need('draft-focus',() => !draft.querySelector('.evidence-library')
+                        && document.activeElement === condition && condition.value === unsaved
+                        && draft.querySelector('[role=status]')?.textContent === 'Unsaved changes');
+                      report.restored = true;
+                      step = 'done';
                     }
-                    void verify().catch(() => ({})).then(v => window.__TAURI_INTERNALS__.invoke('origins_observed',{
-                      openedOld:!!v.openedOld, compare:!!v.compare, compareFocus:!!v.compareFocus, restored:!!v.restored
+                    void verify().catch(() => {}).then(() => window.__TAURI_INTERNALS__.invoke('origins_observed',{
+                      ...report, step
                     }));
                 "#;
                 if window.eval(script).is_err() { app.exit(2); }
@@ -278,6 +303,27 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
         } else if matches!(state.draft_smoke, "workspace-qualification" | "workspace-qualification-reopen") {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-workspace-qualification';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
+        } else if state.draft_smoke == "what-if-ui" {
+            let script = r#"
+                location.hash = 'draft-what-if-smoke';
+                let polls = 0;
+                const open = setInterval(() => {
+                    const button = document.querySelector('[data-pb-onboarding="open"]:not(:disabled)');
+                    if (button) { clearInterval(open); button.click(); }
+                    else if (++polls > 120) { clearInterval(open); }
+                }, 35);
+            "#;
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval(script).is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"what_if_ui\",\"verified\":false,\"step\":\"timeout\"}}");
+                    let _ = std::io::stdout().flush();
+                    stop_workspace(&timeout_app);
+                    timeout_app.exit(2);
+                });
             } else { app.exit(2); }
         } else if state.draft_smoke == "read-first-canvas-ui" {
             let script = r#"
@@ -694,7 +740,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
@@ -800,6 +846,7 @@ fn draft_request(
         DraftOperation::ReadOverview => "read_overview",
         DraftOperation::ReadAttention => "read_attention",
         DraftOperation::AttentionFixture => "attention_fixture",
+        DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
         DraftOperation::ExplorerFixture => "explorer_fixture",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
@@ -857,6 +904,9 @@ fn draft_request(
 async fn edit_draft(
     app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if matches!(operation, DraftOperation::PrivateAlternativesFixture) && !what_if_fixture_allowed(&app) {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
     if matches!(operation, DraftOperation::AttentionFixture) && !attention_home_fixture_allowed(&app) {
         return Ok(serde_json::json!({"state":"unavailable"}));
     }
@@ -869,6 +919,23 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+fn what_if_fixture_allowed(app: &AppHandle) -> bool {
+    app.state::<LaunchState>().draft_smoke == "what-if-ui" && draft_fixture_enabled(app)
+}
+
+#[tauri::command]
+fn what_if_observed(app: AppHandle, step: String, ok: bool) {
+    if !what_if_fixture_allowed(&app) { return; }
+    let phase = match step.as_str() {
+        "initial" | "expiry" | "preview" | "export" | "discard" | "exception" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"what_if_ui","verified":ok,"step":phase}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok { 0 } else { 1 });
 }
 
 fn attention_home_fixture_allowed(app: &AppHandle) -> bool {
@@ -1258,6 +1325,14 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
     }
+    if scenario == "what-if-reopen" {
+        let result = draft_request(app, DraftOperation::PrivateAlternativesFixture,
+                                   Some(serde_json::json!({"action":"reopen"})))?;
+        if result.get("state").and_then(|v| v.as_str()) != Some("what_if_reopened") {
+            return Err("The what-if fixture did not preserve its original.");
+        }
+        return Ok(result);
+    }
     if matches!(scenario, "cli-hold" | "mcp-hold" | "mcp-host-hold") {
         let principal = if scenario == "cli-hold" { "productbrain-cli-v1" } else { "productbrain-mcp-v1" };
         let source = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
@@ -1486,8 +1561,18 @@ fn overview_observed(app: AppHandle, has_a: bool, scoped: bool, restored: bool,
 }
 
 #[tauri::command]
-fn origins_observed(app: AppHandle, opened_old: bool, compare: bool, compare_focus: bool, restored: bool) {
+fn origins_observed(app: AppHandle, opened_old: bool, compare: bool, compare_focus: bool, restored: bool, step: String) {
     if app.state::<LaunchState>().draft_smoke != "provenance" || !draft_fixture_enabled(&app) { return; }
+    if !(opened_old && compare && compare_focus && restored) {
+        let phase = match step.as_str() {
+            "launch" | "draft" | "unsaved" | "library" | "reader" | "attach-original" |
+            "attach-correction" | "read-original" | "read-correction" | "compare-backward" |
+            "compare-focus" | "list" | "stage-filters" | "cancel-filters" | "refresh" |
+            "read-row" | "compare-forward" | "row-focus" | "draft-focus" => step.as_str(),
+            _ => "unknown",
+        };
+        eprintln!("ProductBrain provenance fixture stopped at {phase}.");
+    }
     let data = draft_request(&app, DraftOperation::ProvenanceFixture, None).unwrap_or(serde_json::Value::Null);
     let result = serde_json::json!({"state":"provenance", "opened_old":opened_old,"compare":compare,
         "compare_focus":compare_focus,"restored":restored,"data":data});
@@ -1638,6 +1723,8 @@ fn main() {
         "--draft-smoke-feature-detail-ui" => Some("feature-detail-ui"),
         "--draft-smoke-product-explorer-ui" => Some("product-explorer-ui"),
         "--draft-smoke-attention-home-ui" => Some("attention-home-ui"),
+        "--draft-smoke-what-if-ui" => Some("what-if-ui"),
+        "--draft-smoke-what-if-reopen" => Some("what-if-reopen"),
         "--draft-smoke-read-first-canvas-ui" => Some("read-first-canvas-ui"),
         "--draft-smoke-command-search-ui" => Some("command-search-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
@@ -1669,7 +1756,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

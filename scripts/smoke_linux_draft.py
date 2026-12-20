@@ -305,6 +305,12 @@ def main(binary):
             assert all(paired[name] is True for name in ("manual", "scope", "one_evidence_receipt", "stale_denied", "no_agent_approval"))
             assert len(paired["owner_receipt"]) == 64 and paired["work"].startswith("investigation-")
             print("Installed paired entrances: actual Codex scoped read and ProductBrain manual handoff matched the same saved case; explicit isolated owner exception, correlated seat evidence and restart recovery; no direct host launch.")
+        trial = invoke(binary, "what-if-ui")
+        assert trial == {"state":"what_if_ui","verified":True,"step":"discard"}, trial
+        reopened_trial = invoke(binary, "what-if-reopen")
+        assert reopened_trial == {"state":"what_if_reopened","a_absent":True,"b_survived":True,
+            "decision_unchanged":True,"receipts_unchanged":True,"evidence_unchanged":True}, reopened_trial
+        print("Installed what-if: exact expiry, enterprise and protected cohorts, preview and export; after discard and app restart, B and byte-exact originals survived.")
         # Last because this explicit UI save intentionally changes the disposable draft.
         canvas = invoke(binary, "read-first-canvas-ui")
         assert canvas == {"state":"read_first_canvas_ui","verified":True,"step":"reopen"}, canvas
