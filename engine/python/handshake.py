@@ -30,6 +30,36 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--changed-evidence-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_CHANGED_EVIDENCE_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .changed_evidence_replay import replay
+        else:
+            from changed_evidence_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--portable-host-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_PORTABLE_HOST_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .portable_host_replay import replay
+        else:
+            from portable_host_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--connector-containment-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_CONNECTOR_CONTAINMENT_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .connector_containment_replay import replay
+        else:
+            from connector_containment_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
     if sys.argv[1:] == ["--notion-references-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_NOTION_REFERENCES_FIXTURE") != "1":
             return 2

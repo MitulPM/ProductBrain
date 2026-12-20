@@ -11,6 +11,7 @@ from smoke_linux_workspace import report as live_report
 from smoke_linux_mcp import run as mcp_cli
 from smoke_linux_skill import run as installed_skill
 from smoke_linux_codex import run as installed_codex
+from smoke_linux_claude_bridge import run as synthetic_claude_bridge
 
 MARKER = "PRODUCTBRAIN_DRAFT "
 
@@ -173,8 +174,24 @@ def pre_seed(binary, root):
     assert reconsideration == {"state":"aggregate_reconsideration_replay", **dict.fromkeys(flags, True)}, reconsideration
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Aggregate replay opened an ordinary workspace."
     print("Installed packaged aggregate reconsideration: +4pp, one scoped threshold question, two episodes, and no policy write; expired, wrong and partial data denied.")
+    changes = invoke(binary, "changed-evidence")
+    flags = ("fixture_only", "one_material_question", "exact_old_and_new", "format_only_and_unrelated_unchanged",
+             "relocation_not_remapped", "repeat_stable", "revoked_fail_closed", "dated_fallback",
+             "decision_packet_receipt_unchanged")
+    assert changes == {"state":"changed_evidence_replay", **dict.fromkeys(flags, True)}, changes
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Changed evidence replay opened an ordinary workspace."
+    print("Installed packaged changed evidence: one scoped review question, exact old/new passages, unrelated and formatting-only unaffected; revocation and date-only fallback.")
 
 
+
+
+    containment = invoke(binary, "connector-containment")
+    flags = ("fixture_only", "private_quiet", "approved_hosts_fields_only", "read_only",
+             "quarantined_after_revoke", "scoped_dated_retention", "unrelated_available",
+             "global_off", "deletion_separate", "manifest_live_unverified")
+    assert containment == {"state":"connector_containment_replay", **dict.fromkeys(flags, True)}, containment
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Containment replay opened an ordinary workspace."
+    print("Installed connector containment: fictional envelope trace only, private/off quiet, scoped simulated reads, late data discarded, dated retention kept; no live or packet-capture claim.")
 
     connector = invoke(binary, "connector-contract")
     flags = ("fixture_only", "misbound_identity", "mismatched_grant", "queued_cancelled",
@@ -242,12 +259,25 @@ def pre_seed(binary, root):
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Linear replay opened an ordinary workspace."
     print("Installed packaged Linear replay: attributed exact versions, selected backlink withdrawal, closed is not deployment, scoped denial and unbound manual fallback.")
 
+    refused = subprocess.run([binary, "--draft-smoke-portable-host", "--input=ordinary-workspace"],
+                             capture_output=True, text=True, timeout=12)
+    assert refused.returncode == 2 and MARKER not in refused.stdout, (refused.returncode, refused.stdout)
+    portable_host = invoke(binary, "portable-host")
+    flags = ("fixture_only", "cloud_file_exchange", "cloud_redacted_minimum", "cloud_exact_protection",
+             "cloud_stale_historical", "cloud_forged_action_refused", "cloud_intake_off_text", "cloud_no_apply",
+             "host_text_parity", "host_escaped", "host_passive", "host_network_denied", "host_unsupported_text_only",
+             "host_exact_local_open", "host_foreign_open_denied", "host_expired_scope_generic", "host_resource_reauthorizes",
+             "host_no_policy_effect")
+    assert portable_host == {"state":"portable_host_replay", **dict.fromkeys(flags, True)}, portable_host
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Portable host replay opened an ordinary workspace."
+    print("Installed benign portable host replay: reviewed file exchange only, no apply, passive text parity and exact local inspect action.")
+
 
 def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
     if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent"):
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent", "changed-evidence", "portable-host", "connector-containment"):
             denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                     capture_output=True, text=True, timeout=20)
             assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
@@ -443,6 +473,16 @@ def main(binary, *, readonly_only=False, draft_only=False):
             assert all(paired[name] is True for name in ("manual", "scope", "one_evidence_receipt", "stale_denied", "no_agent_approval"))
             assert len(paired["owner_receipt"]) == 64 and paired["work"].startswith("investigation-")
             print("Installed paired entrances: actual Codex scoped read and ProductBrain manual handoff matched the same saved case; explicit isolated owner exception, correlated seat evidence and restart recovery; no direct host launch.")
+        deadline = monotonic() + 10
+        while owner.exists() and monotonic() < deadline:
+            sleep(.05)
+        assert not owner.exists(), "Previous fixture owner did not release the workspace before the synthetic Claude bridge."
+        claude_bridge = synthetic_claude_bridge(binary,root)
+        assert claude_bridge == {"case":overview_packet["case"], "actual_claude_host":False}, claude_bridge
+        deadline = monotonic() + 10
+        while owner.exists() and monotonic() < deadline:
+            sleep(.05)
+        assert not owner.exists(), "Synthetic Claude bridge owner did not release the workspace."
         trial = invoke(binary, "what-if-ui")
         assert trial == {"state":"what_if_ui","verified":True,"step":"discard"}, trial
         reopened_trial = invoke(binary, "what-if-reopen")

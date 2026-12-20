@@ -1782,6 +1782,38 @@ const LINEAR_INTENT_REPLAY: SealedReplay = SealedReplay {
         "closed_not_deployment", "unauthorized_selection", "inert_prose", "unbound_fallback"],
 };
 
+const CHANGED_EVIDENCE_REPLAY: SealedReplay = SealedReplay {
+    scenario: "changed-evidence",
+    engine_arg: "--changed-evidence-fixture",
+    engine_guard: "PB_CHANGED_EVIDENCE_FIXTURE",
+    state: "changed_evidence_replay",
+    required_flags: &["fixture_only", "one_material_question", "exact_old_and_new",
+        "format_only_and_unrelated_unchanged", "relocation_not_remapped", "repeat_stable", "revoked_fail_closed",
+        "dated_fallback", "decision_packet_receipt_unchanged"],
+};
+
+const PORTABLE_HOST_REPLAY: SealedReplay = SealedReplay {
+    scenario: "portable-host",
+    engine_arg: "--portable-host-fixture",
+    engine_guard: "PB_PORTABLE_HOST_FIXTURE",
+    state: "portable_host_replay",
+    required_flags: &["fixture_only", "cloud_file_exchange", "cloud_redacted_minimum", "cloud_exact_protection",
+        "cloud_stale_historical", "cloud_forged_action_refused", "cloud_intake_off_text", "cloud_no_apply",
+        "host_text_parity", "host_escaped", "host_passive", "host_network_denied", "host_unsupported_text_only",
+        "host_exact_local_open", "host_foreign_open_denied", "host_expired_scope_generic", "host_resource_reauthorizes",
+        "host_no_policy_effect"],
+};
+
+const CONNECTOR_CONTAINMENT_REPLAY: SealedReplay = SealedReplay {
+    scenario: "connector-containment",
+    engine_arg: "--connector-containment-fixture",
+    engine_guard: "PB_CONNECTOR_CONTAINMENT_FIXTURE",
+    state: "connector_containment_replay",
+    required_flags: &["fixture_only", "private_quiet", "approved_hosts_fields_only", "read_only",
+        "quarantined_after_revoke", "scoped_dated_retention", "unrelated_available",
+        "global_off", "deletion_separate", "manifest_live_unverified"],
+};
+
 fn run_sealed_replay(app: &AppHandle, replay: &SealedReplay) -> Result<serde_json::Value, &'static str> {
     const FAIL: &str = "The disposable packaged replay is unavailable.";
     const LIMIT: u64 = 2048;
@@ -1838,6 +1870,9 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if scenario == STAKEHOLDER_DOCUMENT_REPLAY.scenario {
         return run_sealed_replay(app, &STAKEHOLDER_DOCUMENT_REPLAY);
     }
+    if scenario == CONNECTOR_CONTAINMENT_REPLAY.scenario {
+        return run_sealed_replay(app, &CONNECTOR_CONTAINMENT_REPLAY);
+    }
     if scenario == CONNECTOR_CONTRACT_REPLAY.scenario {
         return run_sealed_replay(app, &CONNECTOR_CONTRACT_REPLAY);
     }
@@ -1864,6 +1899,12 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     }
     if scenario == AGGREGATE_RECONSIDERATION_REPLAY.scenario {
         return run_sealed_replay(app, &AGGREGATE_RECONSIDERATION_REPLAY);
+    }
+    if scenario == CHANGED_EVIDENCE_REPLAY.scenario {
+        return run_sealed_replay(app, &CHANGED_EVIDENCE_REPLAY);
+    }
+    if scenario == PORTABLE_HOST_REPLAY.scenario {
+        return run_sealed_replay(app, &PORTABLE_HOST_REPLAY);
     }
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
@@ -2198,7 +2239,7 @@ fn run_skill(args: &[std::ffi::OsString]) -> Result<i32, &'static str> {
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.len() != 1 && args.iter().any(|arg|
-        arg == "--draft-smoke-stakeholder-document" || arg == "--draft-smoke-selected-file-watch" || arg == "--draft-smoke-connector-contract" || arg == "--draft-smoke-durable-connector-sync" || arg == "--draft-smoke-linear-intent") {
+        arg == "--draft-smoke-stakeholder-document" || arg == "--draft-smoke-selected-file-watch" || arg == "--draft-smoke-connector-contract" || arg == "--draft-smoke-durable-connector-sync" || arg == "--draft-smoke-linear-intent" || arg == "--draft-smoke-portable-host" || arg == "--draft-smoke-connector-containment") {
         std::process::exit(2);
     }
     if args.first().is_some_and(|arg| arg == "skill") {
@@ -2280,9 +2321,12 @@ fn main() {
         "--draft-smoke-github-evidence" => Some("github-evidence"),
         "--draft-smoke-notion-references" => Some("notion-references"),
         "--draft-smoke-linear-intent" => Some("linear-intent"),
+        "--draft-smoke-portable-host" => Some("portable-host"),
         "--draft-smoke-completion-counter" => Some("completion-counter"),
         "--draft-smoke-aggregate-reconsideration" => Some("aggregate-reconsideration"),
+        "--draft-smoke-changed-evidence" => Some("changed-evidence"),
         "--draft-smoke-connector-contract" => Some("connector-contract"),
+        "--draft-smoke-connector-containment" => Some("connector-containment"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),

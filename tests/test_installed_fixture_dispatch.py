@@ -27,6 +27,9 @@ class InstalledFixtureDispatch(unittest.TestCase):
             ("--notion-references-fixture", "PB_NOTION_REFERENCES_FIXTURE", "notion_references_replay"),
             ("--aggregate-reconsideration-fixture", "PB_AGGREGATE_RECONSIDERATION_FIXTURE", "aggregate_reconsideration_replay"),
             ("--linear-intent-fixture", "PB_LINEAR_INTENT_FIXTURE", "linear_intent_replay"),
+            ("--changed-evidence-fixture", "PB_CHANGED_EVIDENCE_FIXTURE", "changed_evidence_replay"),
+            ("--portable-host-fixture", "PB_PORTABLE_HOST_FIXTURE", "portable_host_replay"),
+            ("--connector-containment-fixture", "PB_CONNECTOR_CONTAINMENT_FIXTURE", "connector_containment_replay"),
         ]
         with tempfile.TemporaryDirectory() as directory:
             for mode, key, expected in modes:
