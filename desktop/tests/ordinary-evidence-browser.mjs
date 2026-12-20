@@ -16,17 +16,20 @@ const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
 const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
-const draftOps=new Set(['read_draft','save_draft']);
+const draftOps=new Set(['read_draft','save_draft','read_overview']);
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
+from engine.python.overview_api import action as overview
 request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
 if operation == 'read_attention' and data is None:
     result = read_unchecked()
+elif operation == 'read_overview':
+    result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
 elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments'):
@@ -43,6 +46,7 @@ const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 const previousReview=process.argv.slice(2).includes('--saved-case-previous');
 const billingReview=process.argv.slice(2).includes('--saved-case-billing');
 const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
+const paperShell=process.argv.slice(2).includes('--paper-shell');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
 let afterNextEvidence, overrideNextSearch, waitForSearch;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
@@ -105,9 +109,17 @@ try{
   const condition='The guest was invited before the policy changed.';
   const priorLine='Earlier invitations must be reviewed before changing access. ₹\r\n';
   const changed='New invitations only.\n';
+  async function openHome() {
+    await page.locator('[data-pb-onboarding="open"]').click();
+    await visible(button('Open decision draft'));
+  }
   async function openDraft() {
     await page.locator('[data-pb-onboarding="open"]').click();
-    await visible(page.getByLabel('Decision title'));
+    const opener=button('Open decision draft');
+    const field=page.getByRole('textbox',{name:'Decision title',exact:true});
+    await visible(opener.or(field));
+    if(await opener.isVisible()) await opener.click();
+    await visible(field);
   }
   async function openEvidence() {
     await button('Inspect evidence').click();
@@ -138,7 +150,59 @@ try{
     await button('Open citation').click();
   }
   await page.goto(origin+'/index.html');
-  await openDraft();
+  await openHome();
+  if(paperShell){
+    await page.setViewportSize({width:1280,height:900});
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    assert.deepEqual(await nav.getByRole('button').allTextContents(),['Home','Product','Evidence']);
+    assert.equal(await nav.getByRole('button',{name:'Home',exact:true}).getAttribute('aria-current'),'page');
+    assert.deepEqual(await page.getByRole('heading',{level:1}).allTextContents(),['Home']);
+    await visible(page.getByRole('heading',{name:'Attention',exact:true}));
+    await visible(page.getByText('Sources haven’t been checked yet.',{exact:true}));
+    assert.equal(await page.getByText('No decisions waiting.',{exact:true}).count(),0,
+      'unchecked sources are not a verified quiet workspace');
+    assert.equal(await page.getByRole('textbox',{name:'Decision title',exact:true}).count(),0,'Home does not expose a full draft form');
+    assert.equal(await page.getByLabel('Product',{exact:true}).count(),0,'a single verified product needs no dropdown');
+    assert.equal(await page.getByText(/App browser test bridge|Protocol 1|Local product/).count(),0,'routine transport details stay out of the chrome');
+    assert.deepEqual(await page.locator('.pb-workspace').evaluate(el=>{
+      const rect=name=>el.querySelector(name).getBoundingClientRect();
+      return [rect('.pb-workspace__rail').width,rect('.pb-workspace__heading').height];
+    }),[224,56]);
+    const search=page.getByRole('button',{name:/^Search/}).first();
+    await search.focus(); await page.keyboard.press('Enter');
+    await visible(page.getByRole('dialog',{name:'Find in ProductBrain'}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.classList.contains('command-palette__launcher'));
+    await page.keyboard.press('Control+k');
+    await visible(page.getByRole('dialog',{name:'Find in ProductBrain'}));
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({width:320,height:640});
+    await page.emulateMedia({forcedColors:'active',reducedMotion:'reduce'});
+    assert.equal(await nav.getByRole('button',{name:'Evidence',exact:true}).isVisible(),true);
+    assert.deepEqual(await nav.getByRole('button').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().height)),[44,44,44],
+      'compact navigation names should stay on one line');
+    assert.equal(await page.getByRole('button',{name:'Settings',exact:true}).isVisible(),true);
+    assert.equal(await page.getByRole('button',{name:'Quit',exact:true}).isVisible(),true);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.pb-workspace__outlet')).overflowY),'visible');
+    await page.emulateMedia({forcedColors:'none',reducedMotion:'no-preference'});
+    await page.setViewportSize({width:1040,height:840});
+
+    const opener=button('Open decision draft');
+    await opener.focus(); await page.keyboard.press('Enter');
+    await visible(page.getByRole('heading',{level:1,name:'Draft'}));
+    await button('Back').focus(); await page.keyboard.press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open decision draft');
+
+    const foreign=await context.newPage();
+    await foreign.goto(origin+'/index.html#/p/'+'0'.repeat(32)+'/home?filter=draft');
+    await foreign.locator('[data-pb-onboarding="open"]').click();
+    await visible(foreign.getByRole('status').filter({hasText:'Product unavailable.'}));
+    assert.equal(await foreign.getByRole('textbox',{name:'Decision title',exact:true}).count(),0,'foreign scope must not open or show the local draft');
+    await foreign.close();
+  }
+  await button('Open decision draft').click();
+  await visible(page.getByLabel('Decision title'));
   for (const [name, value] of [['Decision title','Guest invitation conditions'],
     ['Case name','Earlier invitations'],['When',condition],['Expected outcome','Tentatively preserve access']]) {
     const textbox=page.getByRole('textbox',{name,exact:true});
@@ -533,12 +597,24 @@ try{
       return el===target||el.contains(target);
     });
     const settings=button('Settings');
+    const product=nav.getByRole('button',{name:'Product',exact:true});
     const originalCondition = await conditionInput.inputValue();
     const unsavedCondition = originalCondition + ' Only in the unsaved editor.';
     await conditionInput.fill(unsavedCondition);
     await visible(page.getByText('Unsaved changes',{exact:true}));
     await expectNoClipping();
     assert.equal(await page.getByLabel('Product',{exact:true}).isVisible(),false,'no redundant product picker for one available workspace');
+    await product.focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByRole('heading',{name:'Product overview',exact:true}));
+    await visible(page.getByText('There’s no product knowledge recorded here yet. Your draft remains a working copy.',{exact:true}));
+    assert.equal(await button('Preview a source folder').evaluate(el=>el.classList.contains('quiet')),false);
+    assert.equal(await button('Browse product items').evaluate(el=>getComputedStyle(el).textDecorationLine),'underline');
+    assert.equal(await page.locator('.overview-topics').count(),0,'empty knowledge categories must not distract from source intake');
+    assert.equal(actions.at(-1).operation,'read_overview');
+    assert.equal(actions.at(-1).answer.state,'overview');
+    assert.equal(actions.at(-1).answer.product,saved.product);
+    assert.equal(await page.getByRole('textbox',{name:'Decision title',exact:true}).count(),0,'unsaved draft is hidden outside its view');
     await settings.focus();
     await page.keyboard.press('Enter');
     await visible(page.getByRole('heading',{name:'Workspace settings'}));
@@ -560,6 +636,9 @@ try{
     assert.equal(await hit(backFromReader),true,'focused evidence control stays visibly reachable on narrow views');
     await page.keyboard.press('Enter');
     await visible(button('Open a citation or attach a file'));
+    await button('Back').focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByRole('heading',{name:'Product overview',exact:true}));
     await button('Back').focus();
     await page.keyboard.press('Enter');
     await visible(page.getByLabel('Decision title'));
@@ -633,7 +712,7 @@ try{
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_evidence_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
       unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));

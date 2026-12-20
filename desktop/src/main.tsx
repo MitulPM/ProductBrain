@@ -233,20 +233,21 @@ function FirstLaunch() {
   if (searchFixture) return <CommandSearchFixture />;
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><React.Suspense fallback={null}><WorkspaceNavigationFixture /></React.Suspense></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
+  const quit = () => { void invoke('quit').catch(() => {}); };
+  if (opened) return <main className="productbrain-app" aria-label="ProductBrain">
+    <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} quit={quit} />
+  </main>;
   return (
-    <main className={opened ? "welcome-shell welcome-shell--workspace" : "welcome-shell"}>
+    <main className="welcome-shell">
       <header className="welcome-wordmark"><RecordMark /> ProductBrain</header>
       <section className="welcome-body" aria-labelledby="title">
-        {opened ? <h1 id="title">Decision workspace</h1> : <OnboardingFlow
-          profile="local-default" localReady={launch?.state === 'ready'} prepareLocal={prepareLocal}
-          onEnter={() => setOpened(true)} />}
+        <OnboardingFlow profile="local-default" localReady={launch?.state === 'ready'} prepareLocal={prepareLocal}
+          onEnter={() => setOpened(true)} />
         {launch?.state === 'unavailable' && <p role="alert">{launch.reason}</p>}
         {!launch && <p className="welcome-status" role="status">Opening ProductBrain…</p>}
-        {opened && <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} />}
         <footer className="welcome-footer">
-          <button className="quiet" onClick={() => { void invoke('quit').catch(() => {}); }}>Quit</button>
+          <button className="quiet" onClick={quit}>Quit</button>
         </footer>
-        {launch?.state === 'ready' && <small>App {launch.app_version} · Engine {launch.engine_version} · Protocol {launch.protocol_version}</small>}
       </section>
     </main>
   );

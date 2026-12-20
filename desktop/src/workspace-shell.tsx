@@ -3,6 +3,8 @@ import {
   accessibleSnapshot, allowedReturn, parseWorkspacePath, scopedPins, workspacePath,
   type ReturnFrame, type ScopedPin, type WorkspaceDestination, type WorkspaceRoute,
 } from './workspace-navigation';
+import { RecordMark } from './start-choices';
+import { WorkspaceIcon } from './workspace-icons';
 import './workspace-shell.css';
 
 const destinations = [['home', 'Home'], ['product', 'Product'], ['evidence', 'Evidence']] as const;
@@ -10,7 +12,7 @@ type Product = { id: string; pickerLabel: string };
 type ScrollPosition = {scroll:number; scrollMode?:'page'|'outlet'};
 // Keep this breakpoint aligned with workspace-shell.css: narrow views use
 // the document, never an independently scrolling workspace outlet.
-const pageScroll = () => window.matchMedia('(max-width: 48rem)').matches;
+const pageScroll = () => window.matchMedia('(max-width: 45rem)').matches;
 function captureWorkspaceScroll(container:HTMLElement|null):ScrollPosition {
   return pageScroll() ? {scroll:window.scrollY,scrollMode:'page'}
     : {scroll:container?.scrollTop ?? 0,scrollMode:'outlet'};
@@ -41,6 +43,9 @@ type Props = {
   initialProduct: string;
   readProduct: (id: string, signal: AbortSignal) => Promise<WorkspaceSnapshot>;
   render: (surface: WorkspaceSurface) => ReactNode;
+  search?: ReactNode;
+  quit?: () => void;
+  notice?: ReactNode;
   settings?: ReactNode | ((openEvidence: () => void) => ReactNode);
   fixture?: boolean;
   initialPins?: readonly ScopedPin[];
@@ -50,7 +55,7 @@ export function WorkspaceShell(props: Props) {
   return props.enabled ? <EnabledWorkspaceShell {...props} /> : props.fallback;
 }
 
-function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, settings, fixture, initialPins = [] }: Props) {
+function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, search, quit, notice, settings, fixture, initialPins = [] }: Props) {
   const permitted = new Set(products.map(item => item.id));
   const readRoute = (): WorkspaceRoute => {
     const route = parseWorkspacePath(window.location.hash, initialProduct);
@@ -60,7 +65,6 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
   const [active, setActive] = useState(() => ({ route: readRoute(), epoch: 0 }));
   const [snapshot, setSnapshot] = useState<(WorkspaceSnapshot & { epoch: number }) | null>(null);
   const [errorEpoch, setErrorEpoch] = useState<number | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
   const [pins, setPins] = useState<ScopedPin[]>(() => [...initialPins]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [visited, setVisited] = useState<Partial<Record<WorkspaceDestination, WorkspaceRoute>>>(
@@ -83,7 +87,6 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
       restoreWorkspaceScroll(outlet.current, settingsScroll.current, settingsButton.current);
     });
   }
-  const switched = useRef(false);
   const mountedProduct = accessibleSnapshot(snapshot, { product: active.route.product, epoch: active.epoch }, permitted);
   const allowed = permitted.has(active.route.product);
   const currentPath = workspacePath(active.route);
@@ -118,7 +121,6 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
     const changeProduct = route.product !== active.route.product;
     setRestored(frame);
     if (changeProduct) {
-      switched.current = true;
       setVisited({ [route.destination]: route });
     } else setVisited(old => ({ ...old, [route.destination]: route }));
     setSettingsOpen(false);
@@ -185,53 +187,64 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
       if (owner?.isConnected && container.contains(owner) && !owner.closest('[hidden]')) owner.focus({ preventScroll: true });
       if (!owner || document.activeElement !== owner) heading.current?.focus({ preventScroll: true });
       restoreWorkspaceScroll(container, restored, document.activeElement instanceof HTMLElement ? document.activeElement : heading.current);
-    } else if (switched.current || pageScroll()) {
-      heading.current?.focus({ preventScroll: true });
-      if (pageScroll()) heading.current?.scrollIntoView({block:'nearest',behavior:'instant'});
-      else container.scrollTop = 0;
     } else {
-      container.scrollTop = 0;
+      heading.current?.focus({ preventScroll: true });
+      if (pageScroll()) window.scrollTo({top:0,behavior:'instant'});
+      else container.scrollTop = 0;
     }
-    switched.current = false;
   }, [currentPath, mountedProduct, restored]);
 
   const destination = active.route.destination;
   const pin = scopedPins(pins, active.route.product);
   const isPinned = pin.some(item => workspacePath(item.route) === currentPath);
+  const showPicker = !allowed || products.length > 1;
   const title = destinations.find(([key]) => key === destination)?.[1] ?? 'Home';
+  const currentTitle=destination==='home'&&active.route.filter==='draft'?'Draft':title;
+  const titleText = showPicker && mountedProduct ? mountedProduct.title + ' / ' + currentTitle : currentTitle;
+  const canReturn = allowedReturn(history.current.get(active.route.product) ?? [], active.route.product, permitted);
   return <div className="pb-workspace">
     <aside className="pb-workspace__rail" aria-label="Workspace controls">
-      <button type="button" aria-expanded={!collapsed} aria-controls="pb-workspace-rail"
-        onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Expand navigation' : 'Collapse navigation'}</button>
-      <div id="pb-workspace-rail" hidden={collapsed}>
-        {fixture && <p className="pb-workspace__fixture">Navigation fixture · no live workspace data</p>}
-        <label className="pb-workspace__product" data-single={allowed && products.length === 1 ? 'true' : undefined}>Product<select aria-label="Product" value={active.route.product}
-          onChange={event => navigate({ product: event.target.value, destination: 'home' })}>
-          {!allowed && <option value={active.route.product}>Unavailable</option>}
-          {products.map(item => <option key={item.id} value={item.id}>{item.pickerLabel}</option>)}
-        </select></label>
-        <nav aria-label="Workspace destinations">
-          {destinations.map(([key, label]) => <button type="button" key={key} aria-current={destination === key ? 'page' : undefined}
-            disabled={!allowed} onClick={() => navigate({ product: active.route.product, destination: key })}>{label}</button>)}
-        </nav>
-        {pin.length > 0 && mountedProduct && <nav aria-label="Pinned places">
-          {pin.map(item => <button key={workspacePath(item.route)} type="button" onClick={() => navigate(item.route)}>{item.label}</button>)}
-        </nav>}
-        {settings !== undefined && <button type="button" ref={settingsButton} aria-expanded={settingsOpen}
-          aria-controls="pb-workspace-settings" onClick={() => {
+      <div className="pb-workspace__brand"><RecordMark /> <span>ProductBrain</span></div>
+      {fixture && <p className="pb-workspace__fixture">Navigation fixture · no live workspace data</p>}
+      {showPicker && <label className="pb-workspace__product">Product<select aria-label="Product" value={active.route.product}
+        onChange={event => navigate({ product: event.target.value, destination: 'home' })}>
+        {!allowed && <option value={active.route.product}>Unavailable</option>}
+        {products.map(item => <option key={item.id} value={item.id}>{item.pickerLabel}</option>)}
+      </select></label>}
+      <nav aria-label="Workspace destinations">
+        {destinations.map(([key, label]) => <button type="button" className="pb-workspace__nav-item" key={key}
+          aria-current={destination === key ? 'page' : undefined} disabled={!allowed} onClick={() => {
+            if (destination === key && !active.route.object && !active.route.filter && settingsOpen) closeSettings();
+            else navigate({ product: active.route.product, destination: key });
+          }}><WorkspaceIcon name={key} size={16}/><span>{label}</span></button>)}
+      </nav>
+      {pin.length > 0 && mountedProduct && <nav className="pb-workspace__pinned" aria-label="Pinned places">
+        <span className="pb-workspace__rail-label">Pinned</span>
+        {pin.map(item => <button className="pb-workspace__nav-item" key={workspacePath(item.route)} type="button"
+          onClick={() => navigate(item.route)}>{item.label}</button>)}
+      </nav>}
+      {(settings !== undefined || quit) && <div className="pb-workspace__utilities" aria-label="Workspace utilities">
+        {settings !== undefined && <button className="pb-workspace__nav-item" type="button" ref={settingsButton} aria-expanded={settingsOpen}
+          aria-controls={settingsOpen ? 'pb-workspace-settings' : undefined} onClick={() => {
             if (settingsOpen) closeSettings();
             else { settingsScroll.current=captureWorkspaceScroll(outlet.current); setSettingsOpen(true); }
-          }}>Settings</button>}
-      </div>
+          }}><WorkspaceIcon name="settings" size={16}/><span>Settings</span></button>}
+        {quit && <button className="pb-workspace__nav-item" type="button" onClick={quit}><WorkspaceIcon name="quit" size={16}/><span>Quit</span></button>}
+      </div>}
     </aside>
-    <div className="pb-workspace__outlet" ref={outlet}>
+    <div className="pb-workspace__stage">
       <header className="pb-workspace__heading">
-        {allowedReturn(history.current.get(active.route.product) ?? [], active.route.product, permitted) && <button type="button" onClick={back}>Back</button>}
-        <h1 ref={heading} tabIndex={-1}>{mountedProduct ? <>{mountedProduct.title} <span> / </span>{title}</> : title}</h1>
-        {mountedProduct && <button type="button" aria-pressed={isPinned} onClick={() => setPins(old => isPinned
-          ? old.filter(item => workspacePath(item.route) !== currentPath)
-          : [...old, { route: active.route, label: [title, active.route.object].filter(Boolean).join(' · ') }])}>{isPinned ? 'Unpin this view' : 'Pin this view'}</button>}
+        {canReturn && <button type="button" className="pb-workspace__toolbar-action" onClick={back}>Back</button>}
+        <h1 ref={heading} tabIndex={-1}>{titleText}</h1>
+        <div className="pb-workspace__toolbar">
+          {mountedProduct && <button type="button" className="pb-workspace__toolbar-action" aria-pressed={isPinned} onClick={() => setPins(old => isPinned
+            ? old.filter(item => workspacePath(item.route) !== currentPath)
+            : [...old, { route: active.route, label: [currentTitle, active.route.object ? 'saved view' : undefined].filter(Boolean).join(' · ') }])}>{isPinned ? 'Unpin this view' : 'Pin this view'}</button>}
+          {search}
+        </div>
       </header>
+      <div className="pb-workspace__outlet" ref={outlet}>
+      {notice}
       {settingsOpen && <section id="pb-workspace-settings" aria-label="Settings" onKeyDown={event => {
         if (event.key === 'Escape') { event.stopPropagation(); closeSettings(); }
       }}>
@@ -264,6 +277,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
           </div>;
         })}
       </div>}</div>
+      </div>
     </div>
   </div>;
 }

@@ -54,6 +54,7 @@ export async function verifyWorkspaceQualification() {
     const entry = await until(() => query<HTMLButtonElement>(markers.open + ':not(:disabled)'));
     times.rendererReadyMs = Math.round(performance.now());
     entry.click();
+    (await until(() => button('Open decision draft'))).click();
     const draftRoot = await until(() => {
       const draft = query(markers.draft);
       return draft && input('Decision title',draft) ? draft : null;
@@ -93,7 +94,7 @@ export async function verifyWorkspaceQualification() {
     outcomeField.focus();
     const product = await until(() => button('Product'));
     product.click();
-    await until(() => query('.pb-product-explorer')?.textContent?.includes('Product overview'));
+    await until(() => query('.product-overview')?.textContent?.includes('Product overview'));
     observations.product = query(markers.current)?.textContent === 'Product';
     const settings = await until(() => button('Settings'));
     settings.click();

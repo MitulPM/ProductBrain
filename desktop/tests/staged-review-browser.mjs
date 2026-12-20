@@ -92,7 +92,7 @@ try {
   await page.goto(origin+'/index.html');
   await page.locator('[data-pb-onboarding="open"]').click();
   await button('Product').click();
-  await button('Browse source folders and detailed views').click();
+  await page.getByRole('heading',{name:'Product overview',exact:true}).waitFor();
   await button('Preview a source folder').click();
   assert.equal(await button('Review staged wording: rules.md').count(),0);
   await button('Stage reviewed files').click();

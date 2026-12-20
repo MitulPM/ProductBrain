@@ -21,10 +21,13 @@ type Result = { state: 'overview'; scope: string; request: string; product: stri
 const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
   inapplicable: 'Not applicable', missing: 'Not recorded', mixed: 'Mixed evidence' };
 
-export function ProductOverview({ onClose, preview = false, closeLabel }: { onClose: () => void; preview?: boolean; closeLabel?: string }) {
+export function ProductOverview({ onClose, preview = false, closeLabel, expectedProduct, actions }: {
+  onClose?:()=>void; preview?:boolean; closeLabel?:string; expectedProduct?:string; actions?:React.ReactNode;
+}) {
   const [scope, setScope] = useState(preview ? 'fixture-a' : 'current');
   const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
   const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const browse = useRef<HTMLButtonElement>(null);
   const [exploring, setExploring] = useState(false);
@@ -38,14 +41,15 @@ export function ProductOverview({ onClose, preview = false, closeLabel }: { onCl
       if (preview && scope === 'fixture-a') await new Promise(done => setTimeout(done, 400));
       if (!active) return;
       if (reply.state === 'overview' && reply.request === request && reply.scope === scope
-          && (!preview || reply.product === scope)) setView(reply);
+          && (preview ? reply.product===scope : !expectedProduct || reply.product===expectedProduct)) setView(reply);
       else setError(true);
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [scope, preview]);
+  }, [scope, preview, expectedProduct, attempt]);
 
-  const current = view?.scope === scope ? view : null;
-  const populated = current && dimensions.some(([key]) => current.dimensions[key].length > 0);
+  const current = view?.scope === scope && (!expectedProduct || view.product===expectedProduct) ? view : null;
+  const visibleDimensions = current ? dimensions.filter(([key])=>preview||current.dimensions[key].length>0) : [];
+  const unrecorded = dimensions.length - visibleDimensions.length;
   if (preview && exploring) return <ExplorerPreview product={scope} onClose={() => {
     setExploring(false);
     requestAnimationFrame(() => browse.current?.focus());
@@ -60,13 +64,17 @@ export function ProductOverview({ onClose, preview = false, closeLabel }: { onCl
         <option value="fixture-b">Relay · Product B</option>
       </select>
     </label>}
-    {error ? <p role="alert">Couldn’t open this product overview. Return to your draft and try again.</p>
+    {error ? <><p role="alert">Couldn’t open this product overview.</p>
+      <button type="button" className="quiet" onClick={()=>{
+        setView(null); setError(false); setAttempt(value=>value+1);
+      }}>Try again</button></>
       : !current ? <p role="status">Opening product overview…</p>
       : <>
         {current.focus && <p className="overview-focus">From your saved draft: <strong>{current.focus}</strong></p>}
-        {!populated && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
-        <div className="overview-topics">
-          {dimensions.map(([key, label]) => <details key={key} open={current.dimensions[key].length > 0}>
+        {visibleDimensions.length===0 && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
+        {!preview&&visibleDimensions.length>0&&unrecorded>0&&<p className="overview-empty">No knowledge recorded in {unrecorded} other {unrecorded===1?'area':'areas'}.</p>}
+        {visibleDimensions.length>0&&<div className="overview-topics">
+          {visibleDimensions.map(([key, label]) => <details key={key} open={current.dimensions[key].length > 0}>
             <summary>{label}</summary>
             {current.dimensions[key].length === 0 ? <p>Nothing recorded.</p> : current.dimensions[key].map(row => <article key={row.id}>
               <h3>{row.label}</h3>
@@ -80,10 +88,11 @@ export function ProductOverview({ onClose, preview = false, closeLabel }: { onCl
               </div>)}</dl>
             </article>)}
           </details>)}
-        </div>
+        </div>}
       </>}
     {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
-    {!preview && <SourceDiscovery />}
-    <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>
+    {!preview && <SourceDiscovery primary={Boolean(current&&!visibleDimensions.length)} />}
+    {actions}
+    {onClose && <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>}
   </section>;
 }
