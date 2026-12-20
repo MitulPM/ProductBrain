@@ -62,6 +62,18 @@ _SCHEMA = """CREATE TABLE IF NOT EXISTS historical_assertions (
 )"""
 
 
+def _authorization(revisions):
+    if revisions is None:
+        return "", {}
+    if not isinstance(revisions, (tuple, list, frozenset, set)) or len(revisions) > 250:
+        raise ValueError("Use a bounded exact-revision authorization set.")
+    ordered = sorted({key(revision) for revision in revisions})
+    bindings = {f"allowed_{index}":revision for index, revision in enumerate(ordered)}
+    if not bindings:
+        return " AND 0", {}
+    return " AND revision IN (" + ",".join(":" + name for name in bindings) + ")", bindings
+
+
 class History:
     def __init__(self, db, *, clock=None):
         self.db = db
@@ -91,7 +103,28 @@ class History:
                               tuple(map(key, (product, feature, revision)))).fetchone()
         return None if row is None else dict(zip(_COLUMNS, row, strict=True))
 
-    def view(self, product, feature, cohort, *, at, known, limit=40, enabled=True):
+    def scoped_events(self, product, feature, cohort, *, known, after=None, corrections_only=False, limit=40, allowed_revisions=None):
+        """Bounded read-only record rail; not a selector for policy applicability."""
+        product, feature, cohort = map(key, (product, feature, cohort))
+        known = instant(known)
+        if after is not None:
+            after = instant(after)
+        if (type(corrections_only) is not bool or type(limit) is not int or not 1 <= limit <= 100
+                or after is not None and after > known):
+            raise ValueError("Expected a bounded recorded event rail.")
+        authority, bindings = _authorization(allowed_revisions)
+        rows = self.db.execute(
+            f"""SELECT * FROM historical_assertions
+               WHERE product=:product AND feature=:feature AND cohort IN ('all',:cohort)
+                 AND recorded_at<=:known AND (:after IS NULL OR recorded_at>:after)
+                 AND (:corrections=0 OR supersedes IS NOT NULL) {authority}
+               ORDER BY recorded_at DESC,revision DESC LIMIT :cap""",
+            {"product":product,"feature":feature,"cohort":cohort,"known":known,"after":after,
+             "corrections":int(corrections_only),"cap":limit+1, **bindings},
+        ).fetchall()
+        return {"events":[dict(zip(_COLUMNS,data,strict=True)) for data in rows[:limit]],"truncated":len(rows)>limit}
+
+    def view(self, product, feature, cohort, *, at, known, limit=40, enabled=True, allowed_revisions=None):
         if type(enabled) is not bool or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("A bounded snapshot is required.")
         product, feature, cohort = map(key, (product, feature, cohort))
@@ -100,8 +133,9 @@ class History:
         at, known = instant(at), instant(known)
         # One statement: recorded cutoff and effective eligibility precede
         # supersession and pagination. Unknown bounds cannot suppress a row.
+        authority, bindings = _authorization(allowed_revisions)
         rows = self.db.execute(
-            """WITH scoped AS (
+            f"""WITH scoped AS (
                  SELECT *, CASE
                    WHEN start IS NOT NULL AND start > :at THEN 'outside'
                    WHEN end_kind='fixed' AND end <= :at THEN 'outside'
@@ -109,14 +143,14 @@ class History:
                    ELSE 'applicable' END AS applicability
                  FROM historical_assertions
                  WHERE product=:product AND feature=:feature AND cohort IN ('all',:cohort)
-                   AND recorded_at<=:known
+                   AND recorded_at<=:known {authority}
                ) SELECT s.* FROM scoped s
                WHERE s.applicability!='outside'
                  AND NOT EXISTS (
                    SELECT 1 FROM scoped n WHERE n.applicability='applicable' AND n.supersedes=s.revision
                  )
                ORDER BY s.recorded_at,s.revision LIMIT :cap""",
-            {"product":product, "feature":feature, "cohort":cohort, "at":at, "known":known, "cap":limit+1},
+            {"product":product, "feature":feature, "cohort":cohort, "at":at, "known":known, "cap":limit+1, **bindings},
         ).fetchall()
         fields = (*_COLUMNS, "applicability")
         result = {"state":"snapshot", "applicable":[], "unknown":[], "truncated":len(rows)>limit}

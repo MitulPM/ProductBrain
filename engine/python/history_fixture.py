@@ -7,9 +7,11 @@ import sqlite3
 if __package__:
     from .evidence_api import _private_file, action as evidence
     from .history_clock import Assertion, History
+    from .history_lens_fixture import action as lens_fixture
 else:
     from evidence_api import _private_file, action as evidence
     from history_clock import Assertion, History
+    from history_lens_fixture import action as lens_fixture
 
 EARLY = "2026-04-01T00:00:00Z"
 LATE = "2026-04-09T00:00:00Z"
@@ -20,6 +22,8 @@ FILENAME = "history-clocks-smoke-v1.sqlite3"
 
 
 def action(workspace, phase, *, enabled=False):
+    if isinstance(phase, dict):
+        return lens_fixture(workspace, phase, enabled=enabled)
     if not enabled or phase not in ("import", "reopen"):
         return {"state":"unavailable"}
     try:

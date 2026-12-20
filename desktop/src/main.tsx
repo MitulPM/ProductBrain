@@ -27,6 +27,9 @@ const FeatureDetailFixture = React.lazy(() => import('./feature-detail-fixture')
 const WorkspaceSettingsFixture = React.lazy(() => import('./workspace-settings-fixture')
   .then(module => ({ default: module.WorkspaceSettingsFixture })));
 
+const HistoryLensFixture = React.lazy(() => import('./history-lens-fixture')
+  .then(module => ({default:module.HistoryLensFixture})));
+
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
   | { state: 'unavailable'; app_version: string; reason: string };
@@ -37,6 +40,7 @@ function FirstLaunch() {
   useEffect(installInvestigationSmoke, []);
   const [relationshipFixture,setRelationshipFixture] = useState<RelationshipFixturePacket|null>(null);
   const [materialFixture, setMaterialFixture] = useState(false);
+  const [historyLensFixture,setHistoryLensFixture] = useState(false);
   const [navigationFixture, setNavigationFixture] = useState(false);
   const [searchFixture, setSearchFixture] = useState(false);
   const [featureFixture, setFeatureFixture] = useState(false);
@@ -50,6 +54,11 @@ function FirstLaunch() {
         const packet = await invoke<RelationshipFixturePacket>('relationship_graph_fixture').catch(() => null);
         if(active&&location.hash==='#draft-relationship-graph-smoke'&&packet?.state==='dependency_graph_replay')
           setRelationshipFixture(packet);
+        return;
+      }
+      if (location.hash === '#draft-history-lens-smoke') {
+        const allowed = await invoke<boolean>('history_lens_probe').catch(() => false);
+        if (active && allowed && location.hash === '#draft-history-lens-smoke') setHistoryLensFixture(true);
         return;
       }
       if (location.hash === '#draft-signature-review-smoke') {
@@ -143,6 +152,7 @@ function FirstLaunch() {
   }, [navigationFixture]);
 
   if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
+  if (historyLensFixture) return <React.Suspense fallback={null}><HistoryLensFixture /></React.Suspense>;
   if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;

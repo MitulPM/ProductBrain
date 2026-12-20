@@ -304,6 +304,10 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-workspace-qualification';").is_err() { app.exit(2); }
             } else { app.exit(2); }
+        } else if state.draft_smoke == "history-lens-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-history-lens-smoke';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "what-if-ui" {
             let script = r#"
                 location.hash = 'draft-what-if-smoke';
@@ -908,6 +912,11 @@ fn draft_request(
 async fn edit_draft(
     app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if matches!(operation, DraftOperation::HistoryFixture)
+        && value.as_ref().is_some_and(|payload| payload.is_object())
+        && !history_lens_fixture_allowed(&app) {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
     if matches!(operation, DraftOperation::PrivateAlternativesFixture) && !what_if_fixture_allowed(&app) {
         return Ok(serde_json::json!({"state":"unavailable"}));
     }
@@ -923,6 +932,37 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+fn history_lens_fixture_allowed(app: &AppHandle) -> bool {
+    let state = app.state::<LaunchState>();
+    state.draft_smoke == "history-lens-ui" && draft_fixture_enabled(app)
+        && matches!(state.result, Launch::Ready { .. })
+}
+
+#[tauri::command]
+async fn history_lens_probe(app: AppHandle) -> bool {
+    if !history_lens_fixture_allowed(&app) { return false; }
+    tauri::async_runtime::spawn_blocking(move || open_workspace_inner(&app).phase == "owned")
+        .await.unwrap_or(false)
+}
+
+#[tauri::command]
+fn history_lens_observed(app: AppHandle, result: serde_json::Value) {
+    if !history_lens_fixture_allowed(&app) { return; }
+    let flags = ["ownerScope","recipient","earlier","separate","exactBytes","restored","current",
+                 "hidden","preserved","fallbackExact","back"];
+    let verified = result.get("verified").and_then(|v|v.as_bool()) == Some(true)
+        && flags.iter().all(|key| result.get(*key).and_then(|v|v.as_bool()) == Some(true));
+    let step = match result.get("step").and_then(|v|v.as_str()) {
+        Some(value @ ("scope" | "previous" | "recorded-cutoff" | "exact-source" | "denied-revision" | "fallback")) => value,
+        _ => "unknown",
+    };
+    let marker = serde_json::json!({"state":"history_lens_ui","verified":verified,"step":step});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if verified {0} else {1});
 }
 
 fn what_if_fixture_allowed(app: &AppHandle) -> bool {
@@ -1784,6 +1824,7 @@ fn main() {
         "--draft-smoke-behavior-raw" => Some("behavior-raw"),
         "--draft-smoke-history" => Some("history"),
         "--draft-smoke-history-reopen" => Some("history-reopen"),
+        "--draft-smoke-history-lens-ui" => Some("history-lens-ui"),
         "--draft-smoke-provenance" => Some("provenance"),
         "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-coverage" => Some("coverage"),
@@ -1834,7 +1875,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, history_lens_probe, history_lens_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

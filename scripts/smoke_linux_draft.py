@@ -189,6 +189,9 @@ def main(binary):
         assert raw["exception"] == "not_evaluated" and raw["reports"] == behavior["reports"]
         assert raw["stored"] == behavior["stored"]
         print("Installed behavior boundary: explicit guest scope, enterprise unknown, protected editor, next-not-series, both reports preserved, and exact raw records reopened with evaluation off.")
+        history_lens = invoke(binary, "history-lens-ui")
+        assert history_lens == {"state":"history_lens_ui","verified":True,"step":"fallback"}, history_lens
+        print("Installed history lens: exact owner-scoped fixture bytes, separate cutoffs, correction, receipt, denied revision, fallback and restored focus.")
         history = invoke(binary, "history")
         assert history == {
             "state":"history_fixture", "earlier":["v1"], "pilot":["v2"], "general":["v1"],
