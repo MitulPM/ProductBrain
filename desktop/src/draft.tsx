@@ -12,6 +12,10 @@ type Reply =
   | { state: 'conflict'; revision: number }
   | { state: 'invalid' | 'unavailable' };
 
+type Investigation =
+  | { state: 'prepared'; case: string; question: string; packet: string; revision: number }
+  | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
+
 export function DraftEditor() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState<Body | null>(null);
@@ -20,6 +24,12 @@ export function DraftEditor() {
   const [problem, setProblem] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [note, setNote] = useState('');
+  const [investigation, setInvestigation] = useState<Extract<Investigation, { state: 'prepared' }> | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [investigationStatus, setInvestigationStatus] = useState('');
+  const prepareButton = useRef<HTMLButtonElement>(null);
+  const packetField = useRef<HTMLTextAreaElement>(null);
+  const packetTitle = useRef<HTMLHeadingElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const previewOverview = window.location.hash === "#product-overview-smoke";
   const [overviewOpen, setOverviewOpen] = useState(previewOverview);
@@ -81,6 +91,37 @@ export function DraftEditor() {
     setBody(old => old && { ...old, cases: old.cases.map(row => row.id === old.active_case ? { ...row, ...patch } : row) });
   }
 
+  useLayoutEffect(() => {
+    if (investigation) packetTitle.current?.focus();
+  }, [investigation]);
+
+  async function prepareInvestigation() {
+    if (!draft || !body || preparing || draft.revision < 1 || JSON.stringify(body) !== JSON.stringify(draft.body)) return;
+    setPreparing(true);
+    setInvestigationStatus('');
+    try {
+      const reply = await invoke<Investigation>('edit_draft', {
+        operation: 'prepare_investigation',
+        value: { product: draft.product, draft: draft.draft, revision: draft.revision, case: body.active_case },
+      });
+      if (reply.state === 'prepared') {
+        setInvestigation(reply);
+      } else {
+        setInvestigationStatus({
+          conflict: 'This case changed. Reopen the saved draft before preparing it again.',
+          too_large: 'This case does not fit in one handoff. Shorten the draft first.',
+          incomplete: 'Add a case name and condition, then save the draft.',
+          invalid: 'Could not prepare this case.',
+          unavailable: 'Could not prepare the local packet. Nothing was sent.',
+        }[reply.state]);
+      }
+    } catch {
+      setInvestigationStatus('Could not prepare the local packet. Nothing was sent.');
+    } finally {
+      setPreparing(false);
+    }
+  }
+
   async function save() {
     if (!draft || !body || saving) return;
     setSaving(true);
@@ -111,7 +152,7 @@ export function DraftEditor() {
       }
     }}>
     <header className="draft-heading"><h2>Decision draft</h2><span>{draft.revision > 0 ? `Revision ${draft.revision}` : 'Not yet saved'}</span></header>
-    <fieldset disabled={saving}>
+    <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
       <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
       <label>Case<select value={body.active_case} onChange={e => setBody({ ...body, active_case: e.target.value })}>
@@ -128,10 +169,33 @@ export function DraftEditor() {
     </fieldset>
     {problem && <p role="alert">{problem}</p>}
     <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
-    <button onClick={() => void save()} disabled={saving || (!dirty && draft.revision > 0)}>Save draft</button>
+    <button onClick={() => void save()} disabled={saving || preparing || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
     <button className="quiet" ref={evidenceButton} onClick={openEvidence}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
+    <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
+      disabled={saving || preparing || dirty || draft.revision < 1}>
+      {preparing ? 'Preparing…' : 'Prepare investigation'}
+    </button>
+    {investigationStatus && <p role="alert">{investigationStatus}</p>}
+    {investigation && !dirty && investigation.revision === draft.revision &&
+      <aside className="investigation-preview" aria-labelledby="investigation-title">
+        <header>
+          <p className="eyebrow">Nothing sent</p>
+          <h3 id="investigation-title" ref={packetTitle} tabIndex={-1}>{investigation.case}</h3>
+        </header>
+        <p>{investigation.question}</p>
+        <p className="investigation-meta">Saved case · Revision {investigation.revision} · No linked evidence · No agent launched or billed</p>
+        <details open>
+          <summary>Review the handoff</summary>
+          <textarea aria-label="Investigation Markdown" ref={packetField} readOnly rows={8} value={investigation.packet} />
+          <p className="investigation-meta">Select the Markdown, then copy it to a destination you trust.</p>
+        </details>
+        <footer>
+          <button onClick={() => { packetField.current?.focus(); packetField.current?.select(); }}>Select Markdown</button>
+          <button className="quiet" onClick={() => { setInvestigation(null); prepareButton.current?.focus(); }}>Close preview</button>
+        </footer>
+      </aside>}
     {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </div>
     {evidenceOpen && <EvidenceReader onClose={closeEvidence} />}

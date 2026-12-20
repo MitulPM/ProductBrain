@@ -86,3 +86,13 @@ aside{border-left:2px solid var(--rule);padding-left:16px}
   gap: .875rem;
 }
 .evidence-comparison .passage { min-inline-size: 0; overflow-wrap: anywhere; }
+
+.investigation-preview { margin-block: 1rem; padding: clamp(.8rem, 3vw, 1.35rem); border-top: 2px solid var(--iris); background: var(--panel); }
+.investigation-preview header { display: block; margin: 0; }
+.investigation-preview h3 { margin-block: .2rem .65rem; overflow-wrap: anywhere; }
+.investigation-preview .eyebrow { margin: 0; }
+.investigation-meta { color: var(--muted); font-size: .9rem; }
+.investigation-preview summary { color: var(--iris); cursor: pointer; padding-block: .4rem; }
+.investigation-preview footer { margin-top: .6rem; display: flex; gap: .55rem; flex-wrap: wrap; }
+.investigation-preview textarea { display: block; font-family: ui-monospace, monospace; font-size: .83rem; }
+.investigation-preview :focus-visible { outline: 2px solid var(--iris); outline-offset: 3px; }

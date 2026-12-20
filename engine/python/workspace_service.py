@@ -22,6 +22,7 @@ if __package__:
     from .continuity_fixture import action as continuity_fixture
     from .operation_fixture import exercise as operation_fixture
     from .context_packet_fixture import exercise as context_packet_fixture
+    from .investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .draft_api import action as draft_action
@@ -45,6 +46,7 @@ else:
     from continuity_fixture import action as continuity_fixture
     from operation_fixture import exercise as operation_fixture
     from context_packet_fixture import exercise as context_packet_fixture
+    from investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from draft_api import action as draft_action
@@ -215,6 +217,10 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name == "prepare_investigation":
+                        return prepare_investigation(workspace_root, payload)
+                    if name == "investigation_fixture":
+                        return investigation_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "context_packet_fixture":
                         return context_packet_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "operation_fixture":

@@ -232,6 +232,12 @@ def main(binary):
         assert "## Open questions" in preview and "## Rejected alternatives" in preview
         assert "This preview has not been sent" in preview and "BILLING-8137" not in preview
         print("Installed context packet: exact scoped renewal and seat controls, mandatory budget stop, deterministic digest, unrelated billing excluded, inspected local Markdown.")
+        overview_packet = invoke(binary, "investigation-ui")
+        assert overview_packet == {"state": "investigation_ui", "verified": True}
+        investigation = invoke(binary, "investigation-replay")
+        assert investigation == {"state": "investigation_fixture", "same_id": True, "local_receipt": True,
+                                 "replay_refused": True, "unchanged": True, "scope": True}, investigation
+        print("Installed investigation: prepared from the saved case in WebView, inspected and selected Markdown without launch, restored focus, reopened same question, recovered one result after expiry and rejected two replays.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10

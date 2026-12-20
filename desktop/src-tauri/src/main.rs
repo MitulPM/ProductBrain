@@ -248,6 +248,37 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "investigation-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                let script = r#"
+                    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+                    const find = text => [...document.querySelectorAll('button')].find(
+                      b => b.textContent.trim() === text && !b.disabled);
+                    async function until(get) {
+                      for(let i=0; i<100; i++) { const result=get(); if(result) return result; await pause(35); }
+                      throw Error('Expected investigation control was not ready.');
+                    }
+                    async function check() {
+                      await until(() => find('Continue')).then(button => button.click());
+                      await until(() => find('Prepare investigation')).then(button => button.click());
+                      const read = () => document.querySelector('textarea[aria-label="Investigation Markdown"]');
+                      const first = (await until(read)).value;
+                      const pane = document.querySelector('.investigation-preview');
+                      const address = pane.innerText.includes('Nothing sent') && pane.innerText.includes('No agent launched');
+                      await until(() => find('Select Markdown')).then(button => button.click());
+                      const selected = document.activeElement === read() && read().selectionEnd === first.length;
+                      await until(() => find('Close preview')).then(button => button.click());
+                      const focus = document.activeElement?.textContent.trim() === 'Prepare investigation';
+                      await until(() => find('Prepare investigation')).then(button => button.click());
+                      const again = (await until(read)).value === first;
+                      const includesCase = first.includes('Existing') || first.includes('editor');
+                      return address && selected && focus && again && includesCase && first.includes('most consequential gap');
+                    }
+                    check().then(ok => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok}))
+                      .catch(() => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok:false}));
+                "#;
+                if window.eval(script).is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "reopen" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
@@ -578,6 +609,9 @@ enum DraftOperation {
     OperationFixture,
     #[serde(skip_deserializing)]
     ContextPacketFixture,
+    PrepareInvestigation,
+    #[serde(skip_deserializing)]
+    InvestigationFixture,
     #[serde(skip_deserializing)]
     BackgroundFixture,
     #[serde(skip_deserializing)]
@@ -664,6 +698,8 @@ fn draft_request(
         DraftOperation::ContinuityFixture => "continuity_fixture",
         DraftOperation::OperationFixture => "operation_fixture",
         DraftOperation::ContextPacketFixture => "context_packet_fixture",
+        DraftOperation::PrepareInvestigation => "prepare_investigation",
+        DraftOperation::InvestigationFixture => "investigation_fixture",
         DraftOperation::BackgroundFixture => "background_fixture",
         DraftOperation::DiscoveryFixture => "discovery_fixture",
         DraftOperation::DiscoverPreview => "discover_preview",
@@ -711,6 +747,17 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+#[tauri::command]
+fn investigation_observed(app: AppHandle, ok: bool) {
+    if app.state::<LaunchState>().draft_smoke != "investigation-ui" || !draft_fixture_enabled(&app) {
+        return;
+    }
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"investigation_ui", "verified":ok}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok {0} else {1});
 }
 
 #[tauri::command]
@@ -865,6 +912,13 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
         }
         let state = if scenario == "mcp-hold" { "mcp_ready" } else { "cli_ready" };
         return Ok(serde_json::json!({"state":state,"reference":reference,"token":grant.get("token")}));
+    }
+    if scenario == "investigation-replay" {
+        let result = draft_request(app, DraftOperation::InvestigationFixture, None)?;
+        if result.get("state").and_then(|s| s.as_str()) != Some("investigation_fixture") {
+            return Err("The investigation fixture could not reopen the saved question.");
+        }
+        return Ok(result);
     }
     if scenario == "context-packet" {
         let result = draft_request(app, DraftOperation::ContextPacketFixture, None)?;
@@ -1159,6 +1213,8 @@ fn main() {
         "--draft-smoke-coverage" => Some("coverage"),
         "--draft-smoke-operations" => Some("operations"),
         "--draft-smoke-context-packet" => Some("context-packet"),
+        "--draft-smoke-investigation-ui" => Some("investigation-ui"),
+        "--draft-smoke-investigation-replay" => Some("investigation-replay"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),
         "--draft-smoke-mcp-host-hold" => Some("mcp-host-hold"),
@@ -1185,7 +1241,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {
