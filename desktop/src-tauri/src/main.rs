@@ -827,6 +827,7 @@ struct DraftPeer {
 enum DraftOperation {
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource,
+    PrepareBaseline, ApproveBaseline, ReadBaseline, RecoverBaselineReceipt,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -938,6 +939,10 @@ fn draft_request(
     let nonce = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let op = match operation {
         DraftOperation::ReadDraft => "read_draft",
+        DraftOperation::PrepareBaseline => "prepare_baseline",
+        DraftOperation::ApproveBaseline => "approve_baseline",
+        DraftOperation::ReadBaseline => "read_baseline",
+        DraftOperation::RecoverBaselineReceipt => "recover_baseline_receipt",
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",

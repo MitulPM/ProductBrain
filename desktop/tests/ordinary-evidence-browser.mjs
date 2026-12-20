@@ -17,17 +17,23 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline']);
+const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
+let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
+from engine.python.approval_owner import ApprovalOwner
 from engine.python.overview_api import action as overview
 request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
 if operation == 'read_attention' and data is None:
     result = read_unchecked()
+elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline'):
+    result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'read_overview':
     result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
@@ -53,7 +59,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
+  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||(baselineApproval&&baselineOps.has(operation)),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -82,11 +88,15 @@ try{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
     if(command==='first_launch_rendered') return;
-    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention')){
+    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
+    if(args.operation==='approve_baseline'&&loseApprovalReply){
+      loseApprovalReply=false;
+      throw Error('Synthetic lost reply after real disposable SQLite commit');
+    }
     if(args.operation==='read_evidence'&&afterNextEvidence){
       const between=afterNextEvidence;
       afterNextEvidence=undefined;
@@ -218,7 +228,7 @@ try{
     assert.equal(await textbox.getAttribute('id'),id);
     assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
   }
-  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('');
+  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval?'Guest comments without a paid editor seat.':'');
   await button('Save draft').click();
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
@@ -822,6 +832,44 @@ try{
     assert.equal(await hit.count(),0,'old results withheld after scope edit');
     assert.deepEqual(await fingerprint(),before,'search and exact read leave SQLite main files byte-identical');
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  }
+  if(baselineApproval){
+    await page.getByRole('button',{name:'Review saved case',exact:true}).click();
+    await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
+    await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
+    await button('Read case and citation').click();
+    await button('Prepare a baseline').click();
+    const form=page.locator('.baseline-owner-review');
+    const protections=form.getByRole('group',{name:'What must stay true',exact:true});
+    await protections.getByRole('combobox').selectOption('recorded');
+    await protections.getByRole('textbox').fill('Existing paid editors keep access.');
+    await form.getByRole('group',{name:'Who or what is excluded',exact:true}).getByRole('combobox').selectOption('none');
+    await form.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('combobox').selectOption('unknown');
+    await form.getByLabel('Applies from (UTC)',{exact:true}).fill('2026-12-20T00:00:20');
+    await form.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('open');
+    await form.getByRole('button',{name:'Review approval',exact:true}).click();
+    const approve=button('Approve this baseline');
+    await visible(approve);
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,0);
+    await assert.rejects(readFile(join(workspace,'local-approvals-v1.sqlite3')),{code:'ENOENT'});
+    loseApprovalReply=true;
+    await approve.focus();await page.keyboard.press('Enter');
+    const recover=button('Check for approval receipt');
+    await visible(recover);
+    await recover.click();
+    await visible(page.getByRole('heading',{name:'Baseline approved',exact:true}));
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+    assert.equal(actions.filter(row=>row.operation==='recover_baseline_receipt').length,1);
+    const result=actions.find(row=>row.operation==='approve_baseline');
+    assert.equal(result.answer.state,'recorded');
+    const read=engine('read_baseline',{product:saved.product,case_id:saved.body.cases[0].id,
+      recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'});
+    assert.equal(read.receipt,result.answer.receipt,'opening SQLite in a fresh process recovers the same decision');
+    assert.deepEqual(read.selection.metadata.protections,{state:'recorded',items:['Existing paid editors keep access.']});
+    assert.deepEqual(read.selection.metadata.questions,{state:'unknown',items:[]});
+    assert.equal(read.selection.basis.pins[0].reference,correction);
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    console.log('Ordinary browser approval: no journal before explicit approval, exact evidence/protection, lost reply reused one receipt, durable read.');
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);

@@ -258,8 +258,20 @@ printf '::endgroup::\n::group::Installed full workspace replay\n'
 time smoke_qualification
 printf '::endgroup::\n'
 
+approval_status=0
 ordinary_status=0
 if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+  printf '::group::Installed owner approval socket qualification (disposable, no agent grant)\n'
+  mapfile -t approval_engines < <(dpkg -L product-brain | grep '/productbrain-engine$')
+  if [[ "${#approval_engines[@]}" == 1 && -x "${approval_engines[0]}" ]]; then
+    timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
+      "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
+      "$(command -v python)" -m unittest discover -s tests -p test_approval_owner_ipc.py || approval_status=$?
+  else
+    echo 'Exact installed approval engine not found.' >&2
+    approval_status=1
+  fi
+  printf '::endgroup::\n'
   printf '::group::Optional ordinary installed GUI qualification\n'
   time smoke_ordinary_gui || ordinary_status=$?
   if [[ "$ordinary_status" == 77 ]]; then
@@ -283,3 +295,6 @@ printf '::endgroup::\n'
 if [[ "$ordinary_status" != 0 && "$ordinary_status" != 77 ]]; then
   exit "$ordinary_status"
 fi
+
+# Owner approval requires an exact packaged round trip when requested.
+test "$approval_status" -eq 0

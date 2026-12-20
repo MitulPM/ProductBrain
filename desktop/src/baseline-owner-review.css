@@ -1,0 +1,11 @@
+.baseline-owner-review { min-inline-size: 0; max-inline-size: 54rem; }
+.baseline-owner-review > header { display: block; margin-block-end: var(--space-4); }
+.baseline-owner-review > header p { color: var(--muted, GrayText); }
+.baseline-owner-review :is(dd,pre) { overflow-wrap: anywhere; white-space: pre-wrap; }
+.baseline-owner-review dd { margin: 0 0 var(--space-3); }
+.baseline-owner-review dt { font-weight: 650; }
+.baseline-owner-review fieldset { margin-block-end: var(--space-4); min-inline-size: 0; }
+.baseline-owner-review fieldset label { display: grid; align-content: start; }
+.baseline-owner-review textarea { min-block-size: 5rem; inline-size: 100%; }
+.baseline-owner-review :is(input,select,textarea) { max-inline-size: 100%; }
+.baseline-owner-review > button { margin-block-start: var(--space-4); margin-inline-end: .5rem; }
