@@ -93,6 +93,18 @@ class InstalledOwnerApproval(TestCase):
                 self.assertFalse((workspace/"local-approvals-v1.sqlite3").exists())
                 recorded=send("approve_baseline",confirmation)
                 self.assertEqual(recorded["state"],"recorded")
+                packet_request={**scope,"baseline_receipt":recorded["receipt"],"baseline_version":recorded["version"],
+                                "citation":data["locators"][0],"check_receipt":None}
+                ready=send("preview_implementation_packet",packet_request)
+                paste={"packet":packet_request,"packet_digest":ready["packet_digest"]}
+                stage={"selection":paste,"submission":{"choice":"stage_pasted_wording","outcome":"Guest can view"}}
+                with self.assertRaises((LocalPeerError, ConnectionError)):
+                    send("stage_pasted_proposal",stage,authenticated=False)
+                self.assertFalse((workspace/"owner-pasted-proposals-v1.sqlite3").exists())
+                pending=send("stage_pasted_proposal",stage)
+                self.assertEqual(pending["origin"],"owner-pasted-unverified")
+                self.assertEqual(send("stage_pasted_proposal",stage),pending)
+                self.assertEqual(send("read_draft",None)["record"]["receipt"],draft["receipt"])
             with owner(workspace,runtime) as reopened:
                 recovered=reopened("recover_baseline_receipt",{**scope,"attempt":attempt})
                 self.assertEqual(recovered,recorded)
@@ -101,8 +113,18 @@ class InstalledOwnerApproval(TestCase):
                 self.assertEqual(active["selection"]["metadata"]["outcome"],outcome)
                 self.assertEqual(active["selection"]["basis"]["pins"][0]["reference"],ref)
                 self.assertEqual(reopened("prepare_baseline",data),recorded)
-                proposal={**case,"outcome":"Guest can view"}
-                new=reopened("save_draft",{"revision":draft["revision"],"body":{**original["body"],"cases":[proposal]}})
+                compared=reopened("review_pasted_proposal",{"selection":paste})
+                self.assertEqual(compared["state"],"draft-review-required")
+                self.assertEqual(compared["comparison"]["proposal"],{"status":"not-approved","outcome":"Guest can view"})
+                adoption={"selection":paste,"choice":{"choice":"use_proposal_in_draft",
+                                                       "review_digest":compared["review_digest"]}}
+                with self.assertRaises((LocalPeerError, ConnectionError)):
+                    reopened("adopt_pasted_proposal",adoption,authenticated=False)
+                self.assertEqual(reopened("read_draft",None)["record"]["receipt"],draft["receipt"])
+                result=reopened("adopt_pasted_proposal",adoption)
+                self.assertEqual(result["state"],"saved-to-draft")
+                new=result["draft"]
+                self.assertEqual(reopened("adopt_pasted_proposal",adoption),{"state":"unavailable"})
                 query={**{k:new[k] for k in ("product","draft","revision","receipt")},"case_id":case["id"]}
                 with self.assertRaises((LocalPeerError, ConnectionError)):
                     reopened("read_local_product_diff",query,authenticated=False)

@@ -10,6 +10,7 @@ from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_implementation_packet import preview_implementation_packet as preview
+from engine.python.local_pasted_proposal import pasted_proposal, review_pasted_proposal
 
 
 class ImplementationPacketTests(TestCase):
@@ -99,3 +100,29 @@ class ImplementationPacketTests(TestCase):
                 with self.subTest(start=start,end=end):
                     self.assertEqual(preview(owner,{**request,"citation":{**whole,
                         "start_line":start,"end_line":end}}),{"state":"unavailable"})
+
+
+            packet=preview(owner,request)
+            prepared_paste={"packet":request,"packet_digest":packet["packet_digest"]}
+            submission={"choice":"stage_pasted_wording","outcome":"New guests can add one comment without another seat."}
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                self.assertEqual(pasted_proposal(owner,drafts,prepared_paste,submission=submission)["state"],
+                                 "pending-review")
+                checked=review_pasted_proposal(owner,drafts,prepared_paste)
+                self.assertEqual(checked["comparison"]["approved"]["outcome"],data["metadata"]["outcome"])
+                self.assertEqual(checked["comparison"]["proposal"]["status"],"not-approved")
+                intent={"choice":"use_proposal_in_draft","review_digest":checked["review_digest"]}
+                for wrong in ({**intent,"choice":"approve_selected"}, {**intent,"review_digest":"z"*64},
+                              {**intent,"outcome":"Another outcome."}):
+                    self.assertEqual(review_pasted_proposal(owner,drafts,prepared_paste,choice=wrong),
+                                     {"state":"unavailable"})
+                self.assertEqual(drafts.read(product,saved["draft"])["receipt"],saved["receipt"])
+                adopted=review_pasted_proposal(owner,drafts,prepared_paste,choice=intent)
+                self.assertEqual(adopted["state"],"saved-to-draft")
+                self.assertEqual(adopted["draft"]["revision"],saved["revision"]+1)
+                self.assertEqual(review_pasted_proposal(owner,drafts,prepared_paste,choice=intent),{"state":"unavailable"})
+                self.assertEqual(preview(owner,request),packet)
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                self.assertEqual(drafts.read(product,saved["draft"])["body"]["cases"][-1]["outcome"],submission["outcome"])
+                self.assertEqual(review_pasted_proposal(fresh,drafts,prepared_paste,choice=intent),{"state":"unavailable"})
+                self.assertEqual(preview(fresh,request),packet)
