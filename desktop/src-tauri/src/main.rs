@@ -378,6 +378,17 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-relationship-graph-smoke';").is_err() { app.exit(2); }
             } else { app.exit(2); }
+        } else if state.draft_smoke == "artifact-release-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-artifact-release-smoke';").is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"artifact_release_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                    let _ = std::io::stdout().flush();
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
         } else if state.draft_smoke == "artifact-studio-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-artifact-studio-smoke';").is_err() { app.exit(2); return; }
@@ -1145,6 +1156,32 @@ fn relationship_graph_observed(app: AppHandle, result: serde_json::Value) {
 }
 
 #[tauri::command]
+fn artifact_release_probe(app: AppHandle) -> bool {
+    let state = app.state::<LaunchState>();
+    state.draft_smoke == "artifact-release-ui" && matches!(state.result, Launch::Ready { .. })
+        && draft_fixture_enabled(&app)
+}
+
+#[tauri::command]
+fn artifact_release_observed(app: AppHandle, result: serde_json::Value, step: String) {
+    if !artifact_release_probe(app.clone()) { return; }
+    let mut report = serde_json::Map::new();
+    for key in ["review", "localOnly", "noTransport", "receipt", "recipient", "digest", "uncertain", "focus"] {
+        report.insert(key.to_owned(), serde_json::Value::Bool(result.get(key).and_then(|v|v.as_bool()) == Some(true)));
+    }
+    let verified = report.values().all(|flag| flag.as_bool() == Some(true));
+    let phase = match step.as_str() {
+        "fixture-preparation" | "open" | "review" | "local-preparation" | "synthetic-receipt" |
+        "changed-recipient" | "changed-digest" | "uncertain" | "return-focus" | "done" => step.as_str(),
+        _ => "unknown",
+    };
+    let marker = serde_json::json!({"state":"artifact_release_ui","verified":verified,"step":phase,"report":report});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    app.exit(if verified {0} else {1});
+}
+
+#[tauri::command]
 fn artifact_studio_probe(app: AppHandle) -> bool {
     let state = app.state::<LaunchState>();
     state.draft_smoke == "artifact-studio-ui" && matches!(state.result, Launch::Ready { .. })
@@ -1646,6 +1683,26 @@ const PORTABLE_CONTRACT_REPLAY: SealedReplay = SealedReplay {
         "transfer_disabled"],
 };
 
+const STAKEHOLDER_DOCUMENT_REPLAY: SealedReplay = SealedReplay {
+    scenario: "stakeholder-document",
+    engine_arg: "--stakeholder-document-fixture",
+    engine_guard: "PB_STAKEHOLDER_DOCUMENT_FIXTURE",
+    state: "stakeholder_document_replay",
+    required_flags: &["fixture_only", "deterministic", "accessible_headings", "eight_citations", "rtl_preserved",
+        "figure_alt_caption", "no_remote_or_active", "protected_exact", "reviewed_public_redaction",
+        "audience_binding_removed", "manifest_required", "markdown_fallback"],
+};
+
+const BUILD_VERIFICATION_REPLAY: SealedReplay = SealedReplay {
+    scenario: "build-verification",
+    engine_arg: "--build-verification-fixture",
+    engine_guard: "PB_BUILD_VERIFICATION_FIXTURE",
+    state: "build_verification_replay",
+    required_flags: &["fixture_only", "build12_mismatch", "build13_pass", "older_receipt_preserved",
+        "crossed_build_denied", "inadmissible_proof_denied", "self_verification_denied", "correction_preview_only",
+        "expired_and_replay_denied", "single_completion_recovered"],
+};
+
 fn run_sealed_replay(app: &AppHandle, replay: &SealedReplay) -> Result<serde_json::Value, &'static str> {
     const FAIL: &str = "The disposable packaged replay is unavailable.";
     const LIMIT: u64 = 2048;
@@ -1698,6 +1755,12 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     }
     if scenario == PORTABLE_CONTRACT_REPLAY.scenario {
         return run_sealed_replay(app, &PORTABLE_CONTRACT_REPLAY);
+    }
+    if scenario == STAKEHOLDER_DOCUMENT_REPLAY.scenario {
+        return run_sealed_replay(app, &STAKEHOLDER_DOCUMENT_REPLAY);
+    }
+    if scenario == BUILD_VERIFICATION_REPLAY.scenario {
+        return run_sealed_replay(app, &BUILD_VERIFICATION_REPLAY);
     }
     let phase = open_workspace_inner(app);
     if phase.phase != "owned" {
@@ -2031,6 +2094,9 @@ fn run_skill(args: &[std::ffi::OsString]) -> Result<i32, &'static str> {
 
 fn main() {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.len() != 1 && args.iter().any(|arg| arg == "--draft-smoke-stakeholder-document") {
+        std::process::exit(2);
+    }
     if args.first().is_some_and(|arg| arg == "skill") {
         if args.len() == 2 && args[1] == "--help" {
             println!("Usage: productbrain skill preview|install|uninstall HOST ABSOLUTE_PROJECT [CONFIRMATION]");
@@ -2097,11 +2163,14 @@ fn main() {
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
         "--draft-smoke-opportunity-comparison-ui" => Some("opportunity-comparison-ui"),
         "--draft-smoke-relationship-graph-ui" => Some("relationship-graph-ui"),
+        "--draft-smoke-artifact-release-ui" => Some("artifact-release-ui"),
         "--draft-smoke-artifact-studio-ui" => Some("artifact-studio-ui"),
         "--draft-smoke-claim-conflict-ui" => Some("claim-conflict-ui"),
         "--draft-smoke-review-lifecycle-ui" => Some("review-lifecycle-ui"),
         "--draft-smoke-grouped-approval" => Some("grouped-approval"),
         "--draft-smoke-portable-contract" => Some("portable-contract"),
+        "--draft-smoke-stakeholder-document" => Some("stakeholder-document"),
+        "--draft-smoke-build-verification" => Some("build-verification"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),
@@ -2142,7 +2211,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, history_lens_probe, history_lens_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

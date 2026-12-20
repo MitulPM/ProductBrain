@@ -152,13 +152,38 @@ def pre_seed(binary, root):
     assert portable == {"state":"portable_contract_replay", **dict.fromkeys(flags, True)}, portable
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Portable replay opened an ordinary workspace."
     print("Installed packaged portable contract: exact local reopen, stale/scope/expiry denial, shared protected Markdown/JSON/CSV, no send.")
+    verification = invoke(binary, "build-verification")
+    flags = ("fixture_only", "build12_mismatch", "build13_pass", "older_receipt_preserved",
+             "crossed_build_denied", "inadmissible_proof_denied", "self_verification_denied", "correction_preview_only",
+             "expired_and_replay_denied", "single_completion_recovered")
+    assert verification == {"state":"build_verification_replay", **dict.fromkeys(flags, True)}, verification
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Build replay opened an ordinary workspace."
+    print("Installed packaged build verification: Build 12 seat mismatch, Build 13 audited pass, earlier receipt unchanged; expired/repeated correction denied and one result recovered.")
+
+
+    release = invoke(binary, "artifact-release-ui")
+    assert release["state"] == "artifact_release_ui" and release["verified"] is True and release["step"] == "done", release
+    assert len(release["report"]) == 8 and all(release["report"].values()), release
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Owner review fixture created a workspace."
+    print("Installed owner release rehearsal: exact review, local selection, recipient and digest invalidation, one synthetic receipt and no uncertain retry.")
+
+    refused = subprocess.run([binary, "--draft-smoke-stakeholder-document", "--input=untrusted.html"],
+                             capture_output=True, text=True, timeout=12)
+    assert refused.returncode == 2 and MARKER not in refused.stdout, (refused.returncode, refused.stdout)
+    document = invoke(binary, "stakeholder-document")
+    flags = ("fixture_only", "deterministic", "accessible_headings", "eight_citations", "rtl_preserved",
+             "figure_alt_caption", "no_remote_or_active", "protected_exact", "reviewed_public_redaction",
+             "audience_binding_removed", "manifest_required", "markdown_fallback")
+    assert document == {"state":"stakeholder_document_replay", **dict.fromkeys(flags, True)}, document
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Stakeholder replay opened an ordinary workspace."
+    print("Installed stakeholder document: deterministic accessible HTML, eight citations, reviewed public redaction, no send.")
 
 
 def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
     if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract"):
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification"):
             denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                     capture_output=True, text=True, timeout=20)
             assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)

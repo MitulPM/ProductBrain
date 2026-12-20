@@ -30,6 +30,26 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--stakeholder-document-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_STAKEHOLDER_DOCUMENT_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .stakeholder_document_replay import replay
+        else:
+            from stakeholder_document_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key,value in outcome.items() if key != "state") else 1
+    if sys.argv[1:] == ["--build-verification-fixture"] and sys.platform == "linux":
+        if os.environ.get("PB_BUILD_VERIFICATION_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .build_verification_replay import replay
+        else:
+            from build_verification_replay import replay
+        outcome = replay()
+        print(json.dumps(outcome, separators=(",", ":")))
+        return 0 if all(value is True for key, value in outcome.items() if key != "state") else 1
     if sys.argv[1:] == ["--grouped-approval-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_GROUPED_APPROVAL_FIXTURE") != "1":
             return 2

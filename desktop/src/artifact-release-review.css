@@ -1,0 +1,12 @@
+.artifact-release { max-inline-size:66rem; min-inline-size:0; overflow-wrap:anywhere; }
+.artifact-release header { align-items:flex-start; justify-content:space-between; gap:12px 20px; }
+.artifact-release h2,.artifact-release h3 { margin:0 0 8px; }
+.artifact-release__manifest { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:12px 20px; }
+.artifact-release__manifest dd { margin:0; }
+.artifact-release__manifest dt { font-weight:650; }
+.artifact-release__fields { display:flex; flex-wrap:wrap; gap:8px 16px; padding-inline-start:1.2em; }
+.artifact-release label { display:grid; gap:6px; width:100%; }
+.artifact-release textarea { width:100%; box-sizing:border-box; font:inherit; padding:10px 12px;
+  color:var(--ink,CanvasText); background:var(--paper,Canvas); border:1px solid var(--rule,GrayText); }
+.artifact-release__boundary { margin-block:16px; padding:12px 0; border-block-start:1px solid var(--rule,GrayText); }
+.artifact-release :is(button,textarea):focus-visible { outline:2px solid var(--iris,Highlight); outline-offset:2px; }
