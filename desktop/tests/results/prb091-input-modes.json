@@ -1,0 +1,578 @@
+{
+  "mode": "offline Chromium; CSS viewport width substitutes for reflow, not native browser zoom",
+  "browser": "158.0.8127.0",
+  "cases": [
+    {
+      "case": "signature",
+      "mode": "wide",
+      "viewport": 1280,
+      "focus": [
+        "Review guest commenting",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Review selection",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Compare selection again",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "history",
+      "mode": "wide",
+      "viewport": 1280,
+      "focus": [
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Apply dates",
+        "Revision recorded · guest-r1 · 2026-04-01 00:00:00 UTC",
+        "Open original citation",
+        "Exact revision",
+        "Read exact version",
+        "Read exact version",
+        "Open exact citation",
+        "Close exact version",
+        "Read exact version",
+        "Back to product"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "adaptive",
+      "mode": "wide",
+      "viewport": 1280,
+      "focus": [
+        "Use fixed context"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "fixed",
+      "mode": "wide",
+      "viewport": 1280,
+      "focus": [
+        "Before expiry",
+        "At expiry",
+        "View Fixed behavior comparisonPricing matrixPermissions matrixJourney matrixOpportunity matrix",
+        "Use fixed comparison",
+        "Read Seat safeguard (seat-protection#text)"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "signature",
+      "mode": "half-width proxy 200%",
+      "viewport": 640,
+      "focus": [
+        "Review guest commenting",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Review selection",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Compare selection again",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "history",
+      "mode": "half-width proxy 200%",
+      "viewport": 640,
+      "focus": [
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Apply dates",
+        "Revision recorded · guest-r1 · 2026-04-01 00:00:00 UTC",
+        "Open original citation",
+        "Exact revision",
+        "Read exact version",
+        "Read exact version",
+        "Open exact citation",
+        "Close exact version",
+        "Read exact version",
+        "Back to product"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "adaptive",
+      "mode": "half-width proxy 200%",
+      "viewport": 640,
+      "focus": [
+        "Use fixed context"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "fixed",
+      "mode": "half-width proxy 200%",
+      "viewport": 640,
+      "focus": [
+        "Before expiry",
+        "At expiry",
+        "View Fixed behavior comparisonPricing matrixPermissions matrixJourney matrixOpportunity matrix",
+        "Use fixed comparison",
+        "Read Seat safeguard (seat-protection#text)"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "signature",
+      "mode": "quarter-width proxy 400%",
+      "viewport": 320,
+      "focus": [
+        "Review guest commenting",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Review selection",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Compare selection again",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "history",
+      "mode": "quarter-width proxy 400%",
+      "viewport": 320,
+      "focus": [
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Apply dates",
+        "Revision recorded · guest-r1 · 2026-04-01 00:00:00 UTC",
+        "Open original citation",
+        "Exact revision",
+        "Read exact version",
+        "Read exact version",
+        "Open exact citation",
+        "Close exact version",
+        "Read exact version",
+        "Back to product"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "adaptive",
+      "mode": "quarter-width proxy 400%",
+      "viewport": 320,
+      "focus": [
+        "Use fixed context"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "fixed",
+      "mode": "quarter-width proxy 400%",
+      "viewport": 320,
+      "focus": [
+        "Before expiry",
+        "At expiry",
+        "View Fixed behavior comparisonPricing matrixPermissions matrixJourney matrixOpportunity matrix",
+        "Use fixed comparison",
+        "Read Seat safeguard (seat-protection#text)"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "signature",
+      "mode": "forced colors and reduced motion",
+      "viewport": 390,
+      "focus": [
+        "Review guest commenting",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Review selection",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list",
+        "Read original evidence for New guests, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for New guests, proposed outcome, lines 2–2, citation 1",
+        "Keep existing",
+        "Read original evidence for Earlier invitations, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Earlier invitations, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Paid editors, proposed outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, existing outcome, lines 2–2, citation 1",
+        "Read original evidence for Enterprise exclusions, proposed outcome, lines 2–2, citation 1",
+        "No extra paid seat · Unchanged in this comparison\n\nMust not: Guest comments must not add a paid seat.\n\nRead or",
+        "Read original evidence for No extra paid seat, lines 4–4, citation 1",
+        "Compare selection again",
+        "Cancel preview",
+        "Review selection",
+        "Fixture: another session changed the policy",
+        "Fictional comparison\n\nWhich guests should be able to comment?\n\nFirline · guest invitations · Revision 1 → 3\n\nB",
+        "Back to review list"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "history",
+      "mode": "forced colors and reduced motion",
+      "viewport": 390,
+      "focus": [
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Effective at (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Recorded by (UTC)",
+        "Apply dates",
+        "Revision recorded · guest-r1 · 2026-04-01 00:00:00 UTC",
+        "Open original citation",
+        "Exact revision",
+        "Read exact version",
+        "Read exact version",
+        "Open exact citation",
+        "Close exact version",
+        "Read exact version",
+        "Back to product"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "adaptive",
+      "mode": "forced colors and reduced motion",
+      "viewport": 390,
+      "focus": [
+        "Use fixed context"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "fixed",
+      "mode": "forced colors and reduced motion",
+      "viewport": 390,
+      "focus": [
+        "Before expiry",
+        "At expiry",
+        "View Fixed behavior comparisonPricing matrixPermissions matrixJourney matrixOpportunity matrix",
+        "Use fixed comparison",
+        "Read Seat safeguard (seat-protection#text)"
+      ],
+      "touch": [],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "signature",
+      "mode": "synthetic touch",
+      "viewport": 390,
+      "focus": [],
+      "touch": [
+        [
+          231,
+          44
+        ],
+        [
+          155,
+          44
+        ],
+        [
+          193,
+          44
+        ],
+        [
+          160,
+          44
+        ],
+        [
+          351,
+          66
+        ],
+        [
+          217,
+          44
+        ],
+        [
+          185,
+          44
+        ]
+      ],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "history",
+      "mode": "synthetic touch",
+      "viewport": 390,
+      "focus": [],
+      "touch": [
+        [
+          191,
+          44
+        ],
+        [
+          174,
+          44
+        ],
+        [
+          174,
+          44
+        ],
+        [
+          176,
+          44
+        ],
+        [
+          153,
+          44
+        ]
+      ],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "adaptive",
+      "mode": "synthetic touch",
+      "viewport": 390,
+      "focus": [],
+      "touch": [
+        [
+          185,
+          44
+        ],
+        [
+          160,
+          44
+        ],
+        [
+          155,
+          44
+        ]
+      ],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    },
+    {
+      "case": "fixed",
+      "mode": "synthetic touch",
+      "viewport": 390,
+      "focus": [],
+      "touch": [
+        [
+          99,
+          44
+        ],
+        [
+          206,
+          44
+        ],
+        [
+          123,
+          44
+        ],
+        [
+          193,
+          44
+        ]
+      ],
+      "blockedRequests": [],
+      "reflow": [],
+      "interactions": "passed"
+    }
+  ]
+}

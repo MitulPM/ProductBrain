@@ -1,0 +1,38 @@
+name: Desktop design system
+on:
+  push:
+    paths: [desktop/design-catalog/**, desktop/src/paper-iris.css, desktop/src/start.css, desktop/src/start-choices.tsx, .github/workflows/desktop-design.yml]
+  pull_request:
+    paths: [desktop/design-catalog/**, desktop/src/paper-iris.css, desktop/src/start.css, desktop/src/start-choices.tsx, .github/workflows/desktop-design.yml]
+permissions:
+  contents: read
+jobs:
+  storybook:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      STORYBOOK_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the separate development catalog
+        run: |
+          npm ci --prefix desktop
+          npm ci --prefix desktop/design-catalog
+          npm run build --prefix desktop/design-catalog
+      - name: Check keyboard, viewport, zoom, theme, forced colors and fallback fonts
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/productbrain-browser"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact playwright@1.57.0
+          node "$prefix/node_modules/playwright/cli.js" install --with-deps chromium --only-shell
+          python3 -m http.server 6124 --bind 127.0.0.1 --directory desktop/design-catalog/dist >"$RUNNER_TEMP/storybook.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 5 --retry-connrefused --fail --silent http://127.0.0.1:6124/index.json >/dev/null
+          PB_STORYBOOK_URL=http://127.0.0.1:6124 PB_PLAYWRIGHT_MODULE="$prefix/node_modules/playwright" node desktop/design-catalog/verify.mjs

@@ -23,3 +23,6 @@ coverage/
 playwright-report/
 test-results/
 .DS_Store
+
+# Packaged native sidecar (generated from the pinned engine build)
+/desktop/src-tauri/generated/

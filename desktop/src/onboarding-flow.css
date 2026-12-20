@@ -1,0 +1,20 @@
+.pb-onboarding { min-inline-size: 0; max-inline-size: 44rem; }
+.pb-onboarding h1 { overflow-wrap: anywhere; margin-block: .4rem .65rem; }
+.pb-onboarding h1:focus-visible { outline: 2px solid var(--iris, currentColor); outline-offset: 4px; }
+.pb-onboarding p { max-inline-size: 64ch; }
+.pb-onboarding-lede { margin-block: 0 1.5rem; color: var(--muted, inherit); }
+.pb-onboarding-options { display: grid; gap: .55rem; list-style: none; padding: 0; margin: 0; }
+.pb-onboarding-options button {
+  display: grid; min-block-size: 3.25rem; inline-size: 100%; padding: .6rem .9rem; text-align: start;
+}
+.pb-onboarding-options button span { font-size: .92rem; font-weight: 400; }
+.pb-onboarding-example { border-block-start: 1px solid var(--rule, currentColor); margin-block: 1.25rem 0; padding-block-start: .75rem; }
+.pb-onboarding-note { border-inline-start: 2px solid var(--rule, currentColor); padding-inline-start: .9rem; margin-block: 1rem; }
+.pb-onboarding-note li { overflow-wrap: anywhere; }
+.pb-onboarding-note summary { cursor: pointer; min-block-size: 2.75rem; }
+.pb-onboarding-note summary:focus-visible { outline: 2px solid var(--iris, currentColor); outline-offset: 3px; }
+.pb-onboarding-note li small { margin-inline-start: .5rem; }
+.pb-onboarding-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+@media (forced-colors: active) {
+  .pb-onboarding h1:focus-visible, .pb-onboarding-note summary:focus-visible { outline-color: Highlight; }
+}

@@ -1,0 +1,29 @@
+{
+  "private": true,
+  "name": "productbrain-desktop",
+  "version": "0.0.3",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "tauri": "tauri",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tanstack/react-table": "8.21.3",
+    "@tauri-apps/api": "2.13.0",
+    "cmdk": "1.1.1",
+    "cytoscape": "3.35.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-is": "19.3.1",
+    "recharts": "3.8.0",
+    "xstate": "5.24.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}

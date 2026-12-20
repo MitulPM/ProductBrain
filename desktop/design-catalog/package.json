@@ -1,0 +1,20 @@
+{
+  "name": "productbrain-design-catalog",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "storybook": "storybook dev -p 6006",
+    "build": "storybook build -o dist"
+  },
+  "devDependencies": {
+    "@storybook/react-vite": "11.0.7",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "storybook": "11.0.7",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}

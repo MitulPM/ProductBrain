@@ -1,0 +1,35 @@
+.pb-matrix {
+  min-inline-size:0; container-type:inline-size; padding:clamp(.8rem,3vw,1.7rem); color:var(--ink);
+  background:var(--paper);
+}
+.pb-matrix-header {display:block;max-inline-size:56ch; margin-block-end:1.3rem}
+.pb-matrix-header h2 {font:450 clamp(1.8rem,3vw,2.65rem)/1.1 var(--font-title,Georgia,serif);margin-block:.25rem .5rem}
+.pb-matrix-header p {margin-block:.35rem .75rem}
+.pb-matrix-kicker,.pb-matrix-muted,.pb-matrix small,.pb-matrix-note {color:var(--muted)}
+.pb-matrix-kicker,.pb-matrix-note {font-size:.86rem}
+.pb-matrix-controls,.pb-matrix-refs {display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .7rem}
+.pb-matrix-controls :is(button,select) {min-block-size:2.75rem}
+.pb-matrix-protections {padding:clamp(.7rem,2vw,1.1rem);background:var(--color-accent-wash,#eee8fa);border-inline-start:3px solid var(--iris);margin-block:1rem}
+.pb-matrix-protections h3 {margin-block:0 .5rem}
+.pb-matrix-protections ul,.pb-matrix-refs {margin:0}
+.pb-matrix-protections p,.pb-matrix td p {margin-block:0 .2rem;overflow-wrap:anywhere}
+.pb-matrix-refs {padding:0;list-style:none;margin-block:.25rem}
+.pb-matrix-refs button {font-size:.82rem;white-space:normal;text-align:start;min-block-size:2.75rem}
+.pb-matrix-refs code {overflow-wrap:anywhere}
+.pb-matrix-scroll {max-inline-size:100%;overflow:auto}
+.pb-matrix-table {border-collapse:collapse;inline-size:100%}
+.pb-matrix-table :is(th,td) {padding:.7rem;text-align:start;border-block-end:1px solid var(--rule);vertical-align:top;min-inline-size:6.4rem}
+.pb-matrix-table thead {background:var(--panel)}
+.pb-matrix-table tbody th {width:13ch}
+.pb-matrix-table [data-selected='true'] th {background:var(--color-accent-wash,#eee8fa)}
+.pb-matrix-mobile-label {display:none}
+.pb-matrix-number {font-variant-numeric:tabular-nums;font-weight:680}
+.pb-matrix-note {display:block;font-weight:400;margin-block:.25rem}
+.pb-matrix :focus-visible {outline:.13rem solid var(--iris);outline-offset:.15rem}
+@container(max-width:39rem) {
+  .pb-matrix-table,.pb-matrix-table tbody,.pb-matrix-table tbody tr,.pb-matrix-table tbody :is(th,td) {display:block;min-inline-size:0;width:auto}
+  .pb-matrix-table thead {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+  .pb-matrix-table tbody tr {margin-block:0 1rem}
+  .pb-matrix-table tbody th {background:var(--panel)}
+  .pb-matrix-mobile-label {display:block;font-size:.78rem;color:var(--muted);font-weight:650;margin-block-end:.25rem}
+}

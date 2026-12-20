@@ -1,0 +1,11 @@
+.claim-conflict { max-inline-size: 66rem; min-inline-size:0; overflow-wrap:anywhere; }
+.claim-conflict header h2,.claim-conflict__passages h3 { margin-block:4px 8px; }
+.claim-conflict__dimensions,.claim-conflict__passages { display:grid; gap:8px 24px; }
+.claim-conflict__dimensions { grid-template-columns:repeat(auto-fit,minmax(115px,1fr)); }
+.claim-conflict__dimensions dt { font-weight:650; }
+.claim-conflict__dimensions dd { margin:0; }
+.claim-conflict__passages { grid-template-columns:repeat(2,minmax(0,1fr)); margin-block:16px; }
+.claim-conflict__passages section { min-inline-size:0; }
+.claim-conflict__passages pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.claim-conflict :is(button,[tabindex]):focus-visible { outline:2px solid var(--iris,Highlight); outline-offset:2px; }
+@media(max-width:690px) { .claim-conflict__passages { grid-template-columns:minmax(0,1fr); } }

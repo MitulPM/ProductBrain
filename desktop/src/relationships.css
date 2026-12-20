@@ -1,0 +1,9 @@
+.pb-relationships { min-inline-size: 0; overflow-wrap: anywhere; }
+.pb-relationship-time, .pb-relationship-selection, .pb-relationships nav { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-3,.75rem); }
+.pb-relationship-time label { display:grid; gap:.25rem; }
+.pb-relationship-time input { font:inherit; min-block-size:2.75rem; max-inline-size:100%; color:inherit; background:var(--panel); border:1px solid var(--rule); }
+.pb-relationship-graph { block-size: clamp(16rem, 48dvh, 30rem); inline-size:100%; border:1px solid var(--rule); margin-block:var(--space-4,1rem); }
+.pb-relationship-muted, .pb-relationships h3 small { color:var(--muted); }
+.pb-relationships ol { padding-inline-start:1.5rem; }
+.pb-relationships button:focus-visible, .pb-relationships input:focus-visible { outline:2px solid var(--iris); outline-offset:2px; }
+@media(max-width:48rem){ .pb-relationship-toggle,.pb-relationship-canvas { display:none; } }

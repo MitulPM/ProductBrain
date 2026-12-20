@@ -1,0 +1,64 @@
+name: Linux desktop development smoke
+on:
+  push:
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
+  pull_request:
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_qualification.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, scripts/smoke_linux_codex.py, .github/workflows/desktop-linux.yml]
+permissions:
+  contents: read
+jobs:
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Linux desktop build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup override set 1.94.0
+      - name: Build the isolated engine and run the guard tests
+        run: |
+          python -m pip install -r desktop/engine-build-linux.txt
+          python scripts/package_linux_engine.py
+          export PB_TEST_ENGINE="$PWD/desktop/src-tauri/generated/productbrain-engine"
+          export PB_TEST_ENGINE_SHA256="$(sha256sum "$PB_TEST_ENGINE" | cut -d' ' -f1)"
+          cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml
+          cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml --test packaged_handshake -- --ignored
+      - name: Build the development desktop installer
+        working-directory: desktop
+        run: |
+          npm ci --prefer-offline
+          npm run typecheck
+          time npm run tauri -- build --bundles deb -- --locked
+      - name: Prepare pinned Codex for the synthetic host qualification
+        if: github.ref_name == 'feat/prb028-codex-host' || github.head_ref == 'feat/prb028-codex-host' || github.ref_name == 'feat/prb033-paired-entrances' || github.head_ref == 'feat/prb033-paired-entrances'
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/productbrain-codex-host"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          "$native" --version
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
+      - name: Prepare optional installed accessibility driver
+        if: github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification'
+        run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool
+      - name: Verify the installed app and rehearse pinned rollback
+        env:
+          PB_ORDINARY_GUI_SMOKE: ${{ github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification' && '1' || '0' }}
+        shell: bash
+        run: bash scripts/verify_desktop_linux.sh

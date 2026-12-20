@@ -1,0 +1,39 @@
+"""Fail the fast repository suite before building an unwired desktop command."""
+import json
+from pathlib import Path
+import re
+import unittest
+
+DESKTOP = Path(__file__).resolve().parents[1] / "desktop/src-tauri"
+
+
+class DesktopCapabilitiesTests(unittest.TestCase):
+    def test_first_launch_allowlist_matches_native_command_manifest(self):
+        source = (DESKTOP / "src/main.rs").read_text()
+        manifest = (DESKTOP / "build.rs").read_text()
+        capability = json.loads((DESKTOP / "capabilities/first-launch.json").read_text())
+        handler = re.search(r"tauri::generate_handler!\[(.*?)\]", source, re.S)
+        commands = re.search(r"\.commands\(&\[(.*?)\]\)", manifest, re.S)
+        self.assertIsNotNone(handler)
+        self.assertIsNotNone(commands)
+        registered = {word.strip() for word in handler.group(1).split(",") if word.strip()}
+        declared = set(re.findall(r'"([a-z][a-z_]+)"', commands.group(1)))
+        permitted = {key.removeprefix("allow-").replace("-", "_") for key in capability["permissions"]
+                     if isinstance(key, str) and key.startswith("allow-")}
+        self.assertEqual(registered, declared)
+        self.assertEqual(declared, permitted)
+        self.assertEqual({"read_first_canvas_probe", "read_first_canvas_observed"} & registered,
+                         {"read_first_canvas_probe", "read_first_canvas_observed"})
+
+
+    def test_agent_grant_mutations_are_not_webview_operations(self):
+        source = (DESKTOP / "src/main.rs").read_text()
+        enum = re.search(r"enum DraftOperation \{(.*?)\n\}", source, re.S)
+        native = re.search(r"fn draft_request\((.*?)let state =", source, re.S)
+        self.assertIsNotNone(enum)
+        self.assertIsNotNone(native)
+        for name in ("IssueEvidenceGrant", "RevokeEvidenceGrant"):
+            with self.subTest(name=name):
+                self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+"+name+r",")
+                self.assertIn("DraftOperation::"+name,native.group(1))
+        self.assertIn("!draft_fixture_enabled(app)",native.group(1))

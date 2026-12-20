@@ -1,0 +1,141 @@
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { WorkspaceSettings, readLocalDiagnostics } from './workspace-settings';
+import { invoke } from '@tauri-apps/api/core';
+import { DraftEditor } from './draft';
+import { WorkspaceEvidence } from './workspace-evidence';
+import { AttentionHome } from './attention-home';
+import { ProductOverview } from './overview';
+import { ProductExplorer } from './product-explorer';
+import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
+import { CommandPalette } from './command-palette';
+import { matchScoped, type Lookup } from './command-search';
+import { exactEvidenceRequest } from './workspace-navigation';
+
+type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
+type LocalDraft = {
+  product: string;
+  revision: number;
+  body: { title: string; active_case: string; cases: LocalCase[] };
+};
+type DraftReply = { state: 'draft'; record: LocalDraft } | { state: 'invalid' | 'unavailable' };
+
+const WhatIfFixture = lazy(() => import('./what-if-fixture').then(module => ({default:module.WhatIfFixture})));
+
+const legacySmoke = new Set([
+  '#draft-focus-smoke', '#draft-investigation-smoke', '#draft-material-review-smoke',
+  '#product-overview-smoke',
+]);
+
+export function shouldUseCompatibilityWorkspace(hash: string, enabled: boolean): boolean {
+  return !enabled || legacySmoke.has(hash);
+}
+
+async function readLocalDraft(): Promise<LocalDraft> {
+  const result = await invoke<DraftReply>('edit_draft', { operation: 'read_draft', value: null });
+  if (result.state !== 'draft' || !/^[a-f0-9]{32}$/.test(result.record.product)) {
+    throw new Error('No verified local product');
+  }
+  return result.record;
+}
+
+function RequestedEvidence({ surface }: { surface: WorkspaceSurface }) {
+  const request = exactEvidenceRequest(surface.route);
+  if (!request) return <section aria-label="Requested evidence">
+    <p role="status">The citation or line range is invalid. No other version was opened.</p>
+    <button type="button" className="quiet" onClick={surface.goBack}>Return to previous view</button>
+  </section>;
+  return <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view"
+    citation={{reference:request.reference, startLine:request.start ?? undefined, endLine:request.end ?? undefined}}
+    expectedSource={request.source} />;
+}
+
+function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
+  return <section aria-label="Requested product item">
+    <p role="status">This exact item cannot be opened here yet.</p>
+    <button className="quiet" type="button" onClick={() => surface.navigate({
+      product: surface.product.product, destination: 'product',
+    })}>Open Product overview</button>
+  </section>;
+}
+
+function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
+  const [fallback, setFallback] = useState(false);
+  const fallbackButton = useRef<HTMLButtonElement>(null);
+  if (fallback) return <ProductOverview closeLabel="Back to product overview" onClose={() => {
+    setFallback(false);
+    requestAnimationFrame(() => fallbackButton.current?.focus());
+  }} />;
+  return <>
+    <ProductExplorer expectedProduct={surface.product.product} onClose={surface.goBack} />
+    <button type="button" className="quiet" ref={fallbackButton} onClick={() => setFallback(true)}>Browse source folders and detailed views</button>
+  </>;
+}
+
+function renderLocalSurface(surface: WorkspaceSurface) {
+  if (surface.route.destination === 'home') return <>
+    {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
+    <AttentionHome /><DraftEditor evidenceLibrary visible={surface.visible} />
+  </>;
+  if (surface.route.destination === 'product') {
+    if (surface.route.object && surface.route.kind === 'feature') {
+      return <ProductExplorer expectedProduct={surface.product.product}
+        initialFeature={{id:surface.route.object,revision:surface.route.revision}} onClose={surface.goBack} />;
+    }
+    return surface.route.object ? <RequestedProduct surface={surface} /> : <LocalProduct key={surface.product.product} surface={surface} />;
+  }
+  return surface.route.object
+    ? <RequestedEvidence surface={surface} />
+    : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" />;
+}
+
+export function NativeWorkspaceShell({ enabled = false }: { enabled?: boolean }) {
+  if (shouldUseCompatibilityWorkspace(window.location.hash, enabled)) return <DraftEditor />;
+  return <VerifiedLocalWorkspace />;
+}
+
+function VerifiedLocalWorkspace() {
+  const [identity, setIdentity] = useState<{ product: string; revision: number }>();
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [prepared, setPrepared] = useState('');
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    void readLocalDraft().then(record => {
+      if (current) setIdentity({ product: record.product, revision: record.revision });
+    }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [attempt]);
+
+  const readProduct = useMemo(() => async (product: string, signal: AbortSignal) => {
+    if (signal.aborted || !identity || product !== identity.product) throw new Error('Unverified product');
+    return { product, title: 'Local product', revision: String(identity.revision) };
+  }, [identity]);
+
+  const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
+    const saved = await readLocalDraft();
+    if (signal.aborted || saved.product !== scope.product) return [];
+    const title = saved.body.title.trim();
+    return matchScoped(scope, [
+      ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
+      ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
+        ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
+      })),
+    ], query);
+  }, []);
+  if (failed) return <div>
+    <p role="status">Couldn’t open the local workspace.</p>
+    <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
+  </div>;
+  if (!identity) return <p role="status">Opening the local workspace…</p>;
+
+  return <><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
+    scopeLabel="This local workspace" lookup={lookup} prepare={setPrepared}
+    inspect={row => <p>{row.context}. Open the saved draft in Home to continue.</p>} />
+    {prepared && <aside role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
+      <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
+    <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
+    readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Local product' }]}
+    render={renderLocalSurface} settings={openEvidence=>
+      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} />} /></>;
+}

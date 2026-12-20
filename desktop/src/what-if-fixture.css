@@ -1,0 +1,10 @@
+.what-if-fixture { max-inline-size: 58rem; overflow-wrap: anywhere; }
+.what-if-fixture__cases { margin: 1rem 0; padding: 0; list-style: none; }
+.what-if-fixture__cases li { border-block-start: 1px solid var(--rule); padding-block: .7rem; }
+.what-if-fixture__cases h3, .what-if-fixture__cases dd { margin: 0; }
+.what-if-fixture__cases dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; }
+.what-if-fixture__cases dt { color: var(--muted); font-size: .9rem; }
+.what-if-fixture__actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+@media (max-width: 40rem) {
+  .what-if-fixture__cases dl { grid-template-columns: minmax(0, 1fr); }
+}

@@ -1,0 +1,89 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { SourceDiscovery } from './discovery';
+import { ExplorerPreview } from './explorer';
+
+const dimensions = [
+  ['identity', 'Product identity'], ['customer', 'Customers'], ['behavior', 'Behavior'], ['intent', 'Intent'],
+  ['reasoning', 'Reasoning'], ['evidence', 'Evidence'], ['execution', 'Execution'], ['performance', 'Performance'],
+] as const;
+const perspectives = [
+  ['observed', 'Observed'], ['intended', 'Approved intent'], ['implemented', 'Implemented'],
+  ['verified', 'Verified'], ['measured', 'Measured'],
+] as const;
+type Proof = { ref: string; text: string; state: string };
+type Record = { id: string; label: string; perspectives: {
+  [key in typeof perspectives[number][0]]: { state: string; evidence: Proof[] }
+} };
+type Result = { state: 'overview'; scope: string; request: string; product: string; focus: string | null;
+  dimensions: { [key in typeof dimensions[number][0]]: Record[] }
+} | { state: 'unavailable' };
+const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
+  inapplicable: 'Not applicable', missing: 'Not recorded', mixed: 'Mixed evidence' };
+
+export function ProductOverview({ onClose, preview = false, closeLabel }: { onClose: () => void; preview?: boolean; closeLabel?: string }) {
+  const [scope, setScope] = useState(preview ? 'fixture-a' : 'current');
+  const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
+  const [error, setError] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const browse = useRef<HTMLButtonElement>(null);
+  const [exploring, setExploring] = useState(false);
+  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    let active = true;
+    const request = crypto.randomUUID().replaceAll('-', '');
+    void invoke<Result>('edit_draft', { operation: 'read_overview', value: { scope, request } }).then(async reply => {
+      // Disposable fixture simulates a response already in flight when the
+      // user switches product. No delay applies in an ordinary workspace.
+      if (preview && scope === 'fixture-a') await new Promise(done => setTimeout(done, 400));
+      if (!active) return;
+      if (reply.state === 'overview' && reply.request === request && reply.scope === scope
+          && (!preview || reply.product === scope)) setView(reply);
+      else setError(true);
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [scope, preview]);
+
+  const current = view?.scope === scope ? view : null;
+  const populated = current && dimensions.some(([key]) => current.dimensions[key].length > 0);
+  if (preview && exploring) return <ExplorerPreview product={scope} onClose={() => {
+    setExploring(false);
+    requestAnimationFrame(() => browse.current?.focus());
+  }} />;
+  return <section className="product-overview" aria-labelledby="overview-heading">
+    <h2 id="overview-heading" ref={heading} tabIndex={-1}>Product overview</h2>
+    {preview && <label>Switch fictional product
+      <select aria-label="Switch fictional product" value={scope} onChange={event => {
+        setView(null); setError(false); setScope(event.target.value);
+      }}>
+        <option value="fixture-a">Relay · Product A</option>
+        <option value="fixture-b">Relay · Product B</option>
+      </select>
+    </label>}
+    {error ? <p role="alert">Couldn’t open this product overview. Return to your draft and try again.</p>
+      : !current ? <p role="status">Opening product overview…</p>
+      : <>
+        {current.focus && <p className="overview-focus">From your saved draft: <strong>{current.focus}</strong></p>}
+        {!populated && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
+        <div className="overview-topics">
+          {dimensions.map(([key, label]) => <details key={key} open={current.dimensions[key].length > 0}>
+            <summary>{label}</summary>
+            {current.dimensions[key].length === 0 ? <p>Nothing recorded.</p> : current.dimensions[key].map(row => <article key={row.id}>
+              <h3>{row.label}</h3>
+              <dl>{perspectives.map(([p, title]) => <div key={p} className={row.perspectives[p].state === 'missing' ? 'overview-missing' : undefined}>
+                <dt>{title}</dt>
+                <dd>{stateLabels[row.perspectives[p].state]}
+                  {row.perspectives[p].evidence.map((evidence, index) => <p key={evidence.ref + index}>
+                    {evidence.text} <code>{evidence.ref}</code>
+                  </p>)}
+                </dd>
+              </div>)}</dl>
+            </article>)}
+          </details>)}
+        </div>
+      </>}
+    {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
+    {!preview && <SourceDiscovery />}
+    <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>
+  </section>;
+}
