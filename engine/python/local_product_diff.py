@@ -1,0 +1,87 @@
+"""Compare one authenticated accepted case with one scoped saved proposal.
+
+This pure projection does not resolve receipts, establish applicability,
+infer protected outcomes, or change the accepted baseline.
+"""
+from datetime import datetime, timezone
+
+if __package__:
+    from .draft_api import action as draft_action
+    from .local_approval_store import _hex, _metadata, InvalidApproval
+else:
+    from draft_api import action as draft_action
+    from local_approval_store import _hex, _metadata, InvalidApproval
+
+
+def compare_local_product_diff(accepted, proposal):
+    unavailable={"state":"unavailable"}
+    try:
+        if accepted["state"]!="accepted" or proposal["state"]!="saved_case":
+            return unavailable
+        selection=accepted["selection"]
+        basis, metadata=selection["basis"],selection["metadata"]
+        current=proposal["record"]
+        case=current["case"]
+        _metadata(metadata)
+        receipt=_hex(accepted["receipt"])
+        draft_receipt=_hex(current["receipt"])
+        identity=tuple(_hex(basis[k]) for k in ("product","draft","case_id"))
+        if identity!=(_hex(current["product"]),_hex(current["draft"]),_hex(case["id"])):
+            return unavailable
+        revision,baseline_revision,version=current["revision"],basis["draft_revision"],accepted["version"]
+        if any(type(v) is not int or not 1<=v<2**53 for v in (revision,baseline_revision,version)):
+            return unavailable
+        if revision<baseline_revision or (revision==baseline_revision and (draft_receipt!=basis["draft_receipt"] or
+                {k:case[k] for k in ("name","condition","outcome")}!=basis["draft_case"])):
+            return unavailable
+        condition,outcome=case["condition"],case["outcome"]
+        if not isinstance(condition,str) or len(condition)>4096 or (
+                outcome is not None and (not isinstance(outcome,str) or len(outcome)>4096)):
+            return unavailable
+    except (KeyError,TypeError,ValueError,InvalidApproval):
+        return unavailable
+
+    same_condition=bool(condition.strip()) and metadata["conditions"]==[{"condition":condition}]
+    comparable=same_condition and outcome is not None and bool(outcome.strip())
+    if not same_condition:
+        status,reason="unknown","conditions_not_exactly_comparable"
+    elif not comparable:
+        status,reason="unknown","proposal_outcome_not_recorded"
+    else:
+        status,reason=("outcome_unchanged" if outcome==metadata["outcome"] else "outcome_changed"),None
+    def disclosure(key, status):
+        item=metadata[key]
+        return {"coverage":item["state"],"rows":[{"text":value,"status":status} for value in item["items"]]}
+
+    return {"state":"draft_comparison","coverage":"partial","product":identity[0],"case_id":identity[2],
+            "accepted":{"receipt":receipt,"version":version},"draft":{"revision":revision},
+            "outcomes":[{"status":status,"reason":reason,
+                         "accepted":{"conditions":[dict(row) for row in metadata["conditions"]],
+                                     "outcome":metadata["outcome"]},
+                         "proposed":{"condition":condition,"outcome":outcome}}],
+            "protected":disclosure("protections","fulfillment_unresolved"),
+            "excluded":disclosure("exclusions","not_evaluated"),
+            "open_questions":disclosure("questions","open"),
+            "gaps":[{"kind":"dependencies","status":"unknown"},
+                    {"kind":"proposal_evidence","status":"not_verified"},
+                    {"kind":"other_customer_outcomes","status":"unknown"}]}
+
+
+def read_local_product_diff(workspace, approval_owner, request):
+    """Authenticate in the ordinary owner dispatcher before invoking."""
+    unavailable={"state":"unavailable"}
+    if type(request) is not dict or set(request)!={"product","draft","case_id","revision","receipt"}:
+        return unavailable
+    current=draft_action(workspace,"read_draft",request)
+    if current.get("state")!="saved_case":
+        return unavailable
+    now=approval_owner.clock() if approval_owner.clock is not None else datetime.now(timezone.utc)
+    if not isinstance(now,datetime) or now.tzinfo is None:
+        return unavailable
+    utc=now.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+    accepted=approval_owner("read_baseline",{
+        "product":request["product"],"case_id":request["case_id"],"recorded_at":utc,"effective_at":utc,
+    })
+    if draft_action(workspace,"read_draft",request)!=current:
+        return unavailable
+    return compare_local_product_diff(accepted,current)

@@ -48,3 +48,5 @@
 .saved-case-artifact h5 { margin-block: var(--space-2); font-size: 1rem; }
 .saved-case-artifact h6 { margin-block: var(--space-3) var(--space-1); font-size: inherit; }
 .saved-case-artifact pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.saved-case-review__case-header[hidden], .saved-case-review__case-comparison[hidden] { display: none; }

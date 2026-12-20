@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
@@ -27,13 +27,16 @@ from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
 from engine.python.approval_owner import ApprovalOwner
+from engine.python.local_product_diff import read_local_product_diff
 from engine.python.overview_api import action as overview
 request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
 if operation == 'read_attention' and data is None:
     result = read_unchecked()
-elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline'):
+elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation == 'read_local_product_diff':
+    result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data)
 elif operation == 'read_overview':
     result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
@@ -838,6 +841,10 @@ try{
     await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
     await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
     await button('Read case and citation').click();
+    await button('Compare with approved baseline').click();
+    await visible(page.getByText('No current approved baseline could be compared with this saved case.',{exact:true}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Compare with approved baseline');
     await button('Prepare a baseline').click();
     const form=page.locator('.baseline-owner-review');
     const protections=form.getByRole('group',{name:'What must stay true',exact:true});
@@ -877,7 +884,44 @@ try{
     assert.deepEqual(read.selection.metadata.questions,{state:'unknown',items:[]});
     assert.equal(read.selection.basis.pins[0].reference,correction);
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    await button('Back to comparison').click();
+    await button('Approval history').click();
+    await visible(page.getByRole('heading',{name:'Approved baseline 1',exact:true}));
+    await button('Show receipt for baseline 1').click();
+    await visible(page.getByText(result.answer.receipt,{exact:true}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Approval history');
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+
     console.log('Ordinary browser approval: no journal before explicit approval, exact evidence/protection, lost reply reused one receipt, durable read.');
+    await button('Compare with approved baseline').click();
+    await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
+    await page.keyboard.press('Escape');
+    await button('Return to draft').click();
+    await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Guests can comment and react without a paid editor seat.');
+    await button('Save draft').click();
+    await visible(page.getByText('Revision 2',{exact:true}));
+    await button('Review saved case').click();
+    await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
+    await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
+    await button('Read case and citation').click();
+    await button('Compare with approved baseline').click();
+    await visible(page.getByText('The proposed outcome changes. The draft keeps the recorded condition.',{exact:true}));
+    const diff=page.locator('.approved-diff');
+    assert.equal(await page.locator('.saved-case-review__case-comparison').isVisible(),false,'comparison keeps one task visible');
+    await visible(diff.getByText('Guest comments without a paid editor seat.',{exact:true}));
+    await visible(diff.getByText('Guests can comment and react without a paid editor seat.',{exact:true}));
+    await visible(diff.getByText('Existing paid editors keep access.',{exact:true}));
+    await visible(diff.getByText('Whether the proposal preserves these outcomes is unverified.',{exact:true}));
+    await visible(diff.getByText('Other customer outcomes have not been classified.',{exact:true}));
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Compare with approved baseline');
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+    assert.equal(engine('read_baseline',{product:saved.product,case_id:saved.body.cases[0].id,
+      recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
+    console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
