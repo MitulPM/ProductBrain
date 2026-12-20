@@ -74,6 +74,15 @@ class Relations:
                                   WHERE product=? AND identity=? AND revision=?""",
                                (_key(product), *_endpoint(endpoint))).fetchone()
 
+    def node_scope(self, product, endpoint):
+        """Read exact scoped membership from the existing relation node."""
+        return self._node_scope(product, endpoint)
+
+    def generation(self, product):
+        """Index-backed immutable edge high-water mark for one product."""
+        return self.db.execute("SELECT coalesce(max(seq),0) FROM relation_edges WHERE product=?",
+                               (_key(product),)).fetchone()[0]
+
     def link(self, product, edge, source, target, predicate, evidence):
         if predicate not in PREDICATES or source == target:
             raise ValueError("Use a known relationship and two distinct exact endpoints.")
@@ -108,8 +117,7 @@ class Relations:
             raise ValueError("A bounded directed relationship query is required.")
         if not enabled:
             return {"state":"expansion_off","edges":[],"next":None,"snapshot":None}
-        known = self.db.execute("SELECT coalesce(max(seq),0) FROM relation_edges WHERE product=?",
-                                (product,)).fetchone()[0]
+        known = self.generation(product)
         if snapshot is None:
             snapshot = after.snapshot if isinstance(after,Cursor) else known
         if type(snapshot) is not int or not 0 <= snapshot <= known:

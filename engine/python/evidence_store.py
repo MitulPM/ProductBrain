@@ -137,6 +137,19 @@ class EvidenceStore:
             raise MissingRevision("The exact cited revision is not available in this product.")
         return row
 
+    def byte_length(self, product, reference):
+        """Size preflight only; passage() must still verify exact bytes."""
+        _product(product)
+        if not isinstance(reference, str) or (match := _VERSION.fullmatch(reference)) is None:
+            raise InvalidLocator("Use an exact version#text reference.")
+        result = self._db.execute(
+            "SELECT length(raw) FROM evidence_revisions WHERE product=? AND revision=?",
+            (product, match[1]),
+        ).fetchone()
+        if result is None:
+            raise MissingRevision("The exact cited revision is not available in this product.")
+        return result[0]
+
     def passage(self, product, reference, start_line=None, end_line=None):
         source, caption, raw, digest, encoding, offsets = self._row(product, reference)
         if not isinstance(raw, bytes) or encoding != "utf-8" or sha256(raw).hexdigest() != digest:
