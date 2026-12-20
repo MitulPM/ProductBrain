@@ -86,7 +86,7 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
         {problem&&<p role="alert" ref={error} tabIndex={-1} id={panelId+'-error'}>{problem.message}</p>}
         {fields.map(([key,label])=><fieldset key={key}>
           <legend>{label}</legend>
-          <label>What is recorded<select aria-invalid={problem?.field===key||undefined}
+          <label>What is recorded<select aria-label={'What is recorded: '+label} aria-invalid={problem?.field===key||undefined}
             aria-describedby={problem?.field===key?panelId+'-error':undefined}
             value={form[key].kind} onChange={event=>update({[key]:{...form[key],kind:event.target.value as OwnerBaselineForm[typeof key]['kind']}})}>
             <option value="">Choose what you know</option>
@@ -99,11 +99,11 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
         </fieldset>)}
         <fieldset>
           <legend>When this baseline applies</legend>
-          <label>Applies from (UTC)<input type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.startDate}
+          <label>Applies from (UTC)<input aria-label="Applies from (UTC)" type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.startDate}
             aria-invalid={problem?.field==='starts'||undefined}
             aria-describedby={problem?.field==='starts'?panelId+'-error':undefined}
             onChange={event=>update({startDate:event.target.value})} /></label>
-          <label>Stops applying<select value={form.ends} aria-invalid={problem?.field==='ends'||undefined}
+          <label>Stops applying<select aria-label="Stops applying" value={form.ends} aria-invalid={problem?.field==='ends'||undefined}
             aria-describedby={problem?.field==='ends'?panelId+'-error':undefined}
             onChange={event=>update({ends:event.target.value as OwnerBaselineForm['ends']})}>
             <option value="">Choose an end</option>

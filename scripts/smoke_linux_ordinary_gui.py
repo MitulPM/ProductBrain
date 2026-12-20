@@ -407,15 +407,31 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
         window,keyboard=enter(ui,process)
         def doc():
             return ui.document(window)
+        combo_roles={"combo box","popup button"}
         def combos(label):
             root=doc()
-            return [node for node in ui.nodes(root) if node.getRoleName() in {"combo box","popup button"}
-                    and ui.label(node)==label and ui.has(node,api.STATE_VISIBLE)] if root else []
+            return [node for node in ui.nodes(root) if node.getRoleName() in combo_roles
+                    and ui.label(node)==label and all(ui.has(node,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if root else []
         def select_item(label,index,count,initial):
             def locate():
                 candidates=combos(label)
                 return candidates[index] if len(candidates)==count else None
-            ui.tab_to(process,window,keyboard,locate,label)
+            try:
+                ui.tab_to(process,window,keyboard,locate,label,required=True)
+            except (Failed,Unsupported):
+                root=doc()
+                if root is not None:
+                    named={}
+                    combo_names={"empty":0,"exact":0,"other":0}
+                    for node in ui.nodes(root):
+                        role,caption=node.getRoleName(),ui.label(node)
+                        if caption==label:
+                            named[role]=named.get(role,0)+1
+                        if role in combo_roles:
+                            combo_names["empty" if not caption else "exact" if caption==label else "other"]+=1
+                    print(f"Known baseline field {label!r}: exact-name roles={named}; combo-name counts={combo_names}",flush=True)
+                raise
             keyboard.key("space")
             keyboard.key(initial)
             keyboard.key("Return")
@@ -431,8 +447,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
         ui.activate(process,window,keyboard,"Read case and citation")
         ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
         ui.activate(process,window,keyboard,"Prepare a baseline")
-        for index,initial in enumerate(("w","n","u")):
-            select_item("What is recorded",index,3,initial)
+        for label,initial in (("What must stay true","w"),("Who or what is excluded","n"),("Unresolved questions","u")):
+            select_item("What is recorded: "+label,0,1,initial)
         protection="Paid editors keep existing access."
         ui.fill(process,window,keyboard,"What must stay true",protection,
                 authorized_values={"What must stay true":protection})

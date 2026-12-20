@@ -324,11 +324,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     {!preview&&!stale&&<form onSubmit={event=>{event.preventDefault();void review();}}>
       <fieldset disabled={pending}>
         <legend>Case and evidence</legend>
-        <label>Saved case<select ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
+        <label>Saved case<select aria-label="Saved case" ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
           <option value="" disabled>Choose a case</option>
           {basis.body.cases.map((row,index)=><option key={row.id} value={row.id}>{row.name ? (basis.body.cases.some(other=>other.id!==row.id&&other.name===row.name) ? `${row.name} · Case ${index+1}` : row.name) : `Case ${index+1}`}</option>)}
         </select></label>
-        <label>Exact citation<input maxLength={37} value={citation}
+        <label>Exact citation<input aria-label="Exact citation" maxLength={37} value={citation}
           onChange={event=>{clear();setSourceId(undefined);setCitation(event.target.value);}} placeholder="version#text" /></label>
         {sourceId&&<p>Editing the citation or range starts a fresh exact lookup.</p>}
         <div className="evidence-range">
