@@ -33,3 +33,9 @@
 .explorer-proof { padding: .8rem 0; background: transparent; }
 .explorer-proof pre { max-block-size: 20rem; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap; border: 1px solid var(--rule, currentColor); padding: .65rem; }
 .explorer-summary[hidden], .explorer-detail[hidden] { display: none; }
+
+.explorer-correction { margin-block: var(--space-4,1rem); padding-block-start: var(--space-3,.75rem); border-block-start: 1px solid var(--rule); }
+.explorer-correction label { display: grid; gap: var(--space-2,.5rem); }
+.explorer-correction textarea { inline-size: min(100%, 34rem); max-inline-size: 100%; }
+.explorer-correction button + button { margin-inline-start: var(--space-2,.5rem); }
+.explorer-correction__draft { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -20,3 +20,6 @@ Paper & Iris II bundles Latin variable weights for Geist and Newsreader
 from @fontsource-variable/geist and @fontsource-variable/newsreader
 version 5.3.1. See Geist-OFL.txt and Newsreader-OFL.txt. System fonts
 and the existing local fallback remain in the text stack for other glyphs.
+
+Product explorer bundles @tanstack/react-table and @tanstack/table-core
+8.21.3 under the MIT license. See TanStack-Table-MIT.txt.

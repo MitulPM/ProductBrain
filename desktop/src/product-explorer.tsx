@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { functionalUpdate, useReactTable } from '@tanstack/react-table';
+import { ProductCorrection } from './product-explorer-correction';
+import { productTableOptions, readProductSort, readProductFilters, controlledProductSort, controlledProductFilters } from './product-explorer-table';
 import { invoke } from '@tauri-apps/api/core';
 import { createProductIndex, emptyFilters, perspectives, productSummary, rowsFromDimensions } from './product-explorer-index';
-import type { Dimensions, Filters, ProductRecord, Proof, Sort } from './product-explorer-index';
+import type { Dimensions, Filters, IndexedRow, ProductRecord, Proof, Sort } from './product-explorer-index';
 import './product-explorer.css';
 import { FeatureDetail } from './feature-detail';
 import { exactScopedFeature, fromScopedOverview } from './feature-detail-model';
 
 type Overview = { state: 'overview'; scope: string; request: string; product: string; dimensions: Dimensions };
 type Candidate = Omit<Overview, 'request' | 'state'> & { revision?: string };
-type Correction = { product: string; id: string; revision: string; text: string };
 type SourceReply = { state:'passage'; passage:{ reference:string; caption:string; bytes:string } } | { state:string };
 type Props = {
   scope?: string;
@@ -16,13 +18,14 @@ type Props = {
   load?: (scope: string) => Promise<Candidate>;
   onClose: () => void;
   onSource?: (record: ProductRecord, proof: Proof) => void;
-  proposeCorrection?: (correction: Correction) => Promise<boolean>;
+  useNativeList?: boolean;
   initialFilters?: Partial<Filters>;
   initialFeature?: { id:string; revision?:string };
   useFeatureView?: boolean;
 };
 const basisLabels = { observed:'Observed', intended:'Approved intent', implemented:'Implemented', verified:'Verified', measured:'Measured' };
 const proofStates: Record<string,string> = { stale:'Out of date', conflicting:'Conflicting', inapplicable:'Not applicable' };
+const noRows: IndexedRow[] = [];
 const sortOptions: [Sort,string][] = [['name-a-z','Name A–Z'],['name-z-a','Name Z–A'],['type','Type, then name']];
 const kind = (value: string) => value.replaceAll('_', ' ');
 function candidateKey(value: Candidate) {
@@ -44,14 +47,14 @@ export function ProductExplorer(props: Props) {
 }
 
 function ProductWorkspace({
-  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, proposeCorrection, initialFilters, initialFeature, useFeatureView = true,
+  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, useNativeList = false, initialFilters, initialFeature, useFeatureView = true,
 }: Props) {
   const [snapshot, setSnapshot] = useState<Candidate | null>(null);
   const [waiting, setWaiting] = useState<Candidate | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState(initialFilters ? 'index' : 'overview');
+  const [mode, setMode] = useState(initialFilters || useNativeList ? 'index' : 'overview');
   const [draftFilters, setDraftFilters] = useState<Filters>({...emptyFilters, ...initialFilters});
   const [filters, setFilters] = useState<Filters>({...emptyFilters, ...initialFilters});
   const [sort, setSort] = useState<Sort>('name-a-z');
@@ -59,9 +62,6 @@ function ProductWorkspace({
   const [selected, setSelected] = useState<ProductRecord | null>(null);
   const [legacyFeature, setLegacyFeature] = useState(false);
   const [last, setLast] = useState<string | null>(null);
-  const [correction, setCorrection] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
   const [sourcePanel, setSourcePanel] = useState<{ref:string; text?:string; caption?:string; missing?:boolean} | null>(null);
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const sourceReturn = useRef<HTMLButtonElement>(null);
@@ -94,17 +94,27 @@ function ProductWorkspace({
   const index = useMemo(() => snapshot ? createProductIndex(rowsFromDimensions(snapshot.dimensions), candidateKey(snapshot)) : null, [snapshot]);
   const summary = useMemo(() => snapshot ? productSummary(snapshot.dimensions) : [], [snapshot]);
   const page = useMemo(() => index?.read(filters, sort, pages[pages.length - 1]), [index, filters, sort, pages]);
-  const activeRows = page?.state === 'page' ? page.rows : [];
+  const activeRows = page?.state === 'page' ? page.rows : noRows;
+  const sorting = controlledProductSort(sort);
+  const columnFilters = controlledProductFilters(filters);
+  const table = useReactTable(productTableOptions(activeRows, sorting, columnFilters, updater=>{
+    const next = readProductSort(functionalUpdate(updater, sorting));
+    if (next !== sort) { setSort(next); setPages([null]); setLast(null); }
+  }, updater=>{
+    setFilters(readProductFilters(functionalUpdate(updater, columnFilters)));
+    setPages([null]); setLast(null);
+  }));
+  const renderedRows = useNativeList ? activeRows : table.getRowModel().rows.map(row=>row.original);
   const next = page?.state === 'page' ? page.next : null;
 
   function show(record: ProductRecord, trigger: HTMLButtonElement) {
     origin.current = trigger;
-    setLast(record.id); setSelected(record); setLegacyFeature(false); setCorrection(null); setMessage('');
+    setLast(record.id); setSelected(record); setLegacyFeature(false);
   }
 
   function back() {
     if (initialFeature) { onClose(); return; }
-    setSelected(null); setCorrection(null); setMessage('');
+    setSelected(null);
     requestAnimationFrame(() => {
       const original = origin.current;
       const fallback = [...(results.current?.querySelectorAll('button') ?? [])].find(row => row.dataset.identity === last);
@@ -168,27 +178,19 @@ function ProductWorkspace({
       onClick={event => void inspectSource(record, proof, event.currentTarget)}>Source: {proof.ref}</button>;
   }
 
-  async function saveCorrection() {
-    if (!snapshot || !selected || !correction?.trim() || !proposeCorrection || saving) return;
-    setSaving(true); setMessage('');
-    try {
-      const ok = await proposeCorrection({ product: snapshot.product, id: selected.id, revision: selected.revision, text: correction.trim() });
-      if (!mounted.current) return;
-      if (ok) setCorrection(null);
-      setMessage(ok ? 'Correction proposed. The product record is unchanged.' : 'Couldn’t save the proposal. Your text is still here.');
-    } catch { if (mounted.current) setMessage('Couldn’t save the proposal. Your text is still here.'); }
-    finally { if (mounted.current) setSaving(false); }
-  }
-
   const feature = snapshot && selected && !legacyFeature && useFeatureView
     ? fromScopedOverview(selected, snapshot.product) : null;
   if (snapshot && initialFeature && !selected) return <section aria-label="Requested feature">
     <p role="status">This exact feature is unavailable. No other record was opened.</p>
     <button type="button" className="quiet" onClick={onClose}>Return to previous view</button>
   </section>;
+  const correction = snapshot && selected ? <ProductCorrection
+    key={JSON.stringify([snapshot.product,selected.id,selected.revision])}
+    product={snapshot.product} id={selected.id} revision={selected.revision} /> : null;
   if (feature) return <div className="pb-product-explorer">
     <FeatureDetail view={feature} readExact={()=>null} prepareWhatIf={()=>{}}
       onBack={back}/>
+    {correction}
     <button type="button" className="quiet" onClick={()=>setLegacyFeature(true)}>Open original product record</button>
   </div>;
   const title = selected ? selected.label : mode === 'overview' ? 'Product overview' : 'Browse product records';
@@ -229,7 +231,7 @@ function ProductWorkspace({
 
     {snapshot && mode === 'index' && !selected && <>
       <form className="explorer-filter" onSubmit={event => {
-        event.preventDefault(); setFilters(draftFilters); setPages([null]); setLast(null);
+        event.preventDefault(); table.setColumnFilters(controlledProductFilters(draftFilters));
       }}>
         <label>Search<input value={draftFilters.query} onChange={e => setDraftFilters({...draftFilters, query:e.target.value})}
           placeholder="Name or alias" maxLength={160} /></label>
@@ -244,10 +246,10 @@ function ProductWorkspace({
         </select></label>}
         <button type="submit" className="quiet" disabled={busy || !!waiting}>Apply filters</button>
         <button type="button" className="quiet" disabled={busy || !!waiting}
-          onClick={() => { setDraftFilters(emptyFilters); setFilters(emptyFilters); setPages([null]); setLast(null); }}>Reset filters</button>
+          onClick={() => { setDraftFilters(emptyFilters); table.setColumnFilters([]); }}>Reset filters</button>
       </form>
       <div className="explorer-toolbar">
-        <label>Sort<select value={sort} onChange={e => { setSort(e.target.value as Sort); setPages([null]); setLast(null); }}
+        <label>Sort<select value={sort} onChange={e => { table.setSorting(controlledProductSort(e.target.value as Sort)); }}
           disabled={busy || !!waiting}>
           {sortOptions.map(([id, label]) => <option value={id} key={id}>{label}</option>)}
         </select></label>
@@ -255,7 +257,7 @@ function ProductWorkspace({
           {(Object.keys(filters) as (keyof Filters)[]).filter(key => filters[key]).map(key =>
             <button type="button" className="quiet" key={key} disabled={busy || !!waiting} aria-label={`Remove ${key} filter: ${filters[key]}`}
               onClick={() => {
-                setDraftFilters({...draftFilters, [key]:''}); setFilters({...filters, [key]:''}); setPages([null]); setLast(null);
+                setDraftFilters({...draftFilters, [key]:''}); table.setColumnFilters(controlledProductFilters({...filters, [key]:''}));
               }}>{filters[key]} ×</button>)}
         </div>
       </div>
@@ -266,8 +268,8 @@ function ProductWorkspace({
       <div ref={results} tabIndex={-1} aria-label="Product search results" className="explorer-results">
         <p role="status">{busy ? 'Checking for changed records…' : !activeRows.length ? 'No records match these filters.'
           : `Page ${pages.length} · ${activeRows.length} records${next ? ' · more results available' : ''}`}</p>
-        <ul className="explorer-records">
-          {activeRows.map(({record, match}) => <li key={record.id}>
+        <ul className="explorer-records" data-product-renderer={useNativeList ? 'native-list' : 'tanstack-table'}>
+          {renderedRows.map(({record, match}) => <li key={record.id}>
             <button type="button" data-identity={record.id} className="quiet" aria-current={last === record.id || undefined}
               disabled={busy || !!waiting} onClick={event => show(record, event.currentTarget)}>
               <strong>{record.label}</strong>
@@ -282,9 +284,9 @@ function ProductWorkspace({
         <button type="button" className="quiet" disabled={!next || busy || !!waiting}
           onClick={() => { if (next) void move([...pages, next]); }}>Next page</button>
       </nav>
-      <button type="button" className="quiet" disabled={busy} onClick={() => {
+      {!useNativeList && <button type="button" className="quiet" disabled={busy} onClick={() => {
         setMode('overview'); requestAnimationFrame(() => browse.current?.focus());
-      }}>Back to overview</button>
+      }}>Back to overview</button>}
     </>}
 
     {snapshot && selected && <article className="explorer-detail" hidden={!!sourcePanel}>
@@ -295,16 +297,8 @@ function ProductWorkspace({
           <div key={proof.ref + i}><p>{proof.text}</p>{proofStates[proof.state] && <small>{proofStates[proof.state]}</small>}{source(selected, proof)}</div>)
           : 'Not recorded.'}</dd>
       </div>)}</dl>
-      {proposeCorrection && (correction === null
-        ? <button type="button" className="quiet" onClick={() => setCorrection('')}>Propose a correction</button>
-        : <form onSubmit={event => { event.preventDefault(); void saveCorrection(); }}>
-          <label>Proposed correction<textarea value={correction} maxLength={2000} rows={3} required
-            onChange={e => setCorrection(e.target.value)} /></label>
-          <button type="submit" disabled={saving || !correction.trim()}>Save proposal for review</button>
-          <button type="button" className="quiet" disabled={saving} onClick={() => setCorrection(null)}>Cancel</button>
-        </form>)}
-      {message && <p role="status">{message}</p>}
-      <button type="button" className="quiet" disabled={saving} onClick={back}>Back to {mode === 'overview' ? 'overview' : 'results'}</button>
+      {correction}
+      <button type="button" className="quiet" onClick={back}>Back to {mode === 'overview' ? 'overview' : 'results'}</button>
     </article>}
     {!selected && !sourcePanel && <button type="button" className="quiet" disabled={busy} onClick={onClose}>Return to workspace</button>}
   </section>;

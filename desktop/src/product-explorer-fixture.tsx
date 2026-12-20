@@ -72,10 +72,21 @@ async function replay() {
     const ids = [...document.querySelectorAll<HTMLButtonElement>('.explorer-records button')].map(row => row.dataset.identity);
     const scoped = ids.length === 24 && new Set(ids).size === 24 && ids.every((id,i) => id === name(9951-2*i))
       && firstRow()?.textContent?.includes('Alias: Starter');
+    const usesTable=document.querySelector('.explorer-records')?.getAttribute('data-product-renderer')==='tanstack-table';
     step = 'record-back-focus';
     firstRow()?.click();
     await until(() => document.activeElement?.id === 'pb-product-title'
       && document.activeElement.textContent === 'Atlas 09951' && document.querySelector('.explorer-detail')?.textContent?.includes('Revision r1'));
+    (await until(() => button('Draft a correction'))).click();
+    const draft=await until(()=>document.querySelector<HTMLTextAreaElement>('.explorer-correction textarea'));
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')?.set?.call(draft,'Clarify the proposed limit.');
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+    (await until(()=>button('Preview correction'))).click();
+    const preview=await until(()=>document.querySelector('.explorer-correction')?.textContent?.includes('Not saved or submitted.'));
+    const correction=preview&&document.querySelector('.explorer-correction__draft')?.textContent==='Clarify the proposed limit.'
+      && document.querySelector('.explorer-detail')?.textContent?.includes('Revision r1')
+      && !button('Save proposal for review');
+    (await until(()=>button('Discard draft'))).click();
     (await until(() => button('Back to results'))).click();
     const focus = await until(() => activeRow() === '09951' && status().includes('Page 2')
       && document.activeElement?.getAttribute('aria-current') === 'true');
@@ -90,7 +101,7 @@ async function replay() {
       && document.querySelector<HTMLSelectElement>('.explorer-toolbar select')?.value === 'name-z-a'
       && document.querySelector<HTMLInputElement>('.explorer-filter input')?.value === 'Starter'
       && document.querySelectorAll<HTMLSelectElement>('.explorer-filter select')[1]?.value === 'pilot' && reads >= 3;
-    return { verified:!!(sparseSafe && scoped && focus && rebase), step, sparseSafe, scoped:!!scoped, focus, rebase };
+    return { verified:!!(sparseSafe && scoped && focus && rebase && usesTable && correction), step, sparseSafe, scoped:!!scoped, focus, rebase, usesTable, correction };
   } catch { return {verified:false, step, sparseSafe:false, scoped:false, focus:false, rebase:false}; }
 }
 
