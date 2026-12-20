@@ -1,0 +1,67 @@
+@font-face { font-family: Geist; src: url("./assets/geist-latin-wght.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: Newsreader; src: url("./assets/newsreader-latin-wght.woff2") format("woff2"); font-weight: 200 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "ProductBrain Sans"; src: url("./assets/productbrain-sans.woff") format("woff"); font-weight: 400; font-style: normal; font-display: swap; }
+
+:root, [data-paper-theme="light"] {
+  color-scheme: light;
+  --color-canvas: #f8f7f3;
+  --color-surface: #fffefa;
+  --color-ink: #23212a;
+  --color-muted: #605b6b;
+  --color-line: #ddd8e3;
+  --color-control: #8e879b;
+  --color-accent: #5334a8;
+  --color-accent-ink: #fff;
+  --color-accent-wash: #eee8fa;
+  --color-good: #146247;
+  --color-warning: #784411;
+  --color-danger: #a22736;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-paper-theme="light"]) { color-scheme: dark; --color-canvas: #19171e; --color-surface: #24212c; --color-ink: #f4eef8; --color-muted: #c4bacd; --color-line: #474151; --color-control: #9588a5; --color-accent: #c8b6fb; --color-accent-ink: #251641; --color-accent-wash: #342854; --color-good: #86d6b1; --color-warning: #f4bd81; --color-danger: #ffa3ac; }
+}
+[data-paper-theme="dark"] { color-scheme: dark; --color-canvas: #19171e; --color-surface: #24212c; --color-ink: #f4eef8; --color-muted: #c4bacd; --color-line: #474151; --color-control: #9588a5; --color-accent: #c8b6fb; --color-accent-ink: #251641; --color-accent-wash: #342854; --color-good: #86d6b1; --color-warning: #f4bd81; --color-danger: #ffa3ac; }
+:root, [data-paper-theme] {
+  --paper: var(--color-canvas);
+  --panel: var(--color-surface);
+  --ink: var(--color-ink);
+  --muted: var(--color-muted);
+  --iris: var(--color-accent);
+  --rule: var(--color-line);
+  --button: var(--color-accent-ink);
+  --font-reading: Geist, "ProductBrain Sans", system-ui, sans-serif;
+  --font-title: Newsreader, Georgia, serif;
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --radius-control: .375rem;
+  --radius-panel: .75rem;
+  --motion-hover: 90ms;
+  --motion-select: 150ms;
+}
+:root { font: 1rem/1.5 var(--font-reading); color: var(--ink); background: var(--paper); scrollbar-gutter: stable; }
+*, *::before, *::after { box-sizing: border-box; }
+:focus-visible { outline: 2px solid var(--iris); outline-offset: .2rem; }
+@media (prefers-reduced-motion: reduce) {
+  :root, [data-paper-theme] { --motion-hover: 0ms; --motion-select: 0ms; }
+  *, *::before, *::after { scroll-behavior: auto !important; }
+}
+@media (forced-colors: active) {
+  :root, [data-paper-theme] {
+    --color-canvas: Canvas; --color-surface: Canvas; --color-ink: CanvasText;
+    --color-muted: CanvasText; --color-line: GrayText; --color-control: ButtonText;
+    --color-accent: LinkText; --color-accent-ink: Canvas; --color-accent-wash: Canvas;
+    --color-good: CanvasText; --color-warning: CanvasText; --color-danger: CanvasText;
+  }
+  :focus-visible { outline: 2px solid Highlight; }
+  .welcome-option:has(:checked) { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+.pb-state { display: inline-flex; align-items: baseline; column-gap: .35rem; color: var(--ink); font-weight: 650; }
+.pb-state::before { content: ""; inline-size: .4rem; block-size: .4rem; border: 1.5px solid currentColor; border-radius: 50%; flex: none; }
+.pb-state--caution { color: var(--color-warning); }
+.pb-state--confirmed { color: var(--color-good); }
+.pb-state--danger { color: var(--color-danger); }

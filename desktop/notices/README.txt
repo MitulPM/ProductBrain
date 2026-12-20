@@ -15,3 +15,8 @@ upstream source notices, see the repository lockfiles and:
   https://pyinstaller.org/en/stable/license.html
 
 This notice is for engineering use; it is not a completed release audit.
+
+Paper & Iris II bundles Latin variable weights for Geist and Newsreader
+from @fontsource-variable/geist and @fontsource-variable/newsreader
+version 5.3.1. See Geist-OFL.txt and Newsreader-OFL.txt. System fonts
+and the existing local fallback remain in the text stack for other glyphs.

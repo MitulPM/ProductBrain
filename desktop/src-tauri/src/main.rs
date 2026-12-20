@@ -234,10 +234,13 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                           const back = button('Back');
                           if (visible && back) back.click();
                           requestAnimationFrame(async () => {
-                            const faces = await document.fonts.load('16px "ProductBrain Sans"').catch(() => []);
+                            const faces = await Promise.all([
+                              document.fonts.load('16px Geist'),
+                              document.fonts.load('24px Newsreader')
+                            ]).catch(() => []);
                             window.__TAURI_INTERNALS__.invoke('sample_observed', {
                               visible, returned: !!button('Continue'),
-                              localFont: faces.length === 1 && faces[0].status === 'loaded'
+                              localFont: faces.length === 2 && faces.every(group => group.length > 0 && group.every(face => face.status === 'loaded'))
                             });
                           });
                         });
