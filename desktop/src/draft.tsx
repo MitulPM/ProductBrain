@@ -134,16 +134,21 @@ export function DraftEditor({ evidenceLibrary = false, visible = true }: { evide
   }, [reviewOpen]);
 
   useEffect(() => {
-    if (window.location.hash !== '#draft-read-first-canvas-smoke') return;
-    let active = true;
-    void invoke<boolean>('read_first_canvas_probe').then(allowed => {
-      if (allowed && active) {
-        canvasFixtureFail.current = true;
-        setReadFirst(true);
-        setCanvasSmoke(true);
-      }
-    }).catch(() => {});
-    return () => { active = false; };
+    let active = true, requested = false;
+    const checkFixture = () => {
+      if (requested || window.location.hash !== '#draft-read-first-canvas-smoke') return;
+      requested = true;
+      void invoke<boolean>('read_first_canvas_probe').then(allowed => {
+        if (allowed && active) {
+          canvasFixtureFail.current = true;
+          setReadFirst(true);
+          setCanvasSmoke(true);
+        }
+      }).catch(() => {});
+    };
+    checkFixture();
+    window.addEventListener('hashchange',checkFixture);
+    return () => { active = false; window.removeEventListener('hashchange',checkFixture); };
   }, []);
   useEffect(() => {
     if (canvasSmoke && draft && draftRoot.current && !canvasReplayStarted.current) {

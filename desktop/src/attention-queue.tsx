@@ -49,7 +49,7 @@ export function AttentionQueue({ value, preview, onReview, onDefer, onEvidence, 
   const last = value.last_verified === null ? null : timestamp(value.last_verified);
   return <div className="attention-queue" aria-labelledby={heading} role="region">
     <header>
-      <h2 id={heading}>Needs your judgment</h2>
+      <h2 id={heading}>{value.work.length>0?'Needs your judgment':'Attention'}</h2>
       {preview && <p>Example workspace</p>}
     </header>
     <div role="status">

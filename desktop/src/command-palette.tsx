@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
 import { formerName, sameScope, searchKey, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
+import { WorkspaceIcon } from './workspace-icons';
 import './command-palette.css';
 
 type Props = {
@@ -98,7 +99,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     : rows.length ? `${rows.length} match${rows.length === 1 ? '' : 'es'}` : 'No matches in this scope.';
   const itemText = (row: ScopedSearchItem) => <>{row.label} · {row.context ?? row.kind}{formerName(row, term) && ' · Former name'}</>;
   return <>
-    <button ref={launcher} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>Search <kbd>Ctrl / ⌘ K</kbd></button>
+    <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" onClick={() => setOpen(true)}><WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd>Ctrl / ⌘ K</kbd></button>
     {open && <dialog ref={dialog} aria-labelledby={heading} className="command-palette" onCancel={event => { event.preventDefault(); if (selected) back(); else close(); }}>
       <h2 id={heading}>Find in ProductBrain</h2><p>{scopeLabel}</p>
       <button type="button" className="quiet" onClick={close}>Close search</button>

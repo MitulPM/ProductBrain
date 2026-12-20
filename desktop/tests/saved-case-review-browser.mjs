@@ -137,6 +137,7 @@ try {
     }
     await page.goto(host+'/index.html');
     await page.getByRole('button',{name:/Open my product/}).click();
+    await page.getByRole('button',{name:'Open decision draft',exact:true}).click();
     await page.getByRole('group',{name:'Working copy',exact:true}).waitFor();
     const originalValues=await page.getByRole('group',{name:'Working copy',exact:true}).locator('input,textarea,select').evaluateAll(fields=>fields.map(field=>field.value));
     await launch();

@@ -59,23 +59,47 @@ function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
 }
 
 function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
-  const [fallback, setFallback] = useState(false);
-  const fallbackButton = useRef<HTMLButtonElement>(null);
-  if (fallback) return <ProductOverview closeLabel="Back to product overview" onClose={() => {
-    setFallback(false);
-    requestAnimationFrame(() => fallbackButton.current?.focus());
-  }} />;
+  const [exploring, setExploring] = useState(false);
+  const [visited, setVisited] = useState(false);
+  const browseButton = useRef<HTMLButtonElement>(null);
   return <>
-    <ProductExplorer expectedProduct={surface.product.product} onClose={surface.goBack} />
-    <button type="button" className="quiet" ref={fallbackButton} onClick={() => setFallback(true)}>Browse source folders and detailed views</button>
+    <div hidden={exploring}>
+      <ProductOverview expectedProduct={surface.product.product} actions={
+        <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
+          setVisited(true); setExploring(true);
+        }}>Browse product items</button>
+      } />
+    </div>
+    {visited && <div hidden={!exploring}>
+      <ProductExplorer expectedProduct={surface.product.product} onClose={() => {
+        setExploring(false);
+        requestAnimationFrame(() => browseButton.current?.focus());
+      }} />
+    </div>}
+  </>;
+}
+
+function LocalHome({surface}: {surface:WorkspaceSurface}) {
+  const inDraft=surface.route.filter==='draft';
+  const [draftVisited,setDraftVisited]=useState(inDraft);
+  const [homeVisited,setHomeVisited]=useState(!inDraft);
+  useEffect(()=>{if(inDraft)setDraftVisited(true);else setHomeVisited(true);},[inDraft]);
+  return <>
+    {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
+    {(homeVisited||!inDraft) && <div hidden={inDraft}>
+      <AttentionHome />
+      <button className="quiet" type="button" onClick={()=>surface.navigate({
+        product:surface.product.product,destination:'home',filter:'draft',
+      })}>Open decision draft</button>
+    </div>}
+    {(draftVisited||inDraft)&&<div hidden={!inDraft}>
+      <DraftEditor evidenceLibrary visible={surface.visible&&inDraft} />
+    </div>}
   </>;
 }
 
 function renderLocalSurface(surface: WorkspaceSurface) {
-  if (surface.route.destination === 'home') return <>
-    {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
-    <AttentionHome /><DraftEditor evidenceLibrary visible={surface.visible} />
-  </>;
+  if (surface.route.destination === 'home') return <LocalHome surface={surface} />;
   if (surface.route.destination === 'product') {
     if (surface.route.object && surface.route.kind === 'feature') {
       return <ProductExplorer expectedProduct={surface.product.product}
@@ -88,12 +112,14 @@ function renderLocalSurface(surface: WorkspaceSurface) {
     : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" visible={surface.visible} />;
 }
 
-export function NativeWorkspaceShell({ enabled = false }: { enabled?: boolean }) {
-  if (shouldUseCompatibilityWorkspace(window.location.hash, enabled)) return <DraftEditor />;
-  return <VerifiedLocalWorkspace />;
+export function NativeWorkspaceShell({ enabled = false, quit }: { enabled?: boolean; quit?:()=>void }) {
+  if (shouldUseCompatibilityWorkspace(window.location.hash, enabled)) return <div className="welcome-shell">
+    <DraftEditor />{quit&&<button type="button" className="quiet" onClick={quit}>Quit</button>}
+  </div>;
+  return <VerifiedLocalWorkspace quit={quit} />;
 }
 
-function VerifiedLocalWorkspace() {
+function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
   const [identity, setIdentity] = useState<{ product: string; revision: number }>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -109,7 +135,7 @@ function VerifiedLocalWorkspace() {
 
   const readProduct = useMemo(() => async (product: string, signal: AbortSignal) => {
     if (signal.aborted || !identity || product !== identity.product) throw new Error('Unverified product');
-    return { product, title: 'Local product', revision: String(identity.revision) };
+    return { product, title: 'Product', revision: String(identity.revision) };
   }, [identity]);
 
   const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
@@ -123,19 +149,23 @@ function VerifiedLocalWorkspace() {
       })),
     ], query);
   }, []);
-  if (failed) return <div>
+  if (failed) return <div className="welcome-shell">
     <p role="status">Couldn’t open the local workspace.</p>
     <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
+    {quit&&<button type="button" className="quiet" onClick={quit}>Quit</button>}
   </div>;
-  if (!identity) return <p role="status">Opening the local workspace…</p>;
+  if (!identity) return <div className="welcome-shell">
+    <p role="status">Opening your workspace…</p>
+    {quit&&<button type="button" className="quiet" onClick={quit}>Quit</button>}
+  </div>;
 
-  return <><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
-    scopeLabel="This local workspace" lookup={lookup} prepare={setPrepared}
-    inspect={row => <p>{row.context}. Open the saved draft in Home to continue.</p>} />
-    {prepared && <aside role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
+  return <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
+    readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Product' }]} quit={quit}
+    search={<CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
+      scopeLabel="Search saved draft names and cases." lookup={lookup} prepare={setPrepared}
+      inspect={row => <p>{row.context}. Open the saved draft in Home to continue.</p>} />}
+    notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
-    <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
-    readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Local product' }]}
     render={renderLocalSurface} settings={openEvidence=>
-      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} />} /></>;
+      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} />} />;
 }

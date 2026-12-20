@@ -33,7 +33,7 @@ const labels: { [key: string]: string } = {
   staged: 'Staged', unchanged: 'Already staged', skipped: 'Skipped: unreadable or changed',
 };
 
-export function SourceDiscovery() {
+export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [results, setResults] = useState<FileRow[]>([]);
   const [status, setStatus] = useState('');
@@ -129,7 +129,7 @@ export function SourceDiscovery() {
 
   const eligible = preview?.files.filter(row => row.state === 'selected').length ?? 0;
   return <div className="source-discovery">
-    {!preview && <button className="quiet" disabled={busy} onClick={() => void choose()}>Preview a source folder</button>}
+    {!preview && <button className={primary?undefined:"quiet"} disabled={busy} onClick={() => void choose()}>Preview a source folder</button>}
     {preview && <>
       <h3>{preview.folder}</h3>
       <p>{eligible} eligible · {preview.files.length - eligible} excluded</p>

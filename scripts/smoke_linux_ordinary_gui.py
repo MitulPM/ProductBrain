@@ -264,6 +264,7 @@ def enter(ui, process):
             "WebKit has no accessible Open my product button", unsupported=True)
     keyboard = ManagedWindow(process)
     ui.activate(process, window, keyboard, "Open my product", prefix=True)
+    ui.activate(process, window, keyboard, "Open decision draft")
     ui.wait(process, lambda: ui.button(window, "Save draft"),
             "Normal workspace launch did not expose the draft editor")
     return window, keyboard
