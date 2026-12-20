@@ -14,7 +14,7 @@ const scopeFor = (group: Group):HistoryScope => ({
   cohort:group === 'general' ? group : 'pilot',authorityEpoch:'history-ui-' + group,
 });
 function request<T>(group: Group, enabled:boolean, operation:string, args:object) {
-  return invoke<T | Denied>('edit_draft',{operation:'history_fixture',
+  return invoke<T | Denied>('edit_draft',{operation:'history_lens_fixture',
     value:{scope:group,enabled,operation,...args}});
 }
 function checked<T extends {scope:HistoryScope}>(reply:T | Denied, scope:HistoryScope, signal?:AbortSignal):T {

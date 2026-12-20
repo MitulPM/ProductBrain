@@ -806,6 +806,7 @@ enum DraftOperation {
     BehaviorFixture,
     #[serde(skip_deserializing)]
     HistoryFixture,
+    HistoryLensFixture,
     #[serde(skip_deserializing)]
     RelationsFixture,
     #[serde(skip_deserializing)]
@@ -910,7 +911,7 @@ fn draft_request(
         DraftOperation::FixtureGrantedRead => "granted_read",
         DraftOperation::JobFixture => "job_fixture",
         DraftOperation::BehaviorFixture => "behavior_fixture",
-        DraftOperation::HistoryFixture => "history_fixture",
+        DraftOperation::HistoryFixture | DraftOperation::HistoryLensFixture => "history_fixture",
         DraftOperation::RelationsFixture => "relations_fixture",
         DraftOperation::ProvenanceFixture => "provenance_fixture",
         DraftOperation::RetrievalFixture => "retrieval_fixture",
@@ -961,9 +962,9 @@ fn draft_request(
 async fn edit_draft(
     app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    if matches!(operation, DraftOperation::HistoryFixture)
-        && value.as_ref().is_some_and(|payload| payload.is_object())
-        && !history_lens_fixture_allowed(&app) {
+    if matches!(operation, DraftOperation::HistoryLensFixture)
+        && (!history_lens_fixture_allowed(&app)
+            || !value.as_ref().is_some_and(|payload| payload.is_object())) {
         return Ok(serde_json::json!({"state":"unavailable"}));
     }
     if matches!(operation, DraftOperation::PrivateAlternativesFixture) && !what_if_fixture_allowed(&app) {
