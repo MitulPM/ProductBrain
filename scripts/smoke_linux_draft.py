@@ -250,6 +250,9 @@ def main(binary):
         navigation = invoke(binary, "workspace-nav-ui")
         assert navigation == {"state":"workspace_nav_ui","verified":True,"step":"return"}, navigation
         print("Installed workspace navigation: two same-name synthetic products kept scope, then selection, focus, scroll and unsaved draft survived return.")
+        attention = invoke(binary, "attention-home-ui")
+        assert attention == {"state":"attention_home_ui","verified":True,"step":"fallback"}, attention
+        print("Installed attention Home: groups, exact citation, stable repeated scan, deferral retained after policy change, and failed coverage keeps saved work.")
         context_cli(binary,root)
         owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
         deadline = monotonic() + 10

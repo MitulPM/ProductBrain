@@ -245,6 +245,26 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if state.draft_smoke == "attention-home-ui" {
+            let script = r#"
+                location.hash = 'draft-attention-home-smoke';
+                const open = setInterval(() => {
+                    const button = [...document.querySelectorAll('button')].find(
+                        b => !b.disabled && (b.dataset.pbOnboarding === 'open' || b.textContent.trim() === 'Continue'));
+                    if (button) { clearInterval(open); button.click(); }
+                }, 35);
+            "#;
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval(script).is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"attention_home_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                    let _ = std::io::stdout().flush();
+                    stop_workspace(&timeout_app);
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
         } else if state.draft_smoke == "workspace-nav-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-workspace-nav-smoke';").is_err() { app.exit(2); }
@@ -591,7 +611,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadOverview, ReadAttention, AttentionFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard, IssueEvidenceGrant, RevokeEvidenceGrant,
     #[serde(skip_deserializing)]
     FixtureGrantedRead,
     #[serde(skip_deserializing)]
@@ -695,6 +715,8 @@ fn draft_request(
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
         DraftOperation::ReadOverview => "read_overview",
+        DraftOperation::ReadAttention => "read_attention",
+        DraftOperation::AttentionFixture => "attention_fixture",
         DraftOperation::ExplorerFixture => "explorer_fixture",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
@@ -752,6 +774,9 @@ fn draft_request(
 async fn edit_draft(
     app: AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
+    if matches!(operation, DraftOperation::AttentionFixture) && !attention_home_fixture_allowed(&app) {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
     if matches!(operation, DraftOperation::ExplorerFixture)
         && (app.state::<LaunchState>().draft_smoke != "overview" || !draft_fixture_enabled(&app)
             || !matches!(value.as_ref().and_then(|v| v.get("kind")).and_then(|v| v.as_str()),
@@ -761,6 +786,23 @@ async fn edit_draft(
     }
     tauri::async_runtime::spawn_blocking(move || draft_request(&app, operation, value).map_err(String::from))
         .await.map_err(|_| "Draft operation could not finish.".to_string())?
+}
+
+fn attention_home_fixture_allowed(app: &AppHandle) -> bool {
+    app.state::<LaunchState>().draft_smoke == "attention-home-ui" && draft_fixture_enabled(app)
+}
+
+#[tauri::command]
+fn attention_home_observed(app: AppHandle, ok: bool, step: String) {
+    if !attention_home_fixture_allowed(&app) { return; }
+    let stage = match step.as_str() {
+        "groups" | "citation" | "defer" | "repeat" | "wake" | "deferral-history" | "fallback" | "exception" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"attention_home_ui","verified":ok,"step":stage}));
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if ok { 0 } else { 1 });
 }
 
 #[tauri::command]
@@ -1316,6 +1358,7 @@ fn main() {
         "--draft-smoke-investigation-ui" => Some("investigation-ui"),
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
+        "--draft-smoke-attention-home-ui" => Some("attention-home-ui"),
         "--draft-smoke-agent-reply" => Some("agent-reply"),
         "--draft-smoke-paired-entrances" => Some("paired-entrances"),
         "--draft-smoke-investigation-replay" => Some("investigation-replay"),
@@ -1345,7 +1388,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

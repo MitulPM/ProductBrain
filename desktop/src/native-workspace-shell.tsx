@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
 import { EvidenceReader } from './evidence';
+import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { exactEvidenceRequest } from './workspace-navigation';
@@ -80,7 +81,7 @@ function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
 }
 
 function renderLocalSurface(surface: WorkspaceSurface) {
-  if (surface.route.destination === 'home') return <DraftEditor />;
+  if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor /></>;
   if (surface.route.destination === 'product') {
     return surface.route.object ? <RequestedProduct surface={surface} /> : <ProductOverview onClose={surface.goBack} />;
   }

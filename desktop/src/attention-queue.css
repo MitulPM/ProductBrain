@@ -1,0 +1,14 @@
+.attention-queue { max-inline-size: 48rem; overflow-wrap: anywhere; }
+.attention-queue h2 { margin-block: 0 .35rem; }
+.attention-queue h3 { margin-block: .2rem; }
+.attention-queue p { margin-block: .25rem .5rem; }
+.attention-queue__meta { color: var(--muted); font-size: .9rem; }
+.attention-queue__return { color: var(--iris); font-weight: 650; }
+.attention-queue__list { list-style: none; padding: 0; margin-block: 1.25rem; }
+.attention-queue__list > li, .attention-queue__deferred {
+  border-block-start: 1px solid var(--rule);
+  padding-block: 1rem;
+}
+.attention-queue summary { padding-block: .7rem; cursor: pointer; }
+.attention-queue summary:focus-visible { outline: 2px solid var(--iris); outline-offset: 3px; }
+.attention-queue__actions { display: flex; gap: .55rem; flex-wrap: wrap; margin-block-start: .65rem; }
