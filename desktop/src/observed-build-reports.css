@@ -1,0 +1,13 @@
+.observed-build-reports {min-inline-size:0;overflow-wrap:anywhere;}
+.observed-build-reports h4 {margin:0;font:550 1.375rem/1.2 var(--font-title);}
+.observed-build-reports__run {border-block-start:1px solid var(--rule);padding-block:var(--space-3);background:transparent;}
+.observed-build-reports__run h5 {margin:0;font-size:1rem;}
+.observed-build-reports__run p,.observed-build-reports__run dt {color:var(--muted);}
+.observed-build-reports__run dl>div {padding-block:var(--space-2);}
+.observed-build-reports__run [data-result] {font-weight:650;}
+.observed-build-reports__run [data-result="mismatch"] {color:var(--color-danger);}
+.observed-build-reports__run dd {margin-inline-start:0;}
+.observed-build-reports__run code {white-space:normal;overflow-wrap:anywhere;user-select:all;}
+
+.draft .observed-build-reports,.draft .observed-build-reports__run {margin-inline:0;padding-inline:0;background:transparent;}
+.observed-build-reports__attention {border-inline-start:2px solid var(--color-danger);padding-inline-start:var(--space-2);}

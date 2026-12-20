@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 from engine.python.approval_owner import ApprovalOwner
+from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_product_diff import read_local_product_diff
@@ -63,6 +64,20 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(fresh("approve_baseline",changed),{"state":"unavailable"})
             self.assertEqual(fresh("approve_baseline",intent),approved)
             self.assertEqual(fresh("read_baseline",{**view,"product":"d"*32}),{"state":"unavailable"})
+            checks=CheckReviewOwner(fresh)
+            check={**fields,"baseline_receipt":approved["receipt"],"expected_comment":True,"expected_seats":10}
+            planned=checks("prepare_build_checks",check)
+            self.assertEqual(planned["state"],"review_required")
+            self.assertFalse((root/"reviewed-checks-v1.sqlite3").exists())
+            sealed={**check,"choice":"approve_checks","attempt":"4"*32,"review_digest":planned["review_digest"]}
+            self.assertEqual(checks("approve_build_checks",{**sealed,"expected_seats":11}),{"state":"unavailable"})
+            self.assertFalse((root/"reviewed-checks-v1.sqlite3").exists())
+            typed=checks("approve_build_checks",sealed)
+            self.assertEqual(typed["expected_seats"],10)
+            self.assertEqual(checks("approve_build_checks",sealed),typed)
+            select_check={**fields,"baseline_receipt":approved["receipt"],"check_receipt":typed["check_receipt"]}
+            self.assertEqual(CheckReviewOwner(owner)("read_build_checks",select_check),typed)
+
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
                 body["cases"][-1]["outcome"]="Guest can view"
                 current=drafts.save(product,saved["draft"],saved["revision"],body)
@@ -90,4 +105,5 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(fresh("read_baseline_history",{**fields,"case_id":"d"*32}),{"state":"unavailable"})
             self.assertEqual((root/"local-approvals-v1.sqlite3").read_bytes(),fingerprint)
 
+            self.assertEqual(checks("read_build_checks",select_check),{"state":"unavailable"})
             self.assertEqual(fresh("recover_baseline_receipt",{**fields,"attempt":intent["attempt"]}),approved)

@@ -6,6 +6,7 @@ import { readExactEvidence } from './evidence';
 import { EvidenceCitationDetails } from './evidence-citation-details';
 import { ApprovedProductDiff } from './approved-product-diff';
 import { BaselineHistory } from './baseline-history';
+import { ReviewBuildExpectations } from './review-build-expectations';
 import { BaselineOwnerReview } from './baseline-owner-review';
 import { BaselineApprovalAction, type BaselineReceipt } from './baseline-approval-action';
 import type { PinnedEvidence } from './read-first-canvas-model';
@@ -159,8 +160,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   useLayoutEffect(()=>{if(!diffOpen&&diffReturn.current){diffReturn.current=false;diffButton.current?.focus();}},[diffOpen]);
   const historyButton=useRef<HTMLButtonElement>(null),historyReturn=useRef(false);
   const [historyOpen,setHistoryOpen]=useState(false);
-  const toolOpen=checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen;
   useLayoutEffect(()=>{if(!historyOpen&&historyReturn.current){historyReturn.current=false;historyButton.current?.focus();}},[historyOpen]);
+  const buildButton=useRef<HTMLButtonElement>(null),buildReturn=useRef(false);
+  const [buildOpen,setBuildOpen]=useState(false);
+  useLayoutEffect(()=>{if(!buildOpen&&buildReturn.current){buildReturn.current=false;buildButton.current?.focus();}},[buildOpen]);
+  const toolOpen=checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
   const request=useRef(0);
   const [selected,setSelected]=useState('');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -179,7 +183,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
-    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false);
+    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -208,7 +212,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     if(baselineBusy)return;
     baselineReturn.current=true;setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setBaselineOpen(false);
   }
-  function clear() {setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setDiffOpen(false);setHistoryOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -355,11 +359,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     {pending&&<p role="status">Checking the saved revision and citation…</p>}
     {message&&<p tabIndex={-1} ref={error} role="alert">{message}</p>}
     {preview&&<section aria-labelledby={id+'-preview'}>
-      <header className="saved-case-review__case-header" hidden={diffOpen||historyOpen}>
+      <header className="saved-case-review__case-header" hidden={diffOpen||historyOpen||buildOpen}>
         <h3 tabIndex={-1} ref={previewHeading} id={id+'-preview'}>{preview.saved.name||'Unnamed case'}</h3>
         <p>Protections and build evidence were not checked.</p>
       </header>
-      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={diffOpen||historyOpen}>
+      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={diffOpen||historyOpen||buildOpen}>
         <div>
           <h4>What the draft says</h4>
           <dl>
@@ -403,6 +407,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
       : historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}
         onClose={()=>{historyReturn.current=true;setHistoryOpen(false);}}/>
+      : buildOpen ? <ReviewBuildExpectations scope={{product:basis.product,case_id:preview.saved.id}}
+        onClose={()=>{buildReturn.current=true;setBuildOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
        artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,
@@ -413,6 +419,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setDiffOpen(true);}}>Compare with approved baseline</button>
           <button type="button" className="quiet" ref={historyButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setHistoryOpen(true);}}>Approval history</button>
+          <button type="button" className="quiet" ref={buildButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBuildOpen(true);}}>Review build expectations</button>
           {!!(preview.saved.name.trim() && preview.saved.condition.trim() && preview.saved.outcome?.trim())&&
             <button type="button" className="quiet" ref={baselineButton} disabled={previousPending}
               onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBaselineOpen(true);}}>Prepare a baseline</button>}

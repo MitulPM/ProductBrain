@@ -31,6 +31,8 @@ if __package__:
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff
+    from .build_report_owner import read_build_reports
+    from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
@@ -62,6 +64,8 @@ else:
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff
+    from build_report_owner import read_build_reports
+    from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
@@ -222,9 +226,15 @@ def run(stream=None, report=None):
                 discovery = Discovery(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
 
+                check_reviews=CheckReviewOwner(approvals)
+
                 def desktop_action(name, payload):
                     if name == "read_local_product_diff":
                         return read_local_product_diff(workspace_root, approvals, payload)
+                    if name=="read_build_verification_history":
+                        return read_build_reports(check_reviews,payload)
+                    if name in check_review_operations:
+                        return check_reviews(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
                     if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source"}:

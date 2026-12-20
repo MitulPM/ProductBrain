@@ -367,7 +367,7 @@ def qualify(api, bus_error, binary, cwd):
 BASELINE_FROM = "2020-01-02T03:04:05Z"
 
 
-def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None):
+def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None, build_results=False):
     """Use only normal UI for approval, real packaged owner for setup/recovery."""
     from base64 import b64encode
     from datetime import datetime, timezone
@@ -558,6 +558,31 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None)
         open_review()
         compare("The proposed outcome changes. The draft keeps the recorded condition.",2,replacement)
         check_history()
+        check_receipt=None
+        if build_results:
+            ui.activate(process,window,keyboard,"Review build expectations")
+            # Closed select navigation already used for the one-case picker.
+            def comment_control():
+                matches=combos("Guest comment outcome")
+                return matches[0] if len(matches)==1 else None
+            ui.tab_to(process,window,keyboard,comment_control,"Guest comment outcome",required=True)
+            keyboard.key("Down")
+            keyboard.key("Tab")
+            ui.fill(process,window,keyboard,"Expected paid seats","10",
+                    authorized_values={"Expected paid seats":"10"})
+            ui.activate(process,window,keyboard,"Review build checks")
+            ui.wait(process,lambda:ui.button(window,"Approve these checks",enabled=True),
+                    "Typed checks were not available for deliberate approval.")
+            if (workspace/"reviewed-checks-v1.sqlite3").exists() or text_node("Checks approved",{"heading"}):
+                raise Failed("The typed checks were recorded before deliberate approval.")
+            ui.activate(process,window,keyboard,"Approve these checks")
+            ui.wait(process,lambda:text_node("Checks approved",{"heading"}),"Explicit typed check approval did not persist.")
+            require_text("A build needs two independent proofs: a comment read-back and a billing record.")
+            ui.activate(process,window,keyboard,"Show check receipt")
+            ui.wait(process,lambda:ui.button(window,"Hide check receipt",enabled=True),"Check receipt disclosure did not expand.")
+            check_receipt=ui.wait(process,receipt_text,"No separate visible check receipt after approval.")
+            if check_receipt==visible:
+                raise Failed("Check receipt was not separate from baseline approval.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after approval returned an error.")
@@ -603,8 +628,110 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None)
                 # The detailed app-server errors/payloads are internal to the disposable process.
                 raise Failed("Same-profile native Codex approval proof could not be established.") from None
             print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS",flush=True)
+        if build_results:
+            check_scope={**scope,"baseline_receipt":visible,"check_receipt":check_receipt}
+            checks=send("read_build_checks",check_scope)
+            if (checks.get("state")!="reviewed_checks" or checks.get("baseline_receipt")!=visible or
+                    checks.get("check_receipt")!=check_receipt or checks.get("expected_comment") is not True or
+                    checks.get("expected_seats")!=10):
+                raise Failed("Cold packaged owner did not match the explicit UI check receipt and inputs.")
+            empty=send("read_build_verification_history",check_scope)
+            if empty.get("state")!="build_reports" or empty.get("runs")!=[]:
+                raise Failed("Approving expected outcomes must not create observed build evidence.")
+    if build_results:
+        from engine.python.approval_owner import ApprovalOwner
+        from engine.python.workspace_ipc import owner_identity
+        from engine.python.workspace_lock import own_workspace
+        from test_observed_guest_billing import run_disposable_canaries
+        # The application and packaged owner have quit. Run only the fixed
+        # independent real-write/readback canary harness in this private lab.
+        # It takes the check receipt we already verified, never values from UI.
+        try:
+            with own_workspace(workspace) as fd:
+                identity=owner_identity(fd)
+                lab=ApprovalOwner(workspace,workspace_identity=identity.workspace,session=identity.incarnation)
+                if lab("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active:
+                    raise Failed("The disposable observer was not bound to the installed approval.")
+                reports=run_disposable_canaries(workspace,lab,scope,check_receipt)
+        except (OSError,ValueError,AssertionError,subprocess.SubprocessError):
+            raise Failed("Independent actual canary observations could not be admitted.") from None
+        def expected_reports(value):
+            by_seats={}
+            if value.get("state")!="build_reports" or len(value.get("runs",[]))!=2:
+                raise Failed("The exact recorded build run pair is missing.")
+            for run in value["runs"]:
+                checks={item["id"]:item for item in run["checks"]}
+                comment,billing=checks["comment"],checks["billing"]
+                seats=billing["observations"][0]["value"]
+                if (comment["status"]!="pass" or comment["observations"][0]["value"] is not True or
+                        billing["status"]!=("mismatch" if seats==11 else "pass") or
+                        run["all_pass"]!=(seats==10) or not re.fullmatch(r"[0-9a-f]{32}",run["receipt"])):
+                    raise Failed("Persisted evidence did not match the independent comment and billing observations.")
+                by_seats[seats]=run
+            if set(by_seats)!={10,11} or by_seats[10]["receipt"]==by_seats[11]["receipt"]:
+                raise Failed("Recorded builds did not preserve distinct actual results and receipts.")
+            return by_seats
+        by_seats=expected_reports(reports)
+        # Real packaged, fresh owner reads identical scoped receipt history.
+        with owner(workspace,runtime) as reopened:
+            recovered=reopened("read_build_verification_history",check_scope)
+            if (expected_reports(recovered)!=by_seats or reopened("read_build_checks",check_scope)!=checks or
+                    reopened("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active or
+                    reopened("read_draft",None)["record"]!=latest):
+                raise Failed("Cold packaged owner changed the baseline, check, observed receipt, or draft.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            open_review()
+            ui.activate(process,window,keyboard,"Review build expectations")
+            ui.wait(process,lambda:ui.button(window,"Show check receipt",enabled=True),
+                    "Saved check did not reopen in the ordinary application.")
+            ui.activate(process,window,keyboard,"Show check receipt")
+            if ui.wait(process,receipt_text,"Reopened application did not expose the saved check receipt.")!=check_receipt:
+                raise Failed("The reopened check receipt differs from the exact approved receipt.")
+            ui.activate(process,window,keyboard,"Open observed build results")
+            ui.wait(process,lambda:text_node("Observed builds",{"heading"}),"Observed builds did not open.")
+            require_text("Results describe the recorded build and environment, not the current deployment.")
+            require_text("One recorded run has a mismatch.")
+            for i,seats in enumerate((11,10),1):
+                title,status=("Mismatch","Mismatch") if seats==11 else ("All checks matched","Matched")
+                heading=ui.wait(process,lambda:text_node(title,{"heading"}),"Expected measured build summary is missing.")
+                block=heading.parent
+                def row_label(expected):
+                    def contents(node):
+                        try:
+                            return " ".join(ui.value(node).split())
+                        except Unsupported:
+                            return ""
+                    for node in ui.nodes(block):
+                        if not ui.has(node,api.STATE_VISIBLE):
+                            continue
+                        if ui.label(node)==expected or contents(node)==expected:
+                            return True
+                        # A WebKit description term/value can preserve markup
+                        # as separate accessible text leaves. Accept only one
+                        # exact joined definition in this named run, not words
+                        # appearing independently in another run or overflow.
+                        if node.getRoleName() in {"description value","definition"}:
+                            leaves=(ui.label(child) or contents(child) for child in ui.nodes(node)
+                                    if child!=node and child.getChildCount()==0 and ui.has(child,api.STATE_VISIBLE))
+                            if " ".join(" ".join(leaves).split())==expected:
+                                return True
+                    return None
+                for statement in ("Matched · Expected Persisted · Observed Persisted",
+                                  f"{status} · Expected 10 · Observed {seats}"):
+                    ui.wait(process,lambda:row_label(statement),"A measured run is missing its exact independent readbacks.")
+                ui.activate(process,window,keyboard,f"Show build details for run {i}")
+                receipt=by_seats[seats]["receipt"]
+                ui.wait(process,lambda:row_label(receipt),"The visible measured build receipt does not match the cold owner.")
+                ui.activate(process,window,keyboard,f"Hide build details for run {i}")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Normal Quit after cold observed reports returned an error.")
+        print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
+    if build_results and codex_executable is not None:
+        print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_BUILD_PASS",flush=True)
 
 
 def main():
@@ -612,7 +739,11 @@ def main():
     parser.add_argument("binary", type=Path)
     parser.add_argument("--baseline-engine", type=Path, help="Optional exact installed owner for unmarked approval scenario.")
     parser.add_argument("--same-profile-codex",type=Path,help="Optional hosted-only native Codex chain sharing the installed owner.")
+    parser.add_argument("--build-results",action="store_true",help="Hosted-only check approval and independent observed canaries.")
     args = parser.parse_args()
+    if args.build_results and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true" or
+            os.environ.get("PB_ORDINARY_BUILD_CHAIN_SMOKE")!="1"):
+        parser.error("Observed builds require the opt-in hosted installed baseline scenario.")
     if args.same_profile_codex and not args.baseline_engine:
         parser.error("The native chain requires the same installed baseline scenario.")
     if (os.environ.get("PB_ORDINARY_GUI_SMOKE") != "1" or not os.environ.get("DISPLAY")
@@ -633,7 +764,7 @@ def main():
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
             qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
-                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None)
+                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results)
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77
