@@ -151,6 +151,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   const baselineHeading=useRef<HTMLHeadingElement>(null);
   const [baselineOpen,setBaselineOpen]=useState(false),[baselineBusy,setBaselineBusy]=useState(false);
   const [baselineReceipt,setBaselineReceipt]=useState<BaselineReceipt>();
+  const [baselineReceiptVisible,setBaselineReceiptVisible]=useState(false);
   const toolOpen=checkOpen||artifactOpen||baselineOpen;
   const request=useRef(0);
   const [selected,setSelected]=useState('');
@@ -170,7 +171,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
-    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined);
+    request.current++; setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -197,9 +198,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
   },[baselineOpen,baselineReceipt]);
   function closeBaseline() {
     if(baselineBusy)return;
-    baselineReturn.current=true;setBaselineReceipt(undefined);setBaselineOpen(false);
+    baselineReturn.current=true;setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setBaselineOpen(false);
   }
-  function clear() {setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -381,7 +382,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
         <section className="baseline-owner-review" aria-label="Approved baseline">
           <h4 ref={baselineHeading} tabIndex={-1}>Baseline approved</h4>
           <p>Recorded as baseline {baselineReceipt.version}. No build or customer outcome has been verified.</p>
-          <details><summary>Approval receipt</summary><p><code>{baselineReceipt.receipt}</code></p></details>
+          <button className="quiet" type="button" aria-expanded={baselineReceiptVisible} aria-controls={id+'-receipt'}
+            onClick={()=>setBaselineReceiptVisible(value=>!value)}>{baselineReceiptVisible?'Hide approval receipt':'Show approval receipt'}</button>
+          <p id={id+'-receipt'} hidden={!baselineReceiptVisible}><code>{baselineReceipt.receipt}</code></p>
           <button type="button" className="quiet" onClick={closeBaseline}>Back to comparison</button>
         </section> : <BaselineOwnerReview basis={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
           saved:preview.saved,evidence:{...preview.locator,sourceId:preview.sourceId,caption:preview.caption,quote:preview.quote}}}

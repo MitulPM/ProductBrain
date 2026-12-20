@@ -464,9 +464,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine):
             raise Failed("Approval success or storage observed before deliberate activation.")
         ui.activate(process,window,keyboard,"Approve this baseline")
         ui.wait(process,success,"Explicit approval did not record a baseline")
-        ui.tab_to(process,window,keyboard,lambda:text_node("Approval receipt",{"toggle button","push button","disclosure triangle"}),
-                  "Approval receipt",required=True)
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Show approval receipt",enabled=True),
+                  "Show approval receipt",required=True)
         keyboard.key("Return")
+        ui.wait(process,lambda:ui.button(window,"Hide approval receipt",enabled=True),
+                "Receipt disclosure did not expand through the visible ordinary control")
         def receipt_text():
             root=doc()
             if root is not None:

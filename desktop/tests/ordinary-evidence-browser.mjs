@@ -862,6 +862,14 @@ try{
     assert.equal(actions.filter(row=>row.operation==='recover_baseline_receipt').length,1);
     const result=actions.find(row=>row.operation==='approve_baseline');
     assert.equal(result.answer.state,'recorded');
+    const receiptLocator=page.getByText(result.answer.receipt,{exact:true});
+    assert.equal(await receiptLocator.isVisible(),false,'the receipt starts compact');
+    const receiptOpener=button('Show approval receipt');
+    await receiptOpener.focus(); await page.keyboard.press('Enter');
+    await visible(receiptLocator);
+    assert.equal(await button('Hide approval receipt').getAttribute('aria-expanded'),'true');
+    await page.keyboard.press('Enter');
+    assert.equal(await receiptLocator.isVisible(),false);
     const read=engine('read_baseline',{product:saved.product,case_id:saved.body.cases[0].id,
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'});
     assert.equal(read.receipt,result.answer.receipt,'opening SQLite in a fresh process recovers the same decision');
