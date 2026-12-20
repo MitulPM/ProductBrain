@@ -169,14 +169,11 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
       <h3 ref={passageHeading} tabIndex={-1}>{passage.source.caption}</h3>
       <p><code>{passage.source.reference}</code></p>
       <pre tabIndex={0}>{passage.exact}</pre>
-      {onPin && (passage.exact.length <= 2000
-        ? <button className="quiet" type="button" onClick={() => {
-          const { source, exact, target } = passage;
-          const start = target.startLine ?? null, end = target.endLine ?? null;
-          onPin({ id:source.reference, label:source.caption, excerpt:exact, version:source.reference,
-            locator:start === null ? 'Full source' : `Lines ${start}–${end}`, start, end });
-        }}>Pin this passage</button>
-        : <p>Choose a shorter exact line range to pin it in the draft.</p>)}
+      {onPin && <button className="quiet" type="button" onClick={() => {
+        const { source, target } = passage;
+        onPin({ reference:source.reference, sourceId:source.source_id,
+          start:target.startLine ?? null, end:target.endLine ?? null });
+      }}>Pin this reference for this session</button>}
       {passage.source.prior && <button className="quiet" disabled={pending}
         onClick={() => void compare('before')}>Compare with previous revision</button>}
       {correction && passage.source.reference === initial?.reference && <button className="quiet" disabled={pending}

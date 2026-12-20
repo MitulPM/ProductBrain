@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
-  behaviorChanges, committedSave, hasScope, portableCopy, updateCase,
+  behaviorChanges, committedSave, evidenceForCase, hasScope, portableCopy, updateCase,
 } from './read-first-canvas-model';
 import type {
-  CanvasBody, CanvasField, CanvasRevision, PinnedEvidence,
+  CanvasBody, CanvasField, CanvasRevision, PinnedEvidence, SessionEvidencePin,
 } from './read-first-canvas-model';
 import './read-first-canvas.css';
 
@@ -14,7 +14,8 @@ type SaveReply =
 type Props = {
   initial: CanvasRevision;
   prior?: CanvasRevision;
-  reference?: PinnedEvidence;
+  reference?: SessionEvidencePin;
+  onSelectCase?: (caseId: string) => void;
   onEditing?: (busy: boolean) => void;
   /** Only true when the repository can persist, read and export the action field. */
   actionWritable?: boolean;
@@ -35,7 +36,7 @@ export function ReadFirstCanvas(props: Props) {
   return <Canvas key={JSON.stringify([props.initial.product, props.initial.draft])} {...props} />;
 }
 
-function Canvas({initial, prior, reference, actionWritable, save, openReference, onEditing}: Props) {
+function Canvas({initial, prior, reference, actionWritable, save, openReference, onEditing, onSelectCase}: Props) {
   const [saved, setSaved] = useState(initial);
   const [working, setWorking] = useState(initial.body);
   const [selected, setSelected] = useState(initial.body.active_case);
@@ -63,6 +64,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
   }, [edit?.field, edit?.caseId]);
 
   const current = row;
+  const pin = evidenceForCase(reference, saved, selected);
   const textOf = (field: Field) => field === 'title' ? working.title : current?.[field] ?? '';
   const editable = (field: Field) => field !== 'action' || actionWritable === true;
   const change = (body: CanvasBody, field: Field, id: string, text: string) => field === 'title'
@@ -157,7 +159,10 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
       <div className="read-first__main">
         <label>Case ({working.cases.length})
           <select value={selected} disabled={!!edit || saving}
-            onChange={event => setSelected(event.currentTarget.value)}>
+            onChange={event => {
+              const caseId = event.currentTarget.value;
+              setSelected(caseId); onSelectCase?.(caseId);
+            }}>
             {working.cases.map((item, index) =>
               <option value={item.id} key={item.id}>{item.name || `Case ${index + 1}`}</option>)}
           </select>
@@ -197,12 +202,12 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
         </details>}
       </div>
       <aside className="read-first__reference" aria-labelledby={referenceTitle}>
-        <h3 id={referenceTitle}>Pinned reference</h3>
-        {reference ? <>
-          <p>{reference.label}</p><blockquote>{reference.excerpt}</blockquote>
-          <p className="read-first__label">{reference.version} · {reference.locator}</p>
-          {openReference && <button type="button" className="quiet" onClick={event => openReference(reference,event.currentTarget)}>Open source</button>}
-        </> : <p>No reference pinned.</p>}
+        <h3 id={referenceTitle}>Temporary reference</h3>
+        {pin ? <>
+          <p>Not saved with this draft.</p>
+          <p className="read-first__label"><code>{pin.reference}</code>{pin.start !== null && <> · Lines {pin.start}–{pin.end}</>}</p>
+          {openReference && <button type="button" className="quiet" onClick={event => openReference(pin,event.currentTarget)}>Open source</button>}
+        </> : <p>No reference pinned for this case.</p>}
       </aside>
     </div>
   </div>;

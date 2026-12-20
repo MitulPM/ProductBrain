@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  behaviorChanges, committedSave, hasScope, portableCopy, updateCase,
+  behaviorChanges, committedSave, evidenceForCase, hasScope, portableCopy, updateCase,
 } from '../src/read-first-canvas-model.ts';
 
 const before = Object.freeze({
@@ -42,4 +42,15 @@ test('a save acknowledgement must belong to the same repository and the exact ne
   assert.equal(committedSave(stored, working, {...received, draft: 'different'}), false);
   const withAction = updateCase(working, 'old-invites', 'action', 'Leave a comment');
   assert.equal(committedSave(stored, withAction, received), false);
+});
+
+
+test('temporary evidence opens only for the exact saved revision, draft, product and selected case', () => {
+  const locator = {reference:'exact#text', sourceId:'source', start:2, end:2};
+  const pin = {product:stored.product, draft:stored.draft, revision:stored.revision, caseId:'old-invites', locator};
+  assert.equal(evidenceForCase(pin, stored, 'old-invites'), locator);
+  assert.equal(evidenceForCase(pin, stored, 'new-invites'), undefined);
+  for (const other of [{...stored, product:'other'}, {...stored, draft:'other'}, {...stored, revision:2}]) {
+    assert.equal(evidenceForCase(pin, other, 'old-invites'), undefined);
+  }
 });

@@ -10,9 +10,17 @@ export type CanvasRevision = {
   product: string; draft: string; revision: number; receipt: string | null; body: CanvasBody;
 };
 export type PinnedEvidence = {
-  id: string; label: string; excerpt: string; version: string; locator: string;
-  start: number | null; end: number | null;
+  reference: string; sourceId: string; start: number | null; end: number | null;
 };
+export type SessionEvidencePin = {
+  product: string; draft: string; revision: number; caseId: string; locator: PinnedEvidence;
+};
+
+export function evidenceForCase(pin: SessionEvidencePin | undefined, saved: CanvasRevision, caseId: string) {
+  return pin && pin.product === saved.product && pin.draft === saved.draft &&
+    pin.revision === saved.revision && pin.caseId === caseId ? pin.locator : undefined;
+}
+
 export type CanvasField = 'name' | 'condition' | 'action' | 'outcome';
 
 export function updateCase(body: CanvasBody, id: string, field: CanvasField, value: string): CanvasBody {

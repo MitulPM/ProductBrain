@@ -7,7 +7,7 @@ import { ProductOverview } from './overview';
 import { ReadFirstCanvas } from './read-first-canvas';
 import { captureInteractionReturn, restoreInteractionReturn, type InteractionReturn } from './interaction-return';
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
-import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence } from './read-first-canvas-model';
+import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence, type SessionEvidencePin } from './read-first-canvas-model';
 
 type Case = { id: string; name: string; condition: string; outcome: string | null };
 type Body = { title: string; active_case: string; cases: Case[] };
@@ -43,8 +43,9 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const canvasReplayStarted = useRef(false);
   const draftRoot = useRef<HTMLDivElement>(null);
   const [canvasBusy, setCanvasBusy] = useState(false);
-  const [pinned, setPinned] = useState<PinnedEvidence>();
-  const [exactReopen, setExactReopen] = useState(false);
+  const [pinned, setPinned] = useState<SessionEvidencePin>();
+  const [canvasCase, setCanvasCase] = useState<string>();
+  const [exactReopen, setExactReopen] = useState<PinnedEvidence>();
   const previewOverview = window.location.hash === "#product-overview-smoke";
   const [overviewOpen, setOverviewOpen] = useState(previewOverview);
   const caseName = useRef<HTMLInputElement>(null);
@@ -208,11 +209,11 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     }}>
     <header className="draft-heading"><h2>Decision draft</h2><span>{draft.revision > 0 ? `Revision ${draft.revision}` : 'Not yet saved'}</span></header>
     <button type="button" className="quiet" aria-pressed={readFirst} disabled={dirty || canvasBusy || saving || preparing}
-      onClick={() => { setProblem(''); setRecovery(false); setReadFirst(value => !value); }}>
+      onClick={() => { setProblem(''); setRecovery(false); setCanvasCase(undefined); setReadFirst(value => !value); }}>
       {readFirst ? 'Use standard editor' : 'Read-first view'}
     </button>
-    {readFirst ? <ReadFirstCanvas initial={draft} reference={pinned} onEditing={setCanvasBusy} save={saveCanvas}
-      openReference={(_reference,opener) => { setExactReopen(true); openEvidence(opener,false); }} /> : <>
+    {readFirst ? <ReadFirstCanvas initial={draft} reference={pinned} onEditing={setCanvasBusy} onSelectCase={setCanvasCase} save={saveCanvas}
+      openReference={(reference,opener) => { setExactReopen(reference); openEvidence(opener,false); }} /> : <>
     <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
       <label>Decision title<input maxLength={512} value={body.title} onChange={e => setBody({ ...body, title: e.target.value })} /></label>
@@ -234,7 +235,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
     {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </>}
-    <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(false); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
+    <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(undefined); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
     <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
       disabled={saving || preparing || dirty || canvasBusy || draft.revision < 1}>
@@ -248,8 +249,13 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     </div>
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" /> :
       <EvidenceReader onClose={closeEvidence}
-        citation={exactReopen && pinned ? { reference:pinned.id, startLine:pinned.start ?? undefined, endLine:pinned.end ?? undefined } : undefined}
-        onPin={readFirst ? evidence => { setPinned(evidence); closeEvidence(); } : undefined} />)}
+        citation={exactReopen ? { reference:exactReopen.reference, startLine:exactReopen.start ?? undefined, endLine:exactReopen.end ?? undefined } : undefined}
+        expectedSource={exactReopen?.sourceId} readOnly={Boolean(exactReopen)}
+        onPin={readFirst && !exactReopen ? locator => {
+          setPinned({product:draft.product, draft:draft.draft, revision:draft.revision,
+            caseId:canvasCase ?? draft.body.active_case, locator});
+          closeEvidence();
+        } : undefined} />)}
     {overviewOpen && <ProductOverview preview={previewOverview} onClose={() => {
       setOverviewOpen(false);
       requestAnimationFrame(() => overviewButton.current?.focus());

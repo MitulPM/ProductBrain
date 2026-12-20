@@ -4,13 +4,12 @@
 .read-first__line { display: flex; align-items: center; gap: 1rem; justify-content: space-between; padding-block: .75rem; border-block-end: 1px solid var(--rule); }
 .read-first__line > label { inline-size: 100%; }
 .read-first__line p { margin-block: 0 .2rem; }
-.read-first__text, .read-first__reference blockquote { white-space: pre-wrap; }
+.read-first__text { white-space: pre-wrap; }
 .read-first__text { max-inline-size: 70ch; }
 .read-first__label, .read-first__unknown { color: var(--muted); }
 .read-first__label { font-size: .86rem; }
 .read-first__reference { align-self: start; border-inline-start: 1px solid var(--rule); padding-inline-start: 1rem; }
 .read-first__reference h3 { margin-block-start: 0; }
-.read-first__reference blockquote { margin-inline: 0; }
 .read-first__actions { display: flex; flex-wrap: wrap; gap: .6rem; }
 .read-first__history, .read-first fieldset { margin-block: 1rem; }
 .read-first summary { cursor: pointer; padding-block: .6rem; }
