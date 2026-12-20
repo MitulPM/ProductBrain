@@ -56,7 +56,7 @@ jobs:
           echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
       - name: Prepare optional installed accessibility driver
         if: github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification'
-        run: sudo apt-get install -y --no-install-recommends python3-pyatspi
+        run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool
       - name: Verify the installed app and rehearse pinned rollback
         env:
           PB_ORDINARY_GUI_SMOKE: ${{ github.event_name == 'push' && github.ref_name == 'feat/prb100-ordinary-gui-qualification' && '1' || '0' }}

@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 import time
@@ -22,6 +23,35 @@ class Unsupported(RuntimeError):
 
 class Failed(RuntimeError):
     pass
+
+
+def xdotool(*args):
+    try:
+        call = subprocess.run(("/usr/bin/xdotool", *args), check=True,
+                              capture_output=True, text=True, timeout=3)
+        return call.stdout.strip()
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        raise Failed(f"X11 input capability failed at {args[0]}.") from error
+
+
+def focus_x11(pid):
+    # Deliberately reject shared/remote display forms. The wrapper owns a
+    # fresh Xvfb server and its Xauthority cookie; the app is the only client
+    # with a product window. Still require one visible window for this PID.
+    display = os.environ.get("DISPLAY", "")
+    authority = os.environ.get("XAUTHORITY", "")
+    if not re.fullmatch(r":[0-9]+(?:\.0)?", display) or not authority or not Path(authority).is_file():
+        raise Failed("X11 fallback requires a private authenticated Xvfb display.")
+    windows = xdotool("search", "--onlyvisible", "--all", "--pid", str(pid),
+                      "--name", "^ProductBrain$").splitlines()
+    if len(windows) != 1 or not re.fullmatch(r"[1-9][0-9]*", windows[0]):
+        raise Failed("X11 fallback did not find one exact ProductBrain window.")
+    window = windows[0]
+    if xdotool("getwindowpid", window) != str(pid) or xdotool("getwindowname", window) != "ProductBrain":
+        raise Failed("X11 fallback window is not owned by the test process.")
+    xdotool("windowfocus", window)
+    return window
+
 
 
 class Desktop:
@@ -130,13 +160,44 @@ class Desktop:
             raise Unsupported(f"Accessible editor field could not take focus: {label}")
         self.wait(process, lambda: True if self.has(field, self.api.STATE_FOCUSED) else None,
                   f"Editor field did not expose keyboard focus: {label}", unsupported=True)
-        # Input through ordinary keyboard events, not a JS/value setter.
         try:
             self.api.Registry.generateKeyboardEvent(0, content, self.api.KEY_STRING)
-        except self.bus_error as error:
-            raise Unsupported(f"AT-SPI keyboard events are unavailable: {label}") from error
-        self.wait(process, lambda: True if self.value(self.field(window, label) or field) == content else None,
-                  f"AT-SPI keyboard input did not reach the editable field: {label}", unsupported=True)
+        except self.bus_error:
+            pass
+
+        def current():
+            found = self.field(window, label)
+            if found is None:
+                return None
+            found.clearCache()
+            return found
+
+        def complete():
+            live = current()
+            return True if live is not None and self.value(live) == content else None
+
+        try:
+            self.wait(process, complete, f"AT-SPI did not deliver exact keyboard text: {label}",
+                      unsupported=True, seconds=1.2)
+            return
+        except Unsupported:
+            pass
+        live = current()
+        if live is None or not self.has(live, self.api.STATE_FOCUSED) or self.value(live) != "":
+            raise Failed(f"X11 fallback refused: field changed, received partial input, or lost focus: {label}")
+        target = focus_x11(process.pid)
+        live = current()
+        if (process.poll() is not None or live is None or not self.has(live, self.api.STATE_FOCUSED)
+                or self.value(live) != "" or xdotool("getwindowfocus", "-f") != target):
+            raise Failed(f"X11 fallback lost exact empty field or matching window focus: {label}")
+        if FIELDS.get(label) != content:
+            raise Failed("X11 fallback may only type fixed test values.")
+        print(f"Using guarded X11 keyboard input for {label}.", flush=True)
+        # Avoid --window (XSendEvent); XTest goes to the proven focused window.
+        xdotool("type", "--clearmodifiers", "--delay", "12", "--", content)
+        self.wait(process, complete, f"Native keyboard input did not reach the editable field: {label}",
+                  seconds=5)
+
 
 
 @contextmanager

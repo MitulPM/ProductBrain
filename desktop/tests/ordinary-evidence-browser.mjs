@@ -38,6 +38,7 @@ print(json.dumps(result, ensure_ascii=True))
 const actions=[], unexpected=[], requests=[];
 const savedReview=process.argv.slice(2).includes('--saved-case-review');
 const staleReview=process.argv.slice(2).includes('--saved-case-stale');
+const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 let afterNextEvidence;
 function engine(operation,value) {
   assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
@@ -166,7 +167,7 @@ try{
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
-  if(savedReview||staleReview){
+  if(savedReview||staleReview||transferReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
     const select=page.locator('.saved-case-review label').filter({hasText:/^Saved case/}).locator('select');
@@ -192,6 +193,47 @@ try{
       assert.deepEqual(row.answer,{state:'saved_case',record:{product:saved.product,draft:saved.draft,
         revision:saved.revision,receipt:saved.receipt,title:saved.body.title,case:record}});
     };
+    if(transferReview){
+      const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
+        .map(name=>readFile(join(workspace,name))));
+      const originalBytes=await fingerprints();
+      await openEvidence();
+      await read(original,2);
+      await visible(passage);
+      assert.equal(await passage.textContent(),priorLine);
+      const sent=actions.findLast(row=>row.operation==='read_evidence');
+      assert.equal(sent.answer.state,'passage');
+      const transferStart=actions.length;
+      await button('Compare with a saved case').click();
+      await focus(heading);
+      assert.equal(await select.inputValue(),'');
+      assert.equal(await submit.isDisabled(),true);
+      assert.equal(await quote.count(),0);
+      assert.equal(await page.locator('.evidence-reader').count(),0);
+      assert.equal(await cite.inputValue(),original);
+      assert.equal(await page.getByLabel('First line (optional)',{exact:true}).inputValue(),'2');
+      assert.equal(await page.getByLabel('Last line (optional)',{exact:true}).inputValue(),'2');
+      assert.equal(actions.length,transferStart,'handoff alone must not read or write');
+      await select.selectOption(record.id);
+      await submit.click();
+      await focus(ack);
+      assert.equal(await quote.textContent(),priorLine);
+      const [before,explicit,after,...extra]=actions.slice(transferStart);
+      assert.equal(extra.length,0);
+      verifyScope(before);
+      assert.equal(explicit.operation,'read_evidence');
+      assert.deepEqual(explicit.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+      assert.equal(explicit.answer.passage.source_id,sent.answer.passage.source_id);
+      assert.equal(Buffer.from(explicit.answer.passage.bytes,'base64').toString(),priorLine);
+      verifyScope(after);
+      await page.keyboard.press('Escape');
+      await focus(button('Inspect evidence'));
+      assert.equal(await page.locator('.evidence-reader').count(),0);
+      assert.equal(await quote.count(),0);
+      assert.deepEqual(await fingerprints(),originalBytes,'inspection and comparison must not change either SQLite main file');
+      assert.deepEqual(engine('read_draft',null).record,saved);
+      assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    }
     await launch.click();
     await focus(heading);
     assert.equal(await select.inputValue(),'','no case must be selected on entry');
@@ -207,12 +249,12 @@ try{
     await visible(page.locator('.saved-case-review dd').filter({hasText:condition}));
     await visible(page.getByText('Protections and build evidence were not checked.',{exact:true}));
     await visible(page.getByText(/^Unapproved draft · Revision 1$/));
-    const [before,read,after,...extra]=actions.slice(exactStart);
+    const [before,evidenceCall,after,...extra]=actions.slice(exactStart);
     assert.equal(extra.length,0);
     verifyScope(before);
-    assert.equal(read.operation,'read_evidence');
-    assert.deepEqual(read.value,{reference:original,start_line:2,end_line:2,include_prior:true});
-    assert.equal(Buffer.from(read.answer.passage.bytes,'base64').toString(),priorLine);
+    assert.equal(evidenceCall.operation,'read_evidence');
+    assert.deepEqual(evidenceCall.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+    assert.equal(Buffer.from(evidenceCall.answer.passage.bytes,'base64').toString(),priorLine);
     verifyScope(after);
     if(process.env.PB_BROWSER_CAPTURE){
       // Optional local-only picture of the synthetic case; never a proof gate.
@@ -260,9 +302,9 @@ try{
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
+      unchanged_receipt_on_review:true,...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();
