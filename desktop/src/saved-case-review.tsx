@@ -8,13 +8,13 @@ import './saved-case-review.css';
 type SavedCase = { id: string; name: string; condition: string; outcome: string | null };
 export type SavedCaseReviewBasis = {
   product: string; draft: string; revision: number; receipt: string | null;
-  body: { cases: SavedCase[]; title: string };
+  body: { cases: SavedCase[]; title: string; active_case:string };
 };
 type Preview = {
   saved: SavedCase; locator: EvidenceLocator; caption: string; quote: string; sourceId: string; prior?: string;
 };
 type Previous = { reference: string; caption: string; quote: string };
-const staleMessage='The saved draft changed. Reopen ProductBrain to load the current draft before reviewing again.';
+const staleMessage='The saved draft changed. Load the latest saved draft to review it again.';
 const unavailableMessage='The workspace couldn’t read this saved revision. Close the review and try again.';
 const exactReference=/^[a-f0-9]{32}#text$/;
 
@@ -41,15 +41,18 @@ async function sameSavedCase(expected:SavedCaseReviewBasis, selected:SavedCase):
     if (reply?.state!=='saved_case' || !reply.record) return 'unavailable';
     const current=reply.record;
     if (current.product!==expected.product || current.draft!==expected.draft || current.revision!==expected.revision ||
-        current.receipt!==expected.receipt || current.title!==expected.body.title) return 'stale';
+        current.receipt!==expected.receipt || current.title!==expected.body.title) return 'unavailable';
     const row=current.case;
     if (row?.id!==selected.id || row.name!==selected.name || row.condition!==selected.condition ||
-        row.outcome!==selected.outcome) return 'stale';
+        row.outcome!==selected.outcome) return 'unavailable';
     return row;
   } catch { return 'unavailable'; }
 }
 
-export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;onClose:()=>void}) {
+export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
+  basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;
+  onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;
+}) {
   const id=useId();
   const heading=useRef<HTMLHeadingElement>(null), previewHeading=useRef<HTMLHeadingElement>(null);
   const error=useRef<HTMLParagraphElement>(null), selector=useRef<HTMLSelectElement>(null);
@@ -64,11 +67,18 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
   const [sourceId,setSourceId]=useState(transferred?.sourceId);
   const [message,setMessage]=useState('');
   const [pending,setPending]=useState(false);
+  const [stale,setStale]=useState(false);
+  const [reloading,setReloading]=useState(false);
+  const [reloadError,setReloadError]=useState('');
   const [preview,setPreview]=useState<Preview>();
   const [previous,setPrevious]=useState<Previous>();
   const [previousNotice,setPreviousNotice]=useState('');
   const [previousPending,setPreviousPending]=useState(false);
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
+  useLayoutEffect(()=>{
+    if(visible) return;
+    request.current++; setPending(false); setPreviousPending(false); setReloading(false);
+  },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
     else if(message)error.current?.focus();
@@ -81,12 +91,34 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
   },[previous]);
 
   function clear() {setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
-  function denyBasis(reason:'unavailable'|'stale') {clear();setMessage(reason==='stale'?staleMessage:unavailableMessage);}
+  function denyBasis(reason:'unavailable'|'stale') {
+    clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
+  }
+  async function reload() {
+    if (!visible || !stale || reloading) return;
+    const operation=++request.current;
+    setReloadError('');setReloading(true);
+    try {
+      const reply=await invoke<{state:'draft';record:SavedCaseReviewBasis}|{state:'unavailable'|'invalid'}>(
+        'edit_draft',{operation:'read_draft',value:{product:basis.product,draft:basis.draft,mode:'latest_saved'}});
+      if(operation!==request.current) return;
+      const updated=reply?.state==='draft' ? reply.record : undefined;
+      if(!updated || updated.product!==basis.product || updated.draft!==basis.draft ||
+        !Number.isSafeInteger(updated.revision) || updated.revision<=basis.revision ||
+        !/^[a-f0-9]{32}$/.test(updated.receipt??'') ||
+        !updated.body || typeof updated.body.title!=='string' || !Array.isArray(updated.body.cases) ||
+        !updated.body.cases.some(row=>row?.id===updated.body.active_case) || !onReload(updated)) {
+        setReloadError('Couldn’t load a newer saved draft. Try again or return to your draft. No edits were replaced.');
+      }
+    } catch {
+      if(operation===request.current)setReloadError('Couldn’t reach the saved draft. Try again or return to your draft.');
+    } finally {if(operation===request.current)setReloading(false);}
+  }
   function close() {request.current++;onClose();}
   async function review() {
     const row=basis.body.cases.find(item=>item.id===selected);
     const locator=locatorInput(citation,start,end);
-    if (pending || !row || !basis.receipt || basis.revision<1) return;
+    if (stale || pending || !row || !basis.receipt || basis.revision<1) return;
     clear();
     if (!locator){setMessage('Use an exact #text citation. Enter both line numbers or leave both blank.');return;}
     const operation=++request.current;
@@ -158,8 +190,8 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
       <h2 ref={heading} tabIndex={-1} id={id}>Review saved case</h2>
       <span>Unapproved draft · Revision {basis.revision}</span>
     </header>
-    {!preview&&<p>Choose a case and citation to compare.</p>}
-    {!preview&&<form onSubmit={event=>{event.preventDefault();void review();}}>
+    {!preview&&!stale&&<p>Choose a case and citation to compare.</p>}
+    {!preview&&!stale&&<form onSubmit={event=>{event.preventDefault();void review();}}>
       <fieldset disabled={pending}>
         <legend>Case and evidence</legend>
         <label>Saved case<select ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
@@ -211,7 +243,10 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
       </div>
       <p>Protections and build evidence were not checked.</p>
     </section>}
+    {reloadError&&<p role="alert">{reloadError}</p>}
+    {reloading&&<p role="status">Loading the saved draft…</p>}
     <div className="saved-case-review__actions">
+      {stale&&<button type="button" aria-disabled={reloading} onClick={()=>void reload()}>Load latest saved draft</button>}
       {preview&&<button type="button" className="quiet" disabled={previousPending} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
       <button type="button" className="quiet" onClick={close}>Return to draft</button>
     </div>

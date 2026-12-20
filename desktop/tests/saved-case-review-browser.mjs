@@ -47,9 +47,21 @@ try {
         fixture.calls.push(args);
         if(args.operation==='read_draft'){
           if(args.value===null)return {state:'draft',record:structuredClone(record)};
+          if(args.value.mode==='latest_saved'){
+            if(fixture.mode==='reload-unavailable')return {state:'unavailable'};
+            if(fixture.mode==='reload-pending')await new Promise(resolve=>{fixture.unblock=resolve;});
+            const fresh=structuredClone(record);
+            fresh.revision=5; fresh.receipt='6'.repeat(32);
+            fresh.body.title='Latest saved decision';
+            fresh.body.active_case='e'.repeat(32);
+            fresh.body.cases[1].outcome='New saved outcome';
+            if(fixture.mode==='reload-crossed')fresh.product='9'.repeat(32);
+            return {state:'draft',record:fresh};
+          }
           fixture.draftReads++;
           const current=structuredClone(record);
-          if(fixture.mode==='revision'||(fixture.mode==='race'&&fixture.evidenceReads))current.revision++;
+          if(fixture.mode==='revision')current.revision++;
+          if(fixture.mode==='race'&&fixture.evidenceReads)return {state:'stale'};
           if(fixture.mode==='product')current.product='d'.repeat(32);
           if(fixture.mode==='receipt')current.receipt='changed';
           if(fixture.mode==='case')current.body.cases[1].outcome='Unexpected outcome';
@@ -149,7 +161,7 @@ try {
     for(const state of ['product','revision','receipt','case','race','owner-stale','owner-unavailable','missing','damaged','substitute']) {
       await launch(); await mode(state); await choose(); await submit.press('Enter');
       await review.getByRole('alert').filter({hasText:['missing','damaged','substitute'].includes(state)?
-        'No other source or revision was opened.':state==='owner-unavailable'?'couldn’t read this saved revision':'The saved draft changed.'}).waitFor();
+        'No other source or revision was opened.':['owner-unavailable','product','revision','receipt','case'].includes(state)?'couldn’t read this saved revision':'The saved draft changed.'}).waitFor();
       assert.equal(await quote.count(),0);
       assert.equal(await review.getByText('Keep editing rights',{exact:true}).count(),0);
       const count=await page.evaluate(()=>window.fixture.evidenceReads);
@@ -294,6 +306,59 @@ try {
       await close();
     }
 
+    const latestButton=review.getByRole('button',{name:'Load latest saved draft',exact:true});
+    async function enterConfirmedStale() {
+      await launch(); await mode('owner-stale'); await choose(); await submit.press('Enter');
+      await review.getByRole('alert').filter({hasText:'Load the latest saved draft'}).waitFor();
+      await latestButton.waitFor();
+      assert.equal(await quote.count(),0);
+      assert.equal(await choice.count(),0);
+    }
+    await enterConfirmedStale();
+    await mode('reload-unavailable');
+    await latestButton.press('Enter');
+    await review.getByRole('alert').filter({hasText:'Couldn’t load a newer saved draft'}).waitFor();
+    assert.equal(await quote.count(),0); await close();
+    await enterConfirmedStale();
+    await mode('reload-crossed');
+    await latestButton.press('Enter');
+    await review.getByRole('alert').filter({hasText:'No edits were replaced'}).waitFor();
+    await close();
+    await enterConfirmedStale();
+    await mode('reload-pending');
+    await latestButton.press('Enter');
+    await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+    await close();
+    await page.evaluate(()=>window.fixture.unblock());
+    await page.waitForTimeout(35);
+    assert.equal(await page.getByLabel('Decision title',{exact:true}).inputValue(),'Guest comments and seats');
+
+    await enterConfirmedStale();
+    await mode('reload-pending');
+    await latestButton.press('Enter');
+    await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+    await page.getByRole('button',{name:'Settings',exact:true}).press('Enter');
+    await page.getByRole('heading',{name:'Workspace settings',exact:true}).waitFor();
+    await page.evaluate(()=>window.fixture.unblock());
+    await page.getByRole('button',{name:'Close settings',exact:true}).press('Enter');
+    await latestButton.waitFor();
+    await close();
+    assert.equal(await page.getByLabel('Decision title',{exact:true}).inputValue(),'Guest comments and seats');
+
+    await enterConfirmedStale();
+    await mode('reload-ready');
+    await latestButton.press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Review saved case'&&document.activeElement?.tagName==='BUTTON');
+    await page.getByRole('status').filter({hasText:'Loaded saved revision 5'}).waitFor();
+    await page.getByText('Revision 5',{exact:true}).waitFor();
+    assert.equal(await page.getByLabel('Decision title',{exact:true}).inputValue(),'Latest saved decision');
+    assert.equal(await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').inputValue(),'New saved outcome');
+    assert.equal(await quote.count(),0);
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',{product:'a'.repeat(32),draft:'b'.repeat(32),mode:'latest_saved'}],
+    ]);
+    await launch(); await close();
+
     await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').fill('Unsent draft edit');
     await inspectExact();
     assert.equal(await compare.count(),0);
@@ -303,7 +368,7 @@ try {
     assert.equal(await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').inputValue(),'Unsent draft edit');
     assert.equal(await page.evaluate(()=>window.fixture.writes),0);
     assert.deepEqual(external,[]);
-    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, optional exact predecessor, no mutations/network`);
+    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, optional exact predecessor, scoped saved reload, no mutations/network`);
     await context.close();
   }
 }finally{

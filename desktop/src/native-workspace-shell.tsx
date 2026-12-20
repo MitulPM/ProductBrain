@@ -74,7 +74,7 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
 function renderLocalSurface(surface: WorkspaceSurface) {
   if (surface.route.destination === 'home') return <>
     {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
-    <AttentionHome /><DraftEditor evidenceLibrary />
+    <AttentionHome /><DraftEditor evidenceLibrary visible={surface.visible} />
   </>;
   if (surface.route.destination === 'product') {
     if (surface.route.object && surface.route.kind === 'feature') {

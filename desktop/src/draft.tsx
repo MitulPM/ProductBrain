@@ -23,7 +23,7 @@ type Investigation =
   | { state: 'prepared'; case: string; question: string; packet: string; revision: number }
   | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
 
-export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boolean } = {}) {
+export function DraftEditor({ evidenceLibrary = false, visible = true }: { evidenceLibrary?: boolean; visible?:boolean } = {}) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState<Body | null>(null);
   const [loading, setLoading] = useState(true);
@@ -39,6 +39,8 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const packetTitle = useRef<HTMLHeadingElement>(null);
   const [reviewOpen,setReviewOpen]=useState(false);
   const [reviewCitation,setReviewCitation]=useState<PinnedEvidence>();
+  const [canvasReload,setCanvasReload]=useState(0);
+  const currentReview=useRef<{draft:Draft;clean:boolean} | null>(null);
   const reviewReturn=useRef<InteractionReturn | undefined>(undefined);
   const reviewButton=useRef<HTMLButtonElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -76,12 +78,24 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     restoreInteractionReturn(frame,evidenceButton.current);
   }, [evidenceOpen]);
 
-  useLayoutEffect(() => {
-    if (reviewOpen || !reviewReturn.current) return;
-    const frame=reviewReturn.current;
-    reviewReturn.current=undefined;
-    restoreInteractionReturn(frame,reviewButton.current);
-  }, [reviewOpen]);
+  useLayoutEffect(()=>{
+    currentReview.current=draft&&body&&reviewOpen&&visible ? {
+      draft,clean:!saving&&!preparing&&!canvasBusy&&JSON.stringify(body)===JSON.stringify(draft.body),
+    } : null;
+    return ()=>{currentReview.current=null;};
+  },[draft,body,reviewOpen,visible,saving,preparing,canvasBusy]);
+
+  function acceptLatestSaved(expected:Draft,next:Draft) {
+    const latest=currentReview.current;
+    if (!latest?.clean || latest.draft!==expected || next.product!==expected.product ||
+        next.draft!==expected.draft || next.revision<=expected.revision || !next.receipt) return false;
+    setDraft(next);setBody(next.body);
+    setPinned(undefined);setExactReopen(undefined);setCanvasCase(undefined);setCanvasReload(value=>value+1);
+    setInvestigation(null);setInvestigationStatus('');setRecovery(false);setProblem('');
+    setNote(`Loaded saved revision ${next.revision}`);
+    setReviewCitation(undefined);setReviewOpen(false);
+    return true;
+  }
 
   useEffect(() => {
     let current = true;
@@ -110,6 +124,13 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
       }).catch(() => {});
     }
   }, [body?.active_case]);
+
+  useLayoutEffect(() => {
+    if (reviewOpen || !reviewReturn.current) return;
+    const frame=reviewReturn.current;
+    reviewReturn.current=undefined;
+    restoreInteractionReturn(frame,reviewButton.current);
+  }, [reviewOpen]);
 
   useEffect(() => {
     if (window.location.hash !== '#draft-read-first-canvas-smoke') return;
@@ -238,7 +259,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
       onClick={() => { setProblem(''); setRecovery(false); setCanvasCase(undefined); setReadFirst(value => !value); }}>
       {readFirst ? 'Use standard editor' : 'Read-first view'}
     </button>
-    {readFirst ? <ReadFirstCanvas initial={draft} reference={pinned} onEditing={setCanvasBusy} onSelectCase={setCanvasCase} save={saveCanvas}
+    {readFirst ? <ReadFirstCanvas key={canvasReload} initial={draft} reference={pinned} onEditing={setCanvasBusy} onSelectCase={setCanvasCase} save={saveCanvas}
       openReference={(reference,opener) => { setExactReopen(reference); openEvidence(opener,false); }} /> : <>
     <fieldset disabled={saving || preparing}>
       <legend>Working copy</legend>
@@ -279,7 +300,8 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
         context={`Saved case · Revision ${investigation.revision} · No linked evidence · No agent launched or billed`}
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
-    {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
+    {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}
+      onReload={next=>acceptLatestSaved(draft,next)} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft"
       onCompareSavedCase={canReview ? compareOpenedCitation : undefined} compareUnavailable={explainReviewUnavailable} /> :
       <EvidenceReader onClose={closeEvidence}

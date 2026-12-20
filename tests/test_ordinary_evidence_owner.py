@@ -153,4 +153,7 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 self.assertEqual(invoke("read_draft", {**scope, "revision":0}), {"state": "invalid"})
                 self.assertEqual(invoke("read_draft", {**scope, "revision":scope["revision"] + 1}), {"state": "stale"})
                 self.assertEqual(invoke("read_draft", {**scope, "case_id":"0" * 32}), {"state": "stale"})
+                reload_scope = {"product": saved["product"], "draft": saved["draft"], "mode": "latest_saved"}
+                self.assertEqual(invoke("read_draft", reload_scope), {"state": "draft", "record": saved})
+                self.assertEqual(invoke("read_draft", {**reload_scope, "draft":"0" * 32}), {"state": "unavailable"})
                 self.assertEqual(invoke("read_draft", None)["record"], saved)

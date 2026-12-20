@@ -11,6 +11,7 @@ export type WorkspaceSnapshot = { product: string; title: string; revision?: str
 export type WorkspaceSurface = {
   product: WorkspaceSnapshot;
   route: WorkspaceRoute;
+  visible: boolean;
   restored?: ReturnFrame;
   remember: (patch: Pick<ReturnFrame, 'selectedCase' | 'revision' | 'evidenceAnchor' | 'filter'>) => void;
   navigate: (next: WorkspaceRoute) => void;
@@ -237,7 +238,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
           const path = workspacePath(route);
           const activeFrame = key === destination ? restored : undefined;
           return <div key={key} hidden={key !== destination} aria-label={destinations.find(([name]) => name === key)?.[1]}>
-            {render({ product: mountedProduct, route, restored: activeFrame, navigate, goBack: () => {
+            {render({ product: mountedProduct, route, visible:key===destination&&!settingsOpen, restored: activeFrame, navigate, goBack: () => {
                 if (allowedReturn(history.current.get(active.route.product) ?? [], active.route.product, permitted)) back();
                 else navigate({ product: active.route.product, destination: 'home' });
               },

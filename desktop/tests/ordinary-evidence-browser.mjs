@@ -37,7 +37,8 @@ print(json.dumps(result, ensure_ascii=True))
 `;
 const actions=[], unexpected=[], requests=[];
 const savedReview=process.argv.slice(2).includes('--saved-case-review');
-const staleReview=process.argv.slice(2).includes('--saved-case-stale');
+const reloadReview=process.argv.slice(2).includes('--saved-case-reload');
+const staleReview=reloadReview||process.argv.slice(2).includes('--saved-case-stale');
 const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 const previousReview=process.argv.slice(2).includes('--saved-case-previous');
 let afterNextEvidence;
@@ -347,6 +348,36 @@ try{
       assert.ok(newer && newer.receipt!==saved.receipt && newer.revision===saved.revision+1);
       assert.deepEqual(engine('read_draft',null).record,newer);
       assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+      if(reloadReview){
+        const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
+          .map(name=>readFile(join(workspace,name))));
+        const beforeReload=await fingerprints();
+        const reloadStart=actions.length;
+        await button('Load latest saved draft').click();
+        await focus(launch);
+        await visible(page.getByText('Loaded saved revision 2',{exact:true}));
+        assert.equal(await page.getByRole('heading',{name:'Decision draft',exact:true}).count(),1);
+        assert.equal(await conditionInput.inputValue(),newer.body.cases[0].condition);
+        assert.equal(await quote.count(),0);
+        const calls=actions.slice(reloadStart);
+        assert.equal(calls.length,1,'reload only uses the exact scoped read');
+        assert.equal(calls[0].operation,'read_draft');
+        assert.deepEqual(calls[0].value,{product:saved.product,draft:saved.draft,mode:'latest_saved'});
+        assert.deepEqual(calls[0].answer,{state:'draft',record:newer});
+        assert.equal(newer.product,saved.product);
+        assert.equal(newer.draft,saved.draft);
+        assert.deepEqual(await fingerprints(),beforeReload,'query-only reload must not change either SQLite main file');
+        assert.deepEqual(engine('read_draft',null).record,newer);
+        assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+
+        await launch.click();
+        await focus(heading);
+        assert.equal(await select.inputValue(),'','reloaded review must not preselect a case');
+        assert.equal(await cite.inputValue(),'','reloaded review must not transfer the previous citation');
+        assert.equal(await quote.count(),0);
+        assert.equal(await submit.isDisabled(),true);
+        assert.equal(actions.length,reloadStart+1,'opening blank review must not automatically read or write');
+      }
     }
     await page.keyboard.press('Escape');
     await focus(launch);
@@ -357,7 +388,7 @@ try{
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
+      unchanged_receipt_on_review:true,...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();

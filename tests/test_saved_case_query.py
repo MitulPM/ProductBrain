@@ -88,3 +88,50 @@ class SavedCaseQuery(unittest.TestCase):
         self.db.symlink_to(outside)
         self.assertEqual(self.read(request), {"state": "unavailable"})
         self.assertEqual(outside.read_bytes(), b"Not a workspace")
+
+    def test_latest_saved_only_reads_exact_active_head_after_stale_review(self):
+        first = self.save(0)
+        second_body = {**BODY, "title": "Current saved title", "cases": [B]}
+        second = self.save(1, second_body)
+        request = {"product": first["product"], "draft": first["draft"], "mode": "latest_saved"}
+        self.assertEqual(self.read(first), {"state": "stale"})
+        expected = {"state": "draft", "record": {
+            **{key: value for key, value in second.items() if key != "case_id"}, "body": second_body,
+        }}
+        before = self.db.read_bytes()
+        self.assertEqual(self.read(request), expected)
+        self.assertEqual(self.read(request), expected)
+        for key in ("product", "draft"):
+            self.assertEqual(self.read({**request, key: "0" * 32}), {"state": "unavailable"})
+        for extra in ({"revision": 1}, {"workspace": str(self.root)}, {"mode": "latest"}, {"mode": None},
+                      {"product": "invalid"}, {"draft": []}):
+            self.assertEqual(self.read({**request, **extra}), {"state": "invalid"})
+        self.assertEqual(self.db.read_bytes(), before)
+        self.assertEqual(self.read(None), expected)
+
+    def test_latest_saved_unavailable_never_seeds_or_repairs_storage(self):
+        request = {"product": REQUEST["product"], "draft": REQUEST["draft"], "mode": "latest_saved"}
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertFalse(self.db.exists())
+        self.db.touch()
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertEqual(self.db.read_bytes(), b"")
+        first = self.read(None)["record"]
+        request |= {key: first[key] for key in ("product", "draft")}
+        before = self.db.read_bytes()
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertEqual(self.db.read_bytes(), before)
+        self.save(0)
+        with closing(sqlite3.connect(self.db, isolation_level=None)) as conn:
+            conn.execute("UPDATE draft_revisions SET receipt='bad'")
+        damaged = self.db.read_bytes()
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertEqual(self.db.read_bytes(), damaged)
+        with closing(sqlite3.connect(self.db, isolation_level=None)) as conn:
+            conn.execute("UPDATE draft_heads SET revision=99")
+        broken = self.db.read_bytes()
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertEqual(self.db.read_bytes(), broken)
+        self.db.write_bytes(b"Not SQLite")
+        self.assertEqual(self.read(request), {"state": "unavailable"})
+        self.assertEqual(self.db.read_bytes(), b"Not SQLite")
