@@ -1,0 +1,28 @@
+"""Each bundled fixture flag must retain its own isolated entry branch."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+class InstalledFixtureDispatch(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux-only fixture CLI")
+    def test_entry_modes_remain_independently_guarded(self):
+        handshake = Path(__file__).resolve().parents[1] / "engine/python/handshake.py"
+        modes = [
+            ("--signature-review-fixture", "PB_SIGNATURE_FIXTURE", "signature_fixture"),
+            ("--dependency-graph-fixture", "PB_DEPENDENCY_GRAPH_FIXTURE", "dependency_graph_replay"),
+            ("--claim-conflict-fixture", "PB_CLAIM_CONFLICT_FIXTURE", "claim_conflict_fixture"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            for mode, key, expected in modes:
+                with self.subTest(mode=mode):
+                    command = [sys.executable, "-B", str(handshake), mode]
+                    bad = subprocess.run(command, cwd=directory, env={}, capture_output=True, timeout=15)
+                    self.assertEqual((bad.returncode, bad.stdout), (2, b""), bad.stderr)
+                    good = subprocess.run(command, cwd=directory, env={key:"1"}, capture_output=True, timeout=15)
+                    self.assertEqual(good.returncode, 0, good.stderr)
+                    self.assertEqual(json.loads(good.stdout)["state"], expected)
+            self.assertEqual(list(Path(directory).iterdir()), [])

@@ -373,6 +373,17 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-relationship-graph-smoke';").is_err() { app.exit(2); }
             } else { app.exit(2); }
+        } else if state.draft_smoke == "claim-conflict-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-claim-conflict-smoke';").is_err() { app.exit(2); return; }
+                let timeout_app = app.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    std::thread::sleep(Duration::from_secs(18));
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"claim_conflict_ui\",\"verified\":false}}");
+                    let _ = std::io::stdout().flush();
+                    timeout_app.exit(2);
+                });
+            } else { app.exit(2); }
         } else if matches!(state.draft_smoke, "signature-review-ui" | "signature-review-compact-ui") {
             if let Some(window) = app.get_webview_window("main") {
                 let width = if state.draft_smoke == "signature-review-compact-ui" { 320.0 } else { 1080.0 };
@@ -1067,6 +1078,70 @@ fn relationship_graph_observed(app: AppHandle, result: serde_json::Value) {
     }
     let verified = report.values().all(|flag| flag.as_bool() == Some(true));
     let marker = serde_json::json!({"state":"relationship_graph_ui","verified":verified,"report":report});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    app.exit(if verified {0} else {1});
+}
+
+#[tauri::command]
+async fn claim_conflict_fixture(app: AppHandle) -> Result<serde_json::Value, &'static str> {
+    let state = app.state::<LaunchState>();
+    if !draft_fixture_enabled(&app) || !matches!(state.result, Launch::Ready { .. }) ||
+        state.draft_smoke != "claim-conflict-ui" {
+        return Err("This comparison fixture is unavailable.");
+    }
+    let resource = app.path().resolve(RESOURCE, BaseDirectory::Resource)
+        .map_err(|_| "The comparison fixture is unavailable.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        const LIMIT: u64 = 64 * 1024;
+        let (private, executable) = stage_engine(&resource)?;
+        const FAIL: &str = "The comparison fixture is unavailable.";
+        let mut child = Command::new(executable).arg("--claim-conflict-fixture")
+            .current_dir(private.path()).process_group(0)
+            .env_clear().env("TMPDIR", private.path()).env("PB_CLAIM_CONFLICT_FIXTURE", "1")
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .spawn().map_err(|_| FAIL)?;
+        let output = child.stdout.take().ok_or(FAIL)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let read = output.take(LIMIT + 1).read_to_end(&mut bytes);
+            let _ = tx.send((read, bytes));
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break,
+                Ok(Some(_)) => return Err(FAIL),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+                _ => {
+                    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL); }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(FAIL);
+                }
+            }
+        }
+        let (read, bytes) = rx.recv_timeout(Duration::from_secs(1)).map_err(|_| FAIL)?;
+        if read.is_err() || bytes.len() as u64 > LIMIT { return Err(FAIL); }
+        let payload: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "The comparison fixture is unavailable.")?;
+        if payload.get("state").and_then(|value| value.as_str()) != Some("claim_conflict_fixture") {
+            return Err("The comparison fixture is unavailable.");
+        }
+        Ok(payload)
+    }).await.map_err(|_| "The comparison fixture is unavailable.")?
+}
+
+#[tauri::command]
+fn claim_conflict_observed(app: AppHandle, result: serde_json::Value) {
+    if !draft_fixture_enabled(&app) || app.state::<LaunchState>().draft_smoke != "claim-conflict-ui" { return; }
+    let mut report = serde_json::Map::new();
+    for key in ["originals", "sharedOrigin", "previewOnly", "focus", "disjoint", "unresolved", "same", "fallback", "denied"] {
+        report.insert(key.to_owned(), serde_json::Value::Bool(result.get(key).and_then(|v|v.as_bool()) == Some(true)));
+    }
+    let verified = report.values().all(|flag| flag.as_bool() == Some(true));
+    let marker = serde_json::json!({"state":"claim_conflict_ui","verified":verified,"report":report});
     println!("PRODUCTBRAIN_DRAFT {marker}");
     let _ = std::io::stdout().flush();
     app.exit(if verified {0} else {1});
@@ -1835,6 +1910,7 @@ fn main() {
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
         "--draft-smoke-relationship-graph-ui" => Some("relationship-graph-ui"),
+        "--draft-smoke-claim-conflict-ui" => Some("claim-conflict-ui"),
         "--draft-smoke-signature-review-ui" => Some("signature-review-ui"),
         "--draft-smoke-signature-review-compact-ui" => Some("signature-review-compact-ui"),
         "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),
@@ -1875,7 +1951,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, history_lens_probe, history_lens_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, history_lens_probe, history_lens_observed, claim_conflict_fixture, claim_conflict_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

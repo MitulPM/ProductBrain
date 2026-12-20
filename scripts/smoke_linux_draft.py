@@ -131,6 +131,11 @@ def main(binary):
                                                                "graphParity", "compact", "fallback", "returnFocus")), relations
         print("Installed relationship replay: stateless packaged dependency trace, exact evidence and focus; bounded graph/list parity and compact fallback.")
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Relationship fixture created a workspace."
+        conflict = invoke(binary, "claim-conflict-ui")
+        assert conflict["state"] == "claim_conflict_ui" and conflict["verified"] is True, conflict
+        assert len(conflict["report"]) == 9 and all(conflict["report"].values()), conflict
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Claim conflict fixture created a workspace."
+        print("Installed claim comparison: exact paired passages, context gate, inspection-only handoff and denial; no workspace writer.")
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")

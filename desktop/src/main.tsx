@@ -13,6 +13,9 @@ import type { RelationshipFixturePacket } from './relationships-native-fixture';
 const RelationshipNativeFixture = React.lazy(() => import('./relationships-native-fixture')
   .then(module => ({default:module.RelationshipNativeFixture})));
 import type { SignatureFixturePacket } from './signature-review-native-fixture';
+import type { ConflictFixturePacket } from './claim-conflict-native-fixture';
+const ClaimConflictNativeFixture = React.lazy(() => import('./claim-conflict-native-fixture')
+  .then(module => ({default:module.ClaimConflictNativeFixture})));
 const SignatureReviewNativeFixture = React.lazy(() => import('./signature-review-native-fixture')
   .then(module => ({default:module.SignatureReviewNativeFixture})));
 const WorkspaceNavigationFixture = React.lazy(() => import('./workspace-navigation-fixture')
@@ -47,6 +50,7 @@ function FirstLaunch() {
   const [productFixture, setProductFixture] = useState(false);
   const [settingsFixture,setSettingsFixture] = useState(false);
   const [signatureFixture,setSignatureFixture] = useState<SignatureFixturePacket>();
+  const [claimConflictFixture,setClaimConflictFixture] = useState<ConflictFixturePacket>();
   useEffect(() => {
     let active = true;
     const open = async () => {
@@ -61,6 +65,13 @@ function FirstLaunch() {
         if (active && allowed && location.hash === '#draft-history-lens-smoke') setHistoryLensFixture(true);
         return;
       }
+      if (location.hash === '#draft-claim-conflict-smoke') {
+        const packet = await invoke<ConflictFixturePacket>('claim_conflict_fixture').catch(() => undefined);
+        if (active && location.hash === '#draft-claim-conflict-smoke' && packet?.state === 'claim_conflict_fixture')
+          setClaimConflictFixture(packet);
+        return;
+      }
+      setClaimConflictFixture(undefined);
       if (location.hash === '#draft-signature-review-smoke') {
         const packet = await invoke<SignatureFixturePacket>('signature_review_fixture').catch(() => undefined);
         if (active && location.hash === '#draft-signature-review-smoke' && packet?.state === 'signature_fixture')
@@ -153,6 +164,7 @@ function FirstLaunch() {
 
   if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
   if (historyLensFixture) return <React.Suspense fallback={null}><HistoryLensFixture /></React.Suspense>;
+  if (claimConflictFixture) return <React.Suspense fallback={null}><ClaimConflictNativeFixture packet={claimConflictFixture} /></React.Suspense>;
   if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;

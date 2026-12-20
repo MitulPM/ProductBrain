@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
+import { InvestigationPreview } from './investigation-preview';
 import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
 import { ReadFirstCanvas } from './read-first-canvas';
@@ -243,23 +244,9 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     </button>
     {investigationStatus && <p role="alert">{investigationStatus}</p>}
     {investigation && !dirty && !canvasBusy && investigation.revision === draft.revision &&
-      <aside className="investigation-preview" aria-labelledby="investigation-title">
-        <header>
-          <p className="eyebrow">Nothing sent</p>
-          <h3 id="investigation-title" ref={packetTitle} tabIndex={-1}>{investigation.case}</h3>
-        </header>
-        <p>{investigation.question}</p>
-        <p className="investigation-meta">Saved case · Revision {investigation.revision} · No linked evidence · No agent launched or billed</p>
-        <details open>
-          <summary>Review the handoff</summary>
-          <textarea aria-label="Investigation Markdown" ref={packetField} readOnly rows={8} value={investigation.packet} />
-          <p className="investigation-meta">Select the Markdown, then copy it to a destination you trust.</p>
-        </details>
-        <footer>
-          <button onClick={() => { packetField.current?.focus(); packetField.current?.select(); }}>Select Markdown</button>
-          <button className="quiet" onClick={() => { setInvestigation(null); prepareButton.current?.focus(); }}>Close preview</button>
-        </footer>
-      </aside>}
+      <InvestigationPreview title={investigation.case} packet={investigation.packet} titleRef={packetTitle} packetRef={packetField}
+        context={`Saved case · Revision ${investigation.revision} · No linked evidence · No agent launched or billed`}
+        onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" /> :
       <EvidenceReader onClose={closeEvidence}
