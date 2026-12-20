@@ -10,11 +10,17 @@ export type SavedCaseReviewBasis = {
   product: string; draft: string; revision: number; receipt: string | null;
   body: { cases: SavedCase[]; title: string };
 };
-type Preview = { saved: SavedCase; locator: EvidenceLocator; caption: string; quote: string };
+type Preview = {
+  saved: SavedCase; locator: EvidenceLocator; caption: string; quote: string; sourceId: string; prior?: string;
+};
+type Previous = { reference: string; caption: string; quote: string };
+const staleMessage='The saved draft changed. Reopen ProductBrain to load the current draft before reviewing again.';
+const unavailableMessage='The workspace couldn’t read this saved revision. Close the review and try again.';
+const exactReference=/^[a-f0-9]{32}#text$/;
 
 function locatorInput(reference:string, first:string, last:string):EvidenceLocator | undefined {
   const exact=reference.trim();
-  if (!/^[a-f0-9]{32}#text$/.test(exact)) return;
+  if (!exactReference.test(exact)) return;
   if (!first && !last) return {reference:exact};
   if (!/^\d{1,5}$/.test(first) || !/^\d{1,5}$/.test(last)) return;
   const startLine=Number(first), endLine=Number(last);
@@ -48,6 +54,8 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
   const heading=useRef<HTMLHeadingElement>(null), previewHeading=useRef<HTMLHeadingElement>(null);
   const error=useRef<HTMLParagraphElement>(null), selector=useRef<HTMLSelectElement>(null);
   const inputReturn=useRef(false);
+  const previousHeading=useRef<HTMLHeadingElement>(null), previousButton=useRef<HTMLButtonElement>(null);
+  const previousReturn=useRef(false);
   const request=useRef(0);
   const [selected,setSelected]=useState('');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -57,6 +65,9 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
   const [message,setMessage]=useState('');
   const [pending,setPending]=useState(false);
   const [preview,setPreview]=useState<Preview>();
+  const [previous,setPrevious]=useState<Previous>();
+  const [previousNotice,setPreviousNotice]=useState('');
+  const [previousPending,setPreviousPending]=useState(false);
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -64,7 +75,13 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
     else if(inputReturn.current){inputReturn.current=false;selector.current?.focus();}
   },[preview,message]);
 
-  function clear() {setPreview(undefined);setMessage('');}
+  useLayoutEffect(()=>{
+    if(previous)previousHeading.current?.focus();
+    else if(previousReturn.current){previousReturn.current=false;previousButton.current?.focus();}
+  },[previous]);
+
+  function clear() {setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function denyBasis(reason:'unavailable'|'stale') {clear();setMessage(reason==='stale'?staleMessage:unavailableMessage);}
   function close() {request.current++;onClose();}
   async function review() {
     const row=basis.body.cases.find(item=>item.id===selected);
@@ -74,13 +91,10 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
     if (!locator){setMessage('Use an exact #text citation. Enter both line numbers or leave both blank.');return;}
     const operation=++request.current;
     setPending(true);
-    const fail=(reason:'unavailable'|'stale')=>setMessage(reason==='stale'
-      ?'The saved draft changed. Reopen ProductBrain to load the current draft before reviewing again.'
-      :'The workspace couldn’t read this saved revision. Close the review and try again.');
     try {
       const before=await sameSavedCase(basis,row);
       if (operation!==request.current) return;
-      if (typeof before==='string'){fail(before);return;}
+      if (typeof before==='string'){denyBasis(before);return;}
       const passage=await readExactEvidence(locator,sourceId);
       if (operation!==request.current) return;
       if (passage.state!=='passage') {
@@ -91,9 +105,51 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
       // Do not render a passage from an in-flight read if the saved basis changed in the meantime.
       const after=await sameSavedCase(basis,row);
       if (operation!==request.current) return;
-      if (typeof after==='string'){fail(after);return;}
-      setPreview({saved:after,locator,caption:passage.exact.source.caption,quote:passage.exact.exact});
+      if (typeof after==='string'){denyBasis(after);return;}
+      const {source,exact}=passage.exact;
+      const prior=source.prior && source.prior!==locator.reference && exactReference.test(source.prior) ? source.prior : undefined;
+      setPreview({saved:after,locator,caption:source.caption,quote:exact,sourceId:source.source_id,prior});
     } finally {if(operation===request.current)setPending(false);}
+  }
+
+  async function inspectPrevious() {
+    if (!preview?.prior || previousPending) return;
+    const current=preview, reference=preview.prior;
+    const operation=++request.current;
+    const isCurrent=()=>operation===request.current;
+    const gone=()=>{clear();setMessage('The current citation couldn’t be rechecked. Read it again before opening an earlier version.');};
+    const unlinked=()=>{setPreview({...current,prior:undefined});setPreviousNotice('The current citation no longer links to that earlier version.');};
+    const earlierUnavailable=()=>setPreviousNotice('The linked earlier version couldn’t be read. The current citation is unchanged.');
+    setPreviousNotice('');
+    setPreviousPending(true);
+    try {
+      const before=await sameSavedCase(basis,current.saved);
+      if (!isCurrent()) return;
+      if (typeof before==='string'){denyBasis(before);return;}
+
+      const present=await readExactEvidence(current.locator,current.sourceId);
+      if (!isCurrent()) return;
+      if (present.state!=='passage' || present.exact.exact!==current.quote){gone();return;}
+      if (present.exact.source.prior!==reference){
+        const scope=await sameSavedCase(basis,current.saved);
+        if (!isCurrent()) return;
+        if (typeof scope==='string'){denyBasis(scope);return;}
+        unlinked();return;
+      }
+
+      // A line range belongs to its exact revision. Do not infer corresponding lines.
+      const earlier=await readExactEvidence({reference},current.sourceId);
+      if (!isCurrent()) return;
+      const confirmed=await readExactEvidence(current.locator,current.sourceId);
+      if (!isCurrent()) return;
+      const after=await sameSavedCase(basis,current.saved);
+      if (!isCurrent()) return;
+      if (typeof after==='string'){denyBasis(after);return;}
+      if (confirmed.state!=='passage' || confirmed.exact.exact!==current.quote){gone();return;}
+      if (confirmed.exact.source.prior!==reference){unlinked();return;}
+      if (earlier.state!=='passage'){earlierUnavailable();return;}
+      setPrevious({reference,caption:earlier.exact.source.caption,quote:earlier.exact.exact});
+    } finally {if(isCurrent())setPreviousPending(false);}
   }
 
   return <section aria-labelledby={id} className="saved-case-review"
@@ -140,12 +196,23 @@ export function SavedCaseReview({basis,transferred,onClose}:{basis:SavedCaseRevi
             {preview.locator.startLine!==undefined ? ` · Lines ${preview.locator.startLine}–${preview.locator.endLine}` : ' · Whole source'}</p>
           <p className="saved-case-review__reference"><code>{preview.locator.reference}</code></p>
           <pre tabIndex={0}>{preview.quote}</pre>
+          {preview.prior&&!previous&&<button className="quiet" type="button" ref={previousButton} aria-disabled={previousPending}
+            onClick={()=>void inspectPrevious()}>Read previous version</button>}
+          {previousPending&&<p role="status">Checking the linked version…</p>}
+          {previousNotice&&<p role="status">{previousNotice}</p>}
+          {previous&&<div className="saved-case-review__previous" aria-labelledby={id+'-previous'}>
+            <h5 id={id+'-previous'} ref={previousHeading} tabIndex={-1}>Earlier wording from the same source</h5>
+            <p className="saved-case-review__source">{previous.caption} · Whole source</p>
+            <p className="saved-case-review__reference"><code>{previous.reference}</code></p>
+            <pre tabIndex={0}>{previous.quote}</pre>
+            <button type="button" className="quiet" onClick={()=>{previousReturn.current=true;setPrevious(undefined);}}>Hide earlier wording</button>
+          </div>}
         </article>
       </div>
       <p>Protections and build evidence were not checked.</p>
     </section>}
     <div className="saved-case-review__actions">
-      {preview&&<button type="button" className="quiet" onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
+      {preview&&<button type="button" className="quiet" disabled={previousPending} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
       <button type="button" className="quiet" onClick={close}>Return to draft</button>
     </div>
   </section>;

@@ -39,6 +39,7 @@ const actions=[], unexpected=[], requests=[];
 const savedReview=process.argv.slice(2).includes('--saved-case-review');
 const staleReview=process.argv.slice(2).includes('--saved-case-stale');
 const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
+const previousReview=process.argv.slice(2).includes('--saved-case-previous');
 let afterNextEvidence;
 function engine(operation,value) {
   assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
@@ -167,7 +168,7 @@ try{
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
-  if(savedReview||staleReview||transferReview){
+  if(savedReview||staleReview||transferReview||previousReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
     const select=page.locator('.saved-case-review label').filter({hasText:/^Saved case/}).locator('select');
@@ -231,6 +232,58 @@ try{
       assert.equal(await page.locator('.evidence-reader').count(),0);
       assert.equal(await quote.count(),0);
       assert.deepEqual(await fingerprints(),originalBytes,'inspection and comparison must not change either SQLite main file');
+      assert.deepEqual(engine('read_draft',null).record,saved);
+      assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    }
+    if(previousReview){
+      const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
+        .map(name=>readFile(join(workspace,name))));
+      const beforeBytes=await fingerprints();
+      await launch.click();
+      await choose(correction);
+      const reviewStart=actions.length;
+      await submit.click();
+      await focus(ack);
+      assert.equal(await quote.textContent(),changed);
+      const previous=button('Read previous version');
+      await visible(previous);
+      assert.equal(await quote.count(),1);
+      const initial=actions.slice(reviewStart);
+      assert.deepEqual(initial.map(row=>row.operation),['read_draft','read_evidence','read_draft']);
+      verifyScope(initial[0]);
+      assert.deepEqual(initial[1].value,{reference:correction,start_line:2,end_line:2,include_prior:true});
+      assert.equal(initial[1].answer.passage.prior,original);
+      verifyScope(initial[2]);
+
+      const earlierStart=actions.length;
+      await previous.click();
+      await focus(page.getByRole('heading',{name:'Earlier wording from the same source',exact:true}));
+      assert.deepEqual(await quote.allTextContents(),[changed,'Original rules\r\n'+priorLine]);
+      const [first,current,earlier,confirm,last,...extra]=actions.slice(earlierStart);
+      assert.equal(extra.length,0);
+      verifyScope(first);
+      const range={reference:correction,start_line:2,end_line:2,include_prior:true};
+      for(const read of [current,confirm]){
+        assert.equal(read.operation,'read_evidence');
+        assert.deepEqual(read.value,range);
+        assert.equal(read.answer.passage.prior,original);
+        assert.equal(Buffer.from(read.answer.passage.bytes,'base64').toString(),changed);
+      }
+      assert.equal(earlier.operation,'read_evidence');
+      assert.deepEqual(earlier.value,{reference:original,start_line:null,end_line:null,include_prior:true});
+      assert.equal(earlier.answer.passage.reference,original);
+      assert.equal(earlier.answer.passage.source_id,current.answer.passage.source_id);
+      assert.equal(Buffer.from(earlier.answer.passage.bytes,'base64').toString(),'Original rules\r\n'+priorLine);
+      verifyScope(last);
+      const hideStart=actions.length;
+      await button('Hide earlier wording').click();
+      await focus(previous);
+      assert.equal(await quote.count(),1);
+      assert.equal(await quote.textContent(),changed);
+      assert.equal(actions.length,hideStart);
+      await page.keyboard.press('Escape');
+      await focus(launch);
+      assert.deepEqual(await fingerprints(),beforeBytes);
       assert.deepEqual(engine('read_draft',null).record,saved);
       assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     }
@@ -302,9 +355,9 @@ try{
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
+      unchanged_receipt_on_review:true,...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();

@@ -29,7 +29,7 @@ try {
     const page=await context.newPage();
     page.setDefaultTimeout(4000);
     await page.addInitScript(()=>{
-      const ids={product:'a'.repeat(32),draft:'b'.repeat(32),reference:'c'.repeat(32)+'#text'};
+      const ids={product:'a'.repeat(32),draft:'b'.repeat(32),reference:'c'.repeat(32)+'#text',earlier:'8'.repeat(32)+'#text'};
       const record={...ids,revision:3,receipt:'a'.repeat(32),body:{
         title:'Guest comments and seats',active_case:'d'.repeat(32),cases:[
           {id:'d'.repeat(32),name:'Guest comments',condition:'Guest leaves a comment',outcome:'Do not add a paid seat'},
@@ -53,7 +53,7 @@ try {
           if(fixture.mode==='product')current.product='d'.repeat(32);
           if(fixture.mode==='receipt')current.receipt='changed';
           if(fixture.mode==='case')current.body.cases[1].outcome='Unexpected outcome';
-          if(fixture.mode==='owner-stale')return {state:'stale'};
+          if(fixture.mode==='owner-stale'||(fixture.mode==='prior-stale'&&fixture.evidenceReads>1))return {state:'stale'};
           if(fixture.mode==='owner-unavailable')return {state:'unavailable'};
           return {state:'saved_case',record:{product:current.product,draft:current.draft,revision:current.revision,
             receipt:current.receipt,title:current.body.title,case:current.body.cases.find(row=>row.id===args.value.case_id)}};
@@ -63,6 +63,24 @@ try {
           if(fixture.mode==='missing')return {state:'missing'};
           if(fixture.mode==='damaged')return {state:'damaged'};
           if(fixture.mode==='slow')await new Promise(resolve=>{fixture.unblock=resolve;});
+          if(fixture.mode.startsWith('prior-')){
+            const earlier=args.value.reference===ids.earlier;
+            if (earlier&&['prior-denied-current-gone','prior-denied-current-relinked'].includes(fixture.mode)) {
+              await new Promise(resolve=>{fixture.unblock=resolve;});
+              return {state:'missing'};
+            }
+            if(!earlier&&fixture.mode==='prior-denied-current-gone'&&fixture.evidenceReads===3)return {state:'missing'};
+            if (earlier&&fixture.mode==='prior-missing') return {state:'missing'};
+            if (earlier&&fixture.mode==='prior-damaged') return {state:'damaged'};
+            return {state:'passage',passage:{
+              reference:earlier&&fixture.mode==='prior-substitute'?'7'.repeat(32)+'#text':args.value.reference,
+              source_id:earlier&&fixture.mode==='prior-crossed'?'different':'original',
+              caption:earlier?'Previous memo':'Review memo',
+              bytes:btoa(earlier?'Earlier wording.\r\n':denied), lines:3,
+              prior:earlier || fixture.mode==='prior-unlinked' || (['prior-changed-late','prior-denied-current-relinked'].includes(fixture.mode)&&fixture.evidenceReads===3)
+                ? null : fixture.mode==='prior-self'?ids.reference:ids.earlier,
+            }};
+          }
           return {state:'passage',passage:{reference:fixture.mode==='substitute'?'e'.repeat(32)+'#text':fixture.mode==='manual'?args.value.reference:ids.reference,
             source_id:['crossed-source','manual'].includes(fixture.mode)?'new-source':'original',caption:'Review memo',bytes:btoa(denied),lines:3}};
         }
@@ -204,6 +222,78 @@ try {
     await review.getByText(alternative,{exact:true}).waitFor();
     await closeTransferred();
 
+    const previousButton=review.getByRole('button',{name:'Read previous version',exact:true});
+    const previousHeading=review.getByRole('heading',{name:'Earlier wording from the same source',exact:true});
+    const previousRef='8'.repeat(32)+'#text';
+    async function openForEarlier(initial='prior-ready') {
+      await launch(); await mode(initial); await choose(); await submit.press('Enter');
+      await quote.waitFor(); assert.equal(await previousHeading.count(),0);
+    }
+    await openForEarlier('prior-self');
+    assert.equal(await previousButton.count(),0);
+    await close();
+
+    await openForEarlier();
+    assert.equal(await page.evaluate(()=>window.fixture.evidenceReads),1);
+    await mode('prior-ready');
+    await previousButton.press('Enter');
+    await previousHeading.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Earlier wording from the same source');
+    assert.equal(await quote.nth(0).textContent(),'No plan was approved.');
+    assert.equal(await quote.nth(1).textContent(),'Earlier wording.\r\n');
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',reviewIdentity],['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],
+      ['read_evidence',{reference:previousRef,start_line:null,end_line:null,include_prior:true}],
+      ['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],['read_draft',reviewIdentity],
+    ]);
+    await review.getByRole('button',{name:'Hide earlier wording'}).press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Read previous version');
+    assert.equal(await quote.count(),1);
+    await close();
+
+    for(const state of ['prior-missing','prior-damaged','prior-crossed','prior-substitute','prior-unlinked','prior-changed-late','prior-stale']){
+      await openForEarlier(); await mode(state);
+      await previousButton.press('Enter');
+      if(state==='prior-stale'){
+        await review.getByRole('alert').filter({hasText:'The saved draft changed.'}).waitFor();
+        assert.equal(await quote.count(),0);
+      } else {
+        const changed=state==='prior-unlinked'||state==='prior-changed-late';
+        await review.getByRole('status').filter({hasText:changed?'no longer links':'earlier version couldn’t be read'}).waitFor();
+        assert.equal(await quote.count(),1);
+        assert.equal(await quote.textContent(),'No plan was approved.');
+        await review.getByText('Keep editing rights',{exact:true}).waitFor();
+        assert.equal(await previousButton.count(),changed?0:1);
+      }
+      assert.equal(await previousHeading.count(),0);
+      await close();
+    }
+
+    for(const state of ['prior-denied-current-gone','prior-denied-current-relinked']) {
+      await openForEarlier(); await mode(state);
+      await previousButton.press('Enter');
+      await review.getByRole('status').filter({hasText:'Checking the linked version…'}).waitFor();
+      await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+      assert.equal(await quote.textContent(),'No plan was approved.');
+      await page.evaluate(()=>window.fixture.unblock());
+      if(state==='prior-denied-current-gone') {
+        await review.getByRole('alert').filter({hasText:'The current citation couldn’t be rechecked.'}).waitFor();
+        assert.equal(await quote.count(),0);
+      } else {
+        await review.getByRole('status').filter({hasText:'no longer links'}).waitFor();
+        assert.equal(await quote.textContent(),'No plan was approved.');
+        await review.getByText('Keep editing rights',{exact:true}).waitFor();
+      }
+      assert.equal(await previousHeading.count(),0);
+      assert.equal(await previousButton.count(),0);
+      assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+        ['read_draft',reviewIdentity],['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],
+        ['read_evidence',{reference:previousRef,start_line:null,end_line:null,include_prior:true}],
+        ['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],['read_draft',reviewIdentity],
+      ]);
+      await close();
+    }
+
     await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').fill('Unsent draft edit');
     await inspectExact();
     assert.equal(await compare.count(),0);
@@ -213,7 +303,7 @@ try {
     assert.equal(await page.getByRole('group',{name:'Working copy',exact:true}).getByLabel('Expected outcome').inputValue(),'Unsent draft edit');
     assert.equal(await page.evaluate(()=>window.fixture.writes),0);
     assert.deepEqual(external,[]);
-    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, no mutations/network`);
+    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, optional exact predecessor, no mutations/network`);
     await context.close();
   }
 }finally{
