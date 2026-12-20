@@ -30,7 +30,9 @@ export function installInvestigationSmoke() {
       step = 'preview';
       const first = (await until(packet)).value;
       const pane = document.querySelector<HTMLElement>('.investigation-preview');
-      if (!pane?.innerText.includes('Nothing sent') || !pane.innerText.includes('No agent launched'))
+      // WebKit applies text-transform to innerText (the eyebrow is uppercase).
+      const visibleCopy = pane?.innerText.toLowerCase();
+      if (!visibleCopy?.includes('nothing sent') || !visibleCopy.includes('no agent launched'))
         throw new Error('Expected outbound boundary was missing.');
       step = 'select';
       (await until(() => button('Select Markdown'))).click();
@@ -41,7 +43,9 @@ export function installInvestigationSmoke() {
       step = 'reopen-identical';
       (await until(() => button('Prepare investigation'))).click();
       ok = (await until(packet)).value === first
-        && first.includes('most consequential gap') && first.includes('editor');
+        && first.includes('most consequential gap')
+        && first.includes('Case: Pilot guest comments') && first.includes('Expected: Guest can comment')
+        && !first.includes('Case: Paid editor');
     } catch {
       // Native runner reports the failed phase, not case data or DOM contents.
     }
