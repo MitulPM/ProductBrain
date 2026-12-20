@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { WorkspaceSettings, readLocalDiagnostics } from './workspace-settings';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
 import { WorkspaceEvidence } from './workspace-evidence';
@@ -130,7 +131,6 @@ function VerifiedLocalWorkspace() {
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
     <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
     readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Local product' }]}
-    render={renderLocalSurface} settings={<section>
-      <h2>Workspace settings</h2><p>Local workspace. No account connection is needed.</p>
-    </section>} /></>;
+    render={renderLocalSurface} settings={openEvidence=>
+      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} />} /></>;
 }

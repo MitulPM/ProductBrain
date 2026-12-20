@@ -23,7 +23,7 @@ type Props = {
   initialProduct: string;
   readProduct: (id: string, signal: AbortSignal) => Promise<WorkspaceSnapshot>;
   render: (surface: WorkspaceSurface) => ReactNode;
-  settings?: ReactNode;
+  settings?: ReactNode | ((openEvidence: () => void) => ReactNode);
   fixture?: boolean;
   initialPins?: readonly ScopedPin[];
 };
@@ -55,6 +55,16 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
   const memory = useRef<Map<string, Partial<ReturnFrame>>>(new Map());
   const focusOwners = useRef<Map<string, HTMLElement>>(new Map());
   const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsHeading = useRef<HTMLHeadingElement>(null);
+  const settingsScroll = useRef(0);
+  useLayoutEffect(() => { if (settingsOpen) settingsHeading.current?.focus(); }, [settingsOpen]);
+  function closeSettings() {
+    setSettingsOpen(false);
+    requestAnimationFrame(() => {
+      settingsButton.current?.focus({preventScroll:true});
+      if (outlet.current) outlet.current.scrollTop=settingsScroll.current;
+    });
+  }
   const switched = useRef(false);
   const mountedProduct = accessibleSnapshot(snapshot, { product: active.route.product, epoch: active.epoch }, permitted);
   const allowed = permitted.has(active.route.product);
@@ -189,7 +199,10 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
           {pin.map(item => <button key={workspacePath(item.route)} type="button" onClick={() => navigate(item.route)}>{item.label}</button>)}
         </nav>}
         {settings !== undefined && <button type="button" ref={settingsButton} aria-expanded={settingsOpen}
-          aria-controls="pb-workspace-settings" onClick={() => setSettingsOpen(value => !value)}>Settings</button>}
+          aria-controls="pb-workspace-settings" onClick={() => {
+            if (settingsOpen) closeSettings();
+            else { settingsScroll.current=outlet.current?.scrollTop??0; setSettingsOpen(true); }
+          }}>Settings</button>}
       </div>
     </aside>
     <div className="pb-workspace__outlet" ref={outlet}>
@@ -201,9 +214,19 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
           : [...old, { route: active.route, label: [title, active.route.object].filter(Boolean).join(' · ') }])}>{isPinned ? 'Unpin this view' : 'Pin this view'}</button>}
       </header>
       {settingsOpen && <section id="pb-workspace-settings" aria-label="Settings" onKeyDown={event => {
-        if (event.key === 'Escape') { setSettingsOpen(false); settingsButton.current?.focus(); }
-      }}>{settings}</section>}
-      {!allowed ? <p role="status">Product unavailable.</p> : !mountedProduct ? <>
+        if (event.key === 'Escape') { event.stopPropagation(); closeSettings(); }
+      }}>
+        <h2 ref={settingsHeading} tabIndex={-1}>Workspace settings</h2>
+        <button className="quiet" type="button" onClick={closeSettings}>Close settings</button>
+        {typeof settings === 'function' ? settings(() => {
+          if (destination === 'evidence') closeSettings();
+          else {
+            if (outlet.current) outlet.current.scrollTop=settingsScroll.current;
+            navigate({product:active.route.product,destination:'evidence'});
+          }
+        }) : settings}
+      </section>}
+      <div hidden={settingsOpen}>{!allowed ? <p role="status">Product unavailable.</p> : !mountedProduct ? <>
         <p role="status">{errorEpoch === active.epoch ? 'Couldn’t open this product.' : 'Opening product…'}</p>
         {errorEpoch === active.epoch && <button type="button" onClick={() => setActive(old => ({
           ...old, epoch: old.epoch + 1,
@@ -221,7 +244,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
               remember: patch => { memory.current.set(path, patch); } })}
           </div>;
         })}
-      </div>}
+      </div>}</div>
     </div>
   </div>;
 }

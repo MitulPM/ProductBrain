@@ -155,6 +155,10 @@ def main(binary):
         assert feature["state"] == "feature_detail_ui", feature
         assert all(feature["report"][key] is True for key in ("verified", "unchangedGuard", "originals", "deniedHidden", "missingSafe", "readOnly")), feature
         print("Installed feature fixture: unchanged editor safeguard, scoped exception, two contradictory originals, restricted metadata withheld, missing evidence and read-only scenario.")
+        settings = invoke(binary, "workspace-settings-ui")
+        assert settings["state"] == "workspace_settings_ui", settings
+        assert all(settings["report"][key] is True for key in ("verified", "expired", "revoked", "backgroundOff", "denialSafe", "retrySafe", "redacted", "focus", "localDraft")), settings
+        print("Installed settings fixture: revoked queued read, expired health, recoverable storage denial, redaction, Escape focus and preserved local work.")
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
             "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True, "rejected_root_recovered":True,
                                              "draft_unchanged":True}

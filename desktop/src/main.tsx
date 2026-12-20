@@ -18,6 +18,9 @@ const ProductExplorerFixture = React.lazy(() => import('./product-explorer-fixtu
 const FeatureDetailFixture = React.lazy(() => import('./feature-detail-fixture')
   .then(module => ({ default: module.FeatureDetailFixture })));
 
+const WorkspaceSettingsFixture = React.lazy(() => import('./workspace-settings-fixture')
+  .then(module => ({ default: module.WorkspaceSettingsFixture })));
+
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
   | { state: 'unavailable'; app_version: string; reason: string };
@@ -31,9 +34,15 @@ function FirstLaunch() {
   const [searchFixture, setSearchFixture] = useState(false);
   const [featureFixture, setFeatureFixture] = useState(false);
   const [productFixture, setProductFixture] = useState(false);
+  const [settingsFixture,setSettingsFixture] = useState(false);
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-workspace-settings-smoke') {
+        const allowed = await invoke<boolean>('workspace_settings_probe').catch(() => false);
+        if (active && allowed) setSettingsFixture(true);
+        return;
+      }
       if (location.hash === '#draft-feature-detail-smoke') {
         const allowed = await invoke<boolean>('feature_detail_probe').catch(() => false);
         if (active && allowed) setFeatureFixture(true);
@@ -101,6 +110,7 @@ function FirstLaunch() {
   }, [navigationFixture]);
 
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
+  if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;
   if (productFixture) return <React.Suspense fallback={null}><ProductExplorerFixture /></React.Suspense>;
   if (searchFixture) return <CommandSearchFixture />;
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><React.Suspense fallback={null}><WorkspaceNavigationFixture /></React.Suspense></main>;

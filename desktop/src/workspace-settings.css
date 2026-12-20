@@ -1,0 +1,9 @@
+.pb-settings { max-inline-size: 48rem; }
+.pb-settings nav { display: flex; flex-wrap: wrap; gap: var(--space-2,.5rem); margin-block: var(--space-3,.75rem); }
+.pb-settings > section { padding: var(--space-4,1rem) 0; border: 0; border-block-start: 1px solid var(--rule); background: transparent; }
+.pb-settings h3 { margin-block: 0 var(--space-2,.5rem); }
+.pb-settings ol, .pb-settings ul { padding-inline-start: var(--space-4,1rem); }
+.pb-settings dt { color: var(--muted); }
+.pb-settings dd { margin-inline-start: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pb-settings dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap: var(--space-2,.5rem); }
+.pb-settings__note { color: var(--muted); font-size: .875rem; }
