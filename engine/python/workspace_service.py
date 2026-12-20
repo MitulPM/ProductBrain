@@ -31,6 +31,7 @@ if __package__:
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff
+    from .local_implementation_packet import preview_implementation_packet
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
@@ -64,6 +65,7 @@ else:
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff
+    from local_implementation_packet import preview_implementation_packet
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
@@ -231,6 +233,8 @@ def run(stream=None, report=None):
                 def desktop_action(name, payload):
                     if name == "read_local_product_diff":
                         return read_local_product_diff(workspace_root, approvals, payload)
+                    if name=="preview_implementation_packet":
+                        return preview_implementation_packet(approvals,payload)
                     if name=="read_build_verification_history":
                         return read_build_reports(check_reviews,payload)
                     if name in check_review_operations:

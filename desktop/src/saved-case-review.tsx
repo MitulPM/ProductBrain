@@ -403,7 +403,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
           onClose={closeBaseline} pendingApproval={baselineBusy}
           renderApprovalAction={candidate=><BaselineApprovalAction preview={candidate} onBusy={setBaselineBusy}
             onRecorded={receipt=>{setBaselineBusy(false);setBaselineReceipt(receipt);}}/>} />
-      : diffOpen && basis.receipt ? <ApprovedProductDiff name={preview.saved.name} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
+      : diffOpen && basis.receipt ? <ApprovedProductDiff name={preview.saved.name}
+        citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
       : historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}
         onClose={()=>{historyReturn.current=true;setHistoryOpen(false);}}/>
