@@ -8,6 +8,7 @@ import tempfile
 from time import monotonic, sleep
 
 from smoke_linux_workspace import report as live_report
+from smoke_linux_mcp import run as mcp_cli
 
 MARKER = "PRODUCTBRAIN_DRAFT "
 
@@ -218,6 +219,12 @@ def main(binary):
                               "reloaded":True,"unchanged":True,"compatible":True}, operations
         print("Installed registry boundary: in-process/JSON parity, invalid self-approval field and expired lease refused, exact evidence unchanged, local reauthorization restores read.")
         context_cli(binary,root)
+        owner = root / "org.productbrain.desktop/workspace-v1/.productbrain.owner.json"
+        deadline = monotonic() + 10
+        while owner.exists() and monotonic() < deadline:
+            sleep(.05)
+        assert not owner.exists(), "CLI owner did not release its workspace before MCP verification."
+        mcp_cli(binary,root)
     finally:
         marker.unlink()
 

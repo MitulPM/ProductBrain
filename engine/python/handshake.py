@@ -29,6 +29,12 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--mcp-stdio"] and sys.platform == "linux":
+        if __package__:
+            from .mcp_stdio import main as mcp
+        else:
+            from mcp_stdio import main as mcp
+        return mcp()
     if sys.argv[1:] == ["--context-stdio"] and sys.platform == "linux":
         if __package__:
             from .context_transport import main as context

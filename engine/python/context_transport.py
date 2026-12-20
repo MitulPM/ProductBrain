@@ -19,9 +19,9 @@ else:
     from workspace_ipc import MAX_DESKTOP_FRAME, TIMEOUT, LocalPeerError, _base, _read_frame, _require_peer, _send_frame
 
 
-def exchange(workspace, runtime, request, grant):
+def exchange(workspace, runtime, request, grant, *, audience="cli"):
     try:
-        if not workspace.is_absolute() or not runtime.is_absolute():
+        if audience not in ("cli","mcp") or not workspace.is_absolute() or not runtime.is_absolute():
             return _error("denied")
         fd = _open_directory(workspace)
         try:
@@ -32,10 +32,11 @@ def exchange(workspace, runtime, request, grant):
                 conn.settimeout(TIMEOUT)
                 conn.connect(str(runtime / (identity.incarnation + ".sock")))
                 _require_peer(conn,pid=identity.pid)
-                _send_frame(conn,{**common,"operation":"cli_context_read",
+                operation = audience + "_context_read"
+                _send_frame(conn,{**common,"operation":operation,
                                   "value":{"request":request,"grant":grant}},MAX_DESKTOP_FRAME)
                 packet = _read_frame(conn,MAX_DESKTOP_FRAME)
-                if packet != {**common,"operation":"cli_context_read_result","value":packet.get("value")}:
+                if packet != {**common,"operation":operation+"_result","value":packet.get("value")}:
                     return _error("denied")
                 return packet["value"]
         finally:

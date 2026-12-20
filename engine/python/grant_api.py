@@ -21,6 +21,7 @@ else:
 # not see other fields; add broader scopes only after their UI can show them.
 READ_FIELDS = ("bytes", "reference")
 CLI_PRINCIPAL = "productbrain-cli-v1"
+MCP_PRINCIPAL = "productbrain-mcp-v1"
 
 
 class LocalAuthority:
@@ -66,7 +67,7 @@ class LocalAuthority:
 
     def agent_read(self, value):
         try:
-            if isinstance(value,dict) and value.get("principal") == CLI_PRINCIPAL:
+            if isinstance(value,dict) and value.get("principal") in (CLI_PRINCIPAL,MCP_PRINCIPAL):
                 raise Denied()
             return granted_read(value, self._grants, self._fetch)
         except Denied:
@@ -75,6 +76,12 @@ class LocalAuthority:
             return {"state": "unavailable"}
 
     def cli_read(self, value):
+        return self._host_read(value, CLI_PRINCIPAL)
+
+    def mcp_read(self, value):
+        return self._host_read(value, MCP_PRINCIPAL)
+
+    def _host_read(self, value, principal):
         request = value.get("request") if isinstance(value,dict) and value.keys() == {"request","grant"} else None
         lease = None
         try:
@@ -85,7 +92,7 @@ class LocalAuthority:
                     row = db.execute("SELECT product FROM draft_workspace WHERE slot=1").fetchone()
                 if row is None:
                     raise Denied()
-                lease = self._grants.authorize(token=value["grant"],principal=CLI_PRINCIPAL,
+                lease = self._grants.authorize(token=value["grant"],principal=principal,
                     product=row[0],operation="read_evidence",
                     reference=request["args"].get("reference"),fields=READ_FIELDS)
         except (Denied, OSError, sqlite3.Error):

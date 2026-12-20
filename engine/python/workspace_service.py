@@ -262,6 +262,7 @@ def run(stream=None, report=None):
                                 listener, identity, desktop_key,
                                 desktop_action, authority.agent_read if authority else None,
                                 authority.cli_read if authority else None,
+                                authority.mcp_read if authority else None,
                             )
                         except (LocalPeerError, TimeoutError, ConnectionError):
                             continue
