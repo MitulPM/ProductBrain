@@ -1,0 +1,270 @@
+/** Ordinary production bundle paired with real local SQLite engine actions. No Tauri, AF_UNIX or provider. */
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtemp, readFile, rm, mkdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {resolve, join, extname, sep} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {build} from 'vite';
+
+const modulePath=process.env.PB_BROWSER_PLAYWRIGHT, executablePath=process.env.PB_BROWSER_CHROMIUM;
+if(!modulePath||!executablePath) throw Error('Set PB_BROWSER_PLAYWRIGHT and PB_BROWSER_CHROMIUM to local absolute paths.');
+const {chromium}=await import(pathToFileURL(modulePath).href);
+const project=fileURLToPath(new URL('../../',import.meta.url));
+const desktop=join(project,'desktop');
+const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
+const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
+const origin='https://productbrain-fixture.invalid';
+const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
+const draftOps=new Set(['read_draft','save_draft']);
+const evidenceOps=new Set(['add_evidence','read_evidence']);
+const python=`
+import json, sys
+from engine.python.draft_api import action as draft
+from engine.python.evidence_api import action as evidence
+from engine.python.attention_fixture import read_unchecked
+request = json.load(sys.stdin)
+root, operation, data = sys.argv[1], request['operation'], request['value']
+if operation == 'read_attention' and data is None:
+    result = read_unchecked()
+elif operation in ('read_draft', 'save_draft'):
+    result = draft(root, operation, data)
+elif operation in ('add_evidence', 'read_evidence'):
+    result = evidence(root, operation, data)
+else:
+    raise ValueError('Unexpected test action')
+print(json.dumps(result, ensure_ascii=True))
+`;
+const actions=[], unexpected=[], requests=[];
+const savedReview=process.argv.slice(2).includes('--saved-case-review');
+const staleReview=process.argv.slice(2).includes('--saved-case-stale');
+let afterNextEvidence;
+function engine(operation,value) {
+  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
+    'Unexpected engine action');
+  const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
+    input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
+    env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+  if(child.error || child.status!==0) throw Error('Local ordinary engine action could not run');
+  return JSON.parse(child.stdout);
+}
+
+let browser;
+try{
+  await mkdir(workspace,{mode:0o700});
+  // Default Vite production entry only; no alternate fixture component or app source edit.
+  await build({root:desktop,configFile:join(desktop,'vite.config.ts'),logLevel:'error',build:{outDir:dist}});
+  browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote']});
+  const context=await browser.newContext({viewport:{width:1040,height:840},serviceWorkers:'block'});
+  await context.route('**/*',async route=>{
+    const url=new URL(route.request().url()),path=resolve(dist,'.'+url.pathname);
+    if(url.origin===origin&&path.startsWith(dist+sep)&&contentType[extname(path)]){
+      try {return await route.fulfill({status:200,contentType:contentType[extname(path)],body:await readFile(path)});}
+      catch{}
+    }
+    requests.push(url.origin+url.pathname);
+    await route.abort('blockedbyclient');
+  });
+  await context.exposeFunction('productbrainBrowserOwner',(command,args)=>{
+    if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
+    if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
+    if(command==='first_launch_rendered') return;
+    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention')){
+      unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
+    }
+    const answer=engine(args.operation,args.value??null);
+    actions.push({operation:args.operation,value:args.value,answer});
+    if(args.operation==='read_evidence'&&afterNextEvidence){
+      const between=afterNextEvidence;
+      afterNextEvidence=undefined;
+      between();
+    }
+    return answer;
+  });
+  await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
+    value:{invoke:(command,args)=>window.productbrainBrowserOwner(command,args)}
+  }));
+  const page=await context.newPage();
+  page.setDefaultTimeout(4500);
+  page.on('pageerror',error=>console.error('Page error:', String(error)));
+  const button=(name)=>page.getByRole('button',{name,exact:true});
+  const visible=(locator)=>locator.waitFor({state:'visible'});
+  const conditionInput=page.locator('label').filter({hasText:/^When/}).locator('textarea');
+  const condition='The guest was invited before the policy changed.';
+  const priorLine='Earlier invitations must be reviewed before changing access. ₹\r\n';
+  const changed='New invitations only.\n';
+  async function openDraft() {
+    await page.locator('[data-pb-onboarding="open"]').click();
+    await visible(page.getByLabel('Decision title'));
+  }
+  async function openEvidence() {
+    await button('Inspect evidence').click();
+    await button('Open a citation or attach a file').click();
+    await visible(page.getByRole('heading',{name:'Read the original evidence'}));
+  }
+  async function attach(bytes,prior) {
+    const count=actions.filter(row=>row.operation==='add_evidence').length;
+    const attachPanel=page.getByText('Attach a text or Markdown source',{exact:true});
+    if(!await page.getByLabel('Source file').isVisible()) await attachPanel.click();
+    await page.getByLabel('Source file').setInputFiles({name:'Invitations.md',mimeType:'text/markdown',buffer:bytes});
+    await page.getByLabel('Previous citation, only if this is a revision').fill(prior??'');
+    await button('Attach selected file').click();
+    await visible(page.getByText(prior
+      ? 'The new revision was attached. The old citation still points to its original bytes.'
+      : 'Source attached with its own exact citation.',{exact:true}));
+    const additions=actions.filter(row=>row.operation==='add_evidence');
+    assert.equal(additions.length,count+1);
+    const {value,answer}=additions.at(-1);
+    assert.deepEqual(value,{caption:'Invitations.md',bytes:bytes.toString('base64'),replaces:prior??null});
+    assert.equal(answer.state,'added');
+    return answer.reference;
+  }
+  async function read(reference,line) {
+    await page.getByLabel('Citation',{exact:true}).fill(reference);
+    await page.getByLabel('First line',{exact:true}).fill(String(line));
+    await page.getByLabel('Last line',{exact:true}).fill(String(line));
+    await button('Open citation').click();
+  }
+  await page.goto(origin+'/index.html');
+  await openDraft();
+  await page.getByLabel('Decision title').fill('Guest invitation conditions');
+  await page.getByLabel('Case name').fill('Earlier invitations');
+  await conditionInput.fill(condition);
+  await button('Save draft').click();
+  await visible(page.getByText('Revision 1',{exact:true}));
+  const saved=engine('read_draft',null).record;
+  assert.ok(saved.receipt);
+  assert.equal(saved.body.cases[0].condition,condition);
+
+  await openEvidence();
+  const original=await attach(Buffer.from('Original rules\r\n'+priorLine));
+  const correction=await attach(Buffer.from('Corrected rules\n'+changed),original);
+  assert.notEqual(original,correction);
+  assert.equal(actions.findLast(row=>row.operation==='read_evidence').answer.passage.prior,original);
+  await button('Return to evidence list').click();
+  await button('Return to draft').click();
+  assert.equal(await conditionInput.inputValue(),condition);
+
+  await page.reload();
+  await openDraft();
+  assert.equal(await conditionInput.inputValue(),condition);
+  await openEvidence();
+  await read(original,2);
+  const passage=page.locator('.evidence-reader pre');
+  await visible(passage);
+  assert.equal(await passage.textContent(),priorLine);
+  const reopened=actions.findLast(row=>row.operation==='read_evidence');
+  assert.deepEqual(reopened.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+  assert.equal(Buffer.from(reopened.answer.passage.bytes,'base64').toString(),priorLine);
+
+  await read('0'.repeat(32)+'#text',2);
+  await visible(page.getByRole('alert').filter({hasText:'No other version was opened.'}));
+  assert.equal(await passage.count(),0);
+  assert.equal(actions.findLast(row=>row.operation==='read_evidence').answer.state,'missing');
+  await button('Return to evidence list').click();
+  await button('Return to draft').click();
+  assert.equal(await conditionInput.inputValue(),condition);
+  assert.deepEqual(engine('read_draft',null).record,saved);
+  assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  if(savedReview||staleReview){
+    const launch=button('Review saved case');
+    const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
+    const select=page.locator('.saved-case-review label').filter({hasText:/^Saved case/}).locator('select');
+    const cite=page.getByLabel('Exact citation',{exact:true});
+    const submit=button('Read case and citation');
+    const quote=page.getByRole('article',{name:'Exact cited wording'}).locator('pre');
+    const ack=page.getByRole('heading',{name:'Earlier invitations',exact:true});
+    const focus=async locator=>{
+      await visible(locator);
+      assert.equal(await locator.evaluate(el=>el===document.activeElement),true);
+    };
+    const choose=async reference=>{
+      await cite.fill(reference);
+      await select.selectOption(saved.body.cases[0].id);
+      await page.getByLabel('First line (optional)',{exact:true}).fill('2');
+      await page.getByLabel('Last line (optional)',{exact:true}).fill('2');
+    };
+    const record=saved.body.cases[0];
+    const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:record.id};
+    const verifyScope=(row)=>{
+      assert.equal(row.operation,'read_draft');
+      assert.deepEqual(row.value,scope);
+      assert.deepEqual(row.answer,{state:'saved_case',record:{product:saved.product,draft:saved.draft,
+        revision:saved.revision,receipt:saved.receipt,title:saved.body.title,case:record}});
+    };
+    await launch.click();
+    await focus(heading);
+    assert.equal(await select.inputValue(),'','no case must be selected on entry');
+    assert.equal(await cite.inputValue(),'');
+    assert.equal(await submit.isDisabled(),true);
+    await cite.fill(original);
+    assert.equal(await submit.isDisabled(),true,'citation alone must not select a case');
+    await choose(original);
+    const exactStart=actions.length;
+    await submit.click();
+    await focus(ack);
+    assert.equal(await quote.textContent(),priorLine);
+    await visible(page.locator('.saved-case-review dd').filter({hasText:condition}));
+    await visible(page.getByText('Protections and build evidence were not checked.',{exact:true}));
+    await visible(page.getByText(/^Unapproved draft · Revision 1$/));
+    const [before,read,after,...extra]=actions.slice(exactStart);
+    assert.equal(extra.length,0);
+    verifyScope(before);
+    assert.equal(read.operation,'read_evidence');
+    assert.deepEqual(read.value,{reference:original,start_line:2,end_line:2,include_prior:true});
+    assert.equal(Buffer.from(read.answer.passage.bytes,'base64').toString(),priorLine);
+    verifyScope(after);
+    if(process.env.PB_BROWSER_CAPTURE){
+      // Optional local-only picture of the synthetic case; never a proof gate.
+      try {await page.locator('.saved-case-review').screenshot({path:process.env.PB_BROWSER_CAPTURE});}
+      catch {console.error('Optional saved-case fixture capture was unavailable.');}
+    }
+
+    await button('Choose another case or citation').click();
+    await focus(select);
+    await choose('0'.repeat(32)+'#text');
+    const missingStart=actions.length;
+    await submit.click();
+    await focus(page.getByRole('alert').filter({hasText:'No other source or revision was opened.'}));
+    assert.equal(await quote.count(),0);
+    assert.deepEqual(actions.slice(missingStart).map(row=>[row.operation,row.answer.state]),
+      [['read_draft','saved_case'],['read_evidence','missing']]);
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+
+    if(staleReview){
+      // Explicit independent disposable writer. This is NOT a review/GUI
+      // capability: it runs only in the opted-in concurrency probe.
+      let newer;
+      afterNextEvidence=()=>{
+        const body=structuredClone(saved.body);
+        body.cases[0].condition='An independent disposable session changed this saved condition.';
+        assert.equal(engine('save_draft',{revision:saved.revision,body}).state,'saved');
+        newer=engine('read_draft',null).record;
+      };
+      await choose(original);
+      const staleStart=actions.length;
+      await submit.click();
+      await focus(page.getByRole('alert').filter({hasText:'The saved draft changed.'}));
+      assert.equal(await quote.count(),0);
+      assert.deepEqual(actions.slice(staleStart).map(row=>[row.operation,row.answer.state]),
+        [['read_draft','saved_case'],['read_evidence','passage'],['read_draft','stale']]);
+      assert.ok(newer && newer.receipt!==saved.receipt && newer.revision===saved.revision+1);
+      assert.deepEqual(engine('read_draft',null).record,newer);
+      assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+    }
+    await page.keyboard.press('Escape');
+    await focus(launch);
+  }
+  assert.deepEqual(unexpected,[]);
+  assert.deepEqual(requests,[]);
+  console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+    chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview ? {
+      saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
+      unchanged_receipt_on_review:true,...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),
+    }:{})}));
+}finally{
+  await browser?.close();
+  await rm(temp,{recursive:true,force:true});
+}

@@ -143,4 +143,14 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 self.assertEqual(read(original, 2, 1), {"state": "invalid_locator"})
                 self.assertEqual(read(secrets.token_hex(16) + "#text"), {"state": "missing"})
                 self.assertEqual(read("latest"), {"state": "invalid_locator"})
+                scope = {key:saved[key] for key in ("product", "draft", "revision", "receipt")}
+                scope["case_id"] = saved["body"]["active_case"]
+                self.assertEqual(invoke("read_draft", scope), {
+                    "state":"saved_case",
+                    "record": {**{key:saved[key] for key in ("product", "draft", "revision", "receipt")},
+                               "title":saved["body"]["title"], "case":saved["body"]["cases"][0]},
+                })
+                self.assertEqual(invoke("read_draft", {**scope, "revision":0}), {"state": "invalid"})
+                self.assertEqual(invoke("read_draft", {**scope, "revision":scope["revision"] + 1}), {"state": "stale"})
+                self.assertEqual(invoke("read_draft", {**scope, "case_id":"0" * 32}), {"state": "stale"})
                 self.assertEqual(invoke("read_draft", None)["record"], saved)

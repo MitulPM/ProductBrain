@@ -6,10 +6,10 @@ from pathlib import Path
 import sqlite3
 
 if __package__:
-    from .draft_store import DraftStore, _id
+    from .draft_store import DraftStore, _id, _readonly
     from .evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MissingRevision, _VERSION, _validate
 else:
-    from draft_store import DraftStore, _id
+    from draft_store import DraftStore, _id, _readonly
     from evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MissingRevision, _VERSION, _validate
 
 # Keep both directions within the bounded local frame, including envelopes.
@@ -22,21 +22,6 @@ def _private_file(root, name):
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise OSError("The private evidence store is unavailable.")
     return path
-
-
-def _readonly(path):
-    # Keep the authenticated /proc/self/fd path and SQLite's WAL visibility.
-    # Do not resolve the descriptor path or mark a live database immutable.
-    db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True,
-                         timeout=2.0, isolation_level=None)
-    try:
-        db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("PRAGMA query_only=ON")
-        db.execute("BEGIN")
-    except BaseException:
-        db.close()
-        raise
-    return db
 
 
 def _existing_product(path):

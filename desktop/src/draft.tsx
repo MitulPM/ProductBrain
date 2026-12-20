@@ -4,6 +4,7 @@ import { EvidenceReader } from './evidence';
 import { InvestigationPreview } from './investigation-preview';
 import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
+import { SavedCaseReview } from './saved-case-review';
 import { ReadFirstCanvas } from './read-first-canvas';
 import { captureInteractionReturn, restoreInteractionReturn, type InteractionReturn } from './interaction-return';
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
@@ -36,6 +37,9 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   const prepareButton = useRef<HTMLButtonElement>(null);
   const packetField = useRef<HTMLTextAreaElement>(null);
   const packetTitle = useRef<HTMLHeadingElement>(null);
+  const [reviewOpen,setReviewOpen]=useState(false);
+  const reviewReturn=useRef<InteractionReturn | undefined>(undefined);
+  const reviewButton=useRef<HTMLButtonElement>(null);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
   const [readFirst, setReadFirst] = useState(false);
   const [canvasSmoke, setCanvasSmoke] = useState(false);
@@ -70,6 +74,13 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     evidenceReturn.current=undefined;
     restoreInteractionReturn(frame,evidenceButton.current);
   }, [evidenceOpen]);
+
+  useLayoutEffect(() => {
+    if (reviewOpen || !reviewReturn.current) return;
+    const frame=reviewReturn.current;
+    reviewReturn.current=undefined;
+    restoreInteractionReturn(frame,reviewButton.current);
+  }, [reviewOpen]);
 
   useEffect(() => {
     let current = true;
@@ -202,7 +213,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
   if (!selected) return <p role="alert">Couldn’t find the selected case.</p>;
   const dirty = JSON.stringify(body) !== JSON.stringify(draft.body);
   return <div className="draft" ref={draftRoot}>
-    <div hidden={evidenceOpen || overviewOpen} onFocus={event => {
+    <div hidden={evidenceOpen || overviewOpen || reviewOpen} onFocus={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
         lastField.current = event.target;
       }
@@ -237,6 +248,11 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
     </>}
     <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(undefined); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
+    {evidenceLibrary && draft.revision>0 && draft.receipt && <button type="button" className="quiet" ref={reviewButton}
+      disabled={saving || preparing || dirty || canvasBusy} onClick={event=>{
+        reviewReturn.current=captureInteractionReturn(event.currentTarget);
+        setReviewOpen(true);
+      }}>Review saved case</button>}
     <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
       disabled={saving || preparing || dirty || canvasBusy || draft.revision < 1}>
       {preparing ? 'Preparing…' : 'Prepare investigation'}
@@ -247,6 +263,7 @@ export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boo
         context={`Saved case · Revision ${investigation.revision} · No linked evidence · No agent launched or billed`}
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
+    {reviewOpen && <SavedCaseReview basis={draft} onClose={()=>setReviewOpen(false)} />}
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" /> :
       <EvidenceReader onClose={closeEvidence}
         citation={exactReopen ? { reference:exactReopen.reference, startLine:exactReopen.start ?? undefined, endLine:exactReopen.end ?? undefined } : undefined}

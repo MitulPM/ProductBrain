@@ -67,6 +67,21 @@ def _validated_body(payload):
     return {"title": _text(payload["title"], 512), "active_case": active, "cases": cases}
 
 
+def _readonly(path):
+    # Keep the authenticated /proc/self/fd path and SQLite's WAL visibility.
+    # Do not resolve the descriptor path or mark a live database immutable.
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True,
+                         timeout=2.0, isolation_level=None)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA query_only=ON")
+        db.execute("BEGIN")
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
 @contextmanager
 def _write(db):
     db.execute("BEGIN IMMEDIATE")

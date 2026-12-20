@@ -1,0 +1,160 @@
+/** Runs production frontend in offline Chromium with a simulated native transport, not an installed app. */
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {extname,join,resolve,sep} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {build} from 'vite';
+
+const executablePath=process.env.PRB091_CHROMIUM, playwright=process.env.PRB091_PLAYWRIGHT;
+if(!executablePath||!playwright) throw Error('Set PRB091_PLAYWRIGHT and PRB091_CHROMIUM to local absolute paths.');
+const {chromium}=await import(pathToFileURL(playwright).href);
+const root=fileURLToPath(new URL('../',import.meta.url)), out=await mkdtemp(join(tmpdir(),'pb-saved-case-review-'));
+const host='https://productbrain-fixture.invalid';
+const ct={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
+let browser;
+try {
+  await build({root,base:'./',logLevel:'error',build:{outDir:out}});
+  browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote']});
+  for(const width of [1280,390]) {
+    const context=await browser.newContext({viewport:{width,height:800},serviceWorkers:'block'});
+    const external=[];
+    await context.route('**/*',async route=>{
+      const url=new URL(route.request().url()), path=resolve(out,'.'+url.pathname);
+      if(url.origin===host&&path.startsWith(out+sep)&&ct[extname(path)]) {
+        return route.fulfill({status:200,contentType:ct[extname(path)],body:await readFile(path)});
+      }
+      external.push(url.host); await route.abort('blockedbyclient');
+    });
+    const page=await context.newPage();
+    page.setDefaultTimeout(4000);
+    await page.addInitScript(()=>{
+      const ids={product:'a'.repeat(32),draft:'b'.repeat(32),reference:'c'.repeat(32)+'#text'};
+      const record={...ids,revision:3,receipt:'a'.repeat(32),body:{
+        title:'Guest comments and seats',active_case:'d'.repeat(32),cases:[
+          {id:'d'.repeat(32),name:'Guest comments',condition:'Guest leaves a comment',outcome:'Do not add a paid seat'},
+          {id:'e'.repeat(32),name:'Editor protection',condition:'On a paid editor’s existing draft',outcome:'Keep editing rights'},
+        ],
+      }};
+      const fixture={calls:[],mode:'present',evidenceReads:0,draftReads:0,writes:0,unblock:null};
+      const denied='No plan was approved.';
+      Object.assign(window,{fixture,__TAURI_INTERNALS__:{invoke:async (cmd,args)=>{
+        if(cmd==='inspect_launch')return {state:'ready',app_version:'fixture',engine_version:'fixture',protocol_version:1};
+        if(cmd==='open_workspace')return {phase:'owned',message:''};
+        if(cmd==='first_launch_rendered')return;
+        if(cmd!=='edit_draft')return null;
+        if(args.operation==='read_attention')return {state:'unavailable'};
+        fixture.calls.push(args);
+        if(args.operation==='read_draft'){
+          if(args.value===null)return {state:'draft',record:structuredClone(record)};
+          fixture.draftReads++;
+          const current=structuredClone(record);
+          if(fixture.mode==='revision'||(fixture.mode==='race'&&fixture.evidenceReads))current.revision++;
+          if(fixture.mode==='product')current.product='d'.repeat(32);
+          if(fixture.mode==='receipt')current.receipt='changed';
+          if(fixture.mode==='case')current.body.cases[1].outcome='Unexpected outcome';
+          if(fixture.mode==='owner-stale')return {state:'stale'};
+          if(fixture.mode==='owner-unavailable')return {state:'unavailable'};
+          return {state:'saved_case',record:{product:current.product,draft:current.draft,revision:current.revision,
+            receipt:current.receipt,title:current.body.title,case:current.body.cases.find(row=>row.id===args.value.case_id)}};
+        }
+        if(args.operation==='read_evidence') {
+          fixture.evidenceReads++;
+          if(fixture.mode==='missing')return {state:'missing'};
+          if(fixture.mode==='damaged')return {state:'damaged'};
+          if(fixture.mode==='slow')await new Promise(resolve=>{fixture.unblock=resolve;});
+          return {state:'passage',passage:{reference:fixture.mode==='substitute'?'e'.repeat(32)+'#text':ids.reference,
+            source_id:'original',caption:'Review memo',bytes:btoa(denied),lines:3}};
+        }
+        fixture.writes++;
+        throw new Error('Unexpected effect');
+      }}});
+    });
+    const opener=page.getByRole('button',{name:'Review saved case',exact:true});
+    const review=page.getByRole('region',{name:'Review saved case',exact:true});
+    const submit=review.getByRole('button',{name:'Read case and citation',exact:true});
+    const choice=review.getByRole('combobox',{name:'Saved case'});
+    const heading=review.getByRole('heading',{name:'Review saved case',exact:true});
+    const quote=review.getByRole('article',{name:'Exact cited wording'}).locator('pre');
+    const reference='c'.repeat(32)+'#text';
+    async function launch() {
+      await opener.press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.tagName==='H2'&&document.activeElement?.textContent==='Review saved case');
+      assert.equal(await choice.inputValue(),'');
+      assert.equal(await submit.isDisabled(),true);
+      assert.equal(await quote.count(),0);
+    }
+    async function choose(start='2',end='2') {
+      await choice.selectOption('e'.repeat(32));
+      await review.getByLabel('Exact citation').fill(reference);
+      await review.getByLabel('First line (optional)').fill(start);
+      await review.getByLabel('Last line (optional)').fill(end);
+    }
+    async function mode(mode) {
+      await page.evaluate(mode=>Object.assign(window.fixture,{mode,calls:[],evidenceReads:0,draftReads:0,unblock:null}),mode);
+    }
+    async function close() {
+      await review.getByRole('button',{name:'Return to draft',exact:true}).press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Review saved case'&&document.activeElement?.tagName==='BUTTON');
+      assert.equal(await heading.count(),0);
+    }
+    await page.goto(host+'/index.html');
+    await page.getByRole('button',{name:/Open my product/}).click();
+    await page.getByRole('group',{name:'Working copy',exact:true}).waitFor();
+    const originalValues=await page.getByRole('group',{name:'Working copy',exact:true}).locator('input,textarea,select').evaluateAll(fields=>fields.map(field=>field.value));
+    await launch();
+    await mode('present');
+    await choose();
+    await submit.press('Enter');
+    await quote.waitFor();
+    assert.equal(await quote.textContent(),'No plan was approved.');
+    assert.equal(await review.getByText('Do not add a paid seat',{exact:true}).count(),0);
+    await review.getByText('Keep editing rights',{exact:true}).waitFor();
+    await review.getByText('Unapproved draft · Revision 3',{exact:true}).waitFor();
+    await review.getByText('Protections and build evidence were not checked.',{exact:false}).waitFor();
+    assert.equal(await review.getByRole('button',{name:/approve|save|attach|send|confirm/i}).count(),0);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Editor protection');
+    assert.equal(await review.evaluate(node=>node.scrollWidth<=node.clientWidth+2),true);
+    const comparison=review.locator('.saved-case-review__comparison');
+    assert.equal(await comparison.evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length),width<600?1:2);
+    const reviewIdentity={product:'a'.repeat(32),draft:'b'.repeat(32),revision:3,receipt:'a'.repeat(32),case_id:'e'.repeat(32)};
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls.map(arg=>[arg.operation,arg.value])),[
+      ['read_draft',reviewIdentity],['read_evidence',{reference,start_line:2,end_line:2,include_prior:true}],['read_draft',reviewIdentity],
+    ]);
+    await review.getByRole('button',{name:'Choose another case or citation'}).press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.tagName==='SELECT');
+    await choice.selectOption('d'.repeat(32));
+    assert.equal(await quote.count(),0);
+    await close();
+    assert.deepEqual(await page.getByRole('group',{name:'Working copy',exact:true}).locator('input,textarea,select').evaluateAll(fields=>fields.map(field=>field.value)),originalValues);
+
+    for(const state of ['product','revision','receipt','case','race','owner-stale','owner-unavailable','missing','damaged','substitute']) {
+      await launch(); await mode(state); await choose(); await submit.press('Enter');
+      await review.getByRole('alert').filter({hasText:['missing','damaged','substitute'].includes(state)?
+        'No other source or revision was opened.':state==='owner-unavailable'?'couldn’t read this saved revision':'The saved draft changed.'}).waitFor();
+      assert.equal(await quote.count(),0);
+      assert.equal(await review.getByText('Keep editing rights',{exact:true}).count(),0);
+      const count=await page.evaluate(()=>window.fixture.evidenceReads);
+      assert.equal(count,['race','missing','damaged','substitute'].includes(state)?1:0);
+      await close();
+    }
+    await launch(); await mode('present'); await choose('2','');
+    await submit.press('Enter'); await review.getByRole('alert').filter({hasText:'Enter both line numbers'}).waitFor();
+    assert.equal(await page.evaluate(()=>window.fixture.calls.length),0); await close();
+
+    await launch(); await mode('slow'); await choose(); await submit.press('Enter');
+    await page.waitForFunction(()=>typeof window.fixture.unblock==='function');
+    await close();
+    await page.evaluate(()=>window.fixture.unblock());
+    await page.waitForTimeout(50);
+    assert.equal(await quote.count(),0);
+    assert.equal(await page.evaluate(()=>window.fixture.draftReads),1);
+    assert.equal(await page.evaluate(()=>window.fixture.writes),0);
+    assert.deepEqual(external,[]);
+    console.log(`${width}px: ordinary read-only case review, exact evidence scope, failure/cancel, no mutations/network`);
+    await context.close();
+  }
+}finally{
+  await browser?.close();
+  await rm(out,{recursive:true,force:true});
+}
