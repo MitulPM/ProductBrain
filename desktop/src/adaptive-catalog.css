@@ -1,0 +1,7 @@
+.pb-adaptive-readonly { min-width: 0; overflow-wrap: anywhere; }
+.pb-adaptive-fixed, .pb-adaptive-panels { border: 0; border-block-start: 1px solid var(--rule, currentColor); padding: .7rem 0; background: transparent; }
+.pb-adaptive-fixed { border-color: var(--iris, currentColor); }
+.pb-adaptive-panels article { border-block-end: 1px solid var(--rule, currentColor); }
+.pb-adaptive-panels dl>div { display: grid; grid-template-columns: minmax(6rem,.45fr) minmax(0,1fr); gap: .5rem; padding-block: .25rem; }
+.pb-adaptive-panels dd { margin: 0; white-space: pre-wrap; }
+@media(max-width: 480px) { .pb-adaptive-panels dl>div { grid-template-columns: minmax(0,1fr); gap: .1rem; } }

@@ -32,6 +32,8 @@ const FeatureDetailFixture = React.lazy(() => import('./feature-detail-fixture')
 const WorkspaceSettingsFixture = React.lazy(() => import('./workspace-settings-fixture')
   .then(module => ({ default: module.WorkspaceSettingsFixture })));
 
+const FixedComparisonNativeFixture = React.lazy(() => import('./fixed-comparison-native-fixture')
+  .then(module => ({default:module.FixedComparisonNativeFixture})));
 const OpportunityComparisonNativeFixture = React.lazy(() => import('./opportunity-comparison-native-fixture')
   .then(module => ({default:module.OpportunityComparisonNativeFixture})));
 const HistoryLensFixture = React.lazy(() => import('./history-lens-fixture')
@@ -43,6 +45,9 @@ const ArtifactStudioNativeFixture = React.lazy(() => import('./artifact-studio-n
 const ArtifactReleaseNativeFixture = React.lazy(() => import('./artifact-release-native-fixture')
   .then(module => ({default:module.ArtifactReleaseNativeFixture})));
 
+const AdaptiveCatalogNativeFixture = React.lazy(() => import('./adaptive-catalog-native-fixture')
+  .then(module => ({default:module.AdaptiveCatalogNativeFixture})));
+
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
   | { state: 'unavailable'; app_version: string; reason: string };
@@ -53,6 +58,8 @@ function FirstLaunch() {
   useEffect(installInvestigationSmoke, []);
   const [relationshipFixture,setRelationshipFixture] = useState<RelationshipFixturePacket|null>(null);
   const [materialFixture, setMaterialFixture] = useState(false);
+  const [fixedComparisonFixture,setFixedComparisonFixture]=useState(false);
+  const [adaptiveCatalogFixture,setAdaptiveCatalogFixture] = useState(false);
   const [opportunityFixture,setOpportunityFixture] = useState(false);
   const [historyLensFixture,setHistoryLensFixture] = useState(false);
   const [navigationFixture, setNavigationFixture] = useState(false);
@@ -68,6 +75,11 @@ function FirstLaunch() {
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-adaptive-catalog-smoke') {
+        const allowed=await invoke<boolean>('adaptive_catalog_probe').catch(() => false);
+        if (active && allowed && location.hash === '#draft-adaptive-catalog-smoke') setAdaptiveCatalogFixture(true);
+        return;
+      }
       if (location.hash === '#draft-artifact-release-smoke') {
         const allowed = await invoke<boolean>('artifact_release_probe').catch(() => false);
         if (active && location.hash === '#draft-artifact-release-smoke' && allowed) setArtifactReleaseFixture(true);
@@ -84,6 +96,12 @@ function FirstLaunch() {
         const packet = await invoke<RelationshipFixturePacket>('relationship_graph_fixture').catch(() => null);
         if(active&&location.hash==='#draft-relationship-graph-smoke'&&packet?.state==='dependency_graph_replay')
           setRelationshipFixture(packet);
+        return;
+      }
+      setFixedComparisonFixture(false);
+      if (location.hash === '#draft-fixed-comparison-smoke') {
+        const allowed = await invoke<boolean>('fixed_comparison_probe').catch(() => false);
+        if(active && allowed && location.hash==='#draft-fixed-comparison-smoke') setFixedComparisonFixture(true);
         return;
       }
       if (location.hash === '#draft-opportunity-comparison-smoke') {
@@ -200,7 +218,9 @@ function FirstLaunch() {
   }, [navigationFixture]);
 
   if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
+  if (fixedComparisonFixture) return <React.Suspense fallback={null}><FixedComparisonNativeFixture /></React.Suspense>;
   if (opportunityFixture) return <React.Suspense fallback={null}><OpportunityComparisonNativeFixture /></React.Suspense>;
+  if (adaptiveCatalogFixture) return <React.Suspense fallback={null}><AdaptiveCatalogNativeFixture /></React.Suspense>;
   if (historyLensFixture) return <React.Suspense fallback={null}><HistoryLensFixture /></React.Suspense>;
   if (artifactReleaseFixture) return <React.Suspense fallback={null}><ArtifactReleaseNativeFixture /></React.Suspense>;
   if (artifactStudioFixture) return <React.Suspense fallback={null}><ArtifactStudioNativeFixture /></React.Suspense>;

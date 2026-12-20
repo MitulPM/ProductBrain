@@ -127,6 +127,11 @@ def pre_seed(binary, root):
     assert len(conflict["report"]) == 9 and all(conflict["report"].values()), conflict
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Claim conflict fixture created a workspace."
     print("Installed claim comparison: exact paired passages, context gate, inspection-only handoff and denial; no workspace writer.")
+    matrices = invoke(binary, "fixed-comparison-ui")
+    assert matrices == {"state": "fixed_comparison_ui", "verified": True, "report": dict.fromkeys(
+        ("wide", "typed", "parity", "protections", "selection", "keyboard", "exactSource", "compact", "expiry", "readOnly"), True)}, matrices
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Fixed comparison fixture created a workspace."
+    print("Installed fixed comparison: 1280 and 390 layouts, exact fact/source parity, typed unknowns, retained selection/focus and no writer.")
     comparison = invoke(binary, "opportunity-comparison-ui")
     assert comparison["state"] == "opportunity_comparison_ui" and comparison["verified"] is True, comparison
     assert len(comparison["report"]) == 12 and all(value is True for value in comparison["report"].values()), comparison
@@ -272,12 +277,20 @@ def pre_seed(binary, root):
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Portable host replay opened an ordinary workspace."
     print("Installed benign portable host replay: reviewed file exchange only, no apply, passive text parity and exact local inspect action.")
 
+    adaptive = invoke(binary, "adaptive-catalog-ui")
+    flags = ("catalog", "compact", "allowed", "escaped", "fixedPosition", "authored", "denied",
+             "rejected", "stale", "fixedFallback", "keyboard")
+    assert adaptive == {"state":"adaptive_catalog_ui", "verified":True, "step":"keyboard-return",
+                        "report":dict.fromkeys(flags,True)}, adaptive
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Adaptive catalog fixture opened an ordinary workspace."
+    print("Installed compact adaptive catalog: fixture read gates, static catalog, fixed protections and unknowns, denied layout and keyboard return.")
+
 
 def main(binary, *, readonly_only=False, draft_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
     if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent", "changed-evidence", "portable-host", "connector-containment"):
+        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent", "changed-evidence", "portable-host", "connector-containment", "fixed-comparison-ui"):
             denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                     capture_output=True, text=True, timeout=20)
             assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
