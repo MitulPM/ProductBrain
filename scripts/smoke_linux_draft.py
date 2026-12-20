@@ -106,7 +106,7 @@ def context_cli(binary, root):
 def main(binary):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
-    for scenario in ("signature-review-ui", "relationship-graph-ui"):
+    for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui"):
         denied = subprocess.run([binary, "--draft-smoke-" + scenario],
                                 capture_output=True, text=True, timeout=20)
         assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
@@ -136,6 +136,11 @@ def main(binary):
         assert len(conflict["report"]) == 9 and all(conflict["report"].values()), conflict
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Claim conflict fixture created a workspace."
         print("Installed claim comparison: exact paired passages, context gate, inspection-only handoff and denial; no workspace writer.")
+        comparison = invoke(binary, "opportunity-comparison-ui")
+        assert comparison["state"] == "opportunity_comparison_ui" and comparison["verified"] is True, comparison
+        assert len(comparison["report"]) == 12 and all(value is True for value in comparison["report"].values()), comparison
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Opportunity comparison fixture created a workspace."
+        print("Installed opportunity comparison fixture: same-name scope, cited brief, observed threshold, no rank/write, desktop and mobile focus.")
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")

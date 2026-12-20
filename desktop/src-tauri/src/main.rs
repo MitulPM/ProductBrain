@@ -369,6 +369,11 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     timeout_app.exit(2);
                 });
             } else { app.exit(2); }
+        } else if state.draft_smoke == "opportunity-comparison-ui" {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.set_size(tauri::LogicalSize::new(1280.0, 700.0)).is_err()
+                    || window.eval("location.hash = 'draft-opportunity-comparison-smoke';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "relationship-graph-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 if window.eval("location.hash = 'draft-relationship-graph-smoke';").is_err() { app.exit(2); }
@@ -1019,6 +1024,40 @@ fn attention_home_observed(app: AppHandle, ok: bool, step: String) {
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok { 0 } else { 1 });
+}
+
+fn opportunity_comparison_enabled(app: &AppHandle) -> bool {
+    let launch = app.state::<LaunchState>();
+    draft_fixture_enabled(app) && launch.draft_smoke == "opportunity-comparison-ui"
+        && matches!(launch.result, Launch::Ready { .. })
+}
+
+#[tauri::command]
+fn opportunity_comparison_probe(app: AppHandle) -> bool {
+    opportunity_comparison_enabled(&app)
+}
+
+#[tauri::command]
+fn opportunity_comparison_compact(app: AppHandle) -> bool {
+    if !opportunity_comparison_enabled(&app) { return false; }
+    app.get_webview_window("main")
+        .is_some_and(|window| window.set_size(tauri::LogicalSize::new(390.0, 560.0)).is_ok())
+}
+
+#[tauri::command]
+fn opportunity_comparison_observed(app: AppHandle, result: serde_json::Value) {
+    if !opportunity_comparison_enabled(&app) { return; }
+    let mut report = serde_json::Map::new();
+    for key in ["wide", "unknownEffort", "distinctBasis", "noPriority", "noFabrication", "citedBrief",
+                "scope", "threshold", "missingThreshold", "focus", "mobile", "returnFocus"] {
+        let flag = result.get(key).and_then(|value| value.as_bool()) == Some(true);
+        report.insert(key.to_owned(), serde_json::Value::Bool(flag));
+    }
+    let verified = report.values().all(|flag| flag.as_bool() == Some(true));
+    let marker = serde_json::json!({"state":"opportunity_comparison_ui","verified":verified,"report":report});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    app.exit(if verified {0} else {1});
 }
 
 fn relationship_graph_enabled(app: &AppHandle) -> bool {
@@ -1938,6 +1977,7 @@ fn main() {
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
+        "--draft-smoke-opportunity-comparison-ui" => Some("opportunity-comparison-ui"),
         "--draft-smoke-relationship-graph-ui" => Some("relationship-graph-ui"),
         "--draft-smoke-claim-conflict-ui" => Some("claim-conflict-ui"),
         "--draft-smoke-review-lifecycle-ui" => Some("review-lifecycle-ui"),
@@ -1981,7 +2021,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, history_lens_probe, history_lens_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, history_lens_probe, history_lens_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {
