@@ -9,6 +9,9 @@ import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark } from './start-choices';
 import { OnboardingFlow } from './onboarding-flow';
+import type { RelationshipFixturePacket } from './relationships-native-fixture';
+const RelationshipNativeFixture = React.lazy(() => import('./relationships-native-fixture')
+  .then(module => ({default:module.RelationshipNativeFixture})));
 import type { SignatureFixturePacket } from './signature-review-native-fixture';
 const SignatureReviewNativeFixture = React.lazy(() => import('./signature-review-native-fixture')
   .then(module => ({default:module.SignatureReviewNativeFixture})));
@@ -32,6 +35,7 @@ type Workspace = { phase: 'owned' | 'joined' | 'unavailable'; message: string };
 function FirstLaunch() {
   const [launch, setLaunch] = useState<Launch | null>(null);
   useEffect(installInvestigationSmoke, []);
+  const [relationshipFixture,setRelationshipFixture] = useState<RelationshipFixturePacket|null>(null);
   const [materialFixture, setMaterialFixture] = useState(false);
   const [navigationFixture, setNavigationFixture] = useState(false);
   const [searchFixture, setSearchFixture] = useState(false);
@@ -42,6 +46,12 @@ function FirstLaunch() {
   useEffect(() => {
     let active = true;
     const open = async () => {
+      if (location.hash === '#draft-relationship-graph-smoke') {
+        const packet = await invoke<RelationshipFixturePacket>('relationship_graph_fixture').catch(() => null);
+        if(active&&location.hash==='#draft-relationship-graph-smoke'&&packet?.state==='dependency_graph_replay')
+          setRelationshipFixture(packet);
+        return;
+      }
       if (location.hash === '#draft-signature-review-smoke') {
         const packet = await invoke<SignatureFixturePacket>('signature_review_fixture').catch(() => undefined);
         if (active && location.hash === '#draft-signature-review-smoke' && packet?.state === 'signature_fixture')
@@ -132,6 +142,7 @@ function FirstLaunch() {
     if (navigationFixture) void verifyFixtureNavigation();
   }, [navigationFixture]);
 
+  if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
   if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;

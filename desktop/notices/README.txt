@@ -23,3 +23,9 @@ and the existing local fallback remain in the text stack for other glyphs.
 
 Product explorer bundles @tanstack/react-table and @tanstack/table-core
 8.21.3 under the MIT license. See TanStack-Table-MIT.txt.
+
+Advanced relationships lazily loads Cytoscape.js 3.35.0 under the MIT
+license. See Cytoscape-MIT.txt.
+
+The command palette and measurement fixture use the pinned UI modules
+listed in Workspace-UI-Dependencies.txt alongside their upstream notices.

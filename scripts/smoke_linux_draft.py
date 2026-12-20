@@ -106,9 +106,10 @@ def context_cli(binary, root):
 def main(binary):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
-    denied = subprocess.run([binary, "--draft-smoke-signature-review-ui"],
-                            capture_output=True, text=True, timeout=20)
-    assert denied.returncode == 2 and MARKER not in denied.stdout, (denied.returncode, denied.stdout, denied.stderr)
+    for scenario in ("signature-review-ui", "relationship-graph-ui"):
+        denied = subprocess.run([binary, "--draft-smoke-" + scenario],
+                                capture_output=True, text=True, timeout=20)
+        assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
     assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
     with marker.open("x", encoding="utf-8") as handle:
         handle.write("fixture!\n")
@@ -124,6 +125,12 @@ def main(binary):
             assert all(signature["report"].values()), signature
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Signature fixture created a workspace."
         print("Installed signature review fixture: four outcomes on desktop and 320px, exact source and focus, stale selection, fixed table, no writer.")
+        relations = invoke(binary, "relationship-graph-ui")
+        assert relations["state"] == "relationship_graph_ui" and relations["verified"] is True, relations
+        assert all(relations["report"][key] is True for key in ("engine", "ordered", "exactSource", "focus", "expanded",
+                                                               "graphParity", "compact", "fallback", "returnFocus")), relations
+        print("Installed relationship replay: stateless packaged dependency trace, exact evidence and focus; bounded graph/list parity and compact fallback.")
+        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Relationship fixture created a workspace."
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
         stale = invoke(binary, "conflict")

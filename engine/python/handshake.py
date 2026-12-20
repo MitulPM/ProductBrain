@@ -30,6 +30,16 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--dependency-graph-fixture"] and sys.platform == "linux":
+        import os
+        if os.environ.get("PB_DEPENDENCY_GRAPH_FIXTURE") != "1":
+            return 2
+        if __package__:
+            from .dependency_graph_replay import replay
+        else:
+            from dependency_graph_replay import replay
+        print(json.dumps(replay(), separators=(",", ":")))
+        return 0
     if sys.argv[1:] == ["--signature-review-fixture"] and sys.platform == "linux":
         if os.environ.get("PB_SIGNATURE_FIXTURE") != "1":
             return 2
