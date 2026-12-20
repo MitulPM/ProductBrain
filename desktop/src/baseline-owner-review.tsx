@@ -99,7 +99,7 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
         </fieldset>)}
         <fieldset>
           <legend>When this baseline applies</legend>
-          <label>Applies from (UTC)<input type="datetime-local" step="1" value={form.startDate}
+          <label>Applies from (UTC)<input type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.startDate}
             aria-invalid={problem?.field==='starts'||undefined}
             aria-describedby={problem?.field==='starts'?panelId+'-error':undefined}
             onChange={event=>update({startDate:event.target.value})} /></label>
@@ -111,7 +111,7 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
             <option value="open">No planned end</option>
             <option value="unknown">Unknown</option>
           </select></label>
-          {form.ends==='date'&&<label>Stops applying from (UTC)<input type="datetime-local" step="1" value={form.endDate}
+          {form.ends==='date'&&<label>Stops applying from (UTC)<input type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.endDate}
             onChange={event=>update({endDate:event.target.value})} /></label>}
         </fieldset>
         <button type="submit">Review approval</button>

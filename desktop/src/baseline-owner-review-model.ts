@@ -36,6 +36,7 @@ export function validOwnerBaselineBasis(basis:OwnerBaselineBasis):boolean {
        evidence.startLine!>=1&&evidence.endLine!>=evidence.startLine!&&evidence.endLine!<=20_000));
 }
 function date(timestamp:string) {
+  timestamp=timestamp.trim().replace(/^([0-9-]+) /,(_,date)=>date+'T');
   if(!/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?$/.test(timestamp))return;
   const exact=(timestamp.length===16?timestamp+':00':timestamp)+'Z';
   try {return new Date(exact).toISOString().replace('.000Z','Z')===exact?exact:undefined;}

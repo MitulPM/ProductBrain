@@ -60,8 +60,8 @@ class ManagedWindow:
         self.check()
         x11("key", "--clearmodifiers", "--delay", "16", key)
 
-    def type(self, label, content):
-        if FIELDS.get(label) != content:
+    def type(self, label, content, *, authorized_values=None):
+        if (FIELDS if authorized_values is None else authorized_values).get(label) != content:
             raise Failed("Keyboard qualification may only enter fixed test values.")
         self.check()
         x11("type", "--clearmodifiers", "--delay", "18", "--", content)
@@ -203,12 +203,12 @@ class Desktop:
                     lambda: self.button(window, label, prefix=prefix, enabled=True), label)
         keyboard.key("Return")
 
-    def fill(self, process, window, keyboard, label, content):
+    def fill(self, process, window, keyboard, label, content, *, authorized_values=None):
         field = self.tab_to(process, window, keyboard, lambda: self.field(window, label), label)
         if self.value(field):
             raise Failed(f"Fresh editor unexpectedly had a value: {label}")
         role = field.getRoleName()
-        keyboard.type(label, content)
+        keyboard.type(label, content, authorized_values=authorized_values)
 
         def complete():
             # Whether the desktop still gives the editor its label or not,
@@ -364,9 +364,138 @@ def qualify(api, bus_error, binary, cwd):
     print("PASS: native X11 keyboard-only launch, edit, save, quit and reopen preserved the draft; saved review opened and restored focus. Physical keyboard unverified.")
 
 
+BASELINE_FROM = "2020-01-02T03:04:05Z"
+
+
+def qualify_baseline(api, bus_error, binary, cwd, engine):
+    """Use only normal UI for approval, real packaged owner for setup/recovery."""
+    from base64 import b64encode
+    from datetime import datetime, timezone
+    from hashlib import sha256
+    # Reuse the ordinary owner protocol fixture's bounded, private, packaged
+    # transport. No process or filesystem is accessed outside this CI profile.
+    paths = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(paths))
+    sys.path.insert(0, str(paths / "tests"))
+    from test_approval_owner_ipc import owner
+    profile = Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve(strict=True) / "productbrain"
+    workspace = profile / "org.productbrain.desktop" / "workspace-v1"
+    if (profile!=cwd.resolve()/"data" or runtime!=cwd.resolve()/"run"/"productbrain"
+            or not workspace.is_dir()):
+        raise Failed("Baseline qualification requires the saved draft in this disposable profile.")
+    if workspace.is_symlink() or runtime.is_symlink() or (profile / ".productbrain-draft-smoke").exists():
+        raise Failed("Baseline qualification must be unmarked and use owned directories.")
+    if engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or not engine.is_file():
+        raise Failed("Exact packaged engine is required for seed and restart verification.")
+    approval_db = workspace / "local-approvals-v1.sqlite3"
+    if approval_db.exists():
+        raise Failed("Disposable profile already has approval history.")
+    with owner(workspace,runtime) as send:
+        saved=send("read_draft",None)["record"]
+        row=next(case for case in saved["body"]["cases"] if case["id"]==saved["body"]["active_case"])
+        if saved["revision"]!=1 or row["name"]!=FIELDS["Case name"] or row["outcome"]!=FIELDS["Expected outcome"]:
+            raise Failed("Expected the real saved keyboard-authored case before adding evidence.")
+        raw=b"Owner review - disposable fixture.\r\nPaid editors keep existing access.\r\n"
+        addition=send("add_evidence",{"caption":"Owner review.txt","bytes":b64encode(raw).decode("ascii"),"replaces":None})
+        reference=addition.get("reference","")
+        if addition.get("state")!="added" or not re.fullmatch(r"[0-9a-f]{32}#text",reference):
+            raise Failed("Could not seed the exact source through the packaged owner.")
+    scope={"product":saved["product"],"case_id":row["id"]}
+    ui=Desktop(api,bus_error)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        def doc():
+            return ui.document(window)
+        def combos(label):
+            root=doc()
+            return [node for node in ui.nodes(root) if node.getRoleName() in {"combo box","popup button"}
+                    and ui.label(node)==label and ui.has(node,api.STATE_VISIBLE)] if root else []
+        def select_item(label,index,count,initial):
+            def locate():
+                candidates=combos(label)
+                return candidates[index] if len(candidates)==count else None
+            ui.tab_to(process,window,keyboard,locate,label)
+            keyboard.key("space")
+            keyboard.key(initial)
+            keyboard.key("Return")
+        def text_node(text,roles):
+            root=doc()
+            return ui.find(root,text,roles) if root else None
+        def success():
+            return text_node("Baseline approved",{"heading"})
+        ui.activate(process,window,keyboard,"Review saved case")
+        select_item("Saved case",0,1,"e")
+        ui.fill(process,window,keyboard,"Exact citation",reference,
+                authorized_values={"Exact citation":reference})
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
+        ui.activate(process,window,keyboard,"Prepare a baseline")
+        for index,initial in enumerate(("w","n","u")):
+            select_item("What is recorded",index,3,initial)
+        protection="Paid editors keep existing access."
+        ui.fill(process,window,keyboard,"What must stay true",protection,
+                authorized_values={"What must stay true":protection})
+        # Enter the fixed UTC fixture in the ordinary accessible text field.
+        date="2020-01-02T03:04:05"
+        ui.fill(process,window,keyboard,"Applies from (UTC)",date,
+                authorized_values={"Applies from (UTC)":date})
+        select_item("Stops applying",0,1,"n")
+        ui.activate(process,window,keyboard,"Review approval")
+        ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
+                "Valid baseline never offered deliberate approval")
+        if success() is not None or approval_db.exists():
+            raise Failed("Approval success or storage observed before deliberate activation.")
+        ui.activate(process,window,keyboard,"Approve this baseline")
+        ui.wait(process,success,"Explicit approval did not record a baseline")
+        ui.tab_to(process,window,keyboard,lambda:text_node("Approval receipt",{"toggle button","push button","disclosure triangle"}),
+                  "Approval receipt",required=True)
+        keyboard.key("Return")
+        def receipt_text():
+            root=doc()
+            if root is not None:
+                for node in ui.nodes(root):
+                    if (not ui.has(node,api.STATE_VISIBLE) or
+                            node.getRoleName() not in {"paragraph","static","text","label"}):
+                        continue
+                    value=ui.label(node)
+                    if not value:
+                        try:
+                            value=ui.value(node).strip()
+                        except Unsupported:
+                            continue
+                    if re.fullmatch(r"[0-9a-f]{32}",value):
+                        return value
+            return None
+        visible=ui.wait(process,receipt_text,"The recorded receipt was not visible after disclosure")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Normal Quit after approval returned an error.")
+    # Cold start the real owner, not the React receipt card. The product has
+    # no ordinary baseline history screen yet; report that separately.
+    with owner(workspace,runtime) as send:
+        now=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+        active=send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})
+        if active.get("receipt")!=visible:
+            raise Failed("Cold owner did not return the visible receipt.")
+        data=active["selection"]
+        metadata=data["metadata"]
+        pin=data["basis"]["pins"]
+        if (metadata["conditions"]!=[{"condition":row["condition"]}] or
+                metadata["outcome"]!=row["outcome"] or metadata["effective_from"]!=BASELINE_FROM or
+                metadata["protections"]!={"state":"recorded","items":[protection]} or
+                metadata["exclusions"]!={"state":"none","items":[]} or metadata["questions"]!={"state":"unknown","items":[]} or
+                metadata["effective_end"]!={"state":"open"} or
+                len(pin)!=1 or pin[0]["reference"]!=reference or pin[0]["digest"]!=sha256(raw).hexdigest() or
+                pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or send("read_draft",None)["record"]!=saved):
+            raise Failed("Cold owner baseline or saved draft does not match the explicit approval.")
+    print("PASS: ordinary installed keyboard approval after exact evidence; receipt visible and cold owner read unchanged draft.",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--baseline-engine", type=Path, help="Optional exact installed owner for unmarked approval scenario.")
     args = parser.parse_args()
     if (os.environ.get("PB_ORDINARY_GUI_SMOKE") != "1" or not os.environ.get("DISPLAY")
             or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
@@ -382,7 +511,10 @@ def main():
     try:
         print("Mode: managed native X11 input; AT-SPI observation only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
-        qualify(pyatspi, GLib.Error, args.binary.resolve(strict=True), Path.cwd())
+        binary=args.binary.resolve(strict=True)
+        qualify(pyatspi, GLib.Error, binary, Path.cwd())
+        if args.baseline_engine:
+            qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77
