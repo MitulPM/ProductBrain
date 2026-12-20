@@ -414,10 +414,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return [node for node in ui.nodes(root) if node.getRoleName() in combo_roles
                     and ui.label(node)==label and all(ui.has(node,state) for state in
                         (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if root else []
-        def select_item(label,index,count,initial):
+        def select_item(label,steps):
             def locate():
                 candidates=combos(label)
-                return candidates[index] if len(candidates)==count else None
+                return candidates[0] if len(candidates)==1 else None
             try:
                 ui.tab_to(process,window,keyboard,locate,label,required=True)
             except (Failed,Unsupported):
@@ -433,9 +433,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                             combo_names["empty" if not caption else "exact" if caption==label else "other"]+=1
                     print(f"Known baseline field {label!r}: exact-name roles={named}; combo-name counts={combo_names}",flush=True)
                 raise
-            keyboard.key("space")
-            keyboard.key(initial)
-            keyboard.key("Return")
+            # Leave WebKit's native popup closed; activating it with Space
+            # can divert Tab into another focus context. All these fields
+            # start on an empty placeholder, and the cold owner below must
+            # recover the exact recorded/none/unknown/open values.
+            for _ in range(steps):
+                keyboard.key("Down")
+            keyboard.key("Tab")
         def text_node(text,roles):
             root=doc()
             return ui.find(root,text,roles) if root else None
@@ -458,8 +462,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
         open_review()
         ui.activate(process,window,keyboard,"Prepare a baseline")
-        for label,initial in (("What must stay true","w"),("Who or what is excluded","n"),("Unresolved questions","u")):
-            select_item("What is recorded: "+label,0,1,initial)
+        for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
+            select_item("What is recorded: "+label,steps)
         protection="Paid editors keep existing access."
         ui.fill(process,window,keyboard,"What must stay true",protection,
                 authorized_values={"What must stay true":protection})
@@ -467,7 +471,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         date="2020-01-02T03:04:05"
         ui.fill(process,window,keyboard,"Applies from (UTC)",date,
                 authorized_values={"Applies from (UTC)":date})
-        select_item("Stops applying",0,1,"n")
+        select_item("Stops applying",2)
         ui.activate(process,window,keyboard,"Review approval")
         ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
                 "Valid baseline never offered deliberate approval")
