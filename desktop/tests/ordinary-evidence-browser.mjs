@@ -427,6 +427,7 @@ try{
       await previous.click();
       await focus(page.getByRole('heading',{name:'Earlier wording from the same source',exact:true}));
       assert.deepEqual(await quote.allTextContents(),[changed,'Original rules\r\n'+priorLine]);
+      assert.deepEqual(await page.getByRole('article',{name:'Exact cited wording'}).locator('summary').allTextContents(),['Exact citation','Earlier exact citation']);
       const [first,current,earlier,confirm,last,...extra]=actions.slice(earlierStart);
       assert.equal(extra.length,0);
       verifyScope(first);
@@ -477,6 +478,25 @@ try{
     assert.deepEqual(evidenceCall.value,{reference:original,start_line:2,end_line:2,include_prior:true});
     assert.equal(Buffer.from(evidenceCall.answer.passage.bytes,'base64').toString(),priorLine);
     verifyScope(after);
+    const detailRegion=page.getByRole('article',{name:'Exact cited wording'});
+    const disclosure=detailRegion.locator('summary').filter({hasText:'Exact citation'});
+    const exactId=detailRegion.getByText(original,{exact:true});
+    assert.equal(await exactId.isVisible(),false,'routine review hides the implementation locator');
+    const beforeDisclosure=actions.length;
+    await focus(ack);
+    await disclosure.focus();
+    await page.keyboard.press('Enter');
+    await visible(exactId);
+    await page.keyboard.press('Enter');
+    assert.equal(await exactId.isVisible(),false);
+    assert.equal(actions.length,beforeDisclosure,'revealing a verified locator must not fetch or write');
+    await page.setViewportSize({width:320,height:640});
+    await page.emulateMedia({forcedColors:'active',reducedMotion:'reduce'});
+    await visible(quote);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),true);
+    assert.equal(await quote.textContent(),priorLine);
+    await page.emulateMedia({forcedColors:'none',reducedMotion:'no-preference'});
+    await page.setViewportSize({width:1040,height:840});
     if(billingReview){
       const fingerprints=async()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3']
         .map(name=>readFile(join(workspace,name))));

@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { DraftVerificationCheck } from './draft-verification-check';
 import { SavedCaseArtifact } from './saved-case-artifact';
 import { readExactEvidence } from './evidence';
+import { EvidenceCitationDetails } from './evidence-citation-details';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
 import './saved-case-review.css';
@@ -331,21 +332,24 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
     {pending&&<p role="status">Checking the saved revision and citation…</p>}
     {message&&<p tabIndex={-1} ref={error} role="alert">{message}</p>}
     {preview&&<section aria-labelledby={id+'-preview'}>
-      <h3 tabIndex={-1} ref={previewHeading} id={id+'-preview'}>{preview.saved.name||'Unnamed case'}</h3>
-      <div className="saved-case-review__comparison">
+      <header className="saved-case-review__case-header">
+        <h3 tabIndex={-1} ref={previewHeading} id={id+'-preview'}>{preview.saved.name||'Unnamed case'}</h3>
+        <p>Protections and build evidence were not checked.</p>
+      </header>
+      <div className="saved-case-review__comparison saved-case-review__case-comparison">
         <div>
           <h4>What the draft says</h4>
           <dl>
-            <dt>Saved condition</dt><dd>{preview.saved.condition.trim() ? preview.saved.condition : 'Not recorded'}</dd>
-            <dt>Saved expected outcome</dt><dd>{preview.saved.outcome?.trim() ? preview.saved.outcome : 'Not recorded'}</dd>
+            <dt>Expected outcome</dt><dd className="saved-case-review__outcome">{preview.saved.outcome?.trim() ? preview.saved.outcome : 'Not recorded'}</dd>
+            <dt>When it applies</dt><dd>{preview.saved.condition.trim() ? preview.saved.condition : 'Not recorded'}</dd>
           </dl>
         </div>
         <article className="passage" aria-label="Exact cited wording">
           <h4>What the source says</h4>
           <p className="saved-case-review__source">{preview.caption}
-            {preview.locator.startLine!==undefined ? ` · Lines ${preview.locator.startLine}–${preview.locator.endLine}` : ' · Whole source'}</p>
-          <p className="saved-case-review__reference"><code>{preview.locator.reference}</code></p>
+            {preview.locator.startLine!==undefined ? (preview.locator.startLine===preview.locator.endLine ? ` · Line ${preview.locator.startLine}` : ` · Lines ${preview.locator.startLine}–${preview.locator.endLine}`) : ' · Whole source'}</p>
           <pre tabIndex={0}>{preview.quote}</pre>
+          <EvidenceCitationDetails reference={preview.locator.reference} />
           {preview.prior&&!previous&&<button className="quiet" type="button" ref={previousButton} aria-disabled={previousPending||toolOpen}
             onClick={()=>{if(!toolOpen)void inspectPrevious();}}>Read previous version</button>}
           {previousPending&&<p role="status">Checking the linked version…</p>}
@@ -353,13 +357,12 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload}:{
           {previous&&<div className="saved-case-review__previous" aria-labelledby={id+'-previous'}>
             <h5 id={id+'-previous'} ref={previousHeading} tabIndex={-1}>Earlier wording from the same source</h5>
             <p className="saved-case-review__source">{previous.caption} · Whole source</p>
-            <p className="saved-case-review__reference"><code>{previous.reference}</code></p>
             <pre tabIndex={0}>{previous.quote}</pre>
+            <EvidenceCitationDetails reference={previous.reference} label="Earlier exact citation" />
             <button type="button" className="quiet" onClick={()=>{previousReturn.current=true;setPrevious(undefined);}}>Hide earlier wording</button>
           </div>}
         </article>
       </div>
-      <p>Protections and build evidence were not checked.</p>
       {checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
        artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,
