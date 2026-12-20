@@ -286,21 +286,29 @@ def pre_seed(binary, root):
     print("Installed compact adaptive catalog: fixture read gates, static catalog, fixed protections and unknowns, denied layout and keyboard return.")
 
 
-def main(binary, *, readonly_only=False, draft_only=False):
+def verify_unmarked_denials(binary, root):
+    for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent", "changed-evidence", "portable-host", "connector-containment", "fixed-comparison-ui"):
+        denied = subprocess.run([binary, "--draft-smoke-" + scenario],
+                                capture_output=True, text=True, timeout=20)
+        assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
+    assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
+    print("Installed unmarked fixture launches: refused without creating a workspace.")
+
+
+def main(binary, *, readonly_only=False, draft_only=False,
+         denials_only=False, readonly_cases_only=False):
     root = Path(os.environ["XDG_DATA_HOME"])
     marker = root / ".productbrain-draft-smoke"
-    if not draft_only:
-        for scenario in ("signature-review-ui", "relationship-graph-ui", "opportunity-comparison-ui", "grouped-approval", "portable-contract", "stakeholder-document", "build-verification", "github-evidence", "completion-counter", "selected-file-watch", "notion-references", "connector-contract", "durable-connector-sync", "aggregate-reconsideration", "linear-intent", "changed-evidence", "portable-host", "connector-containment", "fixed-comparison-ui"):
-            denied = subprocess.run([binary, "--draft-smoke-" + scenario],
-                                    capture_output=True, text=True, timeout=20)
-            assert denied.returncode == 2 and MARKER not in denied.stdout, (scenario, denied.returncode, denied.stdout, denied.stderr)
-        assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Denied fixture created a workspace."
+    if not draft_only and not readonly_cases_only:
+        verify_unmarked_denials(binary, root)
+    if denials_only:
+        return
     with marker.open("x", encoding="utf-8") as handle:
         handle.write("fixture!\n")
     try:
         if not draft_only:
             pre_seed(binary, root)
-        if readonly_only:
+        if readonly_only or readonly_cases_only:
             return
         seed = invoke(binary, "seed")
         assert seed["state"] == "saved" and seed["revision"] == 1 and seed["receipt"], seed
@@ -519,6 +527,8 @@ def main(binary, *, readonly_only=False, draft_only=False):
 if __name__ == "__main__":
     args = sys.argv[1:]
     mode = args[1] if len(args) == 2 else ""
-    if not 1 <= len(args) <= 2 or mode not in ("", "--readonly-only", "--draft-only"):
-        raise SystemExit("Usage: smoke_linux_draft.py BINARY [--readonly-only|--draft-only]")
-    main(args[0], readonly_only=mode == "--readonly-only", draft_only=mode == "--draft-only")
+    modes = ("--readonly-only", "--draft-only", "--denials-only", "--readonly-cases-only")
+    if not 1 <= len(args) <= 2 or mode not in ("", *modes):
+        raise SystemExit(f"Usage: smoke_linux_draft.py BINARY [{'|'.join(modes)}]")
+    main(args[0], readonly_only=mode == "--readonly-only", draft_only=mode == "--draft-only",
+         denials_only=mode == "--denials-only", readonly_cases_only=mode == "--readonly-cases-only")

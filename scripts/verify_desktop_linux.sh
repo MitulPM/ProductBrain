@@ -117,12 +117,15 @@ python_bin="$(command -v python)"
 
 smoke_draft() {
 set -euo pipefail
-# Read-only UI qualification and durable-workspace checks use different
-# disposable profiles and budgets. Individual process watchdogs are unchanged.
-local phase="${1:?expected readonly-only or draft-only}"
+# Isolate the no-marker denial sweep from the read-only fixtures, so a cold
+# rollback compile cannot consume the shared deadline. Each still runs against
+# the same installed package, offline in its own fresh profile. Keep the
+# individual process watchdogs unchanged.
+local phase="${1:?expected denials-only, readonly-cases-only or draft-only}"
 local draft_timeout=155
 case "$phase" in
-  readonly-only) draft_timeout=110 ;;
+  denials-only) draft_timeout=65 ;;
+  readonly-cases-only) draft_timeout=110 ;;
   draft-only) if [[ -n "${PB_CODEX_FIXTURE_EXE:-}" ]]; then draft_timeout=270; fi ;;
   *) return 2 ;;
 esac
@@ -203,8 +206,10 @@ printf '::group::Installed offline first launch\n'
 time smoke_first_launch
 printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
 time smoke_workspace
+printf '::endgroup::\n::group::Installed unmarked fixture denials\n'
+time smoke_draft denials-only
 printf '::endgroup::\n::group::Installed read-only UI fixtures\n'
-time smoke_draft readonly-only
+time smoke_draft readonly-cases-only
 printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
 time smoke_draft draft-only
 printf '::endgroup::\n::group::Installed full workspace replay\n'
