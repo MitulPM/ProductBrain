@@ -37,6 +37,7 @@ class ReadLease:
     operation: str
     reference: str
     fields: tuple
+    expires: int
 
 
 def _matches(value, pattern):
@@ -126,7 +127,7 @@ class GrantStore:
             or not set(fields) <= set(json.loads(allowed_fields))
         ):
             raise Denied()
-        return ReadLease(token_hash, ident, epoch, inc, who, scope, allowed, ref, fields)
+        return ReadLease(token_hash, ident, epoch, inc, who, scope, allowed, ref, fields, exp)
 
     def authorize(self, token, principal, product, operation, reference, fields):
         if (

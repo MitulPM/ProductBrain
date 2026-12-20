@@ -103,7 +103,7 @@ def _valid_nonce(nonce):
     )
 
 
-def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_grant=None):
+def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_grant=None, read_cli=None):
     stream, _ = listener.accept()
     with stream:
         stream.settimeout(TIMEOUT)
@@ -111,6 +111,15 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         request = _read_frame(stream, MAX_DESKTOP_FRAME if draft_action else MAX_FRAME)
         nonce = request.get("nonce")
         operation = request.get("operation")
+        if (operation == "cli_context_read" and _valid_nonce(nonce)
+                and type(request.get("version")) is int
+                and request == {**_base(identity), "operation": operation, "nonce": nonce,
+                                "value":request.get("value")}):
+            result = read_cli(request["value"]) if read_cli else {"ok":False,"error":{
+                "code":"denied","trace":secrets.token_hex(16),"retryable":False}}
+            _send_frame(stream,{**_base(identity),"operation":"cli_context_read_result",
+                               "nonce":nonce,"value":result},MAX_DESKTOP_FRAME)
+            return
         if (
             read_grant is not None and operation == "granted_read"
             and _valid_nonce(nonce) and type(request.get("version")) is int

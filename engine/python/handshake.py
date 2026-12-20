@@ -29,6 +29,12 @@ def respond(arguments):
 
 
 def main():
+    if sys.argv[1:] == ["--context-stdio"] and sys.platform == "linux":
+        if __package__:
+            from .context_transport import main as context
+        else:
+            from context_transport import main as context
+        return context()
     if sys.argv[1:] == ["--workspace-owner"] and sys.platform == "linux":
         if __package__:
             from .workspace_service import run

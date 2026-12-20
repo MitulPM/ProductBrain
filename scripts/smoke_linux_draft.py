@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 from time import monotonic, sleep
 
 from smoke_linux_workspace import report as live_report
@@ -41,6 +42,62 @@ def grants(binary):
         "revocation": True, "unrelated_read": True,
     }], (result.returncode, rows)
     print("Installed synthetic agent smoke: exact scoped read, private denial, owner revocation, unrelated read retained.")
+
+
+def context_cli(binary, root):
+    env = dict(os.environ)
+    env.pop("DISPLAY",None)
+    env.pop("WAYLAND_DISPLAY",None)
+    def stop(child):
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=5)
+    with subprocess.Popen([binary,"--draft-smoke-cli-hold"],stdout=subprocess.PIPE,bufsize=0) as owner:
+        try:
+            marker = live_report(owner,MARKER.encode("ascii"))
+            if marker.get("state") != "cli_ready" or not isinstance(marker.get("token"),str):
+                raise AssertionError("The isolated CLI workspace was not ready.")
+            token,ref = marker["token"],marker["reference"]
+            payload = json.dumps({"grant":token,"request":{"id":"cli-1","version":1,
+                "operation":"context.read","args":{"reference":ref}}}).encode("utf-8")
+            with subprocess.Popen([binary,"context","read"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE,env=env) as client:
+                argv = Path(f"/proc/{client.pid}/cmdline").read_bytes()
+                if b"context" not in argv or token.encode() in argv:
+                    raise AssertionError("Unexpected arguments for the context executable.")
+                out,err = client.communicate(payload,timeout=20)
+                if client.returncode != 0 or err or token.encode() in out:
+                    raise AssertionError("The headless authorized context read did not complete.")
+                value = json.loads(out)
+            if value.get("result",{}).get("reference") != ref or value["result"]["quote"] != (
+                    "Existing paid editors retain edit rights.\r\n"):
+                raise AssertionError("The exact authorized context wording was not returned.")
+            truncated = subprocess.run([binary,"context","read"],input=payload[:-1],env=env,
+                                       capture_output=True,timeout=20)
+            if truncated.returncode != 2 or json.loads(truncated.stdout)["error"]["code"] != "invalid":
+                raise AssertionError("Truncated JSON was not refused.")
+            with tempfile.TemporaryDirectory(dir=root) as other:
+                (Path(other) / ".productbrain-draft-smoke").write_text("fixture!\n",encoding="utf-8")
+                other_env = env | {"XDG_DATA_HOME":other}
+                graphical = dict(os.environ) | {"XDG_DATA_HOME":other}
+                with subprocess.Popen([binary,"--draft-smoke-cli-hold"],env=graphical,
+                                      stdout=subprocess.PIPE,bufsize=0) as other_owner:
+                    try:
+                        if live_report(other_owner,MARKER.encode("ascii")).get("state") != "cli_ready":
+                            raise AssertionError("The other synthetic workspace did not start.")
+                        denied = subprocess.run([binary,"context","read"],input=payload,
+                                                env=other_env,capture_output=True,timeout=20)
+                        if (denied.returncode != 3 or json.loads(denied.stdout)["error"]["code"] != "denied"
+                                or token.encode() in denied.stdout + denied.stderr + truncated.stdout + truncated.stderr):
+                            raise AssertionError("The foreign workspace grant was not refused without echo.")
+                    finally:
+                        stop(other_owner)
+            replay = subprocess.run([binary,"context","read"],input=payload,env=env,capture_output=True,timeout=20)
+            if replay.returncode != 0 or json.loads(replay.stdout) != value:
+                raise AssertionError("The earlier exact local context changed after rejected reads.")
+        finally:
+            stop(owner)
+    print("Installed CLI: display-free stdin query, exact JSON response, no grant in argv or diagnostics; truncated/cross-workspace inputs refused and original evidence unchanged.")
 
 
 def main(binary):
@@ -160,6 +217,7 @@ def main(binary):
         assert operations == {"state":"operation_fixture","parity":True,"expiry":True,"strict":True,
                               "reloaded":True,"unchanged":True,"compatible":True}, operations
         print("Installed registry boundary: in-process/JSON parity, invalid self-approval field and expired lease refused, exact evidence unchanged, local reauthorization restores read.")
+        context_cli(binary,root)
     finally:
         marker.unlink()
 

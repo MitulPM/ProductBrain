@@ -275,7 +275,7 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                 }
                 // The disposable CI driver kills this real native process
                 // after the flushed durability marker, not an ordinary user app.
-                if scenario != "continuity-cut" || result.is_err() {
+                if !matches!(scenario, "continuity-cut" | "cli-hold") || result.is_err() {
                     stop_workspace(&handle);
                     handle.exit(if result.is_ok() { 0 } else { 1 });
                 }
@@ -825,6 +825,21 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
     }
+    if scenario == "cli-hold" {
+        let source = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
+            "caption":"CLI policy.md","replaces":null,
+            "bytes":"RXhpc3RpbmcgcGFpZCBlZGl0b3JzIHJldGFpbiBlZGl0IHJpZ2h0cy4NCg=="
+        })))?;
+        let reference = source.get("reference").and_then(|s|s.as_str()).ok_or("No CLI fixture reference.")?;
+        let grant = draft_request(app,DraftOperation::IssueEvidenceGrant,Some(serde_json::json!({
+            "principal":"productbrain-cli-v1","reference":reference
+        })))?;
+        if grant.get("state").and_then(|s|s.as_str()) != Some("issued") {
+            return Err("The disposable CLI grant was not issued.");
+        }
+        // The CI driver consumes this through a private pipe and never logs it.
+        return Ok(serde_json::json!({"state":"cli_ready","reference":reference,"token":grant.get("token")}));
+    }
     if scenario == "operations" {
         let result = draft_request(app, DraftOperation::OperationFixture, None)?;
         if result.get("state").and_then(|s| s.as_str()) != Some("operation_fixture") {
@@ -1015,7 +1030,43 @@ fn stop_workspace(app: &AppHandle) {
     }
 }
 
+fn context_cli() -> Result<i32, &'static str> {
+    let absolute_env = |name| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    let data = absolute_env("XDG_DATA_HOME").or_else(|| absolute_env("HOME").map(|p|p.join(".local/share")))
+        .ok_or("No private local data directory.")?;
+    let runtime = absolute_env("XDG_RUNTIME_DIR").ok_or("No private local runtime directory.")?;
+    let context: tauri::Context<tauri::Wry> = tauri::generate_context!();
+    let base = tauri::utils::platform::resource_dir(context.package_info(), &tauri::Env::default())
+        .map_err(|_| "The local engine is unavailable.")?;
+    let (private, executable) = stage_engine(&base.join(RESOURCE))?;
+    let status = Command::new(executable).arg("--context-stdio")
+        .current_dir(private.path()).env_clear().env("TMPDIR", private.path())
+        .env("PB_CONTEXT_WORKSPACE", data.join("org.productbrain.desktop/workspace-v1"))
+        .env("PB_CONTEXT_RUNTIME", runtime.join("productbrain"))
+        .stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit())
+        .status().map_err(|_| "The local engine could not start.")?;
+    Ok(status.code().unwrap_or(5))
+}
+
 fn main() {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "context") {
+        if args.len() == 2 && args[1] == "--help" {
+            println!("Usage: productbrain context read < request.json");
+            return;
+        }
+        if args.len() != 2 || args[1] != "read" {
+            println!(r#"{{"ok":false,"error":{{"code":"invalid","retryable":false}}}}"#);
+            eprintln!("ProductBrain context: use context --help.");
+            std::process::exit(2);
+        }
+        let code = context_cli().unwrap_or_else(|_| {
+            println!(r#"{{"ok":false,"error":{{"code":"temporary","retryable":true}}}}"#);
+            eprintln!("ProductBrain context read: temporarily unavailable.");
+            5
+        });
+        std::process::exit(code);
+    }
     let smoke = std::env::args_os().any(|arg| arg == "--first-launch-smoke");
     let workspace_smoke = std::env::args_os().any(|arg| arg == "--workspace-lifecycle-smoke");
     let workspace_hold = std::env::args_os().any(|arg| arg == "--hold-workspace-smoke");
@@ -1034,6 +1085,7 @@ fn main() {
         "--draft-smoke-retrieval" => Some("retrieval"),
         "--draft-smoke-coverage" => Some("coverage"),
         "--draft-smoke-operations" => Some("operations"),
+        "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-continuity-cut" => Some("continuity-cut"),
         "--draft-smoke-continuity-reopen" => Some("continuity-reopen"),
         "--draft-smoke-relations" => Some("relations"),
