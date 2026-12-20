@@ -76,47 +76,24 @@ def _write(db):
         raise
 
 
-class EvidenceStore:
-    def __init__(self, connection):
-        # A dedicated service connection owns the schema and transaction lifetime.
-        self._db = connection
-        with _write(self._db):
-            self._db.execute(_TABLE)
-            self._db.execute("""CREATE TABLE IF NOT EXISTS explicit_evidence_revisions (
-                product TEXT NOT NULL, revision TEXT NOT NULL, prior TEXT NOT NULL,
-                PRIMARY KEY(product,revision))""")
+class EvidenceReader:
+    """Read exact evidence without initializing or migrating its store."""
 
-    def ingest(self, product, caption, raw, prior_reference=None):
-        _product(product)
-        if not isinstance(caption, str) or not caption or len(caption.encode("utf-8")) > 512 or "\0" in caption:
-            raise ValueError("Expected a short display name, not an input path.")
-        offsets = _validate(raw)
-        digest = sha256(raw).hexdigest()
-        with _write(self._db):
-            if prior_reference is None:
-                source = uuid4().hex
-            else:
-                source = self._row(product, prior_reference)[0]
-            found = self._db.execute(
-                "SELECT revision FROM evidence_revisions WHERE product=? AND source_id=? AND content_sha=?",
-                (product, source, digest),
-            ).fetchone()
-            if found:
-                return found[0] + "#text"
-            revision = uuid4().hex
-            self._db.execute(
-                "INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
-                (product, source, revision, caption, raw, digest, "utf-8", json.dumps(offsets)),
-            )
-            if prior_reference is not None:
-                self._db.execute("INSERT INTO explicit_evidence_revisions VALUES (?,?,?)",
-                                 (product, revision, prior_reference))
-        return revision + "#text"
+    def __init__(self, connection):
+        self._db = connection
+
+    def _has_table(self, name):
+        row = self._db.execute("SELECT type FROM sqlite_schema WHERE name=?", (name,)).fetchone()
+        if row is not None and row != ("table",):
+            raise sqlite3.DatabaseError("Unexpected evidence schema.")
+        return row is not None
 
     def prior_of(self, product, reference):
         # Older sources may have a shared identity but no explicit predecessor.
         # Return unknown rather than guessing a prior from names or upload order.
         source = self._row(product, reference)[0]
+        if not self._has_table("explicit_evidence_revisions"):
+            return None
         revision = _VERSION.fullmatch(reference)[1]
         result = self._db.execute("""SELECT prior FROM explicit_evidence_revisions
                                      WHERE product=? AND revision=?""", (product,revision)).fetchone()
@@ -129,6 +106,8 @@ class EvidenceStore:
         _product(product)
         if not isinstance(reference, str) or (match := _VERSION.fullmatch(reference)) is None:
             raise InvalidLocator("Use an exact version#text reference.")
+        if not self._has_table("evidence_revisions"):
+            raise MissingRevision("No evidence store is available in this product.")
         row = self._db.execute(
             """SELECT source_id, caption, raw, content_sha, encoding, offsets
             FROM evidence_revisions WHERE product=? AND revision=?""", (product, match[1]),
@@ -172,3 +151,41 @@ class EvidenceStore:
         return {"reference": reference, "source_id": source, "caption": caption,
                 "content_sha": digest, "encoding": encoding, "lines": len(ranges),
                 "raw": exact}
+
+
+class EvidenceStore(EvidenceReader):
+    def __init__(self, connection):
+        # A dedicated service connection owns the schema and transaction lifetime.
+        super().__init__(connection)
+        with _write(self._db):
+            self._db.execute(_TABLE)
+            self._db.execute("""CREATE TABLE IF NOT EXISTS explicit_evidence_revisions (
+                product TEXT NOT NULL, revision TEXT NOT NULL, prior TEXT NOT NULL,
+                PRIMARY KEY(product,revision))""")
+
+    def ingest(self, product, caption, raw, prior_reference=None):
+        _product(product)
+        if not isinstance(caption, str) or not caption or len(caption.encode("utf-8")) > 512 or "\0" in caption:
+            raise ValueError("Expected a short display name, not an input path.")
+        offsets = _validate(raw)
+        digest = sha256(raw).hexdigest()
+        with _write(self._db):
+            if prior_reference is None:
+                source = uuid4().hex
+            else:
+                source = self._row(product, prior_reference)[0]
+            found = self._db.execute(
+                "SELECT revision FROM evidence_revisions WHERE product=? AND source_id=? AND content_sha=?",
+                (product, source, digest),
+            ).fetchone()
+            if found:
+                return found[0] + "#text"
+            revision = uuid4().hex
+            self._db.execute(
+                "INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
+                (product, source, revision, caption, raw, digest, "utf-8", json.dumps(offsets)),
+            )
+            if prior_reference is not None:
+                self._db.execute("INSERT INTO explicit_evidence_revisions VALUES (?,?,?)",
+                                 (product, revision, prior_reference))
+        return revision + "#text"

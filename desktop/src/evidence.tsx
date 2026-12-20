@@ -19,21 +19,30 @@ const messages: Record<Failure, string> = {
 type ExactReply = { state: 'passage'; exact: Exact } | { state: Failure };
 
 export async function readExactEvidence(target: EvidenceLocator, expectedSource?: string): Promise<ExactReply> {
+  let reply: Reply;
   try {
-    const reply = await invoke<Reply>('edit_draft', {
+    reply = await invoke<Reply>('edit_draft', {
       operation: 'read_evidence', value: {
         reference: target.reference, start_line: target.startLine ?? null, end_line: target.endLine ?? null,
         include_prior: true,
       },
     });
-    if (reply.state !== 'passage') return { state: reply.state === 'added' ? 'unavailable' : reply.state };
-    const { passage } = reply;
-    if (passage.reference !== target.reference || (expectedSource && expectedSource !== passage.source_id)) return { state: 'damaged' };
+  } catch { return { state:'unavailable' }; }
+  if (reply?.state !== 'passage') {
+    const state = reply?.state;
+    return { state: state === 'missing' || state === 'damaged' || state === 'invalid' || state === 'invalid_locator' ||
+      state === 'unavailable' ? state : 'damaged' };
+  }
+  const { passage } = reply;
+  if (!passage || passage.reference !== target.reference || typeof passage.source_id !== 'string' ||
+      (expectedSource && expectedSource !== passage.source_id) || typeof passage.caption !== 'string' ||
+      typeof passage.bytes !== 'string') return { state: 'damaged' };
+  try {
     const bytes = Uint8Array.from(atob(passage.bytes), ch => ch.charCodeAt(0));
     return { state: 'passage', exact: {
       source: passage, target, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
     } };
-  } catch { return { state:'unavailable' }; }
+  } catch { return { state:'damaged' }; }
 }
 
 function toBase64(buf: Uint8Array) {

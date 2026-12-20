@@ -40,6 +40,8 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
   const [locked, setLocked] = useState(false);
   const [refreshState, setRefreshState] = useState<'idle' | 'pending' | 'inaccessible' | 'unavailable'>('idle');
   const request = useRef<AbortController | null>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const refocusHeading = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const filterInput = useRef<HTMLInputElement>(null);
@@ -53,6 +55,10 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
       (opener.current?.isConnected ? opener.current : heading.current)?.focus();
     }
   }, [readerOpen]);
+
+  useLayoutEffect(() => {
+    if (refocusHeading.current) { refocusHeading.current = false; heading.current?.focus(); }
+  }, [refreshState]);
 
   const effective = locked ? undefined : updated?.base === snapshot ? updated?.value ?? snapshot : snapshot;
   const rows = effective?.rows ?? [];
@@ -84,6 +90,11 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
     filterButton.current?.focus();
   }
 
+  function closeUnverifiedReader() {
+    if (full || inspector.current?.contains(document.activeElement)) refocusHeading.current = true;
+    setReaderOpen(false); setSelected(undefined); setPinned(false); setFull(false);
+  }
+
   async function refreshSnapshot() {
     if (!refresh || request.current) return;
     const controller = new AbortController();
@@ -95,12 +106,18 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
       if (result.status === 'ready') { setUpdated({base:snapshot, value:result.snapshot}); setLocked(false); setRefreshState('idle'); }
       else if (result.status === 'inaccessible') {
         setUpdated(null); setLocked(true); setStaged(null); setFilters(emptyEvidenceFilters);
-        setReaderOpen(false); setSelected(undefined); setPinned(false); setFull(false);
+        closeUnverifiedReader();
+        refocusHeading.current = true;
         setRefreshState('inaccessible');
-        heading.current?.focus();
-      } else setRefreshState('unavailable');
+      } else {
+        closeUnverifiedReader();
+        setRefreshState('unavailable');
+      }
     } catch {
-      if (!controller.signal.aborted) setRefreshState('unavailable');
+      if (!controller.signal.aborted) {
+        closeUnverifiedReader();
+        setRefreshState('unavailable');
+      }
     } finally {
       if (request.current === controller) request.current = null;
     }
@@ -144,8 +161,8 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
       </form>}
       <p role="status">
         {refreshState === 'pending' ? 'Refreshing source list…' :
-          locked ? 'Evidence access is no longer available in this view.' :
-          refreshState === 'unavailable' ? (effective ? 'Couldn’t refresh sources. Showing the previous list.' : 'Couldn’t load the evidence list.') : null}
+          locked ? 'Evidence access is no longer available in this view. Refresh to verify every source again, or leave and reopen Evidence.' :
+          refreshState === 'unavailable' ? (effective ? 'Couldn’t refresh sources. Showing the previous list, which hasn’t been reverified. Reopen a citation to check its wording.' : 'Couldn’t load the evidence list.') : null}
         {effective?.lastChecked && <> Last refreshed: <time dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</>}
       </p>
       {!locked && (matched.length ? <ul className="evidence-library__rows">{matched.map(item =>
@@ -159,7 +176,7 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
         </li>)}</ul> : effective ? <p>{rows.length ? 'No matching sources.' : 'No evidence in this view yet.'}</p> :
         refreshState !== 'unavailable' ? <p>No source list is connected to this view. Open an exact citation to read its wording.</p> : null)}
     </div>
-    {readerOpen && <aside className="evidence-library__inspect" id={inspectorId} aria-label="Evidence inspector"
+    {readerOpen && <aside ref={inspector} className="evidence-library__inspect" id={inspectorId} aria-label="Evidence inspector"
       onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeReader(); }
       }}>

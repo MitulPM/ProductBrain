@@ -33,21 +33,27 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
 
   const refresh: NonNullable<EvidenceLibraryProps['refresh']> = async signal => {
     const verified: OpenedEvidence[] = [];
+    let interrupted = false;
     for (const source of [...known.current.values()]) {
       if (signal.aborted) return { status:'unavailable' };
       const result = await readExactEvidence({ reference: source.reference, startLine:source.startLine, endLine:source.endLine }, source.source_id);
       if (signal.aborted) return { status:'unavailable' };
-      if (result.state !== 'passage') return { status:'unavailable' };
+      // A specific owner response outranks a transient connection failure from
+      // another source. Only a completely verified list may replace the snapshot.
+      if (result.state === 'unavailable') { interrupted = true; continue; }
+      if (result.state !== 'passage') return { status:'inaccessible' };
       const {reference, source_id, caption, prior} = result.exact.source;
       verified.push({...source,reference,source_id,caption,prior});
     }
+    if (interrupted) return { status:'unavailable' };
     return { status:'ready', snapshot:toSnapshot(verified, new Date().toISOString()) };
   };
   return <EvidenceLibrary authorityKey={product} snapshot={snapshot}
     scopeLabel="Only sources opened or attached here. Up to 32, for this view only."
     refresh={snapshot ? refresh : undefined} initialCitation={citation} callerLabel={callerLabel} onReturn={onReturn}
     renderReader={({ citation: target, correction, onClose, returnLabel }) => <EvidenceReader
-      citation={target} correction={correction} expectedSource={expectedSource}
+      citation={target} correction={correction}
+      expectedSource={expectedSource ?? (target ? known.current.get(locatorKey(target))?.source_id : undefined)}
       readOnly={Boolean(citation)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />;
 }
 

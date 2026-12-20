@@ -36,7 +36,8 @@ try {
         ],
       }};
       const reference='c'.repeat(32)+'#text', marker='Original fixture line for guest comments.';
-      const fixture={state:'present',reads:[],writes:0};
+      const second='d'.repeat(32)+'#text';
+      const fixture={state:'present',refresh:{},reads:[],writes:0};
       Object.assign(window,{fixture,__TAURI_INTERNALS__:{invoke:async (cmd,args)=>{
         if(cmd==='inspect_launch')return {state:'ready',app_version:'fixture',engine_version:'fixture',protocol_version:1};
         if(cmd==='open_workspace')return {phase:'owned',message:''};
@@ -49,9 +50,13 @@ try {
         }
         if(args.operation==='read_evidence') {
           fixture.reads.push(args.value);
-          if(fixture.state==='missing'||args.value.reference!==reference)return {state:'missing'};
-          return {state:'passage',passage:{reference,source_id:fixture.state==='crossed'?'different':'original',
-            caption:'Billing memo',bytes:btoa(marker),lines:3}};
+          const target=args.value.reference;
+          const state=fixture.refresh[target]??fixture.state;
+          if(state==='unavailable')throw new Error('Fake IPC interruption');
+          if(state==='missing'||(target!==reference&&target!==second))return {state:'missing'};
+          if(state==='damaged')return {state:'damaged'};
+          return {state:'passage',passage:{reference:target,source_id:state==='crossed'?'different':target===second?'second':'original',
+            caption:target===second?'Second memo':'Billing memo',bytes:state==='invalid-utf8'?'/w==':btoa(target===second?'Independent source sample.':marker),lines:3}};
         }
         return {state:'unavailable'};
       }}});
@@ -104,8 +109,66 @@ try {
     await button('Inspect evidence').click();
     await page.getByRole('heading',{name:'Evidence',exact:true}).waitFor();
     assert.equal(await quote.count(),0);
+    const second='d'.repeat(32)+'#text';
+    await page.evaluate(()=>{window.fixture.state='present';});
+    const evidence=page.getByRole('region',{name:'Evidence workspace'});
+    const refresh=evidence.getByRole('button',{name:'Refresh sources'});
+    const focusHeading=()=>page.waitForFunction(()=>document.activeElement?.tagName==='H2'&&document.activeElement?.textContent==='Evidence');
+    async function readFromForm(ref,start='') {
+      await page.getByLabel('Citation',{exact:true}).fill(ref);
+      await page.getByLabel('First line').fill(start);
+      await page.getByLabel('Last line').fill(start);
+      await button('Open citation').press('Enter');
+      await evidence.locator('pre').waitFor();
+    }
+    // Record a second good source first: its refresh I/O failure must not hide
+    // the later authoritative negative for the currently open original.
+    await button('Open a citation or attach a file').press('Enter');
+    await readFromForm(second);
+    await button('Return to evidence list').press('Enter');
+    await button('Open a citation or attach a file').press('Enter');
+    await readFromForm(citation,'2');
+    for (const failed of ['missing','damaged','crossed','invalid-utf8']) {
+      // The compact reader replaces the list; close it to reach Refresh.
+      if (width<1040) await button('Return to evidence list').press('Escape');
+      await page.evaluate(({second,citation,failed})=>{
+        window.fixture.refresh={[second]:'unavailable',[citation]:failed};
+      },{second,citation,failed});
+      await refresh.press('Enter');
+      await evidence.getByRole('status').filter({hasText:'Evidence access is no longer available in this view.'}).waitFor();
+      await evidence.getByRole('status').filter({hasText:'Refresh to verify every source again, or leave and reopen Evidence.'}).waitFor();
+      await focusHeading();
+      assert.equal(await evidence.locator('pre').count(),0);
+      assert.equal(await evidence.getByText('Billing memo',{exact:true}).count(),0);
+      assert.equal(await evidence.getByText('Second memo',{exact:true}).count(),0);
+      assert.equal(await button('Filter sources').isDisabled(),true);
+      await page.evaluate(()=>{window.fixture.refresh={};});
+      await refresh.press('Enter');
+      await button('Billing memo').press('Enter');
+      await quote.waitFor();
+    }
+    if (width<1040) await button('Return to evidence list').press('Escape');
+    await button('Filter sources').press('Enter');
+    await evidence.getByLabel('Title or exact citation').fill('Billing');
+    await button('Apply filters').press('Enter');
+    await page.evaluate(citation=>{window.fixture.refresh={[citation]:'unavailable'};},citation);
+    await refresh.press('Enter');
+    await evidence.getByRole('status').filter({hasText:'previous list, which hasn’t been reverified'}).waitFor();
+    assert.equal(await evidence.locator('pre').count(),0);
+    await button('Billing memo').waitFor();
+    assert.equal(await button('Second memo').count(),0);
+    await page.evaluate(citation=>{window.fixture.refresh={[citation]:'crossed'};},citation);
+    await button('Billing memo').press('Enter');
+    await evidence.getByRole('alert').filter({hasText:'No quote was substituted'}).waitFor();
+    assert.equal(await evidence.locator('pre').count(),0);
+    await evidence.getByRole('button',{name:'Return to evidence list'}).press('Escape');
+    await page.evaluate(()=>{window.fixture.refresh={};});
+    await button('Billing memo').press('Enter'); await quote.waitFor();
+    await evidence.getByRole('complementary',{name:'Evidence inspector'}).getByRole('button',{name:'Return to evidence list'}).press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Billing memo');
+    assert.equal(await page.evaluate(()=>window.fixture.writes),1);
     assert.deepEqual(external,[]);
-    console.log(`${width}px: case and revision scope, exact read-only reopen, focus return, missing and crossed source denied, no network`);
+    console.log(`${width}px: case and revision scope, exact read-only reopen, focus return, refresh denial and transient recovery, no network`);
     await context.close();
   }
 }finally{
