@@ -2,7 +2,7 @@ import React, {useLayoutEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {SignatureDiff} from '../src/signature-diff';
 import {billing,comparison,policy} from './signature-diff-fixture-data';
-import '../src/paper-iris.css';
+import '../src/start.css';
 
 function Lab() {
   const [shown,setShown]=useState(false), [revision, setRevision]=useState(2);

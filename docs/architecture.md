@@ -1,10 +1,10 @@
 # Architecture
 
-This is the approved production direction, not a diagram of a running application. The repository currently contains documentation, project artwork and CI foundations. No runtime dependencies are installed.
+This page describes the target architecture. The development source includes the native desktop shell, a React workspace and a Python service with local SQLite stores. Only the scoped behaviors listed in the candidate’s verification evidence are qualified. Internal Linux runs with disposable fixtures do not establish ordinary product-graph coverage, live connector access, or a public installer.
 
 ![Proposed architecture: interfaces call the local application service, which owns authority and durable records.](../assets/architecture.svg)
 
-| Boundary | Planned owner | Rule |
+| Boundary | Intended owner | Rule |
 | --- | --- | --- |
 | Desktop lifecycle | Tauri 2 shell with narrowly scoped Rust commands | Native dialogs and processes; no policy decisions, broad shell surface or direct database writes. |
 | Frontend | React and TypeScript, built with Vite | Home, Product and Evidence; an authored accessible view is always available. |
@@ -18,7 +18,7 @@ This is the approved production direction, not a diagram of a running applicatio
 | Verification | Disposable, build-specific observations and regression tests | An outcome is unknown when the check does not cover it. |
 | Distribution | Platform packaging built after installed tests | Versioned artifacts, notices, checksums, recovery and explicit release approval. |
 
-Create directories for these boundaries when the first real implementation needs them, not as empty placeholders. Neither runtime nor package availability is implied.
+Do not infer that every boundary in the diagram has a complete ordinary user route. Keep development builds separate from released artifacts and verify installed behavior on the exact candidate before making availability claims.
 
 ## Product Diff
 
