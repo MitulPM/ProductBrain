@@ -42,11 +42,15 @@ try {
       });
       return { fits, width:document.documentElement.scrollWidth, rootFont:parseFloat(getComputedStyle(document.documentElement).fontSize),
         focus:getComputedStyle(document.activeElement).outlineStyle, theme:getComputedStyle(document.querySelector('[data-paper-theme]')).colorScheme,
-        motion:getComputedStyle(document.querySelector('[data-paper-theme]')).getPropertyValue('--motion-select').trim() };
+        motion:getComputedStyle(document.querySelector('[data-paper-theme]')).getPropertyValue('--motion-select').trim(),
+        forced:matchMedia('(forced-colors: active)').matches,
+        nativeColor:getComputedStyle(document.querySelector('[data-paper-theme]')).getPropertyValue('--color-canvas').trim().toLowerCase() };
     });
     assert.ok(facts.fits && facts.width <= width, `Clipping in ${story}: ${JSON.stringify(facts)}`);
     assert.notEqual(facts.focus, 'none');
-    assert.equal(facts.theme, colorScheme);
+    assert.equal(facts.forced, forcedColors === 'active');
+    if (facts.forced) assert.equal(facts.nativeColor, 'canvas');
+    else assert.equal(facts.theme, colorScheme);
     assert.match(facts.motion, /^0(?:ms|s)$/);
     if (story === 'larger-text') assert.equal(facts.rootFont, 32);
     if (screenshots) await page.screenshot({ path:`${screenshots}/${story}-${width}-${forcedColors}${failedFont?'-no-font':''}.png`, fullPage:true });

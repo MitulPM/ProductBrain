@@ -7,7 +7,8 @@ import { WorkspaceNavigationFixture } from './workspace-navigation-fixture';
 import { verifyFixtureNavigation } from './workspace-navigation-smoke';
 import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
-import { RecordMark, StartChoices, type StartProfile } from './start-choices';
+import { RecordMark } from './start-choices';
+import { OnboardingFlow } from './onboarding-flow';
 
 type Launch =
   | { state: 'ready'; app_version: string; engine_version: string; protocol_version: number }
@@ -39,28 +40,13 @@ function FirstLaunch() {
     return () => { active = false; window.removeEventListener('hashchange', check); };
   }, []);
 
-  const [profile, setProfile] = useState<StartProfile>('blank');
   const [opened, setOpened] = useState(false);
-  const [workspace, setWorkspace] = useState<Workspace | null>(null);
-  const [opening, setOpening] = useState(false);
 
-  async function continueToProfile() {
-    if (opening) return;
-    if (profile === 'example') {
-      setOpened(true);
-      return;
-    }
-    setOpening(true);
-    setWorkspace(null);
-    try {
-      const reply = await invoke<Workspace>('open_workspace');
-      setWorkspace(reply);
-      setOpened(reply.phase !== 'unavailable');
-    } catch {
-      setWorkspace({ phase: 'unavailable', message: 'The local workspace couldn’t open. Try again or quit.' });
-    } finally {
-      setOpening(false);
-    }
+  async function prepareLocal() {
+    const workspace = await invoke<Workspace>('open_workspace');
+    if (workspace.phase === 'unavailable') return false;
+    const draft = await invoke<{ state: string }>('edit_draft', { operation: 'read_draft', value: null });
+    return draft.state === 'draft';
   }
 
   useEffect(() => {
@@ -91,23 +77,16 @@ function FirstLaunch() {
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><WorkspaceNavigationFixture /></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
   return (
-    <main className={opened && profile === 'blank' ? "welcome-shell welcome-shell--workspace" : "welcome-shell"}>
+    <main className={opened ? "welcome-shell welcome-shell--workspace" : "welcome-shell"}>
       <header className="welcome-wordmark"><RecordMark /> ProductBrain</header>
       <section className="welcome-body" aria-labelledby="title">
-        {!opened ? <StartChoices value={profile} onChange={setProfile}
-          disabled={launch?.state !== 'ready' || opening} />
-          : <h1 id="title">{profile === 'example' ? 'See a decision in context.' : 'Decision workspace'}</h1>}
-        {launch?.state === 'unavailable'
-          ? <p role="alert">{launch.reason}</p>
-          : !opened && <p className="welcome-status" role="status">{launch ? 'Nothing has been imported.' : 'Opening ProductBrain…'}</p>}
-        {opened && (profile === 'example'
-          ? <aside aria-label="Fictional example"><h2>Guest comments</h2><p>Guests can comment. Existing editors keep their access. A comment must not add a paid seat.</p><small>Fictional example. Nothing is saved.</small></aside>
-          : <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} />)}
-        {workspace?.phase === 'unavailable' && <p role="alert">{workspace.message}</p>}
+        {opened ? <h1 id="title">Decision workspace</h1> : <OnboardingFlow
+          profile="local-default" localReady={launch?.state === 'ready'} prepareLocal={prepareLocal}
+          onEnter={() => setOpened(true)} />}
+        {launch?.state === 'unavailable' && <p role="alert">{launch.reason}</p>}
+        {!launch && <p className="welcome-status" role="status">Opening ProductBrain…</p>}
+        {opened && <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} />}
         <footer className="welcome-footer">
-          {opened
-            ? (profile === 'example' ? <button onClick={() => { setProfile('blank'); setOpened(false); setWorkspace(null); }}>Back</button> : null)
-            : <button disabled={launch?.state !== 'ready' || opening} onClick={() => void continueToProfile()}>{opening ? 'Opening…' : 'Continue'}</button>}
           <button className="quiet" onClick={() => { void invoke('quit').catch(() => {}); }}>Quit</button>
         </footer>
         {launch?.state === 'ready' && <small>App {launch.app_version} · Engine {launch.engine_version} · Protocol {launch.protocol_version}</small>}

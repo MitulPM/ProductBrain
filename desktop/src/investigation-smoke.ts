@@ -25,7 +25,7 @@ export function installInvestigationSmoke() {
     let caseId: string | null = null;
     let ok = false;
     try {
-      (await until(() => button('Continue'))).click();
+      (await until(() => document.querySelector<HTMLButtonElement>('[data-pb-onboarding="open"]:not(:disabled)'))).click();
       step = 'prepare';
       (await until(() => button('Prepare investigation'))).click();
       step = 'preview';

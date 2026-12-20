@@ -110,7 +110,7 @@ def main(binary):
         handle.write("fixture!\n")
     try:
         sample = invoke(binary, "sample")
-        assert sample == {"state":"sample", "visible":True, "returned":True, "local_font":True, "storage_recovery":True}, sample
+        assert sample == {"state":"sample", "visible":True, "returned":True, "focus":True, "local_font":True, "storage_recovery":True}, sample
         assert not (root / "org.productbrain.desktop/workspace-v1").exists(), "Read-only example created a workspace."
         print("Installed first-launch example: offline font, no workspace seeded, and actual ENOSPC recovery diagnostic.")
         seed = invoke(binary, "seed")
@@ -148,7 +148,8 @@ def main(binary):
         print("Installed explorer fixture: two cohorts, aliased name on page two, exact incomparable revisions, focus and scope restored; link and withdrawal receipts survived restart.")
         print("Installed overview fixture: sparse and populated perspectives remained scoped after same-name product switch and a late reply.")
         assert invoke(binary, "discovery") == {"state":"discovery_fixture", "bounded":True, "resumed":True,
-            "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True}
+            "distinct_origins":True, "no_duplicates":True, "discarded":True, "bridge":True, "rejected_root_recovered":True,
+                                             "draft_unchanged":True}
         print("Installed discovery fixture: bounded root, corrupt and hostile inputs isolated, resume, distinct origins and replay without duplicates.")
         behavior, raw = invoke(binary, "behavior"), invoke(binary, "behavior-raw")
         assert behavior["state"] == raw["state"] == "behavior_fixture"

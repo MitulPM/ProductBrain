@@ -72,8 +72,8 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     const cueB = 'Same-named files from two plans stayed separate.';
                     const body = () => document.querySelector('.product-overview')?.innerText ?? '';
                     async function confirm() {
-                      for (let i=0; i<70 && !button('Continue'); i++) await wait(40);
-                      button('Continue')?.click();
+                      for (let i=0; i<70 && !document.querySelector('[data-pb-onboarding="open"]:not(:disabled)'); i++) await wait(40);
+                      document.querySelector('[data-pb-onboarding="open"]:not(:disabled)')?.click();
                       for (let i=0; i<100 && !body().includes(cueA); i++) await wait(40);
                       // Open the Evidence dimensions before checking actual visible text.
                       const hasA = body().includes(cueA) && body().includes('Not recorded') && !body().includes(cueB);
@@ -162,8 +162,8 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     const newWording = 'Corrected guest wording: 12';
                     const unsaved = 'Keep these exact exclusions in the draft';
                     async function verify() {
-                      if (!await until(() => btn('Continue'))) return {};
-                      btn('Continue').click();
+                      if (!await until(() => document.querySelector('[data-pb-onboarding="open"]:not(:disabled)'))) return {};
+                      document.querySelector('[data-pb-onboarding="open"]:not(:disabled)').click();
                       if (!await until(() => document.querySelector('.draft textarea:focus')
                         || document.querySelector('.draft input:focus'))) return {};
                       const condition = document.querySelector('.draft textarea');
@@ -217,35 +217,29 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
         } else if state.draft_smoke == "sample" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
-                    const button = label => [...document.querySelectorAll('button')].find(
-                      b => b.textContent.trim() === label && !b.disabled);
-                    let wait = 0;
-                    const next = setInterval(() => {
-                      if (++wait > 100) clearInterval(next);
-                      const go = button('Continue');
-                      const example = [...document.querySelectorAll('input[type="radio"]')][1];
-                      if (!go || !example) return;
-                      clearInterval(next);
-                      example.click();
-                      requestAnimationFrame(() => {
-                        go.click();
-                        requestAnimationFrame(() => {
-                          const visible = !!document.querySelector('aside[aria-label="Fictional example"]');
-                          const back = button('Back');
-                          if (visible && back) back.click();
-                          requestAnimationFrame(async () => {
-                            const faces = await Promise.all([
-                              document.fonts.load('16px Geist'),
-                              document.fonts.load('24px Newsreader')
-                            ]).catch(() => []);
-                            window.__TAURI_INTERNALS__.invoke('sample_observed', {
-                              visible, returned: !!button('Continue'),
-                              localFont: faces.length === 2 && faces.every(group => group.length > 0 && group.every(face => face.status === 'loaded'))
-                            });
-                          });
-                        });
-                      });
-                    }, 50);
+                    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+                    const button = action => document.querySelector(`[data-pb-onboarding="${action}"]:not(:disabled)`);
+                    const until = async check => {
+                      for (let i = 0; i < 100 && !check(); i++) await wait(35);
+                      return check();
+                    };
+                    async function replay() {
+                      const example = await until(() => button('sample'));
+                      const startFocus = document.activeElement?.id === 'title';
+                      example?.click();
+                      const visible = !!await until(() => document.querySelector('aside[aria-label="Fictional example"]'));
+                      const exampleFocus = await until(() => document.activeElement?.id === 'title');
+                      button('back')?.click();
+                      const returned = !!await until(() => button('open') && document.activeElement === button('sample'));
+                      const faces = await Promise.all([
+                        document.fonts.load('16px Geist'), document.fonts.load('24px Newsreader')
+                      ]).catch(() => []);
+                      return { visible, returned, focus: startFocus && exampleFocus && returned,
+                        localFont: faces.length === 2 && faces.every(group => group.length > 0 && group.every(face => face.status === 'loaded')) };
+                    }
+                    void replay().catch(() => ({})).then(v => window.__TAURI_INTERNALS__.invoke('sample_observed', {
+                      visible:!!v.visible, returned:!!v.returned, focus:!!v.focus, localFont:!!v.localFont
+                    }));
                 "#;
                 if window.eval(script).is_err() { app.exit(2); }
             } else {
@@ -297,8 +291,7 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                     location.hash = 'draft-focus-smoke';
                     let count = 0;
                     const timer = setInterval(() => {
-                      const next = [...document.querySelectorAll('button')].find(
-                        button => button.textContent.trim() === 'Continue' && !button.disabled);
+                      const next = document.querySelector('[data-pb-onboarding="open"]:not(:disabled)');
                       if (next) { clearInterval(timer); next.click(); }
                       if (++count > 100) clearInterval(timer);
                     }, 50);
@@ -1090,18 +1083,31 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
             .map_err(|_| "Could not create the disposable source.")?;
         let canonical = fixture.path().canonicalize().map_err(|_| "No exact fixture path.")?;
         let folder = canonical.to_str().ok_or("The fixture path has an unsupported name.")?;
+        let before = draft_request(app, DraftOperation::ReadDraft, None)?;
+        let rejected = draft_request(app, DraftOperation::DiscoverPreview,
+            Some(serde_json::json!({"path":"/"})))?;
+        if rejected.get("state").and_then(|v| v.as_str()) != Some("unavailable") {
+            return Err("An overbroad onboarding root was not rejected.");
+        }
         let preview = draft_request(app, DraftOperation::DiscoverPreview, Some(serde_json::json!({"path":folder})))?;
         let selection = preview.get("selection").and_then(|v| v.as_str()).ok_or("No preview selection.")?;
         let selection_arg = || Some(serde_json::json!({"selection":selection}));
         let stage = draft_request(app, DraftOperation::DiscoverStep, selection_arg())?;
         let discard = draft_request(app, DraftOperation::DiscoverDiscard, selection_arg())?;
-        if preview.pointer("/files/0/file").and_then(|v| v.as_str()) != Some("interview.md")
+        let after = draft_request(app, DraftOperation::ReadDraft, None)?;
+        if before != after
+            || preview.get("files").and_then(|v| v.as_array()).map(Vec::len) != Some(1)
+            || stage.get("files").and_then(|v| v.as_array()).map(Vec::len) != Some(1)
+            || stage.get("done").and_then(|v| v.as_bool()) != Some(true)
+            || preview.pointer("/files/0/file").and_then(|v| v.as_str()) != Some("interview.md")
             || stage.pointer("/files/0/suggestions/0").and_then(|v| v.as_str()) != Some("Founder notes")
             || discard.get("state").and_then(|v| v.as_str()) != Some("discarded")
         {
             return Err("The production discovery bridge did not respect the approved preview.");
         }
         result["bridge"] = serde_json::Value::Bool(true);
+        result["rejected_root_recovered"] = serde_json::Value::Bool(true);
+        result["draft_unchanged"] = serde_json::Value::Bool(true);
         return Ok(result);
     }
     if scenario == "background" {
@@ -1180,14 +1186,14 @@ fn origins_observed(app: AppHandle, opened_old: bool, compare: bool, compare_foc
 }
 
 #[tauri::command]
-fn sample_observed(app: AppHandle, visible: bool, returned: bool, local_font: bool) {
+fn sample_observed(app: AppHandle, visible: bool, returned: bool, focus: bool, local_font: bool) {
     if app.state::<LaunchState>().draft_smoke != "sample" || !draft_fixture_enabled(&app) { return; }
     let storage_recovery = storage_error_fixture();
     let result = serde_json::json!({"state":"sample", "visible":visible, "returned":returned,
-        "local_font":local_font, "storage_recovery":storage_recovery});
+        "focus":focus, "local_font":local_font, "storage_recovery":storage_recovery});
     println!("PRODUCTBRAIN_DRAFT {result}");
     let _ = std::io::stdout().flush();
-    app.exit(if visible && returned && local_font && storage_recovery { 0 } else { 1 });
+    app.exit(if visible && returned && focus && local_font && storage_recovery { 0 } else { 1 });
 }
 
 #[tauri::command]
