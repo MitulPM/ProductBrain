@@ -172,6 +172,9 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                       if (!await until(() => document.activeElement === condition
                         && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes')) return {};
                       btn('Inspect evidence')?.click();
+                      if (!await until(() => refBox() || btn('Open a citation or attach a file'))) return {};
+                      const library = document.querySelector('.evidence-library');
+                      if (!refBox()) btn('Open a citation or attach a file')?.click();
                       if (!await until(refBox)) return {};
                       const fileInput = document.querySelector('.evidence-reader input[type=file]');
                       const prior = [...document.querySelectorAll('.evidence-reader label')]
@@ -202,11 +205,37 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                       const compare = await until(() => document.querySelector('[aria-label="Earlier wording"] pre')
                         ?.textContent === oldWording && document.querySelector('[aria-label="Revised wording"] pre')
                         ?.textContent === newWording);
-                      const compareFocus = await until(() => document.activeElement?.id === 'comparison-title');
+                      const compareFocus = await until(() => document.activeElement?.hasAttribute('data-evidence-comparison'));
+                      const wordMarks = !!document.querySelector('.evidence-comparison del') && !!document.querySelector('.evidence-comparison ins');
+                      let libraryReplay = !library;
+                      if (library) {
+                        btn('Return to evidence list')?.click();
+                        const find = reference => [...library.querySelectorAll('.evidence-library__rows li')]
+                          .find(row => row.querySelector('code')?.textContent === reference)?.querySelector('button');
+                        if (!await until(() => find(oldRef) && find(newRef))) return {};
+                        btn('Filter sources')?.click();
+                        const query = library.querySelector('.evidence-library__filters input');
+                        if (!query) return {};
+                        set(query,'no matching source',HTMLInputElement.prototype);
+                        if (!find(oldRef) || !find(newRef)) return {};
+                        btn('Cancel')?.click();
+                        if (!await until(() => document.activeElement === btn('Filter sources'))) return {};
+                        btn('Refresh sources')?.click();
+                        if (!await until(() => library.querySelector('[role=status] time'))) return {};
+                        const oldRow = find(oldRef);
+                        oldRow?.click();
+                        if (!await until(() => document.querySelector('.passage pre')?.textContent === oldWording)) return {};
+                        btn('Compare with corrected revision')?.click();
+                        if (!await until(() => document.querySelector('[aria-label="Earlier wording"] pre')
+                            ?.textContent === oldWording && document.querySelector('[aria-label="Revised wording"] pre')
+                            ?.textContent === newWording)) return {};
+                        btn('Return to evidence list')?.click();
+                        libraryReplay = await until(() => document.activeElement === oldRow);
+                      }
                       btn('Return to draft')?.click();
                       const restored = await until(() => document.activeElement === condition && condition.value === unsaved
                         && document.querySelector('.draft [role=status]')?.textContent === 'Unsaved changes');
-                      return {openedOld,compare,compareFocus,restored};
+                      return {openedOld,compare:compare && wordMarks && libraryReplay,compareFocus,restored};
                     }
                     void verify().catch(() => ({})).then(v => window.__TAURI_INTERNALS__.invoke('origins_observed',{
                       openedOld:!!v.openedOld, compare:!!v.compare, compareFocus:!!v.compareFocus, restored:!!v.restored

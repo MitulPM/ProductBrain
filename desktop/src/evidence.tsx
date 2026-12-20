@@ -1,26 +1,40 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import type { PinnedEvidence } from './read-first-canvas-model';
+import { EvidenceWordComparison, type EvidenceLocator } from './evidence-library';
 
-type Passage = { reference: string; caption: string; bytes: string; lines: number; prior?: string | null };
-type Exact = { source: Passage; exact: string; start: number | null; end: number | null };
-function decode(source: Passage, start: number | null = null, end: number | null = null): Exact {
-  const bytes = Uint8Array.from(atob(source.bytes), ch => ch.charCodeAt(0));
-  return { source, start, end, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) };
-}
-type Reply =
-  | { state: 'added'; reference: string }
-  | { state: 'passage'; passage: Passage }
-  | { state: 'invalid' | 'invalid_locator' | 'missing' | 'damaged' | 'unavailable' };
-
+type Passage = { reference: string; source_id: string; caption: string; bytes: string; lines: number; prior?: string | null };
+type Exact = { source: Passage; exact: string; target: EvidenceLocator };
+export type OpenedEvidence = Pick<Passage,'source_id'|'caption'|'prior'> & EvidenceLocator;
+type Failure = 'invalid' | 'invalid_locator' | 'missing' | 'damaged' | 'unavailable';
+type Reply = { state: 'added'; reference: string } | { state: 'passage'; passage: Passage } | { state: Failure };
 const capacity = 128 * 1024;
-const messages: Partial<Record<Reply['state'], string>> = {
+const messages: Record<Failure, string> = {
   invalid: 'Choose a UTF-8 text or Markdown file, up to 128 KB.',
   invalid_locator: 'The citation or line range is invalid. Check the exact reference.',
   missing: 'This exact revision is unavailable in this workspace. No other version was opened.',
   damaged: 'The source bytes couldn’t be verified. No quote was substituted.',
   unavailable: 'The workspace couldn’t complete this evidence request.',
 };
+type ExactReply = { state: 'passage'; exact: Exact } | { state: Failure };
+
+export async function readExactEvidence(target: EvidenceLocator, expectedSource?: string): Promise<ExactReply> {
+  try {
+    const reply = await invoke<Reply>('edit_draft', {
+      operation: 'read_evidence', value: {
+        reference: target.reference, start_line: target.startLine ?? null, end_line: target.endLine ?? null,
+        include_prior: true,
+      },
+    });
+    if (reply.state !== 'passage') return { state: reply.state === 'added' ? 'unavailable' : reply.state };
+    const { passage } = reply;
+    if (passage.reference !== target.reference || (expectedSource && expectedSource !== passage.source_id)) return { state: 'damaged' };
+    const bytes = Uint8Array.from(atob(passage.bytes), ch => ch.charCodeAt(0));
+    return { state: 'passage', exact: {
+      source: passage, target, exact: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
+    } };
+  } catch { return { state:'unavailable' }; }
+}
 
 function toBase64(buf: Uint8Array) {
   let raw = '';
@@ -29,90 +43,111 @@ function toBase64(buf: Uint8Array) {
   return btoa(raw);
 }
 
-export function EvidenceReader({ onClose, pinned, onPin }: {
-  onClose: () => void; pinned?: PinnedEvidence; onPin?: (evidence: PinnedEvidence) => void;
-}) {
+function metadata(source: Passage, target?: EvidenceLocator): OpenedEvidence {
+  const { reference, source_id, caption, prior } = source;
+  return { reference, source_id, caption, prior, startLine:target?.startLine, endLine:target?.endLine };
+}
+
+type ReaderProps = {
+  onClose: () => void; returnLabel?: string; citation?: EvidenceLocator;
+  correction?: EvidenceLocator; expectedSource?: string;
+  onOpened?: (source: OpenedEvidence) => void; readOnly?: boolean; onPin?: (pin: PinnedEvidence) => void;
+};
+
+export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citation: initial, correction, expectedSource,
+  onOpened, readOnly = false, onPin }: ReaderProps) {
+  const headingId = useId(), comparisonId = useId();
   const citationInput = useRef<HTMLInputElement>(null);
+  const passageHeading = useRef<HTMLHeadingElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [prior, setPrior] = useState('');
-  const [citation, setCitation] = useState(pinned?.id ?? '');
-  const [lineStart, setLineStart] = useState(pinned?.start == null ? '' : String(pinned.start));
-  const [lineEnd, setLineEnd] = useState(pinned?.end == null ? '' : String(pinned.end));
+  const [citation, setCitation] = useState(initial?.reference ?? '');
+  const [lineStart, setLineStart] = useState(initial?.startLine === undefined ? '' : String(initial.startLine));
+  const [lineEnd, setLineEnd] = useState(initial?.endLine === undefined ? '' : String(initial.endLine));
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState(Boolean(initial));
   const [passage, setPassage] = useState<Exact | null>(null);
-  const [earlier, setEarlier] = useState<Exact | null>(null);
+  const [comparison, setComparison] = useState<{ before: Exact; after: Exact } | null>(null);
   const compareHeading = useRef<HTMLHeadingElement>(null);
+  const request = useRef(0);
 
-  useEffect(() => { citationInput.current?.focus(); }, []);
-  useEffect(() => { if (earlier) compareHeading.current?.focus(); }, [earlier]);
+  useEffect(() => {
+    if (initial) void openCitation(initial);
+    else citationInput.current?.focus();
+    return () => { request.current++; };
+    // All callers key the reader by exact locator and authority.
+  }, []);
+  useEffect(() => {
+    if (comparison) compareHeading.current?.focus();
+    else if (passage) passageHeading.current?.focus();
+  }, [comparison, passage]);
 
   async function attach() {
-    if (pending || !file) return;
+    if (pending || !file || readOnly) return;
     setError('');
-    if (file.size > capacity) { setError(messages.invalid!); return; }
+    if (file.size > capacity) { setError(messages.invalid); return; }
     setPending(true);
+    const seq = ++request.current;
     try {
       const bytes = toBase64(new Uint8Array(await file.arrayBuffer()));
+      if (seq !== request.current) return;
       const reply = await invoke<Reply>('edit_draft', {
         operation: 'add_evidence', value: { caption: file.name, bytes, replaces: prior.trim() || null },
       });
+      if (seq !== request.current) return;
       if (reply.state === 'added') {
+        if (onOpened) {
+          const verified = await readExactEvidence({ reference: reply.reference }, expectedSource);
+          if (seq !== request.current) return;
+          if (verified.state === 'passage') onOpened(metadata(verified.exact.source));
+        }
         setCitation(reply.reference);
         setStatus(prior.trim() ? 'The new revision was attached. The old citation still points to its original bytes.' : 'Source attached with its own exact citation.');
-      } else setError(messages[reply.state] ?? 'Couldn’t attach this source.');
-    } catch { setError('Couldn’t attach this source. Your draft is unchanged.'); }
-    finally { setPending(false); }
+      } else setError(reply.state === 'passage' ? 'Couldn’t attach this source.' : messages[reply.state]);
+    } catch { if (seq === request.current) setError('Couldn’t attach this source. Your draft is unchanged.'); }
+    finally { if (seq === request.current) setPending(false); }
   }
 
-  async function open() {
-    if (pending || !citation.trim()) return;
-    setError('');
-    setPassage(null);
-    setEarlier(null);
-    setPending(true);
-    try {
-      const start = lineStart === '' ? null : Number(lineStart);
-      const end = lineEnd === '' ? null : Number(lineEnd);
-      const reply = await invoke<Reply>('edit_draft', {
-        operation: 'read_evidence', value: { reference: citation.trim(), start_line: start,
-          end_line: end, include_prior: true },
-      });
-      if (reply.state === 'passage') {
-        setPassage(decode(reply.passage, start, end));
-        setStatus('Exact cited bytes opened.');
-      } else setError(messages[reply.state] ?? 'Couldn’t open this citation.');
-    } catch { setError('Couldn’t open this citation. Your draft is unchanged.'); }
-    finally { setPending(false); }
+  async function openCitation(target: EvidenceLocator) {
+    const seq = ++request.current;
+    setError(''); setStatus(''); setPassage(null); setComparison(null); setPending(true);
+    const reply = await readExactEvidence(target, expectedSource);
+    if (seq !== request.current) return;
+    if (reply.state === 'passage') {
+      setPassage(reply.exact);
+      onOpened?.(metadata(reply.exact.source, target));
+      setStatus('Exact cited bytes opened.');
+    } else setError(messages[reply.state]);
+    setPending(false);
   }
 
-  async function compare() {
-    const priorRef = passage?.source.prior;
-    const revisedRef = passage?.source.reference;
-    if (pending || !priorRef || !revisedRef) return;
-    setError('');
-    setEarlier(null);
-    setPending(true);
-    try {
-      const request = (ref: string) => invoke<Reply>('edit_draft', {
-        operation: 'read_evidence', value: { reference: ref, start_line: null, end_line: null },
-      });
-      const [before, after] = await Promise.all([request(priorRef), request(revisedRef)]);
-      if (before.state !== 'passage' || after.state !== 'passage') {
-        setError('One exact revision is unavailable. No other source was substituted.');
-        return;
-      }
-      setPassage({ ...decode(after.passage), source: { ...after.passage, prior: priorRef } });
-      setEarlier(decode(before.passage));
+  async function compare(direction: 'before' | 'after') {
+    const cited = passage?.source;
+    if (pending || !cited || (direction === 'after' && cited.reference !== initial?.reference)) return;
+    const beforeRef = direction === 'after' ? cited.reference : cited.prior;
+    const afterRef = direction === 'after' ? correction?.reference : cited.reference;
+    if (!beforeRef || !afterRef || beforeRef === afterRef) return;
+    const seq = ++request.current;
+    setError(''); setStatus(''); setComparison(null); setPending(true);
+    const [before, after] = await Promise.all([
+      readExactEvidence({ reference: beforeRef }, cited.source_id),
+      readExactEvidence({ reference: afterRef }, cited.source_id),
+    ]);
+    if (seq !== request.current) return;
+    if (before.state !== 'passage') setError(messages[before.state]);
+    else if (after.state !== 'passage') setError(messages[after.state]);
+    else if (after.exact.source.prior !== beforeRef) setError('These versions are not a verified revision pair. The citation is unchanged.');
+    else {
+      setComparison({ before: before.exact, after: after.exact });
       setStatus('Two revisions of one source. This is not another independent report.');
-    } catch { setError('Couldn’t compare these exact revisions. Your draft is unchanged.'); }
-    finally { setPending(false); }
+    }
+    setPending(false);
   }
 
-  return <section className="evidence-reader" aria-labelledby="evidence-heading">
-    <h2 id="evidence-heading">Read the original evidence</h2>
-    <fieldset disabled={pending}>
+  return <section className="evidence-reader" aria-labelledby={headingId}>
+    <h2 id={headingId}>Read the original evidence</h2>
+    {!readOnly && <fieldset disabled={pending}>
       <legend>Open an exact citation</legend>
       <label>Citation<input ref={citationInput} value={citation} onChange={ev => setCitation(ev.target.value)} placeholder="version#text" /></label>
       <div className="evidence-range">
@@ -120,34 +155,34 @@ export function EvidenceReader({ onClose, pinned, onPin }: {
         <label>Last line<input type="number" min={1} max={20000} value={lineEnd} onChange={ev => setLineEnd(ev.target.value)} /></label>
       </div>
       <p>Leave both line fields blank to open the whole source.</p>
-      <button disabled={!citation.trim()} onClick={() => void open()}>Open citation</button>
-    </fieldset>
-    {passage && (earlier ? <section aria-labelledby="comparison-title">
-      <h3 id="comparison-title" ref={compareHeading} tabIndex={-1}>Compare revisions</h3>
-      <div className="evidence-comparison">
-        {([[earlier, 'Earlier wording'], [passage, 'Revised wording']] as const).map(([version,label]) =>
-          <article className="passage" key={version.source.reference} aria-label={label}>
-            <h4>{label}</h4><p>{version.source.caption}</p>
-            <p><code>{version.source.reference}</code></p>
-            <pre tabIndex={0}>{version.exact}</pre>
-          </article>)}
-      </div>
+      <button disabled={!citation.trim()} onClick={() => void openCitation({ reference: citation.trim(),
+        startLine: lineStart === '' ? undefined : Number(lineStart),
+        endLine: lineEnd === '' ? undefined : Number(lineEnd),
+      })}>Open citation</button>
+    </fieldset>}
+    {passage && (comparison ? <section aria-labelledby={comparisonId}>
+      <h3 id={comparisonId} data-evidence-comparison ref={compareHeading} tabIndex={-1}>Compare revisions</h3>
+      <EvidenceWordComparison original={{...comparison.before.source, exact: comparison.before.exact}}
+        correction={{...comparison.after.source, exact: comparison.after.exact}} />
+      <button type="button" className="quiet" onClick={() => setComparison(null)}>Back to the exact citation</button>
     </section> : <div className="passage">
-      <h3>{passage.source.caption}</h3>
+      <h3 ref={passageHeading} tabIndex={-1}>{passage.source.caption}</h3>
       <p><code>{passage.source.reference}</code></p>
       <pre tabIndex={0}>{passage.exact}</pre>
       {onPin && (passage.exact.length <= 2000
         ? <button className="quiet" type="button" onClick={() => {
-            const {source, exact, start, end} = passage;
-            onPin({ id: source.reference, label: source.caption, excerpt: exact,
-              version: source.reference, locator: start === null ? 'Full source' : `Lines ${start}–${end}`,
-              start, end });
-          }}>Pin this passage</button>
+          const { source, exact, target } = passage;
+          const start = target.startLine ?? null, end = target.endLine ?? null;
+          onPin({ id:source.reference, label:source.caption, excerpt:exact, version:source.reference,
+            locator:start === null ? 'Full source' : `Lines ${start}–${end}`, start, end });
+        }}>Pin this passage</button>
         : <p>Choose a shorter exact line range to pin it in the draft.</p>)}
       {passage.source.prior && <button className="quiet" disabled={pending}
-        onClick={() => void compare()}>Compare with previous revision</button>}
+        onClick={() => void compare('before')}>Compare with previous revision</button>}
+      {correction && passage.source.reference === initial?.reference && <button className="quiet" disabled={pending}
+        onClick={() => void compare('after')}>Compare with corrected revision</button>}
     </div>)}
-    <details>
+    {!readOnly && <details>
       <summary>Attach a text or Markdown source</summary>
       <fieldset disabled={pending}>
         <legend>Explicit file selection · up to 128 KB</legend>
@@ -155,9 +190,9 @@ export function EvidenceReader({ onClose, pinned, onPin }: {
         <label>Previous citation, only if this is a revision<input value={prior} onChange={ev => setPrior(ev.target.value)} /></label>
         <button disabled={!file} onClick={() => void attach()}>Attach selected file</button>
       </fieldset>
-    </details>
+    </details>}
     {error && <p role="alert">{error}</p>}
     <p role="status">{pending ? 'Checking the source…' : status}</p>
-    <button className="quiet" onClick={onClose}>Return to draft</button>
+    <button className="quiet" onClick={onClose}>{returnLabel}</button>
   </section>;
 }

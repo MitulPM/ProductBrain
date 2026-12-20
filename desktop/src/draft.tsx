@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
+import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
 import { ReadFirstCanvas } from './read-first-canvas';
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
@@ -19,7 +20,7 @@ type Investigation =
   | { state: 'prepared'; case: string; question: string; packet: string; revision: number }
   | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
 
-export function DraftEditor() {
+export function DraftEditor({ evidenceLibrary = false }: { evidenceLibrary?: boolean } = {}) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [body, setBody] = useState<Body | null>(null);
   const [loading, setLoading] = useState(true);
@@ -260,8 +261,10 @@ export function DraftEditor() {
         </footer>
       </aside>}
     </div>
-    {evidenceOpen && <EvidenceReader onClose={closeEvidence} pinned={exactReopen ? pinned : undefined}
-      onPin={readFirst ? evidence => { setPinned(evidence); closeEvidence(); } : undefined} />}
+    {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" /> :
+      <EvidenceReader onClose={closeEvidence}
+        citation={exactReopen && pinned ? { reference:pinned.id, startLine:pinned.start ?? undefined, endLine:pinned.end ?? undefined } : undefined}
+        onPin={readFirst ? evidence => { setPinned(evidence); closeEvidence(); } : undefined} />)}
     {overviewOpen && <ProductOverview preview={previewOverview} onClose={() => {
       setOverviewOpen(false);
       requestAnimationFrame(() => overviewButton.current?.focus());

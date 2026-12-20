@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
-import { EvidenceReader } from './evidence';
+import { WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { ProductExplorer } from './product-explorer';
@@ -17,7 +17,6 @@ type LocalDraft = {
   body: { title: string; active_case: string; cases: LocalCase[] };
 };
 type DraftReply = { state: 'draft'; record: LocalDraft } | { state: 'invalid' | 'unavailable' };
-type Passage = { reference: string; source_id: string; caption: string; bytes: string };
 
 const legacySmoke = new Set([
   '#draft-focus-smoke', '#draft-investigation-smoke', '#draft-material-review-smoke',
@@ -37,41 +36,14 @@ async function readLocalDraft(): Promise<LocalDraft> {
 }
 
 function RequestedEvidence({ surface }: { surface: WorkspaceSurface }) {
-  const { object, locator, revision } = surface.route;
-  const [passage, setPassage] = useState<{ key: string; caption: string; text: string }>();
-  const [failed, setFailed] = useState('');
-  const key = [surface.product.product, object, revision, locator].join(':');
-
-  useEffect(() => {
-    let current = true;
-    const request = exactEvidenceRequest(surface.route);
-    if (!request) {
-      setFailed(key);
-      return;
-    }
-    void invoke<{ state: string; passage?: Passage }>('edit_draft', {
-      operation: 'read_evidence',
-      value: { reference: request.reference, start_line: request.start, end_line: request.end },
-    }).then(reply => {
-      if (!current) return;
-      if (reply.state !== 'passage' || !reply.passage || reply.passage.reference !== request.reference
-          || (request.source && reply.passage.source_id !== request.source)) {
-        setFailed(key);
-        return;
-      }
-      const bytes = Uint8Array.from(atob(reply.passage.bytes), ch => ch.charCodeAt(0));
-      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-      setPassage({ key, caption: reply.passage.caption, text });
-    }).catch(() => { if (current) setFailed(key); });
-    return () => { current = false; };
-  }, [key, locator, object, revision, surface.route.destination]);
-
-  return <section aria-label="Requested evidence">
-    {passage?.key === key ? <><h2>{passage.caption}</h2><pre tabIndex={0}>{passage.text}</pre></>
-      : failed === key ? <p role="status">This exact evidence could not be opened. No other version was substituted.</p>
-      : <p role="status">Opening exact evidence…</p>}
-    <button className="quiet" type="button" onClick={surface.goBack}>Return to previous view</button>
+  const request = exactEvidenceRequest(surface.route);
+  if (!request) return <section aria-label="Requested evidence">
+    <p role="status">The citation or line range is invalid. No other version was opened.</p>
+    <button type="button" className="quiet" onClick={surface.goBack}>Return to previous view</button>
   </section>;
+  return <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view"
+    citation={{reference:request.reference, startLine:request.start ?? undefined, endLine:request.end ?? undefined}}
+    expectedSource={request.source} />;
 }
 
 function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
@@ -97,7 +69,7 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
 }
 
 function renderLocalSurface(surface: WorkspaceSurface) {
-  if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor /></>;
+  if (surface.route.destination === 'home') return <><AttentionHome /><DraftEditor evidenceLibrary /></>;
   if (surface.route.destination === 'product') {
     if (surface.route.object && surface.route.kind === 'feature') {
       return <ProductExplorer expectedProduct={surface.product.product}
@@ -107,7 +79,7 @@ function renderLocalSurface(surface: WorkspaceSurface) {
   }
   return surface.route.object
     ? <RequestedEvidence surface={surface} />
-    : <EvidenceReader onClose={surface.goBack} />;
+    : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" />;
 }
 
 export function NativeWorkspaceShell({ enabled = false }: { enabled?: boolean }) {
