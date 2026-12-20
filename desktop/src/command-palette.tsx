@@ -90,8 +90,8 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   const itemText = (row: ScopedSearchItem) => <>{row.label} · {row.context ?? row.kind}{formerName(row, term) && ' · Former name'}</>;
   return <FixedDialogRoot open={open} onOpenChange={next=>{if(next)setOpen(true);else close();}}>
     <FixedDialogTrigger asChild>
-      <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-keyshortcuts="Control+K Meta+K">
-        <WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd>Ctrl / ⌘ K</kbd>
+      <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
+        <WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
       </button>
     </FixedDialogTrigger>
     <FixedDialog className="command-palette" title="Find in ProductBrain" description={scopeLabel}
