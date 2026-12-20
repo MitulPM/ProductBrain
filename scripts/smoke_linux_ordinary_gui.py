@@ -695,6 +695,28 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     checks.get("check_receipt")!=check_receipt or checks.get("expected_comment") is not True or
                     checks.get("expected_seats")!=10):
                 raise Failed("Cold packaged owner did not match the explicit UI check receipt and inputs.")
+            if os.environ.get("PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE")=="1":
+                from smoke_linux_codex_same_implementation_packet import qualify_same_implementation_packet
+                from engine.python.workspace_ipc import LocalPeerError
+                packet_query={**check_scope,"baseline_version":active["version"],
+                              "citation":{key:pin[0][key] for key in ("reference","start_line","end_line")}}
+                try:
+                    send("preview_implementation_packet",packet_query,authenticated=False)
+                except (LocalPeerError,ConnectionError):
+                    pass
+                else:
+                    raise Failed("Unauthenticated owner IPC returned an implementation packet response.")
+                try:
+                    qualify_same_implementation_packet(codex_executable,
+                        read_packet=lambda query:send("preview_implementation_packet",query),
+                        scope=scope,approval=active,reference=reference,visible_receipt=visible,
+                        check_receipt=check_receipt,checks=checks)
+                    if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active or
+                            send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest or
+                            send("read_build_checks",check_scope)!=checks):
+                        raise Failed("The native packet reader changed ordinary local state.")
+                except (AssertionError,KeyError,TypeError,ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+                    raise Failed("Same-profile native Codex packet proof could not be established.") from None
             empty=send("read_build_verification_history",check_scope)
             if empty.get("state")!="build_reports" or empty.get("runs")!=[]:
                 raise Failed("Approving expected outcomes must not create observed build evidence.")
@@ -799,6 +821,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS",flush=True)
     if build_results and codex_executable is not None:
         print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_BUILD_PASS",flush=True)
+        if os.environ.get("PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE")=="1":
+            print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
 
 
 def main():
@@ -825,6 +849,9 @@ def main():
     if args.build_results and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true" or
             os.environ.get("PB_ORDINARY_BUILD_CHAIN_SMOKE")!="1"):
         parser.error("Observed builds require the opt-in hosted installed baseline scenario.")
+    if os.environ.get("PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE")=="1" and (
+            os.environ.get("GITHUB_ACTIONS")!="true" or not args.same_profile_codex or not args.build_results):
+        parser.error("Joined packet verification requires hosted Codex and Build qualification.")
     if args.same_profile_codex and not args.baseline_engine:
         parser.error("The native chain requires the same installed baseline scenario.")
     if (os.environ.get("PB_ORDINARY_GUI_SMOKE") != "1" or not os.environ.get("DISPLAY")

@@ -14,3 +14,26 @@ Historical branches are not active development targets. Refer to immutable commi
 ## Checks and dependencies
 
 Run `python -m unittest discover -s tests -v` and `python scripts/check_repository.py`. No package installation is needed for the repository foundation. Add runtime manifests and lockfiles only with an implemented slice. Commit matching lockfiles, document versions and licenses, and run offline or fixture-based verification where applicable. Never commit build output, private plans or local data.
+
+### Joined installed implementation-packet qualification (hosted Linux only)
+
+The disposable desktop verifier can opt into
+`PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE=1` alongside the ordinary baseline GUI,
+Codex chain and Build chain flags. It requires the pinned stable Codex 0.172.0
+executable and the private X11/DBus runner inside a fresh offline network
+namespace. The joined pass marker is
+`PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS`; the verifier
+requires it when opted in.
+
+The packet is re-resolved through the same authenticated packaged owner after
+cold recovery, using the UI-visible baseline and typed check receipts plus the
+single selected citation. A separate test selection binds exact packet bytes,
+purpose, one managed local receiver and short expiry. Wrong reference,
+unrelated same-UID peer, and expired selection return no packet. The draft,
+baseline, check receipt and ensuing independent canary flow remain unchanged.
+
+This verifies scripted native tool use on the disposable installed profile.
+It adds no production grant, host launch, account, model call, deployment, or
+external transfer. Managed ancestry is not recipient-account, project,
+thread or hostile-same-UID isolation. The standalone qualification tests
+changed-receipt denial without mutating this joined scenario.
