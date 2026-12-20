@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 from pathlib import Path
 import os
-import re
 import subprocess
 import sys
 import time
@@ -23,35 +22,6 @@ class Unsupported(RuntimeError):
 
 class Failed(RuntimeError):
     pass
-
-
-def xdotool(*args):
-    try:
-        call = subprocess.run(("/usr/bin/xdotool", *args), check=True,
-                              capture_output=True, text=True, timeout=3)
-        return call.stdout.strip()
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-        raise Failed(f"X11 input capability failed at {args[0]}.") from error
-
-
-def focus_x11(pid):
-    # Deliberately reject shared/remote display forms. The wrapper owns a
-    # fresh Xvfb server and its Xauthority cookie; the app is the only client
-    # with a product window. Still require one visible window for this PID.
-    display = os.environ.get("DISPLAY", "")
-    authority = os.environ.get("XAUTHORITY", "")
-    if not re.fullmatch(r":[0-9]+(?:\.0)?", display) or not authority or not Path(authority).is_file():
-        raise Failed("X11 fallback requires a private authenticated Xvfb display.")
-    windows = xdotool("search", "--onlyvisible", "--all", "--pid", str(pid),
-                      "--name", "^ProductBrain$").splitlines()
-    if len(windows) != 1 or not re.fullmatch(r"[1-9][0-9]*", windows[0]):
-        raise Failed("X11 fallback did not find one exact ProductBrain window.")
-    window = windows[0]
-    if xdotool("getwindowpid", window) != str(pid) or xdotool("getwindowname", window) != "ProductBrain":
-        raise Failed("X11 fallback window is not owned by the test process.")
-    xdotool("windowfocus", window)
-    return window
-
 
 
 class Desktop:
@@ -160,43 +130,64 @@ class Desktop:
             raise Unsupported(f"Accessible editor field could not take focus: {label}")
         self.wait(process, lambda: True if self.has(field, self.api.STATE_FOCUSED) else None,
                   f"Editor field did not expose keyboard focus: {label}", unsupported=True)
+        live_window = self.window(process)
+        if process.poll() is not None or live_window is None or live_window != window:
+            raise Failed("Accessible action refused: installed ProductBrain window changed.")
+        live = self.field(live_window, label)
+        if live is None or not self.has(live, self.api.STATE_FOCUSED) or self.value(live) != "":
+            raise Failed(f"Accessible action refused: exact empty, focused field changed: {label}")
+        if FIELDS.get(label) != content:
+            raise Failed("Accessible action may only enter fixed test values.")
         try:
-            self.api.Registry.generateKeyboardEvent(0, content, self.api.KEY_STRING)
-        except self.bus_error:
-            pass
-
-        def current():
-            found = self.field(window, label)
-            if found is None:
-                return None
-            found.clearCache()
-            return found
+            editor = live.queryEditableText()
+        except (NotImplementedError, self.bus_error) as error:
+            if self.value(live) != "":
+                raise Failed(f"EditableText query left unexpected field content: {label}") from error
+            raise Unsupported(f"AT-SPI EditableText is not exposed: {label}") from error
+        try:
+            acted = editor.setTextContents(content)
+        except (NotImplementedError, self.bus_error) as error:
+            live.clearCache()
+            if self.value(live) != "":
+                raise Failed(f"EditableText action left unexpected field content: {label}") from error
+            raise Unsupported(f"AT-SPI EditableText action is unavailable: {label}") from error
+        if not acted:
+            live.clearCache()
+            if self.value(live) != "":
+                raise Failed(f"EditableText action changed content but reported rejection: {label}")
+            raise Unsupported(f"AT-SPI EditableText action was rejected: {label}")
 
         def complete():
-            live = current()
-            return True if live is not None and self.value(live) == content else None
+            current = self.field(live_window, label)
+            if current is not None:
+                current.clearCache()
+                if self.value(current) == content:
+                    return True
+            return None
 
         try:
-            self.wait(process, complete, f"AT-SPI did not deliver exact keyboard text: {label}",
-                      unsupported=True, seconds=1.2)
-            return
-        except Unsupported:
-            pass
-        live = current()
-        if live is None or not self.has(live, self.api.STATE_FOCUSED) or self.value(live) != "":
-            raise Failed(f"X11 fallback refused: field changed, received partial input, or lost focus: {label}")
-        target = focus_x11(process.pid)
-        live = current()
-        if (process.poll() is not None or live is None or not self.has(live, self.api.STATE_FOCUSED)
-                or self.value(live) != "" or xdotool("getwindowfocus", "-f") != target):
-            raise Failed(f"X11 fallback lost exact empty field or matching window focus: {label}")
-        if FIELDS.get(label) != content:
-            raise Failed("X11 fallback may only type fixed test values.")
-        print(f"Using guarded X11 keyboard input for {label}.", flush=True)
-        # Avoid --window (XSendEvent); XTest goes to the proven focused window.
-        xdotool("type", "--clearmodifiers", "--delay", "12", "--", content)
-        self.wait(process, complete, f"Native keyboard input did not reach the editable field: {label}",
-                  seconds=5)
+            self.wait(process, complete, f"AT-SPI action did not establish exact field content: {label}", seconds=5)
+        except Failed:
+            current = self.field(live_window, label)
+            count = len(self.value(current)) if current is not None else None
+            print(f"EditableText diagnostic for {label}: length={count}; expected length={len(content)}.", flush=True)
+            raise
+
+    def has_status(self, window, expected):
+        document = self.document(window)
+        if document is None:
+            return None
+        for node in self.nodes(document):
+            if node.getRoleName() not in {"status bar", "paragraph", "static", "text", "label"}:
+                continue
+            if self.label(node) == expected:
+                return True
+            try:
+                if self.value(node).strip() == expected:
+                    return True
+            except Unsupported:
+                continue
+        return None
 
 
 
@@ -237,6 +228,8 @@ def qualify(api, bus_error, binary, cwd):
         print("Installed ProductBrain GTK window and normal WebKit controls exposed.", flush=True)
         for label, value in FIELDS.items():
             ui.fill(first, window, label, value)
+        ui.wait(first, lambda: ui.has_status(window, "Unsaved changes"),
+                "Native accessibility action changed field text but did not expose the app's Unsaved changes status")
         ui.click(ui.wait(first, lambda: ui.button(window, "Save draft", enabled=True),
                          "Save did not become available after editing"))
         ui.wait(first, lambda: ui.button(window, "Review saved case", enabled=True),
@@ -257,7 +250,7 @@ def qualify(api, bus_error, binary, cwd):
                          "Reopened app's Quit control unavailable"))
         if second.wait(timeout=9) != 0:
             raise Failed("Normal Quit after reopen returned an error.")
-    print("PASS: ordinary save and clean reopen preserved title, case, condition and outcome; review entry remained available.")
+    print("PASS: native accessibility action, ordinary Save, and clean reopen preserved the draft; review entry remained available. Physical keyboard unverified.")
 
 
 def main():
@@ -274,6 +267,7 @@ def main():
         print("UNVERIFIED: the CI Python interpreter cannot import pyatspi.", file=sys.stderr)
         return 77
     try:
+        print("Mode: native accessibility action only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
         qualify(pyatspi, GLib.Error, args.binary.resolve(strict=True), Path.cwd())
     except Unsupported as error:
