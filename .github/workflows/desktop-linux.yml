@@ -1,9 +1,9 @@
 name: Linux desktop development smoke
 on:
   push:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_draft.py, scripts/smoke_linux_workspace.py, scripts/smoke_linux_mcp.py, scripts/smoke_linux_skill.py, scripts/verify_desktop_linux.sh, .github/workflows/desktop-linux.yml]
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
       - name: Install Linux desktop build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11 sccache
           rustup toolchain install 1.94.0 --profile minimal
           rustup override set 1.94.0
       - name: Build the isolated engine and run the guard tests
@@ -34,162 +34,27 @@ jobs:
           export PB_TEST_ENGINE_SHA256="$(sha256sum "$PB_TEST_ENGINE" | cut -d' ' -f1)"
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml --test packaged_handshake -- --ignored
+      - name: Enable a runner-local release compiler cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SCCACHE_DIR="$RUNNER_TEMP/productbrain-sccache"
+          mkdir -m 700 "$SCCACHE_DIR"
+          if /usr/bin/sccache --start-server; then
+            {
+              echo "SCCACHE_DIR=$SCCACHE_DIR"
+              echo "RUSTC_WRAPPER=/usr/bin/sccache"
+              echo "CARGO_INCREMENTAL=0"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::Local compiler cache did not start; continuing with clean uncached builds."
+          fi
       - name: Build the development desktop installer
         working-directory: desktop
         run: |
           npm ci
           npm run typecheck
-          npm run tauri -- build --bundles deb -- --locked
-      - name: Run the installed webview with no network
+          time npm run tauri -- build --bundles deb -- --locked
+      - name: Verify the installed app and rehearse pinned rollback
         shell: bash
-        run: |
-          set -euo pipefail
-          artifact="$(find desktop/src-tauri/target -type f -path '*/bundle/deb/*.deb' | head -1)"
-          test -n "$artifact"
-          sudo dpkg -i "$artifact"
-          work="$RUNNER_TEMP/ProductBrain first launch"
-          mkdir -p "$work"/{home,cache,data,config,run,tmp}
-          chmod 700 "$work/run"
-          executable="$(command -v productbrain)"
-          result=0
-          (
-            cd "$work"
-            timeout 60s sudo unshare --net -- sudo -u "$USER" env \
-              HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
-              XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
-              XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-              dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-                env TMPDIR="$work/tmp" "$executable" --first-launch-smoke
-          ) | tee "$work/first-launch.log" || result=$?
-          echo "Offline launch exit code: $result"
-          python - "$work/first-launch.log" "$work" <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-          lines = Path(sys.argv[1]).read_text().splitlines()
-          assert any(line.startswith("PRODUCTBRAIN_FIRST_LAUNCH ") for line in lines), lines
-          line = next(line for line in lines if line.startswith("PRODUCTBRAIN_FIRST_LAUNCH "))
-          assert json.loads(line.split(" ",1)[1]) == {
-              "state": "ready", "app_version": "0.0.3",
-              "engine_version": "0.0.3-dev", "protocol_version": 1,
-          }
-          # WebKitGTK's libsoup creates its HSTS schema even when offline.
-          # Inspect the exact file read-only; no other database is allowed.
-          from contextlib import closing
-          import sqlite3
-
-          root = Path(sys.argv[2])
-          hsts = root / "data/org.productbrain.desktop/hsts-storage.sqlite"
-          persistence = []
-          for file in root.rglob("*"):
-              if not file.is_file() or file.is_symlink():
-                  continue
-              with file.open("rb") as obj:
-                  if file.suffix in {".sqlite", ".sqlite3"} or obj.read(16) == b"SQLite format 3\0":
-                      if file != hsts:
-                          persistence.append(str(file.relative_to(root)))
-          assert not persistence, f"Unexpected first-launch SQLite paths: {persistence}"
-          if hsts.exists() or hsts.is_symlink():
-              assert hsts.is_file() and not hsts.is_symlink(), "Unexpected HSTS path type"
-              with closing(sqlite3.connect(hsts.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-                  db.execute("PRAGMA trusted_schema=OFF")
-                  objects = set(db.execute("SELECT type, name FROM sqlite_schema"))
-                  assert objects == {
-                      ("table", "soup_hsts_policies"),
-                      ("index", "sqlite_autoindex_soup_hsts_policies_1"),
-                  }, f"Unexpected HSTS schema: {objects}"
-                  columns = [row[1] for row in db.execute("PRAGMA table_info(soup_hsts_policies)")]
-                  assert columns == ["id", "host", "max_age", "expiry", "include_subdomains"], columns
-                  assert db.execute("SELECT count(*) FROM soup_hsts_policies").fetchone() == (0,)
-              print("Only an empty WebKitGTK HSTS metadata database was present.")
-          print("Installed webview returned the exact native handshake and wrote no workspace database.")
-          PY
-          test "$result" -eq 0
-      - name: Exercise one installed workspace owner and recovery
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/PB workspace"
-          mkdir -p "$work"/{home,cache,data,config,run,tmp}
-          chmod 700 "$work/run"
-          executable="$(command -v productbrain)"
-          driver="$PWD/scripts/smoke_linux_workspace.py"
-          python_bin="$(command -v python)"
-          (
-            cd "$work"
-            timeout 110s sudo unshare --net -- sudo -u "$USER" env \
-              HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
-              XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
-              XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-              dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-                env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
-          )
-      - name: Reopen a saved draft in the installed desktop
-        shell: bash
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/PB draft"
-          mkdir -p "$work"/{home,cache,data,config,run,tmp}
-          chmod 700 "$work/run"
-          executable="$(command -v productbrain)"
-          driver="$PWD/scripts/smoke_linux_draft.py"
-          python_bin="$(command -v python)"
-          (
-            cd "$work"
-            timeout 105s sudo unshare --net -- sudo -u "$USER" env \
-              HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
-              XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
-              XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-              dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
-                env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
-          )
-
-      - name: Rehearse internal package upgrade and rollback
-        env:
-          PRECEDING: 802a99fdd15b4e1ed4e310c5ee612fdfa295b3ab
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/prb013-install"
-          mkdir -p "$root"
-          current="$(find desktop/src-tauri/target -type f -path '*/bundle/deb/*.deb' | head -1)"
-          test -s "$current"
-          cp "$current" "$root/candidate.deb"
-          test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
-          git fetch --no-tags --depth=1 origin "$PRECEDING"
-          test "$(git rev-parse FETCH_HEAD)" = "$PRECEDING"
-          git worktree add --detach "$root/preceding-source" "$PRECEDING"
-          (
-            cd "$root/preceding-source"
-            python scripts/package_linux_engine.py
-            cd desktop
-            npm ci
-            npm run tauri -- build --bundles deb -- --locked
-          )
-          original="$(find "$root/preceding-source/desktop/src-tauri/target" -type f -path '*/bundle/deb/*.deb' | head -1)"
-          test -s "$original"
-          sha256sum "$original"
-          # Rehearsal-only Debian revision orders the unchanged predecessor
-          # payload before the candidate; no product version or tag is moved.
-          dpkg-deb -R "$original" "$root/baseline-tree"
-          sed -i 's/^Version: .*/Version: 0.0.3~prb013.1/' "$root/baseline-tree/DEBIAN/control"
-          dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
-          python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile"
-          # Wrong-architecture rejection uses a metadata-only package copy.
-          dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
-          sed -i 's/^Architecture: .*/Architecture: arm64/' "$root/wrong-arch-tree/DEBIAN/control"
-          dpkg-deb --root-owner-group -b "$root/wrong-arch-tree" "$root/wrong-arch.deb"
-          if LC_ALL=C sudo dpkg --no-act -i "$root/wrong-arch.deb" > "$root/arch.log" 2>&1; then
-            echo "Unsupported architecture unexpectedly accepted"; exit 1
-          fi
-          grep -F "does not match system" "$root/arch.log"
-          # The sparse isolated package root has no system WebView. No files
-          # are changed on the runner's installed package database.
-          empty="$root/empty-package-root"
-          mkdir -p "$empty/var/lib/dpkg"
-          touch "$empty/var/lib/dpkg/status"
-          sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
-          if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidate.deb" Package)" > "$root/webview.log" 2>&1; then
-            echo "Missing WebView unexpectedly accepted"; exit 1
-          fi
-          grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
+        run: bash scripts/verify_desktop_linux.sh

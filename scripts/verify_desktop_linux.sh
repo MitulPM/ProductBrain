@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Disposable hosted CI only. The two source trees and Cargo target trees are
+# independent. Only the runner-local compiler cache and downloaded dependencies
+# are shared; no package or compiler output is uploaded or hydrated across runs.
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true ]]
+readonly PRECEDING=802a99fdd15b4e1ed4e310c5ee612fdfa295b3ab
+
+root="$RUNNER_TEMP/prb013-install"
+mkdir -p "$root"
+mapfile -d '' candidates < <(find desktop/src-tauri/target -type f -path '*/bundle/deb/*.deb' -print0)
+[[ "${#candidates[@]}" == 1 ]]
+test -s "${candidates[0]}"
+cp "${candidates[0]}" "$root/candidate.deb"
+test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
+
+smoke_first_launch() {
+set -euo pipefail
+sudo dpkg -i "$root/candidate.deb"
+work="$RUNNER_TEMP/ProductBrain first launch"
+mkdir -p "$work"/{home,cache,data,config,run,tmp}
+chmod 700 "$work/run"
+executable="$(command -v productbrain)"
+result=0
+(
+  cd "$work"
+  timeout 60s sudo unshare --net -- sudo -u "$USER" env \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+      env TMPDIR="$work/tmp" "$executable" --first-launch-smoke
+) | tee "$work/first-launch.log" || result=$?
+echo "Offline launch exit code: $result"
+python - "$work/first-launch.log" "$work" <<'PY'
+import json
+import sys
+from pathlib import Path
+lines = Path(sys.argv[1]).read_text().splitlines()
+assert any(line.startswith("PRODUCTBRAIN_FIRST_LAUNCH ") for line in lines), lines
+line = next(line for line in lines if line.startswith("PRODUCTBRAIN_FIRST_LAUNCH "))
+assert json.loads(line.split(" ",1)[1]) == {
+    "state": "ready", "app_version": "0.0.3",
+    "engine_version": "0.0.3-dev", "protocol_version": 1,
+}
+# WebKitGTK's libsoup creates its HSTS schema even when offline.
+# Inspect the exact file read-only; no other database is allowed.
+from contextlib import closing
+import sqlite3
+
+root = Path(sys.argv[2])
+hsts = root / "data/org.productbrain.desktop/hsts-storage.sqlite"
+persistence = []
+for file in root.rglob("*"):
+    if not file.is_file() or file.is_symlink():
+        continue
+    with file.open("rb") as obj:
+        if file.suffix in {".sqlite", ".sqlite3"} or obj.read(16) == b"SQLite format 3\0":
+            if file != hsts:
+                persistence.append(str(file.relative_to(root)))
+assert not persistence, f"Unexpected first-launch SQLite paths: {persistence}"
+if hsts.exists() or hsts.is_symlink():
+    assert hsts.is_file() and not hsts.is_symlink(), "Unexpected HSTS path type"
+    with closing(sqlite3.connect(hsts.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        objects = set(db.execute("SELECT type, name FROM sqlite_schema"))
+        assert objects == {
+            ("table", "soup_hsts_policies"),
+            ("index", "sqlite_autoindex_soup_hsts_policies_1"),
+        }, f"Unexpected HSTS schema: {objects}"
+        columns = [row[1] for row in db.execute("PRAGMA table_info(soup_hsts_policies)")]
+        assert columns == ["id", "host", "max_age", "expiry", "include_subdomains"], columns
+        assert db.execute("SELECT count(*) FROM soup_hsts_policies").fetchone() == (0,)
+    print("Only an empty WebKitGTK HSTS metadata database was present.")
+print("Installed webview returned the exact native handshake and wrote no workspace database.")
+PY
+test "$result" -eq 0
+}
+
+smoke_workspace() {
+set -euo pipefail
+work="$RUNNER_TEMP/PB workspace"
+mkdir -p "$work"/{home,cache,data,config,run,tmp}
+chmod 700 "$work/run"
+executable="$(command -v productbrain)"
+driver="$PWD/scripts/smoke_linux_workspace.py"
+python_bin="$(command -v python)"
+(
+  cd "$work"
+  timeout 110s sudo unshare --net -- sudo -u "$USER" env \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+      env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
+)
+}
+
+smoke_draft() {
+set -euo pipefail
+work="$RUNNER_TEMP/PB draft"
+mkdir -p "$work"/{home,cache,data,config,run,tmp}
+chmod 700 "$work/run"
+executable="$(command -v productbrain)"
+driver="$PWD/scripts/smoke_linux_draft.py"
+python_bin="$(command -v python)"
+(
+  cd "$work"
+  timeout 105s sudo unshare --net -- sudo -u "$USER" env \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+      env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
+)
+}
+
+build_baseline() {
+git fetch --no-tags --depth=1 origin "$PRECEDING"
+test "$(git rev-parse FETCH_HEAD)" = "$PRECEDING"
+git worktree add --detach "$root/preceding-source" "$PRECEDING"
+(
+  cd "$root/preceding-source"
+  python scripts/package_linux_engine.py
+  cd desktop
+  npm ci --prefer-offline
+  nice -n 10 npm run tauri -- build --bundles deb -- --locked
+)
+mapfile -d '' originals < <(find "$root/preceding-source/desktop/src-tauri/target" -type f -path '*/bundle/deb/*.deb' -print0)
+[[ "${#originals[@]}" == 1 ]]
+original="${originals[0]}"
+test -s "$original"
+sha256sum "$original"
+# Rehearsal-only Debian revision orders the unchanged predecessor
+# payload before the candidate; no product version or tag is moved.
+dpkg-deb -R "$original" "$root/baseline-tree"
+sed -i 's/^Version: .*/Version: 0.0.3~prb013.1/' "$root/baseline-tree/DEBIAN/control"
+dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
+}
+
+rehearse() {
+python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile"
+# Wrong-architecture rejection uses a metadata-only package copy.
+dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
+sed -i 's/^Architecture: .*/Architecture: arm64/' "$root/wrong-arch-tree/DEBIAN/control"
+dpkg-deb --root-owner-group -b "$root/wrong-arch-tree" "$root/wrong-arch.deb"
+if LC_ALL=C sudo dpkg --no-act -i "$root/wrong-arch.deb" > "$root/arch.log" 2>&1; then
+  echo "Unsupported architecture unexpectedly accepted"; exit 1
+fi
+grep -F "does not match system" "$root/arch.log"
+# The sparse isolated package root has no system WebView. No files
+# are changed on the runner's installed package database.
+empty="$root/empty-package-root"
+mkdir -p "$empty/var/lib/dpkg"
+touch "$empty/var/lib/dpkg/status"
+sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
+if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidate.deb" Package)" > "$root/webview.log" 2>&1; then
+  echo "Missing WebView unexpectedly accepted"; exit 1
+fi
+grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
+}
+
+# Start the pinned rollback package while the current package is exercised.
+# This job never runs more than one package-manager installation at a time.
+printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u +%FT%TZ)"
+(
+  set -euo pipefail
+  time build_baseline
+) >"$root/baseline-build.log" 2>&1 &
+baseline_pid=$!
+# On a smoke failure reap the baseline job before handing back the runner.
+trap 'kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
+
+printf '::group::Installed offline first launch\n'
+time smoke_first_launch
+printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
+time smoke_workspace
+printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
+time smoke_draft
+printf '::endgroup::\n'
+
+baseline_status=0
+wait "$baseline_pid" || baseline_status=$?
+trap - EXIT
+printf '::group::Pinned rollback package build\n'
+cat "$root/baseline-build.log"
+printf '::endgroup::\n'
+test "$baseline_status" -eq 0
+if [[ "${RUSTC_WRAPPER:-}" == /usr/bin/sccache ]]; then
+  /usr/bin/sccache --show-stats || true
+fi
+
+printf '::group::Upgrade, uninstall, rollback, wrong architecture and missing WebView\n'
+time rehearse
+printf '::endgroup::\n'
