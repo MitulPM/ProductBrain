@@ -16,7 +16,7 @@ export type PendingOutcomeProjection = {
 };
 export type PendingOutcomeReview = {state:'draft-review-required';review_digest:string;comparison:PendingOutcomeProjection};
 export type PendingOutcomeChoice = {choice:'use_proposal_in_draft';review_digest:string};
-type Props = {name:string;onClose:()=>void} & (
+type Props = {name:string;onClose:()=>void;origin?:'owner-pasted'} & (
   | {result:{state:'unavailable'}|PendingOutcomeProjection; onUseInDraft?:never; saving?:never}
   | {result:PendingOutcomeReview;onUseInDraft?:(choice:PendingOutcomeChoice)=>void;saving?:boolean}
 );
@@ -59,10 +59,10 @@ export function PendingOutcomeComparison(props:Props){
       </section>
       <dl className="approved-diff__pair">
         <div><dt>Approved baseline {comparison.approved.version}</dt><dd>{comparison.approved.outcome}</dd></div>
-        <div><dt>Proposed outcome · Not approved</dt><dd>{comparison.proposal.outcome}</dd></div>
+        <div><dt>{props.origin==='owner-pasted'?'Pasted wording · Not approved':'Proposed outcome · Not approved'}</dt><dd>{comparison.proposal.outcome}</dd></div>
       </dl>
       <p className="approved-diff__note">{comparison.wording==='unchanged'?'Same outcome wording. ':''}
-        Customer impact and proposal evidence haven’t been verified.</p>
+        {props.origin==='owner-pasted'?'Source and customer impact haven’t been verified.':'Customer impact and proposal evidence haven’t been verified.'}</p>
       <OwnerBoundary title="Protected outcomes" value={comparison.protections} note="Whether the proposal preserves these outcomes is unverified."/>
       <OwnerBoundary title="Baseline exclusions" value={comparison.exclusions} note="The proposal’s applicability is unverified."/>
       <OwnerBoundary title="Open questions" value={comparison.questions} note="The proposal has not been verified to resolve these questions."/>
@@ -73,6 +73,6 @@ export function PendingOutcomeComparison(props:Props){
         {props.saving&&<p role="status">Checking the draft save…</p>}
       </div>}
     </>:<p role="status">This proposal can’t be reviewed for this saved case.</p>}
-    <button type="button" className="quiet" disabled={props.saving} onClick={onClose}>Back to saved case</button>
+    <button type="button" className="quiet" disabled={props.saving} onClick={onClose}>{props.origin==='owner-pasted'?'Back to implementation packet':'Back to saved case'}</button>
   </section>;
 }

@@ -16,6 +16,7 @@ try{
  import React,{useState,useLayoutEffect,useRef} from 'react';
  import {createRoot} from 'react-dom/client';
  import '../src/paper-iris.css';
+ import {ImplementationPacketPreview} from '../src/implementation-packet-preview';
  import {SavedCaseReview} from '../src/saved-case-review';
  import {PendingOutcomeComparison} from '../src/pending-outcome-comparison';
  function Test(){
@@ -27,6 +28,26 @@ try{
      wording:mode==='same'?'unchanged':'changed',protections:{owner_state:'recorded',owner_items:['No paid seat'],proposal_preservation:'unverified'},
      exclusions:{owner_state:'none',owner_items:[],proposal_applicability:'unverified'},
      questions:{owner_state:'unknown',owner_items:[],proposal_resolution:'unverified'}};
+   if(mode==='pasted'){
+     const product='a'.repeat(32),case_id='b'.repeat(32),baseline_receipt='c'.repeat(32);
+     const citation={reference:'e'.repeat(32)+'#text',start_line:null,end_line:null};
+     const sel={product,case_id,baseline_receipt,baseline_version:2,citation,check_receipt:null};
+     window.calls=[];let stored;
+     const boundary={state:'none',items:[]};
+     const packet={schema:'productbrain-local-implementation-v1',case:case_id,decision:{receipt:baseline_receipt,version:2},
+       outcome:'Guests may comment',conditions:[{condition:'Unlocked by owner'}],protections:boundary,exclusions:boundary,
+       questions:boundary,citation,checks:{state:'missing_or_ambiguous'},transfer_allowed:false};
+     window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+       if(cmd!=='edit_draft')throw Error('Unexpected command');
+       window.calls.push(args);
+       if(args.operation==='preview_implementation_packet')return {state:'implementation_packet',packet,packet_digest:'f'.repeat(64)};
+       if(args.operation==='stage_pasted_proposal'){stored=args.value.submission.outcome;throw Error('simulate lost response after staging');}
+       if(args.operation==='review_pasted_proposal')return stored?{state:'draft-review-required',review_digest:'e'.repeat(64),
+         comparison:{...comparison,proposal:{...comparison.proposal,outcome:stored}}}:{state:'no-pasted-proposal'};
+       throw Error('Unexpected effect '+args.operation);
+     }};
+     return <ImplementationPacketPreview name="Guest invitation" selection={sel} onClose={()=>{window.closedReview=true}}/>;
+   }
    if(mode?.startsWith('saved')){
      const product='a'.repeat(32),draft='b'.repeat(32),receipt='c'.repeat(32),case_id='d'.repeat(32),reference='e'.repeat(32)+'#text';
      const row={id:case_id,name:'Guest invitation',condition:'Unlocked by owner',outcome:'Guests may comment'};
@@ -108,6 +129,25 @@ try{
      assert(await page.getByRole('heading',{name:'Guest invitation'}).evaluate(e=>e===document.activeElement));
      assert(!(await page.evaluate(()=>window.closedReview)));
    }
+   await page.goto('https://example.invalid/index.html?mode=pasted');
+   const pasted=page.getByRole('button',{name:'Review pasted wording'});
+   await pasted.focus();await page.keyboard.press('Enter');
+   assert(await page.getByRole('heading',{name:'Review pasted wording'}).evaluate(e=>e===document.activeElement));
+   await page.getByRole('textbox',{name:'Proposed outcome'}).fill('Guests can comment once');
+   await page.getByRole('button',{name:'Stage wording for review'}).click();
+   await page.getByText('Pasted wording · Not approved',{exact:true}).waitFor();
+   assert.equal(await page.getByText('Guests can comment once',{exact:true}).count(),1);
+   assert.equal(await use.count(),0);
+   assert(await heading.evaluate(e=>e===document.activeElement));
+   await page.keyboard.press('Escape');
+   assert(await pasted.evaluate(e=>e===document.activeElement));
+   await page.keyboard.press('Enter');
+   await page.getByText('Guests can comment once',{exact:true}).waitFor();
+   const calls=await page.evaluate(()=>window.calls);
+   const stage=calls.filter(x=>x.operation==='stage_pasted_proposal');
+   assert.equal(stage.length,1);
+   assert.deepEqual(stage[0].value,{selection:{packet:calls[0].value,packet_digest:'f'.repeat(64)},submission:{choice:'stage_pasted_wording',outcome:'Guests can comment once'}});
+   assert(!calls.some(x=>x.operation==='adopt_pasted_proposal'));
    await context.close();
  }
  console.log('Pending outcome: Chromium 320/1280, comparison layout, keyboard, exact choice and stale-result cleanup passed.');

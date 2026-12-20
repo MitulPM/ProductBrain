@@ -83,6 +83,8 @@ def pasted_proposal(owner, drafts, request, *, submission=None):
             if not path.exists():
                 with os.fdopen(os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, 0o600), "wb"):
                     pass
+        if submission is None and not path.exists():
+            return {"state":"no-pasted-proposal"}
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid():
             return _UNAVAILABLE.copy()
@@ -107,7 +109,7 @@ def pasted_proposal(owner, drafts, request, *, submission=None):
                     if value[1] != submission["outcome"]:
                         return _UNAVAILABLE.copy()
         if value is None:
-            return _UNAVAILABLE.copy()
+            return {"state":"no-pasted-proposal"}
         return {"state":"pending-review", "origin":"owner-pasted-unverified",
                 "outcome":value[1], "receipt":value[2]}
     except (KeyError, ValueError, TypeError, AttributeError, sqlite3.Error, OSError):
@@ -120,7 +122,7 @@ def review_pasted_proposal(owner, drafts, request, *, choice=None):
         scope, accepted, draft = _scope(owner, drafts, request)
         saved = pasted_proposal(owner, drafts, request)
         if saved["state"] != "pending-review":
-            return _UNAVAILABLE.copy()
+            return saved if choice is None else _UNAVAILABLE.copy()
         projected = project_pending_outcome(accepted, saved["outcome"])
         if projected["wording"] == "unchanged":
             return projected if choice is None else _UNAVAILABLE.copy()

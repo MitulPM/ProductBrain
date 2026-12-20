@@ -71,7 +71,7 @@ class LocalProposalStagingTests(TestCase):
             pitch={"choice":"stage_pasted_wording","outcome":"A guest can comment on one shared draft."}
             path=root/"owner-pasted-proposals-v1.sqlite3"
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
-                self.assertEqual(pasted_proposal(owner,drafts,paste_request),{"state":"unavailable"})
+                self.assertEqual(pasted_proposal(owner,drafts,paste_request),{"state":"no-pasted-proposal"})
                 self.assertFalse(path.exists())
                 for bad in ({**pitch,"choice":"approve_selected"},{**pitch,"outcome":"x"*1025},
                             {**pitch,"agent":"codex"}):
