@@ -183,11 +183,14 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
             PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE="$9" \
-            PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
+            PB_ORDINARY_PARENT_NET_NS="${10}" PB_NATIVE_ADOPTION_QUALIFICATION="${11}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS "$1/ordinary-baseline.log"
+          if [[ "${11}" == 1 ]]; then
+            grep -qx PRODUCTBRAIN_NATIVE_DRAFT_ADOPTION_PASS "$1/ordinary-baseline.log"
+          fi
           if [[ "$chain" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS "$1/ordinary-baseline.log"
           fi
@@ -204,7 +207,7 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "${args[@]}"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "${PB_NATIVE_ADOPTION_QUALIFICATION:-0}"
 )
 }
 

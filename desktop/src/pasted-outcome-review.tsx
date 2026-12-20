@@ -6,9 +6,10 @@ import type {ImplementationPacketSelection} from './implementation-packet-previe
 type Selection={packet:ImplementationPacketSelection;packet_digest:string};
 type Result=PendingOutcomeProjection|PendingOutcomeReview;
 type Reply=Result|{state:'unavailable'|'no-pasted-proposal'};
+export type PastedAdoptionInput={selection:Selection;reviewDigest:string;outcome:string};
 type Stage={state:'pending-review';origin:'owner-pasted-unverified';outcome:string;receipt:string}|{state:'unavailable'};
 
-export function PastedOutcomeReview({name,selection,onClose}:{name:string;selection:Selection;onClose:()=>void}){
+export function PastedOutcomeReview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:Selection;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null),generation=useRef(0),busy=useRef(false);
   const [state,setState]=useState<'loading'|'form'|'submitting'|'unavailable'|Result>('loading');
   const [outcome,setOutcome]=useState(''),[notice,setNotice]=useState('');
@@ -28,7 +29,7 @@ export function PastedOutcomeReview({name,selection,onClose}:{name:string;select
       if(result?.state==='pending-proposal-comparison'&&result.approved.version===selection.packet.baseline_version&&
         result.proposal.status==='not-approved'){
         if(expected&&result.proposal.outcome!==expected)setNotice('Different wording is already staged for this selection. Your pasted wording was not used.');
-        setState(result);return;
+        setState(reply.state==='draft-review-required'?reply:result);return;
       }
       if(!afterAttempt&&result?.state==='no-pasted-proposal'){setState('form');return;}
     }catch{ /* No claim about whether the reply was recorded. */ }
@@ -48,6 +49,9 @@ export function PastedOutcomeReview({name,selection,onClose}:{name:string;select
     if(token===generation.current)busy.current=false;
   }
 
+  if(typeof state!=='string'&&state.state==='draft-review-required'&&onUsePastedOutcome&&!notice)
+    return <PendingOutcomeComparison name={name} origin="owner-pasted" result={state} onClose={onClose}
+      onUseInDraft={({review_digest})=>onUsePastedOutcome({selection,reviewDigest:review_digest,outcome:state.comparison.proposal.outcome})}/>;
   if(typeof state!=='string')return <>
     {notice&&<p role="status">{notice}</p>}
     <PendingOutcomeComparison name={name} origin="owner-pasted" result={state.state==='draft-review-required'?state.comparison:state} onClose={onClose}/>

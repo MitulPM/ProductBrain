@@ -1,3 +1,4 @@
+import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftVerificationCheck } from './draft-verification-check';
@@ -147,8 +148,8 @@ export type PendingOutcomeHandoff = {
   onUseInDraft?:(scope:PendingOutcomeScope,choice:PendingOutcomeChoice)=>void;
 };
 
-export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome}:{
-  basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;pendingOutcome?:PendingOutcomeHandoff;
+export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome,onUsePastedOutcome}:{
+  basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;pendingOutcome?:PendingOutcomeHandoff;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void;
   onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;
 }) {
   const id=useId();
@@ -430,7 +431,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         ? <PendingOutcomeComparison name={preview.saved.name} result={openMatch.result} saving={openMatch.saving} onClose={closeProposal}
           onUseInDraft={useProposal?choice=>useProposal(openMatch.scope,choice):undefined}/>
         : <PendingOutcomeComparison name={preview.saved.name} result={openMatch?.result??{state:'unavailable'}} onClose={closeProposal}/>)
-      : diffOpen && basis.receipt ? <ApprovedProductDiff name={preview.saved.name}
+      : diffOpen && basis.receipt ? <ApprovedProductDiff onUsePastedOutcome={onUsePastedOutcome} name={preview.saved.name}
         citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
       : historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}

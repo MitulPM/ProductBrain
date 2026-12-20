@@ -422,6 +422,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if addition.get("state")!="added" or not re.fullmatch(r"[0-9a-f]{32}#text",reference):
             raise Failed("Could not seed the exact source through the packaged owner.")
     scope={"product":saved["product"],"case_id":row["id"]}
+    adoption=os.environ.get("PB_NATIVE_ADOPTION_QUALIFICATION")=="1"
+    if adoption and (os.environ.get("GITHUB_ACTIONS")!="true" or not build_results or codex_executable is None):
+        raise Failed("Native draft adoption must run in an isolated hosted qualification.")
     replacement="Guest may comment and react without a new paid seat"
     ui=Desktop(api,bus_error)
     with launched(binary,cwd) as process:
@@ -618,7 +621,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         for value in ("Pasted wording · Not approved","Approved baseline 1",pasted,row["outcome"],protection):
             require_text(value)
         private_capture(capture_dir,keyboard,"06-pasted-outcome-review")
-        if ui.button(window,"Use in draft",enabled=True) is not None:
+        if not adoption and ui.button(window,"Use in draft",enabled=True) is not None:
             raise Failed("The pasted preview exposed a draft write without editor reconciliation.")
         keyboard.key("Escape")
         def paste_focus():
@@ -632,21 +635,36 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         keyboard.key("Return")
         ui.wait(process,lambda:text_node("Review proposed outcome",{"heading"}),"Staged wording did not reopen")
         require_text(pasted)
-        ui.activate(process,window,keyboard,"Back to implementation packet")
-        ui.activate(process,window,keyboard,"Close implementation packet")
-        ui.activate(process,window,keyboard,"Close Product Diff")
-        check_history()
-        print("PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS",flush=True)
-        ui.activate(process,window,keyboard,"Return to draft")
-        field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
-        if ui.value(field)!=row["outcome"]:
-            raise Failed("The saved baseline outcome was not in the ordinary editor before editing.")
-        keyboard.key("ctrl+a")
-        keyboard.key("BackSpace")
-        ui.fill(process,window,keyboard,"Expected outcome",replacement,authorized_values={"Expected outcome":replacement})
-        ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Edited proposal did not mark the draft dirty")
-        ui.activate(process,window,keyboard,"Save draft")
-        ui.wait(process,lambda:ui.has_status(window,"Saved locally · revision 2"),"The edited proposal was not independently saved")
+        if adoption:
+            ui.activate(process,window,keyboard,"Use in draft")
+            ui.wait(process,lambda:ui.has_status(window,"Saved to draft · revision 2. Not approved."),
+                    "Installed review did not confirm exactly one draft-only revision")
+            def atlas():
+                field=ui.field(window,"Expected outcome")
+                if field is not None:
+                    field.clearCache()
+                    if ui.has(field,api.STATE_FOCUSED) and ui.value(field)==pasted:
+                        return field
+                return None
+            ui.wait(process,atlas,"Draft adoption did not restore focus to the exact updated outcome")
+            replacement=pasted
+            print("PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS",flush=True)
+        else:
+            ui.activate(process,window,keyboard,"Back to implementation packet")
+            ui.activate(process,window,keyboard,"Close implementation packet")
+            ui.activate(process,window,keyboard,"Close Product Diff")
+            check_history()
+            print("PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS",flush=True)
+            ui.activate(process,window,keyboard,"Return to draft")
+            field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
+            if ui.value(field)!=row["outcome"]:
+                raise Failed("The saved baseline outcome was not in the ordinary editor before editing.")
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,"Expected outcome",replacement,authorized_values={"Expected outcome":replacement})
+            ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Edited proposal did not mark the draft dirty")
+            ui.activate(process,window,keyboard,"Save draft")
+            ui.wait(process,lambda:ui.has_status(window,"Saved locally · revision 2"),"The edited proposal was not independently saved")
         open_review()
         compare("The proposed outcome changes. The draft keeps the recorded condition.",2,replacement,inspect_packet=True)
         check_history()
@@ -707,6 +725,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 pin[0]["start_line"] is not None or pin[0]["end_line"] is not None or
                 data["basis"]["draft_revision"]!=saved["revision"] or data["basis"]["draft_receipt"]!=saved["receipt"]):
             raise Failed("Cold owner baseline or saved draft does not match the explicit approval.")
+        if adoption:
+            print("PRODUCTBRAIN_NATIVE_DRAFT_ADOPTION_PASS",flush=True)
         if codex_executable is not None:
             from smoke_linux_codex_same_approval import qualify_same_approval
             try:
