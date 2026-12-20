@@ -16,6 +16,8 @@ import type { SignatureFixturePacket } from './signature-review-native-fixture';
 import type { ConflictFixturePacket } from './claim-conflict-native-fixture';
 const ClaimConflictNativeFixture = React.lazy(() => import('./claim-conflict-native-fixture')
   .then(module => ({default:module.ClaimConflictNativeFixture})));
+const ReviewLifecycleFixture = React.lazy(() => import('./review-lifecycle-fixture')
+  .then(module => ({default:module.ReviewLifecycleFixture})));
 const SignatureReviewNativeFixture = React.lazy(() => import('./signature-review-native-fixture')
   .then(module => ({default:module.SignatureReviewNativeFixture})));
 const WorkspaceNavigationFixture = React.lazy(() => import('./workspace-navigation-fixture')
@@ -49,6 +51,7 @@ function FirstLaunch() {
   const [featureFixture, setFeatureFixture] = useState(false);
   const [productFixture, setProductFixture] = useState(false);
   const [settingsFixture,setSettingsFixture] = useState(false);
+  const [lifecycleFixture,setLifecycleFixture] = useState(false);
   const [signatureFixture,setSignatureFixture] = useState<SignatureFixturePacket>();
   const [claimConflictFixture,setClaimConflictFixture] = useState<ConflictFixturePacket>();
   useEffect(() => {
@@ -72,6 +75,12 @@ function FirstLaunch() {
         return;
       }
       setClaimConflictFixture(undefined);
+      if (location.hash === '#draft-review-lifecycle-smoke') {
+        const allowed = await invoke<boolean>('review_lifecycle_fixture').catch(() => false);
+        if (active && allowed && location.hash === '#draft-review-lifecycle-smoke') setLifecycleFixture(true);
+        return;
+      }
+      setLifecycleFixture(false);
       if (location.hash === '#draft-signature-review-smoke') {
         const packet = await invoke<SignatureFixturePacket>('signature_review_fixture').catch(() => undefined);
         if (active && location.hash === '#draft-signature-review-smoke' && packet?.state === 'signature_fixture')
@@ -165,6 +174,7 @@ function FirstLaunch() {
   if (relationshipFixture) return <React.Suspense fallback={null}><RelationshipNativeFixture packet={relationshipFixture} /></React.Suspense>;
   if (historyLensFixture) return <React.Suspense fallback={null}><HistoryLensFixture /></React.Suspense>;
   if (claimConflictFixture) return <React.Suspense fallback={null}><ClaimConflictNativeFixture packet={claimConflictFixture} /></React.Suspense>;
+  if (lifecycleFixture) return <React.Suspense fallback={null}><ReviewLifecycleFixture /></React.Suspense>;
   if (signatureFixture) return <React.Suspense fallback={null}><SignatureReviewNativeFixture packet={signatureFixture} /></React.Suspense>;
   if (featureFixture) return <React.Suspense fallback={null}><FeatureDetailFixture /></React.Suspense>;
   if (settingsFixture) return <React.Suspense fallback={null}><WorkspaceSettingsFixture /></React.Suspense>;

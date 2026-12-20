@@ -29,3 +29,6 @@ license. See Cytoscape-MIT.txt.
 
 The command palette and measurement fixture use the pinned UI modules
 listed in Workspace-UI-Dependencies.txt alongside their upstream notices.
+
+The review lifecycle uses XState 5.24.0 under the MIT license.
+See XState-MIT.txt for the upstream notice.

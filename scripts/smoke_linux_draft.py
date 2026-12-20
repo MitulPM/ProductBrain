@@ -326,6 +326,9 @@ def main(binary):
         assert reopened_trial == {"state":"what_if_reopened","a_absent":True,"b_survived":True,
             "decision_unchanged":True,"receipts_unchanged":True,"evidence_unchanged":True}, reopened_trial
         print("Installed what-if: exact expiry, enterprise and protected cohorts, preview and export; after discard and app restart, B and byte-exact originals survived.")
+        lifecycle = invoke(binary, "review-lifecycle-ui")
+        assert lifecycle == {"state":"review_lifecycle_ui","verified":True,"step":"lookup"}, lifecycle
+        print("Installed fictional review lifecycle: real XState and WebView choice, cancellation, stale preview, lost reply, in-memory rehydration and exact simulated receipt; no policy effect or durable write.")
         # Last because this explicit UI save intentionally changes the disposable draft.
         canvas = invoke(binary, "read-first-canvas-ui")
         assert canvas == {"state":"read_first_canvas_ui","verified":True,"step":"reopen"}, canvas
