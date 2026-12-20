@@ -37,6 +37,7 @@ struct LaunchState {
     workspace_smoke: bool,
     workspace_hold: bool,
     draft_smoke: &'static str,
+    native_ready_ms: u128,
 }
 
 #[tauri::command]
@@ -274,6 +275,10 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
             } else {
                 app.exit(2);
             }
+        } else if matches!(state.draft_smoke, "workspace-qualification" | "workspace-qualification-reopen") {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.eval("location.hash = 'draft-workspace-qualification';").is_err() { app.exit(2); }
+            } else { app.exit(2); }
         } else if state.draft_smoke == "read-first-canvas-ui" {
             let script = r#"
                 location.hash = 'draft-read-first-canvas-smoke';
@@ -943,6 +948,47 @@ fn search_observed(app: AppHandle, ok: bool, step: String) {
     app.exit(if ok {0} else {1});
 }
 
+fn qualification_phase(app: &AppHandle) -> Option<&'static str> {
+    if !draft_fixture_enabled(app) { return None; }
+    match app.state::<LaunchState>().draft_smoke {
+        "workspace-qualification" => Some("first"),
+        "workspace-qualification-reopen" => Some("reopen"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+fn workspace_qualification_probe(app: AppHandle) -> serde_json::Value {
+    let phase = qualification_phase(&app);
+    let millis = phase.map(|_| app.state::<LaunchState>().native_ready_ms).unwrap_or(0);
+    serde_json::json!({"phase":phase,"nativeReadyMs":millis})
+}
+
+#[tauri::command]
+fn workspace_qualification_compact(app: AppHandle) -> bool {
+    if qualification_phase(&app) != Some("first") { return false; }
+    app.get_webview_window("main").is_some_and(|window|
+        window.set_size(tauri::LogicalSize::new(390.0, 520.0)).is_ok())
+}
+
+#[tauri::command]
+fn workspace_qualification_observed(app: AppHandle, result: serde_json::Value) {
+    let Some(phase) = qualification_phase(&app) else { return; };
+    let keys: &[&str] = if phase == "first" {
+        &["home", "newProduct", "undecided", "unsaved", "product", "settings", "evidence",
+            "exactSource", "returned", "compactReachable", "saved"]
+    } else { &["home", "reopened"] };
+    let verified = result.get("verified").and_then(|v| v.as_bool()) == Some(true)
+        && keys.iter().all(|key| result.pointer(&format!("/observations/{key}")).and_then(|v| v.as_bool()) == Some(true))
+        && ["nativeReadyMs", "rendererReadyMs", "draftReadyMs"].iter()
+            .all(|key| result.pointer(&format!("/times/{key}")).and_then(|v| v.as_u64()).is_some());
+    let marker = serde_json::json!({"state":"workspace_qualification","phase":phase,"result":result,"verified":verified});
+    println!("PRODUCTBRAIN_DRAFT {marker}");
+    let _ = std::io::stdout().flush();
+    stop_workspace(&app);
+    app.exit(if verified {0} else {1});
+}
+
 #[tauri::command]
 fn read_first_canvas_probe(app: AppHandle) -> bool {
     app.state::<LaunchState>().draft_smoke == "read-first-canvas-ui" && draft_fixture_enabled(&app)
@@ -1492,6 +1538,7 @@ fn main() {
         });
         std::process::exit(code);
     }
+    let qualification_boot_started = Instant::now();
     let smoke = std::env::args_os().any(|arg| arg == "--first-launch-smoke");
     let workspace_smoke = std::env::args_os().any(|arg| arg == "--workspace-lifecycle-smoke");
     let workspace_hold = std::env::args_os().any(|arg| arg == "--hold-workspace-smoke");
@@ -1515,6 +1562,8 @@ fn main() {
         "--draft-smoke-material-review-ui" => Some("material-review-ui"),
         "--draft-smoke-workspace-nav-ui" => Some("workspace-nav-ui"),
         "--draft-smoke-workspace-settings-ui" => Some("workspace-settings-ui"),
+        "--draft-smoke-workspace-qualification" => Some("workspace-qualification"),
+        "--draft-smoke-workspace-qualification-reopen" => Some("workspace-qualification-reopen"),
         "--draft-smoke-feature-detail-ui" => Some("feature-detail-ui"),
         "--draft-smoke-product-explorer-ui" => Some("product-explorer-ui"),
         "--draft-smoke-attention-home-ui" => Some("attention-home-ui"),
@@ -1546,10 +1595,10 @@ fn main() {
                 .map_err(|_| "The packaged engine location could not be resolved.")
                 .and_then(|path| probe(&path, &app_version))
                 .unwrap_or_else(|reason| Launch::Unavailable { app_version, reason });
-            app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke });
+            app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, choose_discovery_folder, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

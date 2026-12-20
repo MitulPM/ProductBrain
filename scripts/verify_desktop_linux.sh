@@ -96,6 +96,25 @@ python_bin="$(command -v python)"
 )
 }
 
+smoke_qualification() {
+set -euo pipefail
+work="$RUNNER_TEMP/PB qualification"
+mkdir -p "$work"/{home,cache,data,config,run,tmp}
+chmod 700 "$work/run"
+executable="$(command -v productbrain)"
+driver="$PWD/scripts/smoke_linux_qualification.py"
+python_bin="$(command -v python)"
+(
+  cd "$work"
+  timeout 65s sudo unshare --net -- sudo -u "$USER" env \
+    HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
+    XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+      env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
+)
+}
+
 smoke_draft() {
 set -euo pipefail
 local draft_timeout=105
@@ -179,6 +198,8 @@ printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
 time smoke_workspace
 printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
 time smoke_draft
+printf '::endgroup::\n::group::Installed full workspace replay\n'
+time smoke_qualification
 printf '::endgroup::\n'
 
 baseline_status=0

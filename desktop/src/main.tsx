@@ -75,6 +75,18 @@ function FirstLaunch() {
     return () => { active = false; window.removeEventListener('hashchange', check); };
   }, []);
 
+  useEffect(() => {
+    let started = false;
+    const check = () => {
+      if (started || location.hash !== '#draft-workspace-qualification') return;
+      started = true;
+      void import('./workspace-qualification-smoke').then(module => module.verifyWorkspaceQualification());
+    };
+    window.addEventListener('hashchange', check);
+    check();
+    return () => window.removeEventListener('hashchange', check);
+  }, []);
+
   const [opened, setOpened] = useState(false);
 
   async function prepareLocal() {
