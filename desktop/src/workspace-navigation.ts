@@ -18,6 +18,7 @@ export type ReturnFrame = {
   evidenceAnchor?: string;
   filter?: string;
   scroll: number;
+  scrollMode?: 'page' | 'outlet';
   focusOwner?: string;
 };
 export type ScopedPin = { route: WorkspaceRoute; label: string };

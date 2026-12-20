@@ -15,7 +15,8 @@ export type EvidenceLibraryProps = {
   snapshot?: EvidenceSnapshot;
   refresh?: (signal: AbortSignal) => Promise<RefreshResult>;
   initialCitation?: EvidenceLocator;
-  renderReader: (props: { citation?: EvidenceLocator; correction?: EvidenceLocator; onClose: () => void; returnLabel: string; refreshing: boolean }) => React.ReactNode;
+  renderAttachmentSearch?: (props:{openExact:(target:EvidenceLocator,sourceId:string,opener:HTMLElement)=>void;readerPinned:boolean})=>React.ReactNode;
+  renderReader: (props: { citation?: EvidenceLocator; boundSource?:string; correction?: EvidenceLocator; onClose: () => void; returnLabel: string; refreshing: boolean }) => React.ReactNode;
   onOpenCase?: (link: EvidenceCaseLink) => void;
   onReturn?: () => void;
   callerLabel?: string;
@@ -27,11 +28,12 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
   return <LibraryWithinAuthority key={JSON.stringify([props.authorityKey, launch])} {...props} />;
 }
 
-function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader }: EvidenceLibraryProps) {
+function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
   const [staged, setStaged] = useState<EvidenceFilters | null>(null);
   const [selected, setSelected] = useState<EvidenceLocator | undefined>(initialCitation);
+  const [boundSource,setBoundSource]=useState<string>();
   const [readerOpen, setReaderOpen] = useState(Boolean(initialCitation));
   const [full, setFull] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -76,12 +78,12 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
       return;
     }
     restoreFocus.current = true;
-    setReaderOpen(false); setSelected(undefined); setFull(false); setPinned(false);
+    setReaderOpen(false); setSelected(undefined); setBoundSource(undefined); setFull(false); setPinned(false);
   }
 
-  function openReader(citation: EvidenceLocator | undefined, button: HTMLElement) {
+  function openReader(citation: EvidenceLocator | undefined, button: HTMLElement, sourceId?:string) {
     opener.current = button;
-    setSelected(citation); setReaderOpen(true); setFull(false);
+    setSelected(citation); setBoundSource(sourceId); setReaderOpen(true); setFull(false);
   }
 
   function finishFilters(apply: boolean) {
@@ -92,7 +94,7 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
 
   function closeUnverifiedReader() {
     if (full || inspector.current?.contains(document.activeElement)) refocusHeading.current = true;
-    setReaderOpen(false); setSelected(undefined); setPinned(false); setFull(false);
+    setReaderOpen(false); setSelected(undefined); setBoundSource(undefined); setPinned(false); setFull(false);
   }
 
   async function refreshSnapshot() {
@@ -140,6 +142,9 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
         {!locked && <button type="button" className="quiet" disabled={pinned}
           onClick={event => openReader(undefined, event.currentTarget)}>Open a citation or attach a file</button>}
       </div>}
+      {!initialCitation&&!locked&&refreshState==='idle'&&renderAttachmentSearch?.({
+        openExact:(target,sourceId,button)=>openReader(target,button,sourceId),readerPinned:pinned,
+      })}
       {staged && !locked && <form className="evidence-library__filters"
         onSubmit={event => { event.preventDefault(); finishFilters(true); }}
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); finishFilters(false); } }}>
@@ -192,9 +197,10 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
         {!initialCitation && !full && <button type="button" className="quiet evidence-library__pin" aria-pressed={pinned}
           onClick={() => setPinned(!pinned)}>Pin reader</button>}
       </div>
-      <React.Fragment key={selected ? locatorKey(selected) : 'manual'}>
+      <React.Fragment key={JSON.stringify([selected ? locatorKey(selected) : 'manual',boundSource])}>
         {renderReader({
           citation: selected && {reference:selected.reference, startLine:selected.startLine, endLine:selected.endLine},
+          boundSource,
           correction: correction ? { reference: correction } : undefined,
           onClose: closeReader, returnLabel: readerLabel, refreshing:refreshState==='pending',
         })}

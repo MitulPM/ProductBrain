@@ -162,8 +162,10 @@ def read_approved(root, entry):
 
 
 class Staging:
-    def __init__(self, db):
+    def __init__(self, db, *, initialize=True):
         self._db = db
+        if not initialize:
+            return
         db.executescript("""
         CREATE TABLE IF NOT EXISTS batches (
           id TEXT PRIMARY KEY, product TEXT NOT NULL, root TEXT NOT NULL, manifest TEXT NOT NULL, next INTEGER NOT NULL
@@ -195,7 +197,7 @@ class Staging:
                              (ident, product, root, json.dumps([vars(row) for row in rows])))
         return ident
 
-    def resume(self, ident, product, root_id, root, *, limit=8):
+    def resume(self, ident, product, root_id, root, *, limit=8, identify_staged=False):
         row = self._db.execute("SELECT manifest,next FROM batches WHERE id=? AND product=? AND root=?",
                                (ident, product, root_id)).fetchone()
         if row is None or type(limit) is not int or not 1 <= limit <= 16:
@@ -224,8 +226,13 @@ class Staging:
                 else:
                     status = "skipped"
             row = {"file":path, "state":status}
-            if result is not None and not result[-1]:
-                row["suggestions"] = json.loads(result[2])
+            if result is not None:
+                if identify_staged:
+                    # Only the in-process discovery service requests this;
+                    # it replaces the hash with a per-selection opaque ID.
+                    row["_digest"] = result[0]
+                if not result[-1]:
+                    row["suggestions"] = json.loads(result[2])
             outcomes.append(row)
         return {"files":outcomes, "done":index + len(outcomes) >= len(manifest)}
 

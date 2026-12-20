@@ -133,7 +133,8 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
             return
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
-                "read_draft", "save_draft", "add_evidence", "read_evidence",
+                "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
+                "inspect_staged_source",
                 "read_attention", "attention_fixture", "private_alternatives_fixture",
                 "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
                 "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",

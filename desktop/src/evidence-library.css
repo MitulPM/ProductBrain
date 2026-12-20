@@ -53,3 +53,19 @@
   .evidence-library :is(button, input, select, summary, [tabindex]):focus-visible { outline-color: Highlight; }
   .evidence-library__word-pair :is(del, ins) { background-color: Canvas; color: CanvasText; }
 }
+
+.evidence-attachment-search { margin-block: 12px; }
+.evidence-attachment-search summary { min-block-size: 44px; padding-block: 9px; cursor: pointer; font-weight: 600; }
+.evidence-attachment-search form > label { display: grid; gap: 4px; align-items: start; }
+.evidence-attachment-search input:not([type=checkbox]) { inline-size: 100%; min-inline-size: 0; font: inherit; }
+.evidence-library .evidence-attachment-search input[type=checkbox] { min-block-size: 0; inline-size: auto; width: auto; flex: none; }
+.evidence-attachment-search fieldset { margin-block: 8px; }
+.evidence-attachment-search fieldset label { display: flex; align-items: center; padding-block: 4px; }
+.evidence-attachment-search fieldset span { min-inline-size: 0; overflow-wrap: anywhere; }
+.evidence-attachment-search button[aria-disabled=true] { opacity: .65; cursor: default; }
+@media (max-width: 30rem) {
+  /* Reclaim the column from three nested inset surfaces on small screens. */
+  .evidence-library { padding-inline: .25rem; }
+  .evidence-library__inspect { border-inline-start: 0; padding-inline: 0; }
+  .evidence-library__inspect > .evidence-reader { padding-inline: .5rem; }
+}

@@ -29,3 +29,7 @@
 .draft .draft-verification__choice { display: flex; align-items: center; }
 .draft .draft-verification__choice input { width: auto; flex: none; }
 .draft-verification code { overflow-wrap: anywhere; }
+
+.saved-case-artifact h5 { margin-block: var(--space-2); font-size: 1rem; }
+.saved-case-artifact h6 { margin-block: var(--space-3) var(--space-1); font-size: inherit; }
+.saved-case-artifact pre { white-space: pre-wrap; overflow-wrap: anywhere; }

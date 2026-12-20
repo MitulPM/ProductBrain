@@ -7,6 +7,23 @@ import './workspace-shell.css';
 
 const destinations = [['home', 'Home'], ['product', 'Product'], ['evidence', 'Evidence']] as const;
 type Product = { id: string; pickerLabel: string };
+type ScrollPosition = {scroll:number; scrollMode?:'page'|'outlet'};
+// Keep this breakpoint aligned with workspace-shell.css: narrow views use
+// the document, never an independently scrolling workspace outlet.
+const pageScroll = () => window.matchMedia('(max-width: 48rem)').matches;
+function captureWorkspaceScroll(container:HTMLElement|null):ScrollPosition {
+  return pageScroll() ? {scroll:window.scrollY,scrollMode:'page'}
+    : {scroll:container?.scrollTop ?? 0,scrollMode:'outlet'};
+}
+function restoreWorkspaceScroll(container:HTMLElement|null, position:ScrollPosition, target?:HTMLElement|null) {
+  if (pageScroll()) {
+    if (position.scrollMode === 'page') window.scrollTo({top:position.scroll,behavior:'instant'});
+    else target?.scrollIntoView({block:'nearest',behavior:'instant'});
+  } else if (container) {
+    if (position.scrollMode !== 'page') container.scrollTop=position.scroll;
+    else target?.scrollIntoView({block:'nearest',behavior:'instant'});
+  }
+}
 export type WorkspaceSnapshot = { product: string; title: string; revision?: string };
 export type WorkspaceSurface = {
   product: WorkspaceSnapshot;
@@ -57,13 +74,13 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
   const focusOwners = useRef<Map<string, HTMLElement>>(new Map());
   const settingsButton = useRef<HTMLButtonElement>(null);
   const settingsHeading = useRef<HTMLHeadingElement>(null);
-  const settingsScroll = useRef(0);
+  const settingsScroll = useRef<ScrollPosition>({scroll:0});
   useLayoutEffect(() => { if (settingsOpen) settingsHeading.current?.focus(); }, [settingsOpen]);
   function closeSettings() {
     setSettingsOpen(false);
     requestAnimationFrame(() => {
       settingsButton.current?.focus({preventScroll:true});
-      if (outlet.current) outlet.current.scrollTop=settingsScroll.current;
+      restoreWorkspaceScroll(outlet.current, settingsScroll.current, settingsButton.current);
     });
   }
   const switched = useRef(false);
@@ -113,7 +130,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
     const path = currentPath;
     const frame = { route: active.route, selectedCase: active.route.caseId,
       evidenceAnchor: active.route.locator, revision: mountedProduct?.revision, filter: active.route.filter,
-      ...memory.current.get(path), scroll: outlet.current?.scrollTop ?? 0,
+      ...memory.current.get(path), ...captureWorkspaceScroll(outlet.current),
       focusOwner: owner instanceof HTMLElement && outlet.current?.contains(owner) ? path : undefined };
     if (frame.focusOwner && owner instanceof HTMLElement) focusOwners.current.set(frame.focusOwner, owner);
     history.current.set(active.route.product, [...(history.current.get(active.route.product) ?? []).slice(-49), frame]);
@@ -167,10 +184,11 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
       const owner = restored.focusOwner ? focusOwners.current.get(restored.focusOwner) : undefined;
       if (owner?.isConnected && container.contains(owner) && !owner.closest('[hidden]')) owner.focus({ preventScroll: true });
       if (!owner || document.activeElement !== owner) heading.current?.focus({ preventScroll: true });
-      container.scrollTop = restored.scroll;
-    } else if (switched.current) {
+      restoreWorkspaceScroll(container, restored, document.activeElement instanceof HTMLElement ? document.activeElement : heading.current);
+    } else if (switched.current || pageScroll()) {
       heading.current?.focus({ preventScroll: true });
-      container.scrollTop = 0;
+      if (pageScroll()) heading.current?.scrollIntoView({block:'nearest',behavior:'instant'});
+      else container.scrollTop = 0;
     } else {
       container.scrollTop = 0;
     }
@@ -187,7 +205,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
         onClick={() => setCollapsed(value => !value)}>{collapsed ? 'Expand navigation' : 'Collapse navigation'}</button>
       <div id="pb-workspace-rail" hidden={collapsed}>
         {fixture && <p className="pb-workspace__fixture">Navigation fixture · no live workspace data</p>}
-        <label>Product<select aria-label="Product" value={active.route.product}
+        <label className="pb-workspace__product" data-single={allowed && products.length === 1 ? 'true' : undefined}>Product<select aria-label="Product" value={active.route.product}
           onChange={event => navigate({ product: event.target.value, destination: 'home' })}>
           {!allowed && <option value={active.route.product}>Unavailable</option>}
           {products.map(item => <option key={item.id} value={item.id}>{item.pickerLabel}</option>)}
@@ -202,7 +220,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
         {settings !== undefined && <button type="button" ref={settingsButton} aria-expanded={settingsOpen}
           aria-controls="pb-workspace-settings" onClick={() => {
             if (settingsOpen) closeSettings();
-            else { settingsScroll.current=outlet.current?.scrollTop??0; setSettingsOpen(true); }
+            else { settingsScroll.current=captureWorkspaceScroll(outlet.current); setSettingsOpen(true); }
           }}>Settings</button>}
       </div>
     </aside>
@@ -222,7 +240,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
         {typeof settings === 'function' ? settings(() => {
           if (destination === 'evidence') closeSettings();
           else {
-            if (outlet.current) outlet.current.scrollTop=settingsScroll.current;
+            restoreWorkspaceScroll(outlet.current,settingsScroll.current,settingsButton.current);
             navigate({product:active.route.product,destination:'evidence'});
           }
         }) : settings}

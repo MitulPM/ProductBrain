@@ -10,8 +10,11 @@ else:
     from draft_store import DraftConflict, DraftStore, _id, _readonly, _validated_body
 
 
-def _compare_saved_case(path, value):
-    if not isinstance(value, dict) or value.keys() != {"product", "draft", "revision", "receipt", "case_id"}:
+def _compare_saved_case(path, value, *, previous=False):
+    keys = {"product", "draft", "revision", "receipt", "case_id"}
+    if previous:
+        keys.add("mode")
+    if not isinstance(value, dict) or value.keys() != keys:
         return {"state": "invalid"}
     try:
         product, draft, receipt, case_id = (_id(value[key]) for key in ("product", "draft", "receipt", "case_id"))
@@ -28,7 +31,8 @@ def _compare_saved_case(path, value):
                 """SELECT r.body FROM draft_workspace w
                    JOIN draft_heads h ON h.product=w.product AND h.draft=w.draft
                    JOIN draft_revisions r ON r.product=h.product AND r.draft=h.draft AND r.revision=h.revision
-                   WHERE w.slot=1 AND w.product=? AND w.draft=? AND h.revision=? AND r.receipt=?""",
+                   WHERE w.slot=1 AND w.product=? AND w.draft=? AND h.revision=? AND r.receipt=?
+                     AND length(CAST(r.body AS BLOB)) <= 262144""",
                 (product, draft, revision, receipt),
             ).fetchone()
             if row is None:
@@ -37,8 +41,26 @@ def _compare_saved_case(path, value):
             selected = next((case for case in body["cases"] if case["id"] == case_id), None)
             if selected is None:
                 return {"state": "stale"}
-            return {"state": "saved_case", "record": {"product": product, "draft": draft,
-                    "revision": revision, "receipt": receipt, "title": body["title"], "case": selected}}
+            current = {"product": product, "draft": draft, "revision": revision,
+                       "receipt": receipt, "title": body["title"], "case": selected}
+            if not previous:
+                return {"state": "saved_case", "record": current}
+            # save() appends active-head + 1 in one transaction. Read exactly
+            # that previous commit, never a matching record from further back.
+            older = db.execute(
+                """SELECT body, receipt FROM draft_revisions WHERE product=? AND draft=? AND revision=?
+                   AND length(CAST(body AS BLOB)) <= 262144""",
+                (product, draft, revision - 1),
+            ).fetchone() if revision > 1 else None
+            if older is None:
+                return {"state": "no_previous_saved_case", "current": current}
+            _id(older[1])
+            earlier = _validated_body(json.loads(older[0]))
+            earlier_case = next((case for case in earlier["cases"] if case["id"] == case_id), None)
+            if earlier_case is None:
+                return {"state": "no_previous_saved_case", "current": current}
+            return {"state": "previous_saved_case", "current": current,
+                    "previous": {"revision": revision - 1, "title": earlier["title"], "case": earlier_case}}
     except (sqlite3.Error, OSError, TypeError, ValueError):
         return {"state": "unavailable"}
 
@@ -78,6 +100,8 @@ def action(workspace, name, value):
         return {"state": "unavailable"}
     if name == "read_draft" and value is not None:
         if isinstance(value, dict) and "mode" in value:
+            if value["mode"] == "previous_saved_case":
+                return _compare_saved_case(db_file, value, previous=True)
             return _latest_saved(db_file, value)
         return _compare_saved_case(db_file, value)
     try:
