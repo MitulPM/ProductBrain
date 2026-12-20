@@ -1,0 +1,77 @@
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
+import {invoke} from '@tauri-apps/api/core';
+import './implementation-packet-preview.css';
+
+type Citation={reference:string;start_line:number|null;end_line:number|null};
+type Selection={product:string;case_id:string;baseline_receipt:string;baseline_version:number;citation:Citation;check_receipt:null};
+type Boundary={state:'recorded'|'none'|'unknown';items:string[]};
+type Checks={state:'reviewed';receipt:string;expected_comment:boolean;expected_seats:number}|{state:'missing_or_ambiguous'};
+type Packet={schema:'productbrain-local-implementation-v1';case:string;decision:{receipt:string;version:number};
+  conditions:Record<string,string>[];outcome:string;protections:Boundary;exclusions:Boundary;questions:Boundary;citation:Citation;checks:Checks;transfer_allowed:false};
+type Reply={state:'implementation_packet';packet:Packet;packet_digest:string};
+const ID=/^[a-f0-9]{32}$/;
+
+function matches(payload:Reply,selection:Selection){
+  const item=payload.packet;
+  return /^[a-f0-9]{64}$/.test(payload.packet_digest)&&item.transfer_allowed===false&&item.schema==='productbrain-local-implementation-v1'&&item.case===selection.case_id&&
+    item.decision.receipt===selection.baseline_receipt&&item.decision.version===selection.baseline_version&&
+    item.citation.reference===selection.citation.reference&&item.citation.start_line===selection.citation.start_line&&
+    item.citation.end_line===selection.citation.end_line&&
+    (item.checks.state==='missing_or_ambiguous'||(item.checks.state==='reviewed'&&ID.test(item.checks.receipt)&&
+      typeof item.checks.expected_comment==='boolean'&&Number.isSafeInteger(item.checks.expected_seats)&&
+      item.checks.expected_seats>=0&&item.checks.expected_seats<=999999));
+}
+
+function BoundaryText({title,value,unknown,none}:{title:string;value:Boundary;unknown:string;none:string}){
+  return <div><dt>{title}</dt><dd>{value.state==='recorded'?<ul>{value.items.map((line,index)=><li key={index}>{line}</li>)}</ul>:
+    value.state==='none'?none:unknown}</dd></div>;
+}
+
+export function ImplementationPacketPreview({name,selection,onClose}:{name:string;selection:Selection;onClose:()=>void}){
+  const id=useId(),heading=useRef<HTMLHeadingElement>(null);
+  const [state,setState]=useState<Packet|'pending'|'unavailable'>('pending');
+  const [details,setDetails]=useState(false);
+  useLayoutEffect(()=>{heading.current?.focus();},[]);
+  useEffect(()=>{
+    let active=true;
+    setState('pending');setDetails(false);
+    void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection}).then(value=>{
+      if(active)setState(value?.state==='implementation_packet'&&matches(value,selection)?value.packet:'unavailable');
+    }).catch(()=>{if(active)setState('unavailable');});
+    return ()=>{active=false;};
+  },[selection]);
+  return <section aria-labelledby={id} className="implementation-packet" onKeyDown={event=>{
+    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}
+  }}>
+    <header className="implementation-packet__heading">
+      <h4 id={id} ref={heading} tabIndex={-1}>Implementation packet</h4><p>{name}</p>
+    </header>
+    {state==='pending'?<p role="status">Checking the approval and exact citation…</p>:
+      state==='unavailable'?<p role="status">This selection no longer matches the current approved case and citation. Close the preview and reopen the comparison.</p>:<>
+      <p className="implementation-packet__notice">Local preview · Approved baseline {state.decision.version}. The saved proposal is not included. Nothing was sent.</p>
+      <h5>What to implement</h5><p className="implementation-packet__outcome">{state.outcome}</p>
+      <dl className="implementation-packet__facts">
+        <div><dt>When it applies</dt><dd>{state.conditions.map((group,index)=><p key={index}>{Object.entries(group).map(([key,value])=>
+          key==='condition'?value:`${key}: ${value}`).join(' · ')}</p>)}</dd></div>
+        <BoundaryText title="What must stay true" value={state.protections} unknown="Protections are unknown." none="No protections recorded by the owner."/>
+        <BoundaryText title="Out of scope" value={state.exclusions} unknown="Exclusions are unknown." none="No exclusions recorded by the owner."/>
+        <BoundaryText title="Unresolved" value={state.questions} unknown="Open questions are unknown." none="No open questions recorded by the owner."/>
+      </dl>
+      <h5>How to check the build</h5>
+      {state.checks.state==='reviewed'?<dl className="implementation-packet__facts implementation-packet__checks">
+        <div><dt>Guest comment</dt><dd>{state.checks.expected_comment?'Persists after the change':'Does not persist after the change'}</dd></div>
+        <div><dt>Paid seats</dt><dd>{state.checks.expected_seats}</dd></div>
+      </dl>:<p>No single reviewed set of build checks is available. Do not infer one.</p>}
+      <button className="quiet" type="button" aria-expanded={details} aria-controls={id+'-details'}
+        onClick={()=>setDetails(value=>!value)}>{details?'Hide':'Show'} citation and receipts</button>
+      <dl hidden={!details} id={id+'-details'} className="implementation-packet__facts">
+        <div><dt>Exact citation</dt><dd><code>{state.citation.reference}</code>{state.citation.start_line===null?' · Whole source':
+          state.citation.start_line===state.citation.end_line?` · Line ${state.citation.start_line}`:
+          ` · Lines ${state.citation.start_line}–${state.citation.end_line}`}</dd></div>
+        <div><dt>Approval receipt</dt><dd><code>{state.decision.receipt}</code></dd></div>
+        {state.checks.state==='reviewed'&&<div><dt>Check receipt</dt><dd><code>{state.checks.receipt}</code></dd></div>}
+      </dl>
+    </>}
+    <button className="quiet" type="button" onClick={onClose}>Close implementation packet</button>
+  </section>;
+}

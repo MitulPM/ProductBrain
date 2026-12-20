@@ -45,8 +45,9 @@ class CheckReviewOwner:
             scope=tuple(_hex(data[k]) for k in ("product","case_id","baseline_receipt"))
             checks={k:data[k] for k in explicit if k in data}
             path=_private_file(self.approval.root,_FILE)
+            read_only=operation in ("read_build_checks","read_current_build_checks")
             def store(db):
-                return ReviewedCheckStore(db,owner=self.approval.workspace_binding,resolve_current=self._resolve)
+                return ReviewedCheckStore(db,owner=self.approval.workspace_binding,resolve_current=self._resolve,read_only=read_only)
             if not path.exists():
                 if operation in ("read_build_checks","read_current_build_checks"):
                     return {"state":"unavailable"}
@@ -59,7 +60,7 @@ class CheckReviewOwner:
                 _hex(data["attempt"]);_hex(data["review_digest"],64)
                 with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb"):
                     pass
-            with closing(self.approval._open(path)) as db:
+            with closing(self.approval._open(path,read_only=read_only)) as db:
                 journal=store(db)
                 if operation=="prepare_build_checks":
                     return journal.prepare(*scope,**checks)

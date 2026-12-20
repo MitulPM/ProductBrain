@@ -1,10 +1,11 @@
-import React,{useEffect,useId,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './approved-product-diff.css';
+import {ImplementationPacketPreview} from './implementation-packet-preview';
 
 type Boundary={coverage:'recorded'|'none'|'unknown'; rows:{text:string}[]};
 type Projection={state:'draft_comparison';product:string;case_id:string;coverage:'partial';
-  accepted:{version:number};draft:{revision:number};
+  accepted:{receipt:string;version:number};draft:{revision:number};
   outcomes:[{status:'outcome_changed'|'outcome_unchanged'|'unknown';reason:string|null;
     accepted:{outcome:string;conditions:Record<string,string>[]};proposed:{condition:string;outcome:string|null}}];
   protected:Boundary;excluded:Boundary;open_questions:Boundary;
@@ -23,8 +24,12 @@ function DisclosedBoundary({value,heading,unknown,note,none}:{value:Boundary;hea
   </section>;
 }
 
-export function ApprovedProductDiff({scope,name,onClose}:{scope:Scope;name:string;onClose:()=>void}){
+type Citation={reference:string;start_line:number|null;end_line:number|null};
+export function ApprovedProductDiff({scope,name,citation,onClose}:{scope:Scope;name:string;citation:Citation;onClose:()=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
+  const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
+  const [openPacket,setOpenPacket]=useState(false);
+  useLayoutEffect(()=>{if(!openPacket&&returnToOpener.current){returnToOpener.current=false;packetOpener.current?.focus();}},[openPacket]);
   const [state,setState]=useState<Projection|'pending'|'unavailable'>('pending');
   useEffect(()=>{
     let active=true;
@@ -36,6 +41,10 @@ export function ApprovedProductDiff({scope,name,onClose}:{scope:Scope;name:strin
     return ()=>{active=false;};
   },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt]);
   useEffect(()=>{heading.current?.focus();},[]);
+  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview name={name}
+    selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
+      baseline_version:state.accepted.version,citation,check_receipt:null}}
+    onClose={()=>{returnToOpener.current=true;setOpenPacket(false);}}/>;
   return <section className="approved-diff" aria-labelledby={id} onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}
   }}>
@@ -66,6 +75,7 @@ export function ApprovedProductDiff({scope,name,onClose}:{scope:Scope;name:strin
           <section className="approved-diff__section"><h4>Not established</h4><ul>
             {state.gaps.map(gap=><li key={gap.kind}>{gaps[gap.kind]}</li>)}</ul></section>
           <p className="approved-diff__note">Read-only comparison. The proposed change is not approved.</p>
+          <button className="quiet" type="button" ref={packetOpener} onClick={()=>setOpenPacket(true)}>Preview approved implementation packet</button>
         </>;
       })()}
     <button className="quiet" type="button" onClick={onClose}>Close Product Diff</button>

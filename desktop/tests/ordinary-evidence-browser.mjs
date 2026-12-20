@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
@@ -28,6 +28,7 @@ from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff
+from engine.python.local_implementation_packet import preview_implementation_packet
 from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.build_report_owner import read_build_reports
 from engine.python.overview_api import action as overview
@@ -37,6 +38,8 @@ if operation == 'read_attention' and data is None:
     result = read_unchecked()
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation == 'preview_implementation_packet':
+    result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation == 'read_local_product_diff':
     result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data)
 elif operation in ('prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks'):
@@ -990,6 +993,43 @@ try{
     await visible(diff.getByText('Existing paid editors keep access.',{exact:true}));
     await visible(diff.getByText('Whether the proposal preserves these outcomes is unverified.',{exact:true}));
     await visible(diff.getByText('Other customer outcomes have not been classified.',{exact:true}));
+    const previewPacket=button('Preview approved implementation packet');
+    await previewPacket.press('Enter');
+    const packet=page.getByRole('region',{name:'Implementation packet',exact:true});
+    await visible(packet.getByText('Local preview · Approved baseline 1. The saved proposal is not included. Nothing was sent.',{exact:true}));
+    await visible(packet.getByText('Guest comments without a paid editor seat.',{exact:true}));
+    assert.equal(await packet.getByText('Guests can comment and react without a paid editor seat.',{exact:true}).count(),0);
+    await visible(packet.getByText('Existing paid editors keep access.',{exact:true}));
+    await visible(packet.getByText('Open questions are unknown.',{exact:true}));
+    await visible(packet.getByText('Persists after the change',{exact:true}));
+    await visible(packet.getByText('10',{exact:true}));
+    assert.deepEqual(await packet.getByRole('heading',{name:'Implementation packet'}).evaluate(el=>el===document.activeElement),true);
+    assert.equal(await packet.getByText(result.answer.receipt,{exact:true}).isVisible(),false);
+    await button('Show citation and receipts').press('Enter');
+    await visible(packet.getByText(result.answer.receipt,{exact:true}));
+    await visible(packet.getByText(recorded.answer.check_receipt,{exact:true}));
+    await visible(packet.getByText(correction,{exact:true}));
+    assert.equal(await packet.getByRole('button',{name:/send|export|launch|copy/i}).count(),0);
+    const packetRead=actions.filter(row=>row.operation==='preview_implementation_packet').at(-1);
+    assert.equal(packetRead.answer.packet.transfer_allowed,false);
+    assert.equal(packetRead.answer.packet.decision.receipt,result.answer.receipt);
+    assert.equal(packetRead.answer.packet.checks.receipt,recorded.answer.check_receipt);
+    assert.equal(engine('preview_implementation_packet',{...packetRead.value,
+      citation:{reference:original,start_line:null,end_line:null}}).state,'unavailable');
+    const localPacketCapture=process.env.PB_BROWSER_PACKET_CAPTURE_DIR;
+    if(localPacketCapture){
+      await mkdir(localPacketCapture,{recursive:true});
+      await page.setViewportSize({width:1240,height:900});
+      await page.evaluate(()=>document.fonts.ready);
+      await button('Hide citation and receipts').click();
+      await packet.screenshot({path:join(localPacketCapture,'packet-wide.png'),animations:'disabled'});
+      await button('Show citation and receipts').click();
+    }
+    await page.setViewportSize({width:320,height:640});
+    if(localPacketCapture)await packet.screenshot({path:join(localPacketCapture,'packet-compact.png'),animations:'disabled'});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Preview approved implementation packet');
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     await page.keyboard.press('Escape');

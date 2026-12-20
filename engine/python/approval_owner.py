@@ -75,10 +75,12 @@ class ApprovalOwner:
                  "The recorded draft basis cannot be verified.")
         return live
 
-    def _open(self,path):
+    def _open(self,path,*,read_only=False):
         info=path.lstat()
         _require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
                  and stat.S_IMODE(info.st_mode)==0o600,"Untrusted approval journal.")
+        if read_only:
+            return _readonly(path)
         db=sqlite3.connect(path.absolute().as_uri()+"?mode=rw",uri=True,isolation_level=None,timeout=3)
         try:
             db.execute("PRAGMA trusted_schema=OFF")
@@ -147,9 +149,11 @@ class ApprovalOwner:
                          "The reviewed outcome differs from the saved case.")
                 return current
 
+            read_only=operation in ("read_baseline","recover_baseline_receipt")
+
             def journal(db):
                 return LocalApprovalStore(db,principal="local-workspace-owner",observe=observe,
-                    review_session=self.session,observe_accepted=self._active_basis,clock=self.clock,request_binding=binding)
+                    review_session=self.session,observe_accepted=self._active_basis,clock=self.clock,request_binding=binding,read_only=read_only)
 
             if not path.exists():
                 if operation in ("read_baseline","recover_baseline_receipt"):
@@ -167,7 +171,7 @@ class ApprovalOwner:
                 with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),"wb"):
                     pass
 
-            with closing(self._open(path)) as db:
+            with closing(self._open(path,read_only=read_only)) as db:
                 store=journal(db)
                 if operation=="approve_baseline":
                     return store.approve(product,case_id,choice=data["choice"],attempt=data["attempt"],

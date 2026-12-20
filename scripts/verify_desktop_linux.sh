@@ -123,21 +123,22 @@ smoke_ordinary_gui() {
 local work="$RUNNER_TEMP/PB ordinary GUI"
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
+local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 executable="$(command -v productbrain)"
 if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
   [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
-  gui_timeout=215
+  gui_timeout=244
 fi
 if [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 ]]; then
   same_profile_codex="${PB_CODEX_FIXTURE_EXE:-}"
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" && -n "$same_profile_codex" && -x "$same_profile_codex" ]] || return 1
-  gui_timeout=275
+  gui_timeout=304
 fi
 if [[ "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   build_chain=1
-  gui_timeout=$((gui_timeout + 82))
+  gui_timeout=$((gui_timeout + 108))
 fi
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
@@ -171,12 +172,14 @@ chmod 700 "$work/run"
         chain=0
         if [[ -n "$5" ]]; then chain=1; args+=(--same-profile-codex "$5"); fi
         if [[ "$7" == 1 ]]; then args+=(--build-results); fi
+        if [[ -n "$8" ]]; then args+=(--private-capture-dir "$8"); fi
         if [[ -n "$4" ]]; then
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
             PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS "$1/ordinary-baseline.log"
           if [[ "$chain" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS "$1/ordinary-baseline.log"
           fi
@@ -190,7 +193,7 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "${args[@]}"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir"
 )
 }
 

@@ -126,7 +126,7 @@ def _observation(data):
 class LocalApprovalStore:
     POLICY_VERSION = "owner-baseline-v1"
 
-    def __init__(self, db, *, principal, observe, clock=None, review_session=None, observe_accepted=None, request_binding=None):
+    def __init__(self, db, *, principal, observe, clock=None, review_session=None, observe_accepted=None, request_binding=None, read_only=False):
         # principal is supplied by the authenticated owner service.
         self.db=db
         self.principal=_text(principal,128)
@@ -135,6 +135,9 @@ class LocalApprovalStore:
         self.request_binding=_hex(request_binding,64) if request_binding is not None else None
         self.review_session=_hex(review_session) if review_session is not None else None
         self.clock=clock or (lambda: datetime.now(timezone.utc))
+        if read_only:
+            _require(db.execute("PRAGMA user_version").fetchone()==(1,),"Unsupported approval store schema.")
+            return
         with self._transaction():
             version=db.execute("PRAGMA user_version").fetchone()[0]
             if version==0:

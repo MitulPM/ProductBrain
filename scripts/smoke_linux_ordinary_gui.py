@@ -67,6 +67,26 @@ class ManagedWindow:
         x11("type", "--clearmodifiers", "--delay", "18", "--", content)
 
 
+def private_capture(output, keyboard, name):
+    """Optional native evidence: capture only the qualified disposable app."""
+    if output is None:
+        return
+    keyboard.check()
+    destination=output/(name+".png")
+    try:
+        result=subprocess.run(("/usr/bin/import","-window",keyboard.id,"-silent","png:-"),
+                              check=True,capture_output=True,timeout=8).stdout
+    except (OSError,subprocess.SubprocessError) as error:
+        raise Failed("The optional native capture could not read the selected test window.") from error
+    keyboard.check()
+    if not (result.startswith(b"\x89PNG\r\n\x1a\n") and len(result)<=8*1024*1024):
+        raise Failed("Optional native capture did not return a bounded PNG.")
+    # No symlinks, no replacements, no public artifact or embedded profile.
+    fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"wb") as image:
+        image.write(result)
+
+
 class Desktop:
     def __init__(self, api, bus_error):
         self.api = api
@@ -367,7 +387,7 @@ def qualify(api, bus_error, binary, cwd):
 BASELINE_FROM = "2020-01-02T03:04:05Z"
 
 
-def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None, build_results=False):
+def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None, build_results=False,capture_dir=None):
     """Use only normal UI for approval, real packaged owner for setup/recovery."""
     from base64 import b64encode
     from datetime import datetime, timezone
@@ -479,6 +499,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("Approval success or storage observed before deliberate activation.")
         ui.activate(process,window,keyboard,"Approve this baseline")
         ui.wait(process,success,"Explicit approval did not record a baseline")
+        private_capture(capture_dir,keyboard,"01-approved-baseline")
         ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Show approval receipt",enabled=True),
                   "Show approval receipt",required=True)
         keyboard.key("Return")
@@ -502,7 +523,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return None
         visible=ui.wait(process,receipt_text,"The recorded receipt was not visible after disclosure")
 
-        def require_text(text):
+        def require_text(text,*equivalent_accessible_labels):
+            exact_labels=(text,*equivalent_accessible_labels)
             roles={"paragraph","static","text","label","description term","description value","term","definition","list item"}
             def present():
                 root=doc()
@@ -510,10 +532,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     for node in ui.nodes(root):
                         if node.getRoleName() not in roles or not ui.has(node,api.STATE_VISIBLE):
                             continue
-                        if ui.label(node)==text:
+                        if ui.label(node) in exact_labels:
                             return True
                         try:
-                            if ui.value(node).strip()==text:
+                            if ui.value(node).strip() in exact_labels:
                                 return True
                         except Unsupported:
                             pass
@@ -530,11 +552,42 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     "History disclosure did not expand")
             if ui.wait(process,receipt_text,"Approval history did not reveal the receipt")!=visible:
                 raise Failed("Approval history receipt differs from the approval.")
+            if capture_dir is not None and not (capture_dir/"03-approval-history.png").exists():
+                private_capture(capture_dir,keyboard,"03-approval-history")
             if text_node("Approved baseline 2",{"heading"}) is not None:
                 raise Failed("A comparison or draft save created a second approval.")
             ui.activate(process,window,keyboard,"Close approval history")
 
-        def compare(expected, revision, outcome):
+        def check_packet(*, expected_check=None):
+            ui.activate(process,window,keyboard,"Preview approved implementation packet")
+            ui.wait(process,lambda:text_node("Implementation packet",{"heading"}),"No ordinary approved packet preview")
+            for value in ("Local preview · Approved baseline 1. The saved proposal is not included. Nothing was sent.",
+                          row["outcome"],protection,"Open questions are unknown."):
+                require_text(value)
+            if expected_check is None:
+                require_text("No single reviewed set of build checks is available. Do not infer one.")
+            else:
+                require_text("Persists after the change")
+                require_text("10")
+                private_capture(capture_dir,keyboard,"04-implementation-packet")
+            ui.activate(process,window,keyboard,"Show citation and receipts")
+            require_text(visible)
+            require_text(reference,f"{reference} · Whole source")
+            if expected_check is not None:
+                require_text(expected_check)
+            keyboard.key("Escape")
+            ui.wait(process,lambda:ui.button(window,"Preview approved implementation packet",enabled=True),
+                    "Packet did not return to Product Diff")
+            def focus_return():
+                node=ui.button(window,"Preview approved implementation packet",enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,focus_return,"Packet preview did not restore native focus")
+
+        def compare(expected, revision, outcome, inspect_packet=False):
             ui.activate(process,window,keyboard,"Compare with approved baseline")
             ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff heading was not exposed")
             for text in (expected, "Approved baseline 1", f"Proposed · Draft {revision}",
@@ -543,6 +596,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                          "Other customer outcomes have not been classified.",
                          "Read-only comparison. The proposed change is not approved."):
                 require_text(text)
+            if inspect_packet:
+                private_capture(capture_dir,keyboard,"02-product-diff")
+                check_packet()
             ui.activate(process,window,keyboard,"Close Product Diff")
 
         ui.activate(process,window,keyboard,"Back to comparison")
@@ -560,7 +616,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Save draft")
         ui.wait(process,lambda:ui.has_status(window,"Saved locally · revision 2"),"The edited proposal was not independently saved")
         open_review()
-        compare("The proposed outcome changes. The draft keeps the recorded condition.",2,replacement)
+        compare("The proposed outcome changes. The draft keeps the recorded condition.",2,replacement,inspect_packet=True)
         check_history()
         check_receipt=None
         if build_results:
@@ -696,6 +752,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,lambda:text_node("Observed builds",{"heading"}),"Observed builds did not open.")
             require_text("Results describe the recorded build and environment, not the current deployment.")
             require_text("One recorded run has a mismatch.")
+            private_capture(capture_dir,keyboard,"05-observed-builds")
             for i,seats in enumerate((11,10),1):
                 title,status=("Mismatch","Mismatch") if seats==11 else ("All checks matched","Matched")
                 heading=ui.wait(process,lambda:text_node(title,{"heading"}),"Expected measured build summary is missing.")
@@ -728,12 +785,18 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 receipt=by_seats[seats]["receipt"]
                 ui.wait(process,lambda:row_label(receipt),"The visible measured build receipt does not match the cold owner.")
                 ui.activate(process,window,keyboard,f"Hide build details for run {i}")
+            ui.activate(process,window,keyboard,"Close observed builds")
+            ui.activate(process,window,keyboard,"Close build expectations")
+            ui.activate(process,window,keyboard,"Compare with approved baseline")
+            ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff did not reopen")
+            check_packet(expected_check=check_receipt)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS",flush=True)
     if build_results and codex_executable is not None:
         print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_BUILD_PASS",flush=True)
 
@@ -744,7 +807,21 @@ def main():
     parser.add_argument("--baseline-engine", type=Path, help="Optional exact installed owner for unmarked approval scenario.")
     parser.add_argument("--same-profile-codex",type=Path,help="Optional hosted-only native Codex chain sharing the installed owner.")
     parser.add_argument("--build-results",action="store_true",help="Hosted-only check approval and independent observed canaries.")
+    parser.add_argument("--private-capture-dir",type=Path,
+                        help="Optional owner-only existing empty directory for native disposable-app captures.")
     args = parser.parse_args()
+    capture=None
+    if args.private_capture_dir is not None:
+        import stat
+        try:
+            raw=args.private_capture_dir
+            capture=raw.resolve(strict=True)
+            info=capture.stat()
+            if (not args.baseline_engine or raw!=capture or not stat.S_ISDIR(info.st_mode) or
+                    info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700 or any(capture.iterdir())):
+                parser.error("Native captures require an absolute, owned, empty 0700 directory and baseline engine.")
+        except OSError:
+            parser.error("Native capture directory must exist and be private.")
     if args.build_results and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true" or
             os.environ.get("PB_ORDINARY_BUILD_CHAIN_SMOKE")!="1"):
         parser.error("Observed builds require the opt-in hosted installed baseline scenario.")
@@ -768,7 +845,7 @@ def main():
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
             qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
-                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results)
+                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

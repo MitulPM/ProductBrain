@@ -15,10 +15,12 @@ else:
 
 
 class ReviewedCheckStore:
-    def __init__(self, db, *, owner, resolve_current):
+    def __init__(self, db, *, owner, resolve_current, read_only=False):
         if not _valid(_ID, owner) or not callable(resolve_current):
             raise ValueError("Authenticated owner and live resolver required.")
         self.db, self.owner, self.resolve_current = db, owner, resolve_current
+        if read_only:
+            return
         with self._transaction():
             db.execute("""CREATE TABLE IF NOT EXISTS reviewed_checks_v1 (
                 owner TEXT NOT NULL, attempt TEXT NOT NULL, binding TEXT NOT NULL,
