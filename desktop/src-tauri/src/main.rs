@@ -251,33 +251,55 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
         } else if state.draft_smoke == "investigation-ui" {
             if let Some(window) = app.get_webview_window("main") {
                 let script = r#"
+                  (() => {
                     const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-                    const find = text => [...document.querySelectorAll('button')].find(
+                    const byLabel = text => [...document.querySelectorAll('button')].find(
                       b => b.textContent.trim() === text && !b.disabled);
                     async function until(get) {
                       for(let i=0; i<100; i++) { const result=get(); if(result) return result; await pause(35); }
-                      throw Error('Expected investigation control was not ready.');
+                      throw Error('Control not ready.');
                     }
+                    let step = 'open-workspace';
                     async function check() {
-                      await until(() => find('Continue')).then(button => button.click());
-                      await until(() => find('Prepare investigation')).then(button => button.click());
+                      (await until(() => byLabel('Continue'))).click();
+                      step = 'prepare';
+                      (await until(() => byLabel('Prepare investigation'))).click();
+                      step = 'preview';
                       const read = () => document.querySelector('textarea[aria-label="Investigation Markdown"]');
                       const first = (await until(read)).value;
                       const pane = document.querySelector('.investigation-preview');
-                      const address = pane.innerText.includes('Nothing sent') && pane.innerText.includes('No agent launched');
-                      await until(() => find('Select Markdown')).then(button => button.click());
-                      const selected = document.activeElement === read() && read().selectionEnd === first.length;
-                      await until(() => find('Close preview')).then(button => button.click());
-                      const focus = document.activeElement?.textContent.trim() === 'Prepare investigation';
-                      await until(() => find('Prepare investigation')).then(button => button.click());
-                      const again = (await until(read)).value === first;
-                      const includesCase = first.includes('Existing') || first.includes('editor');
-                      return address && selected && focus && again && includesCase && first.includes('most consequential gap');
+                      if (!pane.innerText.includes('Nothing sent') || !pane.innerText.includes('No agent launched'))
+                        return false;
+                      step = 'select';
+                      (await until(() => byLabel('Select Markdown'))).click();
+                      if (!await until(() => document.activeElement === read() && read().selectionEnd === first.length))
+                        return false;
+                      step = 'restore-focus';
+                      (await until(() => byLabel('Close preview'))).click();
+                      if (!await until(() => document.activeElement === byLabel('Prepare investigation')))
+                        return false;
+                      step = 'reopen-identical';
+                      (await until(() => byLabel('Prepare investigation'))).click();
+                      return (await until(read)).value === first
+                        && first.includes('most consequential gap') && first.includes('editor');
                     }
-                    check().then(ok => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok}))
-                      .catch(() => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok:false}));
+                    const report = ok => window.__TAURI_INTERNALS__.invoke('investigation_observed', {ok, step});
+                    check().then(report, () => report(false));
+                  })();
                 "#;
-                if window.eval(script).is_err() { app.exit(2); }
+                if window.eval(script).is_err() {
+                    println!("PRODUCTBRAIN_DRAFT {{\"state\":\"investigation_ui\",\"verified\":false,\"step\":\"eval\"}}");
+                    app.exit(2);
+                } else {
+                    let deadline = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        std::thread::sleep(Duration::from_secs(18));
+                        println!("PRODUCTBRAIN_DRAFT {{\"state\":\"investigation_ui\",\"verified\":false,\"step\":\"callback-timeout\"}}");
+                        let _ = std::io::stdout().flush();
+                        stop_workspace(&deadline);
+                        deadline.exit(2);
+                    });
+                }
             } else { app.exit(2); }
         } else if state.draft_smoke == "reopen" {
             if let Some(window) = app.get_webview_window("main") {
@@ -750,11 +772,15 @@ async fn edit_draft(
 }
 
 #[tauri::command]
-fn investigation_observed(app: AppHandle, ok: bool) {
+fn investigation_observed(app: AppHandle, ok: bool, step: String) {
     if app.state::<LaunchState>().draft_smoke != "investigation-ui" || !draft_fixture_enabled(&app) {
         return;
     }
-    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"investigation_ui", "verified":ok}));
+    let stage = match step.as_str() {
+        "open-workspace" | "prepare" | "preview" | "select" | "restore-focus" | "reopen-identical" => step.as_str(),
+        _ => "unknown",
+    };
+    println!("PRODUCTBRAIN_DRAFT {}", serde_json::json!({"state":"investigation_ui", "verified":ok, "step":stage}));
     let _ = std::io::stdout().flush();
     stop_workspace(&app);
     app.exit(if ok {0} else {1});
