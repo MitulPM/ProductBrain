@@ -8,6 +8,7 @@ from pathlib import Path
 import secrets
 import select
 import socket
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -15,9 +16,11 @@ import unittest
 
 from engine.python.draft_api import action as draft_action
 from engine.python.evidence_api import action as evidence_action
+from engine.python.evidence_store import EvidenceStore
+from engine.python.overview_api import action as overview_action
 
 if sys.platform == "linux":
-    from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, VERSION, _read_frame, _require_peer, _send_frame
+    from engine.python.workspace_ipc import LocalPeerError, MAX_DESKTOP_FRAME, VERSION, _read_frame, _require_peer, _send_frame
 
 
 @unittest.skipUnless(sys.platform == "linux", "Linux workspace-owner IPC")
@@ -47,14 +50,18 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 key = json.loads(rendezvous.read_text(encoding="utf-8"))["desktop_key"]
                 base = {"version": VERSION, "workspace": ready["workspace"], "incarnation": ready["incarnation"]}
 
-                def invoke(operation, value):
+                def invoke(operation, value, *, mode="owner"):
                     nonce = secrets.token_hex(16)
                     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
                         stream.settimeout(4)
                         stream.connect(ready["endpoint"])
                         _require_peer(stream, child.pid)
-                        _send_frame(stream, dict(base, operation=operation, value=value, key=key, nonce=nonce),
-                                    MAX_DESKTOP_FRAME)
+                        packet = dict(base, operation=operation, value=value, nonce=nonce)
+                        if mode == "owner":
+                            packet["key"] = key
+                        elif mode == "wrong_key":
+                            packet["key"] = "0" * 32
+                        _send_frame(stream, packet, MAX_DESKTOP_FRAME)
                         reply = _read_frame(stream, MAX_DESKTOP_FRAME)
                     self.assertEqual({k: v for k, v in reply.items() if k != "value"},
                                      dict(base, operation=operation + "_result", nonce=nonce))
@@ -74,7 +81,9 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
     @contextmanager
     def direct_actions(workspace, _runtime):
         def invoke(operation, payload):
-            action = evidence_action if operation in {"add_evidence", "read_evidence"} else draft_action
+            if operation == "read_overview":
+                return overview_action(workspace, payload)
+            action = evidence_action if operation in {"add_evidence", "read_evidence", "search_evidence_attachments"} else draft_action
             return action(workspace, operation, payload)
         yield invoke
 
@@ -92,6 +101,135 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 self.skipTest("local environment denies AF_UNIX sockets; ordinary owner IPC not exercised")
             raise
         self.exercise(self.owner, owner_boundary=True)
+
+    def test_selected_attachment_search_sqlite_without_owner_process(self):
+        self.exercise_search(self.direct_actions)
+
+    def test_selected_attachment_search_requires_native_owner_and_reopens_after_restart(self):
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM):
+                pass
+        except OSError as error:
+            if error.errno in {errno.EPERM, errno.EACCES}:
+                self.skipTest("local environment denies AF_UNIX sockets; ordinary owner IPC not exercised")
+            raise
+        self.exercise_search(self.owner, owner_boundary=True)
+
+    def exercise_search(self, launch, *, owner_boundary=False):
+        operation = "search_evidence_attachments"
+        with TemporaryDirectory(prefix="pb-owner-") as directory:
+            root = Path(directory)
+            workspace, runtime = root / "workspace", root / "runtime"
+            workspace.mkdir(mode=0o700)
+            runtime.mkdir(mode=0o700)
+            evidence_path = workspace / "evidence-v1.sqlite3"
+            draft_path = workspace / "drafts-v1.sqlite3"
+            with launch(workspace, runtime) as invoke:
+                missing_scope = {"product":"0" * 32, "query":"guests",
+                                 "selections":[{"reference":"absent#text","source_id":"1" * 32}]}
+                self.assertEqual(invoke(operation, missing_scope), {"state":"missing"})
+                self.assertFalse(draft_path.exists())
+                self.assertFalse(evidence_path.exists())
+                product = invoke("read_draft", None)["record"]["product"]
+
+                def attach(contents, replaces=None):
+                    result = invoke("add_evidence", {"caption":"rules.md",
+                        "bytes":base64.b64encode(contents).decode(), "replaces":replaces})
+                    self.assertEqual(result["state"], "added")
+                    reference = result["reference"]
+                    opened = invoke("read_evidence", {"reference":reference,"start_line":None,"end_line":None})
+                    self.assertEqual(opened["state"], "passage")
+                    return {"reference":reference,"source_id":opened["passage"]["source_id"]}
+
+                old = attach(b"guest refund promise\r\n")
+                exact = "Only guests can comment on a Cafe\u0301 invitation.\r\n".encode()
+                current = attach(b"Rules\r\n" + exact + b"Guests can read\r", old["reference"])
+                other = attach(b"Overview\n" + b"Guests can comment.\n" * 13)
+                damaged = attach(b"non-matching text\n")
+
+            # Controlled fixture corruption and foreign-product data, not a
+            # write path offered by the operation being tested.
+            with sqlite3.connect(evidence_path, isolation_level=None) as db:
+                before = db.execute("SELECT source_id FROM evidence_revisions WHERE revision=?",
+                                    (damaged["reference"].split("#")[0],)).fetchone()
+                self.assertEqual(before, (damaged["source_id"],))
+                db.execute("UPDATE evidence_revisions SET content_sha='invalid' WHERE source_id=?",
+                           (damaged["source_id"],))
+                foreign_reference = EvidenceStore(db).ingest("1" * 32, "rules.md", b"Guests can comment.\n")
+                foreign_id = db.execute("SELECT source_id FROM evidence_revisions WHERE revision=?",
+                                        (foreign_reference.split("#")[0],)).fetchone()[0]
+            foreign = {"reference":foreign_reference, "source_id":foreign_id}
+            state_before = (evidence_path.read_bytes(), draft_path.read_bytes())
+            with launch(workspace, runtime) as invoke:
+                def search(query, selections, **extra):
+                    return invoke(operation, {"product":product, "query":query,
+                                              "selections":selections, **extra})
+
+                self.assertEqual(search("CAFÉ comment",[current]),
+                    {"state":"matches","hits":[{"reference":current["reference"],"source_id":current["source_id"],
+                                           "start_line":2,"end_line":2}],"truncated":False})
+                opened = invoke("read_evidence", {"reference":current["reference"],"start_line":2,"end_line":2})
+                self.assertEqual(base64.b64decode(opened["passage"]["bytes"]), exact)
+                self.assertEqual(opened["passage"]["source_id"], current["source_id"])
+                self.assertEqual(search("refund",[current]), {"state":"matches","hits":[],"truncated":False})
+                self.assertEqual(search("refund",[old])["hits"][0]["reference"], old["reference"])
+                self.assertEqual(search("guests",[current, other])["hits"][0]["reference"], current["reference"])
+                bounded = search("guests",[other])
+                self.assertEqual((len(bounded["hits"]),bounded["truncated"]), (12,True))
+                for selections, expected in [
+                    ([current,foreign],"missing"),
+                    ([current,damaged],"damaged"),
+                    ([{**current,"source_id":other["source_id"]}],"missing"),
+                    ([{**current,"reference":"latest"}],"invalid_locator"),
+                    ([current,current],"invalid_locator"),
+                    ([current]*7,"invalid"),
+                    ([],"invalid"),
+                ]:
+                    self.assertEqual(search("guests",selections), {"state":expected})
+                for query in ("", "x"*193, "_", "a\0b", " ".join(map(str,range(13)))):
+                    self.assertEqual(search(query,[current]), {"state":"invalid"})
+                self.assertEqual(search("guests",[current], product="1" * 32), {"state":"missing"})
+                self.assertEqual(search("guests",[current], root_path="/tmp"), {"state":"invalid"})
+                if owner_boundary:
+                    payload = {"product":product,"query":"guests","selections":[current]}
+                    for mode in ("no_key", "wrong_key"):
+                        with self.assertRaises((LocalPeerError, EOFError, ConnectionResetError)):
+                            invoke(operation, payload, mode=mode)
+                    self.assertEqual(search("guests",[current])["state"], "matches")
+            self.assertEqual((evidence_path.read_bytes(), draft_path.read_bytes()), state_before)
+
+    def assert_no_approved_intent(self, workspace, invoke, saved, *, owner_boundary):
+        query = {"scope": "current", "request": secrets.token_hex(16)}
+        store = workspace / "drafts-v1.sqlite3"
+        before = store.read_bytes()
+        with sqlite3.connect(store.as_uri() + "?mode=ro", uri=True) as db:
+            schema_before = db.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY name").fetchall()
+            self.assertEqual(db.execute("SELECT receipt FROM draft_revisions").fetchall(), [(saved["receipt"],)])
+        view = invoke("read_overview", query)
+        self.assertEqual(view["state"], "overview")
+        self.assertEqual(view["product"], saved["product"])
+        self.assertEqual(view["request"], query["request"])
+        self.assertEqual(view["focus"], saved["body"]["title"])  # Available for navigation only.
+        self.assertFalse(view["dimensions"]["intent"])
+        self.assertFalse(view["dimensions"]["behavior"])
+        self.assertTrue(all(
+            not row["perspectives"]["intended"]["evidence"]
+            for rows in view["dimensions"].values() for row in rows
+        ))
+        if owner_boundary:
+            # An ordinary save receipt is not a review credential. The
+            # installed fixture-only command must not admit it as policy.
+            self.assertEqual(invoke("material_review_fixture", {
+                "action": "confirm",
+                "receipt": saved["receipt"],
+                "revision": saved["revision"],
+                "selection": [saved["body"]["active_case"]],
+            }), {"state": "unavailable"})
+        self.assertEqual(store.read_bytes(), before)
+        with sqlite3.connect(store.as_uri() + "?mode=ro", uri=True) as db:
+            self.assertEqual(db.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY name").fetchall(),
+                             schema_before)
+            self.assertFalse(any(name.startswith("grouped_review_") for _, name, _ in schema_before))
 
     def exercise(self, launch, *, owner_boundary=False):
         with TemporaryDirectory(prefix="pb-owner-") as directory:
@@ -124,6 +262,7 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 replaced = attach(b"Corrected rules\n" + correction_line, original)
                 self.assertNotEqual(original, replaced)
                 self.assertEqual(invoke("read_draft", None)["record"], saved)
+                self.assert_no_approved_intent(workspace, invoke, saved, owner_boundary=owner_boundary)
 
             with launch(workspace, runtime) as invoke:
                 def read(reference, start=2, end=2):
@@ -157,3 +296,4 @@ class OrdinaryEvidenceOwner(unittest.TestCase):
                 self.assertEqual(invoke("read_draft", reload_scope), {"state": "draft", "record": saved})
                 self.assertEqual(invoke("read_draft", {**reload_scope, "draft":"0" * 32}), {"state": "unavailable"})
                 self.assertEqual(invoke("read_draft", None)["record"], saved)
+                self.assert_no_approved_intent(workspace, invoke, saved, owner_boundary=owner_boundary)

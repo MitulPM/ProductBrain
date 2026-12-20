@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft']);
-const evidenceOps=new Set(['add_evidence','read_evidence']);
+const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
@@ -29,7 +29,7 @@ if operation == 'read_attention' and data is None:
     result = read_unchecked()
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
-elif operation in ('add_evidence', 'read_evidence'):
+elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments'):
     result = evidence(root, operation, data)
 else:
     raise ValueError('Unexpected test action')
@@ -42,7 +42,9 @@ const staleReview=reloadReview||process.argv.slice(2).includes('--saved-case-sta
 const transferReview=process.argv.slice(2).includes('--saved-case-transfer');
 const previousReview=process.argv.slice(2).includes('--saved-case-previous');
 const billingReview=process.argv.slice(2).includes('--saved-case-billing');
-let afterNextEvidence;
+const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
+const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
+let afterNextEvidence, overrideNextSearch, waitForSearch;
 function engine(operation,value) {
   assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention',
     'Unexpected engine action');
@@ -69,7 +71,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  await context.exposeFunction('productbrainBrowserOwner',(command,args)=>{
+  await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
     if(command==='first_launch_rendered') return;
@@ -82,6 +84,10 @@ try{
       const between=afterNextEvidence;
       afterNextEvidence=undefined;
       between();
+    }
+    if(args.operation==='search_evidence_attachments'){
+      if(waitForSearch){const waiting=waitForSearch; waitForSearch=undefined;await waiting;}
+      if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     return answer;
   });
@@ -428,11 +434,124 @@ try{
     await page.keyboard.press('Escape');
     await focus(launch);
   }
+  if(compactWorkspace){
+    await page.setViewportSize({width:320,height:640});
+    const nav=page.getByRole('navigation',{name:'Workspace destinations'});
+    const outlet=page.locator('.pb-workspace__outlet');
+    const expectNoClipping=async()=>{
+      assert.deepEqual(await outlet.evaluate(el=>({
+        outletScroll:el.scrollHeight>el.clientHeight+1,
+        pageScroll:document.documentElement.scrollHeight>window.innerHeight,
+        horizontal:document.documentElement.scrollWidth>window.innerWidth+1,
+      })),{outletScroll:false,pageScroll:true,horizontal:false});
+    };
+    const hit=locator=>locator.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      const target=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);
+      return el===target||el.contains(target);
+    });
+    const settings=button('Settings');
+    const originalCondition = await conditionInput.inputValue();
+    const unsavedCondition = originalCondition + ' Only in the unsaved editor.';
+    await conditionInput.fill(unsavedCondition);
+    await visible(page.getByText('Unsaved changes',{exact:true}));
+    await expectNoClipping();
+    assert.equal(await page.getByLabel('Product',{exact:true}).isVisible(),false,'no redundant product picker for one available workspace');
+    await settings.focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByRole('heading',{name:'Workspace settings'}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Settings');
+    assert.equal(await hit(settings),true);
+
+    const evidence=nav.getByRole('button',{name:'Evidence',exact:true});
+    await evidence.focus();
+    await page.keyboard.press('Enter');
+    await visible(button('Open a citation or attach a file'));
+    await button('Open a citation or attach a file').click();
+    await read(original,2);
+    await visible(passage);
+    assert.equal(await passage.textContent(),priorLine);
+    await expectNoClipping();
+    const backFromReader=button('Return to evidence list');
+    await backFromReader.focus();
+    assert.equal(await hit(backFromReader),true,'focused evidence control stays visibly reachable on narrow views');
+    await page.keyboard.press('Enter');
+    await visible(button('Open a citation or attach a file'));
+    await button('Back').focus();
+    await page.keyboard.press('Enter');
+    await visible(page.getByLabel('Decision title'));
+    assert.equal(await conditionInput.inputValue(),unsavedCondition, 'navigation retained the actual unsaved edit');
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1,'navigation did not implicitly save');
+    await conditionInput.fill(originalCondition);
+  }
+  if(attachmentSearch){
+    await page.setViewportSize({width:390,height:700});
+    const fingerprint=()=>Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
+    const before=await fingerprint();
+    await openEvidence();
+    for(const reference of [original,correction]){
+      await read(reference,2);
+      await visible(passage);
+      await button('Return to evidence list').click();
+      if(reference===original)await button('Open a citation or attach a file').click();
+    }
+    const panel=page.locator('.evidence-attachment-search');
+    await panel.locator('summary').click();
+    const query=panel.getByRole('textbox',{name:'Words to find'});
+    const selectOriginal=panel.getByRole('checkbox',{name:new RegExp(original.split('#')[0])});
+    const selectCorrection=panel.getByRole('checkbox',{name:new RegExp(correction.split('#')[0])});
+    const submit=button('Find matching lines');
+    assert.equal(await selectOriginal.isChecked(),false); assert.equal(await selectCorrection.isChecked(),false);
+    await query.fill('Earlier');
+    assert.equal(await submit.getAttribute('aria-disabled'),'true','query text never selects a scope');
+    const beforeSearch=actions.length;
+    await selectCorrection.check();
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await visible(panel.getByText('No matching lines in these revisions.',{exact:true}));
+    assert.equal(actions.length,beforeSearch+1);
+    assert.equal(actions.at(-1).value.selections[0].reference,correction,'did not search known but unselected original');
+    await selectCorrection.uncheck();
+    await selectOriginal.check();
+    await submit.click();
+    const hit=button('Invitations.md · line 2');
+    await visible(hit);
+    const reply=actions.at(-1);
+    assert.equal(reply.operation,'search_evidence_attachments');
+    assert.deepEqual(Object.keys(reply.answer.hits[0]).sort(),['end_line','reference','source_id','start_line']);
+    assert.equal(await panel.locator('pre').count(),0,'no cached quote inside search results');
+    assert.equal(await panel.getByRole('button',{name:'Invitations.md · line 2'}).count(),1);
+    await hit.focus(); await page.keyboard.press('Enter');
+    await visible(passage);
+    assert.equal(await passage.textContent(),priorLine);
+    assert.equal(await page.getByLabel('Citation',{exact:true}).count(),0,'search opens bound exact reader');
+    assert.deepEqual(actions.at(-1).value,{reference:original,start_line:2,end_line:2,include_prior:true});
+    await button('Return to evidence list').click();
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Invitations.md · line 2');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+
+    overrideNextSearch=answer=>({...answer,hits:[{...answer.hits[0],source_id:'f'.repeat(32)}]});
+    await submit.click();
+    await visible(panel.getByRole('alert'));
+    assert.equal(await hit.count(),0,'foreign scope hit withheld');
+    let release;
+    waitForSearch=new Promise(done=>{release=done;});
+    await submit.click();
+    await visible(panel.getByText('Searching selected revisions…',{exact:true}));
+    await selectOriginal.uncheck();
+    await selectCorrection.check();
+    release();
+    await page.waitForFunction(()=>!document.querySelector('.evidence-attachment-search')?.textContent?.includes('Searching selected revisions'));
+    assert.equal(await hit.count(),0,'old results withheld after scope edit');
+    assert.deepEqual(await fingerprint(),before,'search and exact read leave SQLite main files byte-identical');
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
-    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(savedReview||staleReview||transferReview||previousReview||billingReview ? {
+    rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_evidence_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview ? {
       saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
       unchanged_receipt_on_review:true,...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));

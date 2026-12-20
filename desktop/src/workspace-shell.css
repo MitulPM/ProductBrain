@@ -34,10 +34,12 @@
 .pb-workspace__heading h1 { overflow-wrap: anywhere; font-size: clamp(1.2rem, 3vw, 1.8rem); }
 .pb-workspace__fixture { font-size: 0.85rem; }
 @media (max-width: 48rem) {
-  .pb-workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); block-size: 90dvh; }
-  .pb-workspace__rail { border-inline-end: 0; border-block-end: 1px solid var(--pb-border-default, var(--rule, #d9d2e1)); }
-  .pb-workspace__rail nav { display: flex; flex-wrap: wrap; }
-  .pb-workspace__outlet { padding: 0.75rem; }
+  .pb-workspace { grid-template-columns: minmax(0, 1fr); block-size: auto; }
+  .pb-workspace__rail { border-inline: 0; border-block-end: 1px solid var(--pb-border-default, var(--rule, #d9d2e1)); }
+  .pb-workspace__product[data-single='true'] { display: none; }
+  .pb-workspace__rail nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pb-workspace__rail nav button { padding-inline: .25rem; }
+  .pb-workspace__outlet { overflow: visible; padding: 0.75rem; }
 }
 
 .pb-workspace__rail button:not([aria-current='page']), .pb-workspace__heading button {

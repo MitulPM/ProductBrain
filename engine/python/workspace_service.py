@@ -285,7 +285,7 @@ def run(stream=None, report=None):
                                 "principal": payload["principal"], "reference": payload["reference"],
                             }, fixture_expiry=True)
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
-                    action = evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
+                    action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments"} else draft_action
                     return action(workspace_root, name, payload)
 
                 _report(report, state="owned", workspace=identity.workspace,
