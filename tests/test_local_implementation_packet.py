@@ -11,6 +11,7 @@ from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_implementation_packet import preview_implementation_packet as preview
 from engine.python.local_pasted_proposal import pasted_proposal, review_pasted_proposal
+from engine.python.local_recipient_assignment import BoundRecipient, resolve_assignment_scope
 
 
 class ImplementationPacketTests(TestCase):
@@ -78,6 +79,20 @@ class ImplementationPacketTests(TestCase):
             self.assertEqual(verified["packet"]["checks"],{"state":"reviewed","receipt":typed["check_receipt"],
                    "expected_comment":True,"expected_seats":10})
             self.assertNotEqual(verified["packet_digest"],initial["packet_digest"])
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                recipient=BoundRecipient("a"*32,"b"*64,frozenset({"deliver-reviewed-packet"}))
+                chosen=resolve_assignment_scope(owner,drafts,selected,verified["packet_digest"],recipient,
+                                                "deliver-reviewed-packet")
+                self.assertEqual(chosen.approval_receipt,approved["receipt"])
+                self.assertEqual(chosen.draft_receipt,saved["receipt"])
+                self.assertEqual(chosen.project_fingerprint,recipient.project_fingerprint)
+                self.assertIsNone(resolve_assignment_scope(owner,drafts,selected,initial["packet_digest"],recipient,
+                                                           "deliver-reviewed-packet"))
+                self.assertIsNone(resolve_assignment_scope(owner,drafts,selected,verified["packet_digest"],recipient,
+                                                           "stage-proposal"))
+                self.assertIsNone(resolve_assignment_scope(owner,drafts,selected,verified["packet_digest"],
+                                                           {"project":"b"*64},"deliver-reviewed-packet"))
+
             for change in ({"baseline_version":2},{"baseline_receipt":"e"*32},
                   {"check_receipt":"e"*32},{"product":"e"*32},{"case_id":"e"*32},
                   {"citation":{**selected["citation"],"start_line":1}},{"transfer_allowed":True}):
@@ -87,6 +102,9 @@ class ImplementationPacketTests(TestCase):
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 corrected=EvidenceStore(db).ingest(product,"Invitations.md",b"Corrected evidence.\n",ref)
             self.assertEqual(preview(owner,selected),{"state":"unavailable"})
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
+                self.assertIsNone(resolve_assignment_scope(owner,drafts,selected,verified["packet_digest"],recipient,
+                                                           "deliver-reviewed-packet"))
 
             whole={"reference":corrected,"start_line":None,"end_line":None}
             whole_data={**data,"locators":[whole]}

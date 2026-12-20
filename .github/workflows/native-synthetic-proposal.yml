@@ -1,0 +1,39 @@
+name: Offline native synthetic proposal qualification
+on:
+  pull_request:
+    branches: [develop]
+permissions:
+  contents: read
+jobs:
+  native-synthetic-proposal:
+    if: >-
+      github.event_name == 'pull_request' && github.head_ref == 'test/native-typed-proposal'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify source boundary and fixture wire
+        run: |
+          python -m unittest discover -s tests -p test_local_recipient_assignment.py
+          python -m unittest discover -s tests -p test_local_implementation_packet.py
+          python -m unittest discover -s tests -p test_codex_proposal_fixture_wire.py
+      - name: Qualify with pinned offline Codex app-server
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/pb-native-typed-proposal"
+          npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          if ! command -v bwrap >/dev/null; then sudo apt-get install -y --no-install-recommends bubblewrap; fi
+          parent="$(readlink /proc/self/ns/net)"
+          sudo unshare --net -- sudo -u "$USER" env PATH="$PATH" GITHUB_ACTIONS=true \
+            PB_TEST_TYPED_PROPOSAL_NATIVE=1 PB_PARENT_NET="$parent" \
+            "$(command -v python)" scripts/smoke_linux_codex_typed_proposal.py "$native" | tee "$RUNNER_TEMP/typed-proposal.log"
+          grep -qx PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_TRANSPORT_PASS "$RUNNER_TEMP/typed-proposal.log"
