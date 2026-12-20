@@ -275,7 +275,7 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                 }
                 // The disposable CI driver kills this real native process
                 // after the flushed durability marker, not an ordinary user app.
-                if !matches!(scenario, "continuity-cut" | "cli-hold" | "mcp-hold") || result.is_err() {
+                if !matches!(scenario, "continuity-cut" | "cli-hold" | "mcp-hold" | "mcp-host-hold") || result.is_err() {
                     stop_workspace(&handle);
                     handle.exit(if result.is_ok() { 0 } else { 1 });
                 }
@@ -825,8 +825,8 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
     if phase.phase != "owned" {
         return Err("The fixture needs its own workspace.");
     }
-    if matches!(scenario, "cli-hold" | "mcp-hold") {
-        let principal = if scenario == "mcp-hold" { "productbrain-mcp-v1" } else { "productbrain-cli-v1" };
+    if matches!(scenario, "cli-hold" | "mcp-hold" | "mcp-host-hold") {
+        let principal = if scenario == "cli-hold" { "productbrain-cli-v1" } else { "productbrain-mcp-v1" };
         let source = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
             "caption":"CLI policy.md","replaces":null,
             "bytes":"RXhpc3RpbmcgcGFpZCBlZGl0b3JzIHJldGFpbiBlZGl0IHJpZ2h0cy4NCg=="
@@ -839,6 +839,27 @@ fn run_draft_fixture(app: &AppHandle, scenario: &str) -> Result<serde_json::Valu
             return Err("The disposable CLI grant was not issued.");
         }
         // The CI driver consumes this through a private pipe and never logs it.
+        if scenario == "mcp-host-hold" {
+            let second = draft_request(app, DraftOperation::AddEvidence, Some(serde_json::json!({
+                "caption":"Second host control.md","replaces":null,
+                "bytes":"R3Vlc3QgY29tbWVudHMgbXVzdCBub3QgY3JlYXRlIGEgcGFpZCBzZWF0Lg0K"
+            })))?;
+            let second_ref = second.get("reference").and_then(|s|s.as_str()).ok_or("No second host fixture reference.")?;
+            let second_grant = draft_request(app, DraftOperation::IssueEvidenceGrant, Some(serde_json::json!({
+                "principal":principal,"reference":second_ref,
+            })))?;
+            let expires = draft_request(app, DraftOperation::IssueEvidenceGrant, Some(serde_json::json!({
+                "principal":principal,"reference":reference,"fixture_expiry":true,
+            })))?;
+            if [&second_grant, &expires].iter().any(|lease| lease.get("state").and_then(|value| value.as_str()) != Some("issued")) {
+                return Err("The additional disposable host leases were not issued.");
+            }
+            return Ok(serde_json::json!({"state":"mcp_host_ready",
+                "reference":reference,"token":grant.get("token"),
+                "second_reference":second_ref,"second_token":second_grant.get("token"),
+                "expired_token":expires.get("token"),"expires":expires.get("expires"),
+            }));
+        }
         let state = if scenario == "mcp-hold" { "mcp_ready" } else { "cli_ready" };
         return Ok(serde_json::json!({"state":state,"reference":reference,"token":grant.get("token")}));
     }
@@ -1129,6 +1150,7 @@ fn main() {
         "--draft-smoke-operations" => Some("operations"),
         "--draft-smoke-cli-hold" => Some("cli-hold"),
         "--draft-smoke-mcp-hold" => Some("mcp-hold"),
+        "--draft-smoke-mcp-host-hold" => Some("mcp-host-hold"),
         "--draft-smoke-continuity-cut" => Some("continuity-cut"),
         "--draft-smoke-continuity-reopen" => Some("continuity-reopen"),
         "--draft-smoke-relations" => Some("relations"),

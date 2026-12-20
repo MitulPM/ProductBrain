@@ -31,5 +31,30 @@ class AuthorityTests(unittest.TestCase):
             self.assertNotIn(grant["token"], "\n".join(db.iterdump()))
 
 
+    def test_short_fixture_lease_expires_without_changing_normal_owner_contract(self):
+        with tempfile.TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+            draft(directory, "read_draft", None)
+            source = evidence(directory, "add_evidence",
+                              {"caption": "scope.md", "bytes": "YS0xDQo=", "replaces": None})
+            ref = source["reference"]
+            clock = [100]
+            authority = LocalAuthority(Path(directory), "active", db, lambda: clock[0])
+            scoped = {"principal": "productbrain-mcp-v1", "reference": ref}
+            op = "issue_evidence_grant"
+            self.assertEqual(authority.owner_action(op, {**scoped, "fixture_expiry": True}),
+                             {"state": "unavailable"})
+            expired = authority.owner_action(op, scoped, fixture_expiry=True)
+            normal = authority.owner_action(op, scoped)
+            self.assertEqual((expired["expires"], normal["expires"]), (101, 1000))
+            request = {"version": 1, "operation": "context.read", "id": "fixture", "args": {"reference": ref}}
+            def authorize(grant):
+                return authority.mcp_read({"request": request, "grant": grant["token"]})
+            self.assertTrue(authorize(expired)["ok"])
+            clock[0] = 101
+            self.assertFalse(authorize(expired)["ok"])
+            self.assertEqual(authorize(normal)["result"]["quote"], "a-1\r\n")
+
+
+
 if __name__ == "__main__":
     unittest.main()

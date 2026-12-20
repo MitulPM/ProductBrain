@@ -6,7 +6,7 @@ from pathlib import Path
 import select
 import subprocess
 import tempfile
-from time import monotonic
+from time import monotonic, sleep, time
 
 from smoke_linux_workspace import report as owner_report
 
@@ -110,6 +110,19 @@ def start_thread(request, project):
     return response["result"]["thread"]["id"]
 
 
+def write_lease(path, token):
+    assert isinstance(token, str) and len(token) == 64
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+        stream.write(token)
+
+
+def host_read(call, thread, reference):
+    return call("mcpServer/tool/call", {
+        "threadId": thread, "server": "productbrain", "tool": TOOL,
+        "arguments": {"reference": reference},
+    })["result"]
+
+
 def run(app, root, executable):
     binary = Path(app).resolve(strict=True)
     host = Path(executable).absolute()
@@ -130,15 +143,18 @@ def run(app, root, executable):
         )
         settings.write_text(user_settings)
         lease = base / "lease"
-        with subprocess.Popen([str(binary), "--draft-smoke-mcp-hold"], stdout=subprocess.PIPE, bufsize=0) as owner:
+        second_lease = base / "second-lease"
+        expired_lease = base / "expired-lease"
+        with subprocess.Popen([str(binary), "--draft-smoke-mcp-host-hold"], stdout=subprocess.PIPE, bufsize=0) as owner:
             try:
                 report = owner_report(owner, b"PRODUCTBRAIN_DRAFT ")
-                assert report.get("state") == "mcp_ready"
+                assert report.get("state") == "mcp_host_ready"
                 ref = report["reference"]
-                token = report["token"]
-                assert isinstance(token, str) and len(token) == 64
-                with os.fdopen(os.open(lease, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
-                    stream.write(token)
+                second_ref = report["second_reference"]
+                assert second_ref != ref
+                write_lease(lease, report["token"])
+                write_lease(second_lease, report["second_token"])
+                write_lease(expired_lease, report["expired_token"])
                 preview = subprocess.run([binary, "skill", "preview", "codex", project],
                                          capture_output=True, check=True, timeout=20)
                 confirmation = json.loads(preview.stdout)["confirmation"]
@@ -148,7 +164,7 @@ def run(app, root, executable):
                 directory.mkdir(mode=0o700)
                 binding = directory / "config.toml"
                 content = connector(project, binary, lease, root, runtime)
-                assert token not in content
+                assert all(report[name] not in content for name in ("token", "second_token", "expired_token"))
                 binding.write_text(content)
                 try:
                     with codex(host, profile, project) as (call, version):
@@ -160,22 +176,39 @@ def run(app, root, executable):
                         thread = start_thread(call, project)
                         assert selected_tools(call, thread) == {TOOL}
 
-                        def read(reference):
-                            return call("mcpServer/tool/call", {
-                                "threadId": thread, "server": "productbrain", "tool": TOOL,
-                                "arguments": {"reference": reference},
-                            })["result"]
-
-                        original = read(ref)
+                        original = host_read(call, thread, ref)
                         assert original["structuredContent"] == {
                             "reference": ref, "quote": "Existing paid editors retain edit rights.\r\n"}
-                        assert read("other#text").get("isError") is True
+                        assert host_read(call, thread, second_ref).get("isError") is True
+                        assert host_read(call, thread, "other#text").get("isError") is True
                         refused = call("mcpServer/tool/call", {
                             "threadId": thread, "server": "productbrain", "tool": "decision_confirm",
                             "arguments": {"approval": True},
                         })
                         assert "error" in refused or refused.get("result", {}).get("isError") is True
-                        assert read(ref) == original and owner.poll() is None
+                        assert host_read(call, thread, ref) == original and owner.poll() is None
+                    binding.write_text(connector(project, binary, second_lease, root, runtime))
+                    with codex(host, profile, project) as (call, _):
+                        thread = start_thread(call, project)
+                        assert host_read(call, thread, second_ref)["structuredContent"] == {
+                            "reference": second_ref, "quote": "Guest comments must not create a paid seat.\r\n"}
+                        assert host_read(call, thread, ref).get("isError") is True
+                    delay = report["expires"] - time()
+                    assert delay <= 2, "Fixture lease was not constrained to expire."
+                    if delay > 0:
+                        sleep(delay + 0.05)
+                    binding.write_text(connector(project, binary, expired_lease, root, runtime))
+                    with codex(host, profile, project) as (call, _):
+                        thread = start_thread(call, project)
+                        assert selected_tools(call, thread) == {TOOL}
+                        denied = host_read(call, thread, ref)
+                        assert denied.get("isError") is True and "structuredContent" not in denied
+                    # Reopen with the separately valid owner-issued lease. No
+                    # widening, automatic renewal, or reinterpretation of expiry.
+                    binding.write_text(content)
+                    with codex(host, profile, project) as (call, _):
+                        thread = start_thread(call, project)
+                        assert host_read(call, thread, ref) == original and owner.poll() is None
                     with codex(host, profile, wrong) as (call, _):
                         wrong_thread = start_thread(call, wrong)
                         assert selected_tools(call, wrong_thread) == set()
@@ -192,9 +225,9 @@ def run(app, root, executable):
                     thread = start_thread(call, project)
                     assert selected_tools(call, thread) == set()
                 assert settings.read_text() == user_settings
-                print(f"Installed Codex host {version}: actual skill inventory, scoped exact read and replay, "
-                      "crossed reference and forged owner action refused; separate project and missing binary "
-                      "have no tool; fixture removed and settings preserved. No model turn.")
+                print(f"Installed Codex host {version}: two independently scoped exact reads, crossed reference "
+                      "and forged owner action refused; expired lease refused, owner-issued access restored the "
+                      "same quote; separate project and missing binary have no tool; settings preserved. No model turn.")
             finally:
                 if owner.poll() is None:
                     owner.kill()

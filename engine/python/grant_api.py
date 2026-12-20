@@ -48,7 +48,7 @@ class LocalAuthority:
             raise Denied()
         return response["passage"]
 
-    def owner_action(self, name, value):
+    def owner_action(self, name, value, *, fixture_expiry=False):
         try:
             if not isinstance(value, dict):
                 raise Denied()
@@ -56,7 +56,7 @@ class LocalAuthority:
                 product = self._active_product()
                 self._fetch(product, value["reference"])
                 grant = self._grants.issue(self._owner, value["principal"], product,
-                                           value["reference"], READ_FIELDS, 900)
+                                           value["reference"], READ_FIELDS, 1 if fixture_expiry else 900)
                 return {"state": "issued", "product": product, **grant}
             if name == "revoke_evidence_grant" and value.keys() == {"id"}:
                 self._grants.revoke(self._owner, value["id"])

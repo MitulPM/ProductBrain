@@ -243,6 +243,15 @@ def run(stream=None, report=None):
                     if name == "job_fixture":
                         return job_fixture(workspace_root, payload) if is_fixture else {"state": "unavailable"}
                     if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
+                        # Only the existing disposable workspace marker permits a
+                        # shorter test lease. The public CLI/MCP cannot issue any lease.
+                        if (authority and is_fixture and name == "issue_evidence_grant"
+                                and isinstance(payload, dict)
+                                and payload.keys() == {"principal", "reference", "fixture_expiry"}
+                                and payload["fixture_expiry"] is True):
+                            return authority.owner_action(name, {
+                                "principal": payload["principal"], "reference": payload["reference"],
+                            }, fixture_expiry=True)
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
                     action = evidence_action if name in {"add_evidence", "read_evidence"} else draft_action
                     return action(workspace_root, name, payload)
