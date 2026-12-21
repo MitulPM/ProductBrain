@@ -2,6 +2,7 @@ import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './implementation-packet-preview.css';
+import {EvidenceReader} from './evidence';
 import {PastedOutcomeReview} from './pasted-outcome-review';
 
 type Citation={reference:string;start_line:number|null;end_line:number|null};
@@ -29,10 +30,14 @@ function BoundaryText({title,value,unknown,none}:{title:string;value:Boundary;un
     value.state==='none'?none:unknown}</dd></div>;
 }
 
-export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:ImplementationPacketSelection;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
+export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:ImplementationPacketSelection;onClose:(refresh?:boolean)=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<{reply:Reply;key:string}|'pending'|'unavailable'>('pending');
   const [paste,setPaste]=useState<string>();
+  const [citationOpen,setCitationOpen]=useState<string>();
+  const [citationFailed,setCitationFailed]=useState<string>();
+  const citationButton=useRef<HTMLButtonElement>(null),returnFromCitation=useRef(false),citationEpoch=useRef(0);
+  useLayoutEffect(()=>()=>{citationEpoch.current++;},[]);
   const pasteButton=useRef<HTMLButtonElement>(null),returnFromPaste=useRef(false);
   const selectionKey=JSON.stringify(selection);
   const reply=typeof state!=='string'&&state.key===selectionKey?state.reply:undefined;
@@ -40,26 +45,49 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
   useLayoutEffect(()=>{
     if(!paste&&returnFromPaste.current){returnFromPaste.current=false;(pasteButton.current??heading.current)?.focus();}
   },[paste]);
+  useLayoutEffect(()=>{
+    if(!citationOpen&&returnFromCitation.current){returnFromCitation.current=false;(citationButton.current??heading.current)?.focus();}
+  },[citationOpen]);
   const [details,setDetails]=useState(false);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   useEffect(()=>{
     let active=true;
-    setState('pending');setDetails(false);setPaste(undefined);
+    setState('pending');setDetails(false);setPaste(undefined);setCitationOpen(undefined);setCitationFailed(undefined);citationEpoch.current++;
     void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection}).then(value=>{
       if(active)setState(value?.state==='implementation_packet'&&matches(value,selection)?{reply:value,key:selectionKey}:'unavailable');
     }).catch(()=>{if(active)setState('unavailable');});
     return ()=>{active=false;};
   },[selectionKey]);
+  const closeCitation=()=>{citationEpoch.current++;returnFromCitation.current=true;setCitationOpen(undefined);};
+  if(citationOpen&&packet&&reply&&citationOpen===reply.packet_digest) {
+    const exact={reference:packet.citation.reference,startLine:packet.citation.start_line??undefined,
+      endLine:packet.citation.end_line??undefined};
+    return <div onKeyDown={event=>{
+      if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();closeCitation();}
+    }}><EvidenceReader key={selectionKey} citation={exact} readOnly returnLabel="Back to implementation packet"
+      onClose={closeCitation} confirmExact={async()=>{
+        const epoch=citationEpoch.current;
+        let valid=false;
+        try {
+          const current=await invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection});
+          valid=current?.state==='implementation_packet'&&matches(current,selection)&&current.packet_digest===citationOpen;
+        } catch { /* fail closed */ }
+        if(epoch!==citationEpoch.current)return false;
+        if(!valid)setCitationFailed(citationOpen);
+        return valid;
+      }} /></div>;
+  }
+  const exitPacket=()=>onClose(citationFailed!==undefined);
   if(paste&&packet&&reply&&paste===reply.packet_digest)return <PastedOutcomeReview onUsePastedOutcome={onUsePastedOutcome} key={selectionKey} name={name}
     selection={{packet:selection,packet_digest:reply.packet_digest}} onClose={()=>{returnFromPaste.current=true;setPaste(undefined);}}/>;
   return <section aria-labelledby={id} className="implementation-packet" onKeyDown={event=>{
-    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}
+    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();exitPacket();}
   }}>
     <header className="implementation-packet__heading">
       <h4 id={id} ref={heading} tabIndex={-1}>Implementation packet</h4><p>{name}</p>
     </header>
     {!packet&&state!=='unavailable'?<p role="status">Checking the approval and exact citation…</p>:
-      !packet?<p role="status">This selection no longer matches the current approved case and citation. Close the preview and reopen the comparison.</p>:<>
+      !packet||citationFailed===reply?.packet_digest?<p role="status">This selection no longer matches the current approved case and citation. Close the preview and reopen the comparison.</p>:<>
       <p className="implementation-packet__notice">Local preview · Approved baseline {packet.decision.version}. The saved proposal is not included. Nothing was sent.</p>
       <h5>What to implement</h5><p className="implementation-packet__outcome">{packet.outcome}</p>
       <dl className="implementation-packet__facts">
@@ -74,6 +102,8 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
         <div><dt>Guest comment</dt><dd>{packet.checks.expected_comment?'Persists after the change':'Does not persist after the change'}</dd></div>
         <div><dt>Paid seats</dt><dd>{packet.checks.expected_seats}</dd></div>
       </dl>:<p>No single reviewed set of build checks is available. Do not infer one.</p>}
+      <button className="quiet" type="button" ref={citationButton}
+        onClick={()=>setCitationOpen(reply.packet_digest)}>Open exact citation</button>
       <button className="quiet" type="button" aria-expanded={details} aria-controls={id+'-details'}
         onClick={()=>setDetails(value=>!value)}>{details?'Hide':'Show'} citation and receipts</button>
       <dl hidden={!details} id={id+'-details'} className="implementation-packet__facts">
@@ -86,6 +116,6 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
       <button className="quiet" type="button" ref={pasteButton}
         onClick={()=>setPaste(reply.packet_digest)}>Review pasted wording</button>
     </>}
-    <button className="quiet" type="button" onClick={onClose}>Close implementation packet</button>
+    <button className="quiet" type="button" onClick={exitPacket}>Close implementation packet</button>
   </section>;
 }

@@ -42,7 +42,8 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
-  useLayoutEffect(()=>{if(!openPacket&&returnToOpener.current){returnToOpener.current=false;packetOpener.current?.focus();}},[openPacket]);
+  const [refresh,setRefresh]=useState(0);
+  useLayoutEffect(()=>{if(!openPacket&&returnToOpener.current){returnToOpener.current=false;(packetOpener.current??heading.current)?.focus();}},[openPacket]);
   const [state,setState]=useState<Projection|'pending'|'unavailable'|'needs_review'>('pending');
   useEffect(()=>{
     let active=true;
@@ -54,12 +55,16 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
         result.draft.revision===scope.revision&&result.outcomes.length===1&&result.coverage==='partial'?result:'unavailable');
     }).catch(()=>{if(active)setState('unavailable');});
     return ()=>{active=false;};
-  },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt]);
+  },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
       baseline_version:state.accepted.version,citation,check_receipt:null}}
-    onClose={()=>{returnToOpener.current=true;setOpenPacket(false);}}/>;
+    onClose={reload=>{
+      if(reload){setState('pending');setRefresh(value=>value+1);}
+      returnToOpener.current=true;setOpenPacket(false);
+    }}/>;
+
   return <section className="approved-diff" aria-labelledby={id} onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onClose();}
   }}>
