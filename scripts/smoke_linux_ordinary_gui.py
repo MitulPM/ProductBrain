@@ -580,6 +580,33 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
         open_review()
+        # Settings hides the actual mounted review. Verify it does not restore
+        # its cached passage or silently let a fresh owner read stand in for it.
+        ui.activate(process,window,keyboard,"Settings")
+        ui.wait(process,lambda:text_node("Workspace settings",{"heading"}),
+                "Settings did not open from the saved-case review.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:ui.button(window,"Read case and citation",enabled=True),
+                "Returning from Settings did not preserve an explicitly readable selection.")
+        if text_node("What the source says",{"heading"}) is not None:
+            raise Failed("Returning from Settings displayed the cached passage.")
+        citation_field=ui.wait(process,lambda:ui.field(window,"Exact citation"),
+                               "The preserved exact citation field is unavailable.")
+        if ui.value(citation_field)!=reference:
+            raise Failed("Returning from Settings changed the selected citation.")
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),
+                "Explicit review did not reopen the reviewed source.")
+        ui.wait(process,lambda:investigation_text("Next invitations can comment without a new paid seat.\nPaid editors keep existing access.")
+                or (investigation_text("Next invitations can comment without a new paid seat.")
+                    and investigation_text("Paid editors keep existing access.")),
+                "Fresh review did not expose the original exact wording.")
+        from engine.python.draft_api import action as draft_read
+        received=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
+            raise Failed("Returning to the saved-case review changed the saved case or receipt.")
+        print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
             select_item("What is recorded: "+label,steps)

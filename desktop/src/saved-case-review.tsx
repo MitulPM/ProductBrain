@@ -200,6 +200,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
+    // Keep the user's explicit selection, not a previously disclosed passage.
+    // Returning to this mounted review requires a new scoped case/citation read.
+    setPreview(undefined);setPrevious(undefined);setPreviousNotice('');
     request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
