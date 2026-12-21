@@ -42,6 +42,15 @@ if operation == 'seed_retained_test_row':
     from engine.python.evidence_store import EvidenceStore
     with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection:
         result = EvidenceStore(connection).retain_selected_snapshot(data['product'],'9'*64,'Retained review note',b'Exact retained evidence.')
+elif operation == 'change_retained_test_bytes':
+    import sqlite3
+    from pathlib import Path
+    from contextlib import closing
+    with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection, connection:
+        result = connection.execute(
+            'UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?',
+            (data['bytes'].encode('ascii'),data['product'],data['reference'].removesuffix('#text'))
+        ).rowcount
 elif operation == 'read_attention' and data is None:
     result = read_unchecked()
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
@@ -87,7 +96,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -292,13 +301,42 @@ try{
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
   assert.ok(saved.receipt);
-  if(process.argv.includes('--retained-evidence-reentry')){
-    engine('seed_retained_test_row',{product:saved.product});
+  if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){
+    const retainedReference=engine('seed_retained_test_row',{product:saved.product});
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     const evidence=nav.getByRole('button',{name:'Evidence',exact:true});
     const product=nav.getByRole('button',{name:'Product',exact:true});
     const retained=page.getByRole('button',{name:'Retained review note',exact:true});
     await evidence.press('Enter');await visible(retained);
+    if(process.argv.includes('--evidence-hidden-refresh')){
+      let started,finish;
+      const request=new Promise(resolve=>{started=resolve;});
+      holdRetained=()=>new Promise(resolve=>{finish=resolve;started();});
+      await button('Refresh sources').press('Enter');await request;
+      await visible(page.getByText('Refreshing source list…',{exact:true}));
+      await product.press('Enter');await evidence.press('Enter');await visible(retained);
+      await retained.press('Enter');
+      const quote=page.getByText('Exact retained evidence.',{exact:true});
+      await visible(quote);
+      finish({state:'unavailable',drainRetainedTestReply:true});
+      await page.waitForFunction(()=>window.retainedTestReplyDrained===true);
+      assert.equal(await quote.isVisible(),true,'previous-visit refresh must not close the current reader');
+      assert.equal(await page.getByText(/Couldn’t refresh sources|Couldn’t load the evidence list/).count(),0);
+      // Current-visit authority loss is intentionally different: corrupt only
+      // this disposable revision's bytes so the real exact read fails integrity.
+      const retainedBytes=bytes=>engine('change_retained_test_bytes',{product:saved.product,reference:retainedReference,bytes});
+      assert.equal(retainedBytes('Damaged retained evidence.'),1);
+      const refreshStart=actions.length;
+      await button('Refresh sources').press('Enter');
+      await visible(page.getByText(/Evidence access is no longer available in this view/));
+      assert.equal(await quote.count(),0,'a current-visit damaged read must withdraw the prior quote');
+      assert.equal(await retained.count(),0,'locked evidence cannot be reopened from the old list');
+      assert.equal(actions.slice(refreshStart).find(row=>row.operation==='read_evidence')?.answer.state,'damaged');
+      assert.equal(retainedBytes('Exact retained evidence.'),1);
+      await button('Refresh sources').press('Enter');
+      await visible(retained);
+    }else{
+
     await product.press('Enter');
     let started,finish;
     const request=new Promise(resolve=>{started=resolve;});
@@ -320,6 +358,7 @@ try{
     assert.equal(await retained.count(),1);
     assert.equal(await page.getByText('Kept sources couldn’t be checked.',{exact:true}).count(),0);
 
+    }
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
     await button('Open decision draft').click();
   }

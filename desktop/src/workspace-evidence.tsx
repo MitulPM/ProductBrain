@@ -96,7 +96,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
     unique.set(reference,{reference,source_id,caption,prior});
   const sources=[...unique.values()].sort((a,b)=>a.reference.localeCompare(b.reference));
   const snapshot=useMemo(()=>toSnapshot(visit,retained?.rows??[],lastChecked),[visit,retained,lastChecked]);
-  return <EvidenceLibrary authorityKey={product} snapshot={snapshot}
+  return <EvidenceLibrary authorityKey={product} visible={visible} snapshot={snapshot}
     scopeLabel={retainedUnavailable?'Kept sources couldn’t be checked.':!retained?'Checking kept sources…':retained.partial?
       'Showing part of the kept evidence, plus sources opened during this visit.':
       'Sources kept from discovery and sources opened during this visit.'}
