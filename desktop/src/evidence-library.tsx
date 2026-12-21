@@ -14,6 +14,7 @@ export type EvidenceLibraryProps = {
   // Rotate on workspace, product, or authority changes. Do not pass a grant token.
   authorityKey: string;
   snapshot?: EvidenceSnapshot;
+  visible?: boolean;
   refresh?: (signal: AbortSignal) => Promise<RefreshResult>;
   initialCitation?: EvidenceLocator;
   renderAttachmentSearch?: (props:{openExact:(target:EvidenceLocator,sourceId:string,opener:HTMLElement)=>void;readerPinned:boolean})=>React.ReactNode;
@@ -29,7 +30,7 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
   return <LibraryWithinAuthority key={JSON.stringify([props.authorityKey, launch])} {...props} />;
 }
 
-function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
+function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
   const [staged, setStaged] = useState<EvidenceFilters | null>(null);
@@ -51,6 +52,12 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
   const opener = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
   useEffect(() => () => request.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (visible || !request.current) return;
+    request.current.abort();
+    request.current = null;
+    setRefreshState(state => state === 'pending' ? 'idle' : state);
+  }, [visible]);
   useLayoutEffect(() => { if (staged) filterInput.current?.focus(); }, [Boolean(staged)]);
   useLayoutEffect(() => {
     if (!readerOpen && restoreFocus.current) {
@@ -99,7 +106,7 @@ function LibraryWithinAuthority({ snapshot, refresh, initialCitation, onOpenCase
   }
 
   async function refreshSnapshot() {
-    if (!refresh || request.current) return;
+    if (!visible || !refresh || request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setRefreshState('pending');
