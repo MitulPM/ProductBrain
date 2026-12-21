@@ -597,10 +597,24 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Read case and citation")
         ui.wait(process,lambda:text_node("What the source says",{"heading"}),
                 "Explicit review did not reopen the reviewed source.")
-        ui.wait(process,lambda:investigation_text("Next invitations can comment without a new paid seat.\nPaid editors keep existing access.")
-                or (investigation_text("Next invitations can comment without a new paid seat.")
-                    and investigation_text("Paid editors keep existing access.")),
-                "Fresh review did not expose the original exact wording.")
+        # WebKit exposes preformatted content as focusable text or static
+        # children, not a paragraph. Require the real named quotation region.
+        label="Current cited source text"
+        def current_quote():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)==label and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        quote=ui.tab_to(process,window,keyboard,current_quote,label,required=True)
+        def words(node):
+            try:
+                return " ".join(ui.value(node).split())
+            except Unsupported:
+                return ui.label(node)
+        expected=" ".join(raw.decode("ascii").split())
+        leaves=(words(node) for node in ui.nodes(quote) if node!=quote and
+                node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+            raise Failed("The focused review quotation did not expose the exact source wording.")
         from engine.python.draft_api import action as draft_read
         received=draft_read(workspace,"read_draft",{
             **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
