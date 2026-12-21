@@ -628,6 +628,42 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Show citation and receipts")
             require_text(visible)
             require_text(reference,f"{reference} · Whole source")
+            ui.activate(process,window,keyboard,"Open exact citation")
+            ui.wait(process,lambda:text_node("Owner review.txt",{"heading"}),
+                    "Packet did not reopen its exact source.")
+            # WebKit exposes preformatted text as a focusable region with
+            # a text interface or static leaves rather than a paragraph.
+            quote_label="Cited source text"
+            def quote_region():
+                root=doc()
+                if root is None:
+                    return None
+                return next((node for node in ui.nodes(root) if ui.label(node)==quote_label and
+                             ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None)
+            quote=ui.tab_to(process,window,keyboard,quote_region,quote_label,required=True)
+            def words(node):
+                try:
+                    return " ".join(ui.value(node).split())
+                except Unsupported:
+                    return ui.label(node)
+            expected=" ".join(raw.decode("ascii").split())
+            leaves=(words(node) for node in ui.nodes(quote) if node!=quote and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            if words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+                raise Failed("The focused packet citation did not expose the exact source wording.")
+            if ui.button(window,"Compare with previous revision") is not None:
+                raise Failed("Packet citation offered a different evidence revision.")
+            keyboard.key("Escape")
+            def restore_citation():
+                node=ui.button(window,"Open exact citation",enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,restore_citation,"Closing the citation did not restore the exact packet opener.")
+            print("PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS",flush=True)
+
             if expected_check is not None:
                 require_text(expected_check)
             keyboard.key("Escape")

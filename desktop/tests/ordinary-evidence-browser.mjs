@@ -1061,6 +1061,17 @@ try{
     assert.equal(packetRead.answer.packet.transfer_allowed,false);
     assert.equal(packetRead.answer.packet.decision.receipt,result.answer.receipt);
     assert.equal(packetRead.answer.packet.checks.receipt,recorded.answer.check_receipt);
+    assert.equal(JSON.stringify(packetRead.answer.packet).includes('Corrected rules'),false);
+    await button('Open exact citation').press('Enter');
+    const cited=page.getByRole('region',{name:'Read the original evidence',exact:true});
+    await visible(cited.locator('pre'));
+    assert.equal(await cited.locator('pre').textContent(),'Corrected rules\n'+changed);
+    assert.equal(await cited.getByRole('button',{name:/compare|pin|attach/i}).count(),0);
+    assert.equal(await packet.count(),0);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open exact citation');
+    assert.equal(await button('Hide citation and receipts').count(),1);
+
     assert.equal(engine('preview_implementation_packet',{...packetRead.value,
       citation:{reference:original,start_line:null,end_line:null}}).state,'unavailable');
     const localPacketCapture=process.env.PB_BROWSER_PACKET_CAPTURE_DIR;
@@ -1084,10 +1095,21 @@ try{
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
     assert.equal(engine('read_baseline',{product:saved.product,case_id:saved.body.cases[0].id,
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
-    const revisedSource=engine('add_evidence',{caption:'Invitations.md',
-      bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
-    assert.equal(revisedSource.state,'added');
     await button('Compare with approved baseline').press('Enter');
+    await previewPacket.press('Enter');
+    afterNextEvidence=()=>{
+      const revisedSource=engine('add_evidence',{caption:'Invitations.md',
+        bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
+      assert.equal(revisedSource.state,'added');
+    };
+    await button('Open exact citation').press('Enter');
+    await visible(cited.getByRole('alert'));
+    assert.equal(await cited.locator('pre').count(),0,'prior bytes withheld after exact reply but before display');
+    await page.keyboard.press('Escape');
+    await visible(packet.getByRole('status'));
+    assert.equal(await button('Review pasted wording').count(),0,'invalidated packet cannot start another action');
+    assert.equal(await packet.getByRole('heading').evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Escape');
     await visible(diff.getByText('The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.',{exact:true}));
     assert.equal(await previewPacket.count(),0);
     assert.equal(await diff.getByText('Guest comments without a paid editor seat.',{exact:true}).count(),0);
