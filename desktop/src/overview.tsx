@@ -12,10 +12,17 @@ const perspectives = [
   ['verified', 'Verified'], ['measured', 'Measured'],
 ] as const;
 type Proof = { ref: string; text: string; state: string };
+type Disclosure={coverage:string; rows:{text:string}[]};
+const conditionFields={condition:'', role:'Role', plan:'Plan', region:'Region', enrollment:'Enrollment',
+  entitlement:'Entitlement', timing:'Timing'};
+type Conditions={ [K in keyof typeof conditionFields]?:string };
 type Record = { id: string; label: string; perspectives: {
   [key in typeof perspectives[number][0]]: { state: string; evidence: Proof[] }
 } };
 type Result = { state: 'overview'; scope: string; request: string; product: string; focus: string | null;
+  decision?: {state:'approved'; version:number; outcome:string; conditions:Conditions[];
+    protected:Disclosure; excluded:Disclosure; open_questions:Disclosure}
+    | {state:'needs_review'} | null;
   dimensions: { [key in typeof dimensions[number][0]]: Record[] }
 } | { state: 'unavailable' };
 const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
@@ -71,7 +78,25 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
       : !current ? <p role="status">Opening product overview…</p>
       : <>
         {current.focus && <p className="overview-focus">From your saved draft: <strong>{current.focus}</strong></p>}
-        {visibleDimensions.length===0 && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
+        {current.decision?.state === 'approved' && <section aria-labelledby="overview-decision">
+          <h3 id="overview-decision">Approved decision</h3>
+          <p>{current.decision.outcome}</p>
+          <p>{current.decision.conditions.length>1?'Applies in any of these cases:':'Applies when:'}</p>
+          <ul>{current.decision.conditions.map((row,index)=><li key={index}>
+            {(Object.keys(conditionFields) as (keyof Conditions)[]).filter(key=>row[key]).map(key=>
+              conditionFields[key] ? `${conditionFields[key]}: ${row[key]}` : row[key]).join(' · ')}
+          </li>)}</ul>
+          <dl>{([
+            ['Must keep',current.decision.protected],['Outside this decision',current.decision.excluded],
+            ['Still open',current.decision.open_questions],
+          ] as const).map(([label, group])=><div key={label}><dt>{label}</dt><dd>
+            {group.rows.length ? <ul>{group.rows.map((row,index)=><li key={index}>{row.text}</li>)}</ul>
+              : group.coverage === 'none' ? 'None recorded for this case.' : 'Not specified.'}
+          </dd></div>)}</dl>
+          <small>Baseline {current.decision.version} · Selected case only</small>
+        </section>}
+        {current.decision?.state === 'needs_review' && <p role="status">The selected case’s approved decision needs review.</p>}
+        {!current.decision && visibleDimensions.length===0 && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
         {!preview&&visibleDimensions.length>0&&unrecorded>0&&<p className="overview-empty">No knowledge recorded in {unrecorded} other {unrecorded===1?'area':'areas'}.</p>}
         {visibleDimensions.length>0&&<div className="overview-topics">
           {visibleDimensions.map(([key, label]) => <details key={key} open={current.dimensions[key].length > 0}>
@@ -91,7 +116,7 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
         </div>}
       </>}
     {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
-    {!preview && <SourceDiscovery primary={Boolean(current&&!visibleDimensions.length)} />}
+    {!preview && <SourceDiscovery primary={Boolean(current&&!current.decision&&!visibleDimensions.length)} />}
     {actions}
     {onClose && <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>}
   </section>;

@@ -7,10 +7,14 @@ import sqlite3
 if __package__:
     from .draft_store import DraftStore
     from .evidence_api import _private_file
+    from .draft_api import action as draft_action
+    from .local_product_diff import read_local_product_diff
     from .product_projection import ScopedRecord, View, project
 else:
     from draft_store import DraftStore
     from evidence_api import _private_file
+    from draft_api import action as draft_action
+    from local_product_diff import read_local_product_diff
     from product_projection import ScopedRecord, View, project
 
 _REQUEST = re.compile(r"[0-9a-f]{16,64}\Z")
@@ -27,7 +31,7 @@ def _fixture():
     )
 
 
-def action(workspace, value, *, is_fixture=False):
+def action(workspace, value, *, is_fixture=False, approval_owner=None):
     if (not isinstance(value, dict) or value.keys() != {"scope", "request"}
             or not isinstance(value["request"], str) or not _REQUEST.fullmatch(value["request"])):
         return {"state":"unavailable"}
@@ -42,10 +46,32 @@ def action(workspace, value, *, is_fixture=False):
             return {"state":"unavailable"}
         with closing(DraftStore(path)) as store:
             active = store.initial()
-        # A saved decision draft is navigation context, never taxonomy input
-        # or evidence. An ordinary workspace presently has no approved graph.
+        # The draft selects the case. Its wording is not product knowledge.
         draft = (active["body"]["title"] or None) if active["revision"] else None
-        return {"state":"overview", "scope":scope, "focus":draft,
+        decision = None
+        if active["revision"] and approval_owner is not None:
+            binding = {key:active[key] for key in ("product","draft","revision","receipt")}
+            case_id = active["body"]["active_case"]
+            comparison = read_local_product_diff(workspace, approval_owner,
+                                                 {**binding,"case_id":case_id})
+            if comparison["state"] == "draft_comparison":
+                accepted = comparison["outcomes"][0]["accepted"]
+                decision = {"state":"approved","version":comparison["accepted"]["version"],
+                            "outcome":accepted["outcome"],"conditions":accepted["conditions"],
+                            **{key:comparison[key] for key in ("protected","excluded","open_questions")}}
+            elif comparison["state"] == "baseline_needs_review":
+                # The baseline resolver also uses this state for invalid
+                # authority. Confirm the case has owner-visible history
+                # before exposing even that a decision was recorded.
+                history = approval_owner("read_baseline_history",
+                                         {"product":active["product"],"case_id":case_id})
+                if history.get("state") == "approval_history":
+                    decision = {"state":"needs_review"}
+            live = draft_action(workspace, "read_draft",
+                                {"mode":"latest_saved","product":active["product"],"draft":active["draft"]})
+            if live.get("state") != "draft" or live["record"] != active:
+                return {"state":"unavailable"}
+        return {"state":"overview", "scope":scope, "focus":draft, "decision":decision,
                 **project((), active["product"], value["request"])}
     except (OSError, sqlite3.Error, ValueError):
         return {"state":"unavailable"}

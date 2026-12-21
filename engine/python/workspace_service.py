@@ -291,7 +291,7 @@ def run(stream=None, report=None):
                     if name == "explorer_fixture":
                         return explorer_fixture(workspace_root, payload, enabled=is_fixture)
                     if name == "read_overview":
-                        return overview(workspace_root, payload, is_fixture=is_fixture)
+                        return overview(workspace_root, payload, is_fixture=is_fixture, approval_owner=approvals)
                     if name == "background_fixture":
                         if is_fixture and payload is None:
                             try:
