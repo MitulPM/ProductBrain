@@ -183,7 +183,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   },[openedProposal]);
   const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
   const request=useRef(0);
-  const [selected,setSelected]=useState('');
+  const [selected,setSelected]=useState(()=>transferred?.sourceId&&basis.body.cases.length===1?basis.body.cases[0].id:'');
   const [citation,setCitation]=useState(transferred?.reference??'');
   const [start,setStart]=useState(transferred?.start?.toString()??'');
   const [end,setEnd]=useState(transferred?.end?.toString()??'');
@@ -357,7 +357,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
       <h2 ref={heading} tabIndex={-1} id={id}>Review saved case</h2>
       <span>Unapproved draft · Revision {basis.revision}</span>
     </header>
-    {!preview&&!stale&&<p>Choose a case and citation to compare.</p>}
+    {!preview&&!stale&&<p>{transferred?.sourceId&&selectedCase?'Read the saved case alongside this citation.':'Choose a case and citation to compare.'}</p>}
     {!preview&&!stale&&<form onSubmit={event=>{event.preventDefault();void review();}}>
       <fieldset disabled={pending}>
         <legend>Case and evidence</legend>
