@@ -26,7 +26,18 @@ function DisclosedBoundary({value,heading,unknown,note,none}:{value:Boundary;hea
 }
 
 type Citation={reference:string;start_line:number|null;end_line:number|null};
-export function ApprovedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:{scope:Scope;name:string;citation:Citation;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
+type Props={scope:Scope;name:string;citation:Citation;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void};
+
+export function ApprovedProductDiff(props:Props){
+  const {scope,citation}=props;
+  // Nothing from the old comparison (including a nested draft action) is
+  // visible while the next exact case, saved revision, or citation loads.
+  const selection=JSON.stringify([scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,
+    citation.reference,citation.start_line,citation.end_line]);
+  return <SelectedProductDiff key={selection} {...props}/>;
+}
+
+function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Props){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
@@ -41,7 +52,7 @@ export function ApprovedProductDiff({scope,name,citation,onClose,onUsePastedOutc
     }).catch(()=>{if(active)setState('unavailable');});
     return ()=>{active=false;};
   },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt]);
-  useEffect(()=>{heading.current?.focus();},[]);
+  useLayoutEffect(()=>{heading.current?.focus();},[]);
   if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
       baseline_version:state.accepted.version,citation,check_receipt:null}}
