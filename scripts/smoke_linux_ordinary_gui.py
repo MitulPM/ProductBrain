@@ -1,6 +1,7 @@
 """Optional normal-window-manager X11 keyboard qualification; no in-app test hook."""
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 import os
 import re
@@ -851,6 +852,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 ui.activate(process,window,keyboard,f"Show build details for run {i}")
                 receipt=by_seats[seats]["receipt"]
                 ui.wait(process,lambda:row_label(receipt),"The visible measured build receipt does not match the cold owner.")
+                for check in by_seats[seats]["checks"]:
+                    for observation in check["observations"]:
+                        observed=datetime.fromtimestamp(observation["observed_at"]/1000,timezone.utc)
+                        stamp=observed.isoformat(timespec="milliseconds").replace("+00:00","Z")
+                        value=observation["value"]
+                        label=("Persisted" if value else "Did not persist") if type(value) is bool else str(value)
+                        statement=f"Observed {label} · {stamp} · Source {observation['source']}"
+                        ui.wait(process,lambda:row_label(statement),
+                                "An observed value, UTC time, and exact source were not presented together.")
                 ui.activate(process,window,keyboard,f"Hide build details for run {i}")
             ui.activate(process,window,keyboard,"Close observed builds")
             ui.activate(process,window,keyboard,"Close build expectations")

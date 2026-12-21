@@ -953,6 +953,18 @@ try{
     assert.equal(await observed.getByRole('heading',{level:5}).first().textContent(),'Mismatch');
     await mismatch.getByRole('button',{name:/Show build details for run/}).click();
     await visible(mismatch.getByText('Exact build digest',{exact:true}));
+    const measuredMismatch=measured.runs.find(run=>run.checks.some(check=>check.status==='mismatch'));
+    assert.ok(measuredMismatch);
+    for(const check of measuredMismatch.checks){
+      for(const observation of check.observations){
+        const label=typeof observation.value==='boolean'?(observation.value?'Persisted':'Did not persist'):String(observation.value);
+        const iso=new Date(observation.observed_at).toISOString();
+        const row=mismatch.locator('dd').filter({has:page.locator('code').filter({hasText:observation.source})});
+        assert.equal(await row.count(),1);
+        assert.equal((await row.textContent()).replace(/\s+/g,' ').trim(),`Observed ${label} · ${iso} · Source ${observation.source}`);
+        assert.equal(await row.locator('time').getAttribute('datetime'),iso);
+      }
+    }
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     await page.keyboard.press('Escape');
