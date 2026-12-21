@@ -88,7 +88,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
             {FEEDBACK[assertion]} · {date.format(candidate.recorded_at)} UTC · {candidate.run}
           </option>)}
         </select></label>
-        <button type="submit" disabled={!selection||compareState==='pending'}>Compare selected build</button>
+        <button type="submit" disabled={!selection} aria-disabled={compareState==='pending'||undefined}>Compare selected build</button>
       </form>}
       {compareState==='pending'&&<p role="status">Rechecking both recorded builds…</p>}
       {compared&&<section aria-label="Selected build comparison">
@@ -131,8 +131,15 @@ function ScopedObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>voi
   const [refresh,setRefresh]=useState(0);
   const focusedRun=useRef<string|undefined>(undefined),openers=useRef(new Map<string,HTMLButtonElement>());
   useLayoutEffect(()=>{
-    if(!investigating&&focusedRun.current){(openers.current.get(focusedRun.current)??heading.current)?.focus();focusedRun.current=undefined;}
-  },[investigating]);
+    if(investigating||!focusedRun.current)return;
+    const active=document.activeElement;
+    if(active&&active!==document.body&&active!==heading.current){
+      focusedRun.current=undefined;return;
+    }
+    if(state==='pending'){heading.current?.focus();return;}
+    (openers.current.get(focusedRun.current)??heading.current)?.focus();
+    focusedRun.current=undefined;
+  },[investigating,state]);
   useEffect(()=>{
     let alive=true;
     void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_build_verification_history',value:scope})
