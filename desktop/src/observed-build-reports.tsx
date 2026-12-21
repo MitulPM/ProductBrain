@@ -80,7 +80,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
       </div>)}
       <p>The cause is unknown. A replacement result won’t change this original record.</p>
       {choices.length>0&&<form onSubmit={event=>{event.preventDefault();void compare();}}>
-        <label>Compare another recorded build<select value={selection} onChange={event=>{
+        <label>Compare another recorded build<select aria-label="Compare another recorded build" value={selection} onChange={event=>{
           compareEpoch.current++;setSelection(event.target.value);setCompared(undefined);setCompareState('idle');
         }}>
           <option value="">Choose a build and check</option>
