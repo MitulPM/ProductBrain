@@ -20,7 +20,10 @@ function current(value:Reply):boolean{
     id32.test(row.run)&&id32.test(row.receipt)&&id64.test(row.artifact_digest)&&typeof row.environment==='string'&&
     Number.isFinite(new Date(row.recorded_at).getTime())&&row.checks?.length===2&&
     row.checks.every(check=>(check.id==='billing'||check.id==='comment')&&Object.hasOwn(LABEL,check.status)&&
-      (typeof check.expected==='boolean'||typeof check.expected==='number')&&Array.isArray(check.observations)));
+      (typeof check.expected==='boolean'||typeof check.expected==='number')&&Array.isArray(check.observations)&&check.observations.length<=6&&
+      check.observations.every(row=>row&&typeof row.source==='string'&&typeof row.observed_at==='number'&&
+        Number.isFinite(new Date(row.observed_at).getTime())&&
+        (check.id==='comment'?typeof row.value==='boolean':typeof row.value==='number'&&Number.isFinite(row.value)))));
 }
 
 export function ObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>void}){
@@ -68,7 +71,8 @@ export function ObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>vo
               <dt>Exact build digest</dt><dd><code>{run.artifact_digest}</code></dd>
               <dt>Verification receipt</dt><dd><code>{run.receipt}</code></dd>
               {run.checks.map(check=><React.Fragment key={check.id}><dt>{FEEDBACK[check.id]} proof</dt>
-                {check.observations.length?check.observations.map((observation,i)=><dd key={i}><code>{observation.source}</code></dd>):
+                {check.observations.length?check.observations.map((observation,i)=><dd key={i}>Observed {display(observation.value)} · <time dateTime={new Date(observation.observed_at).toISOString()}>
+                  {new Date(observation.observed_at).toISOString()}</time> · Source <code>{observation.source}</code></dd>):
                   <dd>No qualifying proof</dd>}
                 {check.more_observations&&<dd>More qualifying observations were recorded.</dd>}
               </React.Fragment>)}
