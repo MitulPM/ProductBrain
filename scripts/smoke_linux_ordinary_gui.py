@@ -1081,6 +1081,32 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         require_text(protection)
         if investigation_text(replacement):
             raise Failed("The Product Overview displayed later draft wording as approved.")
+        def explorer_heading_focused():
+            root=doc()
+            if root is None or ui.button(window,"Return to workspace",enabled=True) is None:
+                return None
+            for node in ui.nodes(root):
+                if node.getRoleName()!="heading" or ui.label(node)!="Product overview":
+                    continue
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):
+                    return node
+            return None
+        def browse_launcher_focused():
+            node=ui.button(window,"Browse product items",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):
+                    return node
+            return None
+        for visit in (1,2):
+            ui.activate(process,window,keyboard,"Browse product items")
+            ui.wait(process,explorer_heading_focused,
+                    f"Product Explorer visit {visit} did not focus its heading.")
+            ui.activate(process,window,keyboard,"Return to workspace")
+            ui.wait(process,browse_launcher_focused,
+                    f"Return from Product Explorer visit {visit} did not restore its launcher focus.")
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS",flush=True)
         ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
         keyboard.key("Return")
         ui.activate(process,window,keyboard,"Use standard search form")
