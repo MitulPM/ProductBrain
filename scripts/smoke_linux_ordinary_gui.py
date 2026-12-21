@@ -936,6 +936,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if addition.get("state")!="added" or addition.get("reference") in (None,reference):
             raise Failed("The packaged owner did not add an exact correction.")
     with owner(workspace,runtime) as send:
+        diff_scope={key:latest[key] for key in ("product","draft","revision","receipt")}
+        diff_scope["case_id"]=scope["case_id"]
+        if send("read_local_product_diff",diff_scope)!={
+                "state":"baseline_needs_review",**scope,"draft_revision":latest["revision"]}:
+            raise Failed("The cold owner did not report the exact baseline review state for Product Diff.")
         if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!={"state":"needs_review"} or
                 send("preview_implementation_packet",request)!={"state":"unavailable"} or
                 send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest):
@@ -945,7 +950,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         window,keyboard=enter(ui,process)
         open_review()
         ui.activate(process,window,keyboard,"Compare with approved baseline")
-        require_text("The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.")
+        ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff did not open after correction.")
+        status="The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline."
+        ui.wait(process,lambda:ui.has_status(window,status),"Installed Product Diff omitted the review-needed status.")
         if ui.button(window,"Preview approved implementation packet") is not None:
             raise Failed("A corrected source left an obsolete packet accessible.")
         ui.activate(process,window,keyboard,"Close Product Diff")
