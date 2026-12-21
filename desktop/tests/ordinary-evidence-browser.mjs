@@ -112,7 +112,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let overrideNextBuildHistory, holdRetained;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
@@ -137,6 +137,7 @@ try{
       if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     if(args.operation==='prepare_investigation'&&holdInvestigation){const hold=holdInvestigation;holdInvestigation=undefined;await hold();}
+    if(args.operation==='read_build_verification_history'&&holdComparisonHistory){const hold=holdComparisonHistory;holdComparisonHistory=undefined;await hold();}
     if(args.operation==='read_build_verification_history'&&overrideNextBuildHistory){
       const transform=overrideNextBuildHistory;
       overrideNextBuildHistory=undefined;
@@ -1090,6 +1091,23 @@ try{
     await visible(inquiry.getByText('The cause is unknown. A replacement result won’t change this original record.',{exact:true}));
     assert.equal(await inquiry.getByRole('heading',{name:'Guest comment',exact:true}).count(),0,'matching comment did not become a failure');
     assert.equal(await inquiry.getByRole('button',{name:/send|approve|retry/i}).count(),0);
+    if(process.argv.includes('--mismatch-escape-focus')){
+      const selector=inquiry.getByRole('combobox',{name:'Compare another recorded build'});
+      const chosen=await selector.locator('option').evaluateAll(rows=>rows.find(row=>row.value.startsWith('billing:'))?.value);
+      assert.ok(chosen,'independently observed billing comparison is required');
+      await selector.selectOption(chosen);
+      const compare=inquiry.getByRole('button',{name:'Compare selected build',exact:true});
+      let finish,start;
+      const started=new Promise(resolve=>{start=resolve;});
+      holdComparisonHistory=()=>new Promise(resolve=>{finish=resolve;start();});
+      await compare.press('Enter');
+      await started;
+      await visible(inquiry.getByText('Rechecking both recorded builds…',{exact:true}));
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Compare selected build');
+      finish();
+      await visible(inquiry.getByRole('heading',{name:'Selected comparison · not a confirmed replacement',exact:true}));
+    }
+
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.activeElement?.textContent==='Investigate mismatch in run 1');
     await visible(page.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
