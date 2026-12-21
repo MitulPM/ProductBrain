@@ -552,6 +552,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("Reopening changed the same saved-case investigation packet.")
         print("PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS",flush=True)
 
+        evidence_action="Inspect evidence"
+        ui.activate(process,window,keyboard,evidence_action)
+        ui.activate(process,window,keyboard,"Discovery exercise.txt")
+        ui.activate(process,window,keyboard,"Compare with a saved case")
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),
+                "Explicit evidence transfer did not open saved-case review.")
+        if text_node("What the source says",{"heading"}) is not None:
+            raise Failed("Transferring evidence automatically read the case without confirmation.")
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),
+                "The only saved case did not read after deliberate activation.")
+        ui.activate(process,window,keyboard,"Return to draft")
+        def evidence_opener():
+            node=ui.button(window,evidence_action,enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,evidence_opener,"Saved-case review did not restore the original evidence opener.")
+        print("PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS",flush=True)
+
         ui.activate(process,window,keyboard,"Product")
         ui.wait(process,lambda:investigation_text(
             "There’s no product knowledge recorded here yet. Your draft remains a working copy."),
