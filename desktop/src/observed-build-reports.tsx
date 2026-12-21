@@ -1,6 +1,7 @@
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './observed-build-reports.css';
+import {comparisonChoices,recheckComparison} from './build-comparison';
 
 type Status='pass'|'mismatch'|'missing'|'conflicting'|'stale';
 type Check={id:'billing'|'comment';expected:boolean|number;unit:string;status:Status;
@@ -29,6 +30,12 @@ function current(value:Reply):boolean{
 function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(reload:boolean)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [run,setRun]=useState<Run|'pending'|'unavailable'>('pending');
+  const [candidates,setCandidates]=useState<Run[]>([]);
+  const [selection,setSelection]=useState('');
+  const [compared,setCompared]=useState<{run:Run;assertion:string}>();
+  const [compareState,setCompareState]=useState<'idle'|'pending'|'unavailable'>('idle');
+  const compareEpoch=useRef(0);
+  useEffect(()=>()=>{compareEpoch.current++;},[scope,source]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   useEffect(()=>{
     let alive=true;
@@ -38,9 +45,26 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
         const match=value?.state==='build_reports'&&current(value)?
           value.runs.find(row=>row.run===source.run&&row.receipt===source.receipt):undefined;
         setRun(match&&mismatch(match)&&JSON.stringify(match)===JSON.stringify(source)?match:'unavailable');
+        if(value?.state==='build_reports'&&current(value))setCandidates(value.runs);
       }).catch(()=>{if(alive)setRun('unavailable');});
     return ()=>{alive=false;};
   },[scope,source]);
+  const choices=typeof run==='string'?[]:run.checks.flatMap(check=>comparisonChoices(run,candidates,check.id)
+    .map(candidate=>({candidate,assertion:check.id,key:check.id+':'+candidate.receipt})));
+  async function compare(){
+    const choice=choices.find(row=>row.key===selection);
+    if(!choice||typeof run==='string'||compareState==='pending')return;
+    const epoch=++compareEpoch.current;
+    setCompared(undefined);setCompareState('pending');
+    try {
+      const fresh=await invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_build_verification_history',value:scope});
+      if(epoch!==compareEpoch.current)return;
+      const match=fresh?.state==='build_reports'&&current(fresh)?
+        recheckComparison(run,choice.candidate,choice.assertion,fresh.runs):undefined;
+      if(match){setCompared({run:match,assertion:choice.assertion});setCompareState('idle');}
+      else {setCompareState('unavailable');setRun('unavailable');setCandidates([]);}
+    } catch {if(epoch===compareEpoch.current){setCompareState('unavailable');setRun('unavailable');setCandidates([]);}}
+  }
   return <section className="observed-build-reports" aria-labelledby={id} onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onBack(typeof run==='string');}
   }}>
@@ -55,6 +79,36 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
           'Check whether the comment survives reopening. Confirm persistence independently on the replacement build.'}</p>
       </div>)}
       <p>The cause is unknown. A replacement result won’t change this original record.</p>
+      {choices.length>0&&<form onSubmit={event=>{event.preventDefault();void compare();}}>
+        <label>Compare another recorded build<select aria-label="Compare another recorded build" value={selection} onChange={event=>{
+          compareEpoch.current++;setSelection(event.target.value);setCompared(undefined);setCompareState('idle');
+        }}>
+          <option value="">Choose a build and check</option>
+          {choices.map(({key,candidate,assertion})=><option key={key} value={key}>
+            {FEEDBACK[assertion]} · {date.format(candidate.recorded_at)} UTC · {candidate.run}
+          </option>)}
+        </select></label>
+        <button type="submit" disabled={!selection||compareState==='pending'}>Compare selected build</button>
+      </form>}
+      {compareState==='pending'&&<p role="status">Rechecking both recorded builds…</p>}
+      {compared&&<section aria-label="Selected build comparison">
+        <h5>Selected comparison · not a confirmed replacement</h5>
+        <p>This comparison does not resolve the investigation or change either build record.</p>
+        <dl>
+          {[{caption:'Original mismatch',record:run},{caption:'Selected build',record:compared.run}].map(({caption,record})=><div key={record.receipt}>
+            <dt>{caption} · {record.environment}</dt>
+            <dd>Run <code>{record.run}</code> · Receipt <code>{record.receipt}</code></dd>
+            <dd>Build digest <code>{record.artifact_digest}</code></dd>
+            {record.checks.map(check=><dd key={check.id}>
+              <strong>{FEEDBACK[check.id]}:</strong> {LABEL[check.status]} · Expected {display(check.expected)}
+              {check.id===compared.assertion&&check.observations.map((row,i)=><p key={i}>
+                {'Observed '+display(row.value)+' · '+new Date(row.observed_at).toISOString()+' · Source '+row.source}
+              </p>)}
+            </dd>)}
+          </div>)}
+        </dl>
+      </section>}
+
       <details><summary>Original build and receipt</summary><dl>
         <dt>Exact build digest</dt><dd><code>{run.artifact_digest}</code></dd>
         <dt>Verification receipt</dt><dd><code>{run.receipt}</code></dd>
