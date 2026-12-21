@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
+import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, keptEvidenceRoute, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
 
 test('legacy review, decisions and reader map explicitly to three routes', () => {
   for (const [input, expected] of [
@@ -14,6 +14,16 @@ test('legacy review, decisions and reader map explicitly to three routes', () =>
 test('legacy launch probes, unsupported object types and unsafe link forms are not intercepted', () => {
   for (const input of ['#draft-focus-smoke', '/p/a/product/unknown/x', '/p/a/reader', '//example.net',
     '/p/a%2Fb/home', '/p/a/product/%E0%A4%A', '/p/a/home/extra']) assert.equal(parseWorkspacePath(input, 'a'), null);
+});
+
+test('kept evidence search results only open exact local product, source and revision',()=>{
+  const product='a'.repeat(32),version='b'.repeat(32),source='c'.repeat(32);
+  const result={kind:'evidence',id:version+'#text',exactSource:source};
+  const route=keptEvidenceRoute(product,result);
+  assert.deepEqual(exactEvidenceRequest(route),{reference:result.id,source,start:null,end:null});
+  for(const item of [{...result,id:'latest'},{...result,exactSource:undefined},{...result,exactSource:'outside/source'},
+    {...result,kind:'decision'}])assert.equal(keptEvidenceRoute(product,item),null);
+  assert.equal(keptEvidenceRoute('outside/product',result),null);
 });
 
 test('equal labels cannot accept a late cross-product or prior-epoch read', () => {

@@ -12,7 +12,7 @@ type Props = {
   enhanced?: boolean;
   pinned?: readonly ScopedSearchItem[];
   links?: readonly { label: string; href: string }[];
-  inspect: (item: SearchItem) => React.ReactNode;
+  inspect: (item: SearchItem, close: () => void) => React.ReactNode;
   prepare: (text: string) => void;
 };
 
@@ -32,6 +32,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   const [result, setResult] = useState<{ term: string; rows: readonly ScopedSearchItem[]; failed?: boolean } | null>(null);
   const [composing, setComposing] = useState(false);
   const navigated = useRef(false);
+  const closedForRoute=useRef(false);
   const launcher = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const details = useRef<HTMLHeadingElement>(null);
@@ -96,7 +97,11 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     </FixedDialogTrigger>
     <FixedDialog className="command-palette" title="Find in ProductBrain" description={scopeLabel}
       onOpenAutoFocus={event=>{if(input.current){event.preventDefault();input.current.focus();}}}
-      onCloseAutoFocus={event=>{event.preventDefault();if(launcher.current?.isConnected)launcher.current.focus();}}
+      onCloseAutoFocus={event=>{
+        event.preventDefault();
+        if(!closedForRoute.current&&launcher.current?.isConnected)launcher.current.focus();
+        closedForRoute.current=false;
+      }}
       onEscapeKeyDown={event=>{if(selected){event.preventDefault();back();}}}
       onPointerDownOutside={event=>event.preventDefault()}>
       <button type="button" className="quiet" onClick={close}>Close search</button>
@@ -131,7 +136,9 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
         <button type="button" disabled={!query.trim() || composing} onClick={() => { prepare(query.trim()); close(); }}>Prepare a request</button>
         {!!links.length && <nav aria-label="Browse directly"><ul>{links.map(link => <li key={link.href}><a href={link.href}>{link.label}</a></li>)}</ul></nav>}
       </div>
-      {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected)}
+      {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected,()=>{
+        closedForRoute.current=true;close();
+      })}
         <button type="button" onClick={back}>Back to results</button></section>}
     </FixedDialog>
   </FixedDialogRoot>;

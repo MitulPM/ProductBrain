@@ -43,7 +43,7 @@ type Props = {
   initialProduct: string;
   readProduct: (id: string, signal: AbortSignal) => Promise<WorkspaceSnapshot>;
   render: (surface: WorkspaceSurface) => ReactNode;
-  search?: ReactNode;
+  search?: ReactNode | ((navigate: WorkspaceSurface['navigate']) => ReactNode);
   quit?: () => void;
   notice?: ReactNode;
   settings?: ReactNode | ((openEvidence: () => void) => ReactNode);
@@ -240,7 +240,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
           {mountedProduct && <button type="button" className="pb-workspace__toolbar-action" aria-pressed={isPinned} onClick={() => setPins(old => isPinned
             ? old.filter(item => workspacePath(item.route) !== currentPath)
             : [...old, { route: active.route, label: [currentTitle, active.route.object ? 'saved view' : undefined].filter(Boolean).join(' · ') }])}>{isPinned ? 'Unpin this view' : 'Pin this view'}</button>}
-          {search}
+          {typeof search==='function' ? search(navigate) : search}
         </div>
       </header>
       <div className="pb-workspace__outlet" ref={outlet}>

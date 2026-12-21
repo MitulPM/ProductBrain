@@ -1045,6 +1045,20 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         require_text(protection)
         if investigation_text(replacement):
             raise Failed("The Product Overview displayed later draft wording as approved.")
+        ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
+        keyboard.key("Return")
+        ui.activate(process,window,keyboard,"Use standard search form")
+        term="Discovery exercise.txt"
+        ui.fill(process,window,keyboard,"Search by name or ID",term,authorized_values={"Search by name or ID":term})
+        keyboard.key("Return")
+        ui.activate(process,window,keyboard,term+" · Kept from discovery")
+        ui.activate(process,window,keyboard,"Open exact source")
+        ui.wait(process,lambda:text_node(term,{"heading"}),
+                "Search did not open the exact kept evidence.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
+                "Closing the exact evidence search result did not return to Product.")
+        print("PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS",flush=True)
         ui.activate(process,window,keyboard,"Evidence")
         label="Discovery exercise.txt"
         ui.activate(process,window,keyboard,label)
