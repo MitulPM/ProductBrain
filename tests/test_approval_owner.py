@@ -10,6 +10,7 @@ from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_product_diff import read_local_product_diff
+from engine.python.overview_api import action as overview
 
 
 class OwnerApprovalTests(TestCase):
@@ -39,6 +40,8 @@ class OwnerApprovalTests(TestCase):
                     "questions":{"state":"recorded","items":["Earlier invite handling unresolved."]},
                     "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
             owner=ApprovalOwner(root,workspace_identity="1:1",session="9"*32,clock=clock)
+            overview_request={"scope":"current","request":"a"*32}
+            self.assertIsNone(overview(root,overview_request,approval_owner=owner)["decision"])
             query={**fields,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]}
             self.assertEqual(read_local_product_diff(root,owner,query),{"state":"unavailable"})
             prepared=owner("prepare_baseline",data)
@@ -90,10 +93,19 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})
             self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"effective_at":view["effective_at"]}),
                              {"state":"unavailable"})
+            summary=overview(root,overview_request,approval_owner=fresh)["decision"]
+            self.assertEqual(summary["outcome"],data["metadata"]["outcome"])
+            self.assertEqual(summary["conditions"],data["metadata"]["conditions"])
+            self.assertEqual(summary["protected"]["rows"][0]["text"],"Existing paid editors keep access.")
+            self.assertNotIn("receipt",summary)
+            self.assertIsNone(overview(root,overview_request,approval_owner=ApprovalOwner(
+                root,workspace_identity="foreign",session="a"*32,clock=clock))["decision"])
             self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
+            self.assertEqual(overview(root,overview_request,approval_owner=fresh)["decision"],
+                             {"state":"needs_review"})
             self.assertEqual(read_local_product_diff(root,fresh,current_query),{
                 "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
             self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})

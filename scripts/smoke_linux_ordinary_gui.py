@@ -799,6 +799,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         expected_body=deepcopy(saved["body"])
         next(row for row in expected_body["cases"] if row["id"]==scope["case_id"])["outcome"]=replacement
         history=send("read_baseline_history",scope)
+        overview_query={"scope":"current","request":"a"*32}
+        overview=send("read_overview",overview_query)
+        if (overview.get("product")!=scope["product"] or overview.get("request")!=overview_query["request"]
+                or overview.get("decision")!={"state":"approved","version":1,"outcome":row["outcome"],
+                "conditions":[{"condition":row["condition"]}],
+                "protected":{"coverage":"recorded","rows":[{"text":protection,"status":"fulfillment_unresolved"}]},
+                "excluded":{"coverage":"none","rows":[]},"open_questions":{"coverage":"unknown","rows":[]}}):
+            raise Failed("The cold Product overview did not preserve exact approved wording and scope.")
         versions=history.get("versions",[])
         if (latest["product"]!=saved["product"] or latest["draft"]!=saved["draft"] or
                 latest["receipt"]==saved["receipt"] or latest["revision"]!=2 or latest["body"]!=expected_body or
@@ -1005,6 +1013,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_local_product_diff",diff_scope)!={
                 "state":"baseline_needs_review",**scope,"draft_revision":latest["revision"]}:
             raise Failed("The cold owner did not report the exact baseline review state for Product Diff.")
+        if send("read_overview",overview_query).get("decision")!={"state":"needs_review"}:
+            raise Failed("The cold Product overview showed stale approved wording after correction.")
         if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!={"state":"needs_review"} or
                 send("preview_implementation_packet",request)!={"state":"unavailable"} or
                 send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest):
@@ -1025,6 +1035,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS",flush=True)
