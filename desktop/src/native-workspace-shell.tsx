@@ -64,7 +64,7 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
   const browseButton = useRef<HTMLButtonElement>(null);
   return <>
     <div hidden={exploring}>
-      <ProductOverview expectedProduct={surface.product.product} actions={
+      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
           setVisited(true); setExploring(true);
         }}>Browse product items</button>

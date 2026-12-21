@@ -438,7 +438,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
             caseId:canvasCase ?? draft.body.active_case, locator});
           closeEvidence();
         } : undefined} />)}
-    {overviewOpen && <ProductOverview preview={previewOverview} onClose={() => {
+    {overviewOpen && <ProductOverview visible={visible} preview={previewOverview} onClose={() => {
       setOverviewOpen(false);
       requestAnimationFrame(() => overviewButton.current?.focus());
     }} />}
