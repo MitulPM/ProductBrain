@@ -79,12 +79,20 @@ def read_local_product_diff(workspace, approval_owner, request):
     if not isinstance(now,datetime) or now.tzinfo is None:
         return unavailable
     utc=now.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
-    accepted=approval_owner("read_baseline",{
+    baseline_request={
         "product":request["product"],"case_id":request["case_id"],"recorded_at":utc,"effective_at":utc,
-    })
+    }
+    accepted=approval_owner("read_baseline",baseline_request)
     if draft_action(workspace,"read_draft",request)!=current:
         return unavailable
-    if accepted == {"state":"needs_review"}:
+    # The saved case and cited approval are backed by separate stores.
+    # A source correction can arrive during the saved case re-read.
+    refreshed=approval_owner("read_baseline",baseline_request)
+    if draft_action(workspace,"read_draft",request)!=current:
+        return unavailable
+    if refreshed == {"state":"needs_review"}:
         return {"state":"baseline_needs_review","product":request["product"],"case_id":request["case_id"],
                 "draft_revision":request["revision"]}
-    return compare_local_product_diff(accepted,current)
+    if refreshed!=accepted:
+        return unavailable
+    return compare_local_product_diff(refreshed,current)
