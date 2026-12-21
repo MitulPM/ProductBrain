@@ -1079,6 +1079,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The cold owner did not report the exact baseline review state for Product Diff.")
         if send("read_overview",overview_query).get("decision")!={"state":"needs_review"}:
             raise Failed("The cold Product overview showed stale approved wording after correction.")
+        attention=send("read_attention",None)
+        if (attention!=send("read_attention",None) or attention.get("current_decision")!="review_needed"
+                or attention.get("view",{}).get("quiet") is not False
+                or attention.get("view",{}).get("coverage")!="not_checked"):
+            raise Failed("The cold owner did not preserve one scoped attention prompt with unknown scan coverage.")
         if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!={"state":"needs_review"} or
                 send("preview_implementation_packet",request)!={"state":"unavailable"} or
                 send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest):
@@ -1100,6 +1105,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 "Product Overview did not disclose the corrected decision state.")
         if text_node("Approved decision",{"heading"}) is not None:
             raise Failed("Product Overview still displayed the outdated decision.")
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("An approved decision needs review",{"heading"}),
+                "Home did not flag the current decision requiring review.")
+        ui.activate(process,window,keyboard,"Review in Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "The Home review action did not return to the scoped Product decision.")
+        print("PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS",flush=True)
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")

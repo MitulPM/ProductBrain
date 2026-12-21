@@ -11,6 +11,7 @@ from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_product_diff import read_local_product_diff
 from engine.python.overview_api import action as overview
+from engine.python.local_attention import read_local_attention
 
 
 class OwnerApprovalTests(TestCase):
@@ -42,6 +43,7 @@ class OwnerApprovalTests(TestCase):
             owner=ApprovalOwner(root,workspace_identity="1:1",session="9"*32,clock=clock)
             overview_request={"scope":"current","request":"a"*32}
             self.assertIsNone(overview(root,overview_request,approval_owner=owner)["decision"])
+            self.assertNotIn("current_decision",read_local_attention(root,owner))
             query={**fields,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]}
             self.assertEqual(read_local_product_diff(root,owner,query),{"state":"unavailable"})
             prepared=owner("prepare_baseline",data)
@@ -96,6 +98,7 @@ class OwnerApprovalTests(TestCase):
             summary=overview(root,overview_request,approval_owner=fresh)["decision"]
             self.assertEqual(summary["outcome"],data["metadata"]["outcome"])
             self.assertEqual(summary["conditions"],data["metadata"]["conditions"])
+            self.assertNotIn("current_decision",read_local_attention(root,fresh))
             self.assertEqual(summary["protected"]["rows"][0]["text"],"Existing paid editors keep access.")
             self.assertNotIn("receipt",summary)
             self.assertIsNone(overview(root,overview_request,approval_owner=ApprovalOwner(
@@ -106,6 +109,13 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
             self.assertEqual(overview(root,overview_request,approval_owner=fresh)["decision"],
                              {"state":"needs_review"})
+            attention=read_local_attention(root,fresh)
+            self.assertEqual(attention["current_decision"],"review_needed")
+            self.assertEqual(attention,read_local_attention(root,fresh))
+            self.assertFalse(attention["view"]["quiet"])
+            self.assertEqual(attention["view"]["coverage"],"not_checked")
+            self.assertNotIn("current_decision",read_local_attention(root,ApprovalOwner(
+                root,workspace_identity="foreign",session="a"*32,clock=clock)))
             self.assertEqual(read_local_product_diff(root,fresh,current_query),{
                 "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
             self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})

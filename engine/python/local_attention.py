@@ -1,0 +1,17 @@
+"""One ordinary owner-scoped review prompt, not a background scan."""
+if __package__:
+    from .attention_fixture import read_unchecked
+    from .overview_api import action as overview
+else:
+    from attention_fixture import read_unchecked
+    from overview_api import action as overview
+
+
+def read_local_attention(workspace, approval_owner):
+    result = read_unchecked()
+    scoped = overview(workspace, {"scope":"current","request":"0"*32}, approval_owner=approval_owner)
+    if scoped.get("state") == "overview" and scoped.get("decision") == {"state":"needs_review"}:
+        # Do not infer a cause, disclose other cases, mark work quiet, or
+        # create a new urgency/event record on each read.
+        result["current_decision"] = "review_needed"
+    return result

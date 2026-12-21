@@ -87,7 +87,9 @@ function LocalHome({surface}: {surface:WorkspaceSurface}) {
   return <>
     {window.location.hash === '#draft-what-if-smoke' && <Suspense fallback={null}><WhatIfFixture /></Suspense>}
     {(homeVisited||!inDraft) && <div hidden={inDraft}>
-      <AttentionHome />
+      <AttentionHome visible={surface.visible&&!inDraft} onReviewDecision={()=>surface.navigate({
+        product:surface.product.product,destination:'product',
+      })} />
       <button className="quiet" type="button" onClick={()=>surface.navigate({
         product:surface.product.product,destination:'home',filter:'draft',
       })}>Open decision draft</button>
