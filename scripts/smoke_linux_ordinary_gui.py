@@ -552,6 +552,12 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("Reopening changed the same saved-case investigation packet.")
         print("PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS",flush=True)
 
+        ui.activate(process,window,keyboard,"Product")
+        ui.wait(process,lambda:investigation_text(
+            "There’s no product knowledge recorded here yet. Your draft remains a working copy."),
+            "Initial Product Overview did not settle to the unapproved state.")
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Open decision draft")
         open_review()
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
@@ -731,6 +737,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Back to comparison")
         check_history()
         compare("The draft keeps the recorded condition and outcome wording.",1,row["outcome"])
+        ui.activate(process,window,keyboard,"Product")
+        ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
+                "Product Overview reused the empty result from before approval.")
+        require_text(row["outcome"])
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Open decision draft")
+        print("PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS",flush=True)
         print("Installed comparison/history: disclosed receipt and same saved wording, explicit coverage limits.",flush=True)
         # Use the exact approved revision before the independently edited
         # draft below. This is owner-pasted synthetic text, not a Codex reply.

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { SourceDiscovery } from './discovery';
 import { ExplorerPreview } from './explorer';
@@ -28,8 +28,8 @@ type Result = { state: 'overview'; scope: string; request: string; product: stri
 const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
   inapplicable: 'Not applicable', missing: 'Not recorded', mixed: 'Mixed evidence' };
 
-export function ProductOverview({ onClose, preview = false, closeLabel, expectedProduct, actions }: {
-  onClose?:()=>void; preview?:boolean; closeLabel?:string; expectedProduct?:string; actions?:React.ReactNode;
+export function ProductOverview({ onClose, preview = false, closeLabel, expectedProduct, actions, visible=true }: {
+  onClose?:()=>void; preview?:boolean; closeLabel?:string; expectedProduct?:string; actions?:React.ReactNode; visible?:boolean;
 }) {
   const [scope, setScope] = useState(preview ? 'fixture-a' : 'current');
   const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
@@ -37,24 +37,33 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
   const [attempt, setAttempt] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const browse = useRef<HTMLButtonElement>(null);
+  const requestEpoch = useRef(0);
   const [exploring, setExploring] = useState(false);
   useEffect(() => { heading.current?.focus(); }, []);
+  // The shell intentionally keeps visited surfaces mounted. Hide the old
+  // approval before a re-entry paint, then ask the owner for current evidence.
+  useLayoutEffect(()=>{
+    requestEpoch.current++;
+    setView(null);setError(false);
+  },[visible,scope,expectedProduct]);
   useEffect(() => {
+    if(!visible)return;
     let active = true;
+    const epoch=requestEpoch.current;
     const request = crypto.randomUUID().replaceAll('-', '');
     void invoke<Result>('edit_draft', { operation: 'read_overview', value: { scope, request } }).then(async reply => {
       // Disposable fixture simulates a response already in flight when the
       // user switches product. No delay applies in an ordinary workspace.
       if (preview && scope === 'fixture-a') await new Promise(done => setTimeout(done, 400));
-      if (!active) return;
+      if (!active||epoch!==requestEpoch.current) return;
       if (reply.state === 'overview' && reply.request === request && reply.scope === scope
           && (preview ? reply.product===scope : !expectedProduct || reply.product===expectedProduct)) setView(reply);
       else setError(true);
-    }).catch(() => { if (active) setError(true); });
+    }).catch(() => { if (active&&epoch===requestEpoch.current) setError(true); });
     return () => { active = false; };
-  }, [scope, preview, expectedProduct, attempt]);
+  }, [scope, preview, expectedProduct, attempt, visible]);
 
-  const current = view?.scope === scope && (!expectedProduct || view.product===expectedProduct) ? view : null;
+  const current = visible && view?.scope === scope && (!expectedProduct || view.product===expectedProduct) ? view : null;
   const visibleDimensions = current ? dimensions.filter(([key])=>preview||current.dimensions[key].length>0) : [];
   const unrecorded = dimensions.length - visibleDimensions.length;
   if (preview && exploring) return <ExplorerPreview product={scope} onClose={() => {
