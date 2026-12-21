@@ -926,6 +926,41 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
+    # The packaged owner adds a synthetic correction between desktop runs.
+    # On restart the old approval remains visible only as history, never as
+    # a current comparison or implementation packet.
+    corrected=b"Correction: guest invitations require another review.\r\n"
+    with owner(workspace,runtime) as send:
+        addition=send("add_evidence",{"caption":"Owner review.txt","bytes":b64encode(corrected).decode("ascii"),
+                                     "replaces":reference})
+        if addition.get("state")!="added" or addition.get("reference") in (None,reference):
+            raise Failed("The packaged owner did not add an exact correction.")
+    with owner(workspace,runtime) as send:
+        diff_scope={key:latest[key] for key in ("product","draft","revision","receipt")}
+        diff_scope["case_id"]=scope["case_id"]
+        if send("read_local_product_diff",diff_scope)!={
+                "state":"baseline_needs_review",**scope,"draft_revision":latest["revision"]}:
+            raise Failed("The cold owner did not report the exact baseline review state for Product Diff.")
+        if (send("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!={"state":"needs_review"} or
+                send("preview_implementation_packet",request)!={"state":"unavailable"} or
+                send("read_baseline_history",scope)!=history or send("read_draft",None)["record"]!=latest):
+            raise Failed("A correction did not block the old packet or altered approval history or draft.")
+    reference=addition["reference"]
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff did not open after correction.")
+        status="The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline."
+        ui.wait(process,lambda:ui.has_status(window,status),"Installed Product Diff omitted the review-needed status.")
+        if ui.button(window,"Preview approved implementation packet") is not None:
+            raise Failed("A corrected source left an obsolete packet accessible.")
+        ui.activate(process,window,keyboard,"Close Product Diff")
+        check_history()
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Normal Quit after checking the corrected source returned an error.")
+    print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS",flush=True)

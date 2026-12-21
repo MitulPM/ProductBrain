@@ -1084,6 +1084,20 @@ try{
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
     assert.equal(engine('read_baseline',{product:saved.product,case_id:saved.body.cases[0].id,
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
+    const revisedSource=engine('add_evidence',{caption:'Invitations.md',
+      bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
+    assert.equal(revisedSource.state,'added');
+    await button('Compare with approved baseline').press('Enter');
+    await visible(diff.getByText('The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.',{exact:true}));
+    assert.equal(await previewPacket.count(),0);
+    assert.equal(await diff.getByText('Guest comments without a paid editor seat.',{exact:true}).count(),0);
+    assert.equal(engine('preview_implementation_packet',packetRead.value).state,'unavailable');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Compare with approved baseline');
+    await button('Approval history').press('Enter');
+    await button('Show receipt for baseline 1').press('Enter');
+    await visible(page.getByText(result.answer.receipt,{exact:true}));
+    assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
   assert.deepEqual(unexpected,[]);

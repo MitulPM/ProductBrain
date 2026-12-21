@@ -11,6 +11,7 @@ type Projection={state:'draft_comparison';product:string;case_id:string;coverage
     accepted:{outcome:string;conditions:Record<string,string>[]};proposed:{condition:string;outcome:string|null}}];
   protected:Boundary;excluded:Boundary;open_questions:Boundary;
   gaps:{kind:'dependencies'|'proposal_evidence'|'other_customer_outcomes';status:string}[]};
+type NeedsReview={state:'baseline_needs_review';product:string;case_id:string;draft_revision:number};
 type Scope={product:string;draft:string;case_id:string;revision:number;receipt:string};
 const gaps={
   dependencies:'Dependencies and potential consequences have not been mapped.',
@@ -42,11 +43,13 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
   useLayoutEffect(()=>{if(!openPacket&&returnToOpener.current){returnToOpener.current=false;packetOpener.current?.focus();}},[openPacket]);
-  const [state,setState]=useState<Projection|'pending'|'unavailable'>('pending');
+  const [state,setState]=useState<Projection|'pending'|'unavailable'|'needs_review'>('pending');
   useEffect(()=>{
     let active=true;
-    void invoke<Projection|{state:'unavailable'}>('edit_draft',{operation:'read_local_product_diff',value:scope}).then(result=>{
+    void invoke<Projection|NeedsReview|{state:'unavailable'}>('edit_draft',{operation:'read_local_product_diff',value:scope}).then(result=>{
       if(!active)return;
+      if(result?.state==='baseline_needs_review'&&result.product===scope.product&&
+        result.case_id===scope.case_id&&result.draft_revision===scope.revision){setState('needs_review');return;}
       setState(result?.state==='draft_comparison'&&result.product===scope.product&&result.case_id===scope.case_id&&
         result.draft.revision===scope.revision&&result.outcomes.length===1&&result.coverage==='partial'?result:'unavailable');
     }).catch(()=>{if(active)setState('unavailable');});
@@ -62,6 +65,7 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   }}>
     <header className="approved-diff__heading"><h4 id={id} ref={heading} tabIndex={-1}>Product Diff</h4><p>{name}</p></header>
     {state==='pending'?<p role="status">Checking the approved baseline and saved proposal…</p>:
+      state==='needs_review'?<p role="status">The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.</p>:
       state==='unavailable'?<p role="status">No current approved baseline could be compared with this saved case.</p>:(()=>{
         const [outcome]=state.outcomes;
         return <>

@@ -94,7 +94,10 @@ class OwnerApprovalTests(TestCase):
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
-            self.assertEqual(read_local_product_diff(root,fresh,current_query),{"state":"unavailable"})
+            self.assertEqual(read_local_product_diff(root,fresh,current_query),{
+                "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
+            self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})
+            self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"case_id":"d"*32}),{"state":"unavailable"})
             fingerprint=(root/"local-approvals-v1.sqlite3").read_bytes()
             history=fresh("read_baseline_history",fields)
             self.assertEqual(history["versions"],[{"version":1,"receipt":approved["receipt"],
