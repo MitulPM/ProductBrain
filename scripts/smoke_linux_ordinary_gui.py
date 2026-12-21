@@ -580,6 +580,47 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
         open_review()
+        # Settings hides the actual mounted review. Verify it does not restore
+        # its cached passage or silently let a fresh owner read stand in for it.
+        ui.activate(process,window,keyboard,"Settings")
+        ui.wait(process,lambda:text_node("Workspace settings",{"heading"}),
+                "Settings did not open from the saved-case review.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:ui.button(window,"Read case and citation",enabled=True),
+                "Returning from Settings did not preserve an explicitly readable selection.")
+        if text_node("What the source says",{"heading"}) is not None:
+            raise Failed("Returning from Settings displayed the cached passage.")
+        citation_field=ui.wait(process,lambda:ui.field(window,"Exact citation"),
+                               "The preserved exact citation field is unavailable.")
+        if ui.value(citation_field)!=reference:
+            raise Failed("Returning from Settings changed the selected citation.")
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),
+                "Explicit review did not reopen the reviewed source.")
+        # WebKit exposes preformatted content as focusable text or static
+        # children, not a paragraph. Require the real named quotation region.
+        label="Current cited source text"
+        def current_quote():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)==label and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        quote=ui.tab_to(process,window,keyboard,current_quote,label,required=True)
+        def words(node):
+            try:
+                return " ".join(ui.value(node).split())
+            except Unsupported:
+                return ui.label(node)
+        expected=" ".join(raw.decode("ascii").split())
+        leaves=(words(node) for node in ui.nodes(quote) if node!=quote and
+                node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+            raise Failed("The focused review quotation did not expose the exact source wording.")
+        from engine.python.draft_api import action as draft_read
+        received=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
+            raise Failed("Returning to the saved-case review changed the saved case or receipt.")
+        print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
             select_item("What is recorded: "+label,steps)
@@ -773,6 +814,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         require_text(row["outcome"])
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
+        # Product Overview hid the same mounted review, just like Settings.
+        # Preserve the selection and explicitly read it before invoking Diff.
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),
+                "Returning from Product Overview did not reopen the saved-case review.")
+        if text_node("What the source says",{"heading"}) is not None:
+            raise Failed("Returning from Product Overview displayed the cached passage.")
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),
+                "Explicit review after Product Overview did not reopen the source.")
         print("PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS",flush=True)
         print("Installed comparison/history: disclosed receipt and same saved wording, explicit coverage limits.",flush=True)
         # Use the exact approved revision before the independently edited

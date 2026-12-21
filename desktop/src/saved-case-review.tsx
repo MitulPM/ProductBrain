@@ -200,6 +200,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   useLayoutEffect(()=>{heading.current?.focus();return ()=>{request.current++;};},[]);
   useLayoutEffect(()=>{
     if(visible) return;
+    // Keep the user's explicit selection, not a previously disclosed passage.
+    // Returning to this mounted review requires a new scoped case/citation read.
+    setPreview(undefined);setPrevious(undefined);setPreviousNotice('');
     request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
@@ -399,7 +402,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
           <h4>What the source says</h4>
           <p className="saved-case-review__source">{preview.caption}
             {preview.locator.startLine!==undefined ? (preview.locator.startLine===preview.locator.endLine ? ` · Line ${preview.locator.startLine}` : ` · Lines ${preview.locator.startLine}–${preview.locator.endLine}`) : ' · Whole source'}</p>
-          <pre tabIndex={0}>{preview.quote}</pre>
+          <pre tabIndex={0} role="region" aria-label="Current cited source text">{preview.quote}</pre>
           <EvidenceCitationDetails reference={preview.locator.reference} />
           {preview.prior&&!previous&&<button className="quiet" type="button" ref={previousButton} aria-disabled={previousPending||toolOpen}
             onClick={()=>{if(!toolOpen)void inspectPrevious();}}>Read previous version</button>}

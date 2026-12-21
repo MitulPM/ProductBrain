@@ -610,6 +610,21 @@ try{
     assert.deepEqual(evidenceCall.value,{reference:original,start_line:2,end_line:2,include_prior:true});
     assert.equal(Buffer.from(evidenceCall.answer.passage.bytes,'base64').toString(),priorLine);
     verifyScope(after);
+    if(process.argv.includes('--review-return-recheck')){
+      const settings=button('Settings');
+      await settings.press('Enter');
+      await visible(page.getByRole('heading',{name:'Workspace settings'}));
+      await page.keyboard.press('Escape');
+      await visible(submit);
+      assert.equal(await quote.count(),0,'passage must be freshly read after returning to a hidden review');
+      assert.equal(await select.inputValue(),saved.body.cases[0].id);
+      assert.equal(await cite.inputValue(),original);
+      const fresh=actions.length;
+      await submit.press('Enter');
+      await focus(ack);
+      assert.deepEqual(actions.slice(fresh).map(row=>row.operation),['read_draft','read_evidence','read_draft']);
+      assert.equal(await quote.textContent(),priorLine);
+    }
     const detailRegion=page.getByRole('article',{name:'Exact cited wording'});
     const disclosure=detailRegion.locator('summary').filter({hasText:'Exact citation'});
     const exactId=detailRegion.getByText(original,{exact:true});
