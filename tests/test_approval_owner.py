@@ -4,12 +4,14 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_product_diff import read_local_product_diff
+from engine.python.draft_api import action as draft_action
 from engine.python.overview_api import action as overview
 from engine.python.local_attention import read_local_attention
 
@@ -104,8 +106,18 @@ class OwnerApprovalTests(TestCase):
             self.assertIsNone(overview(root,overview_request,approval_owner=ApprovalOwner(
                 root,workspace_identity="foreign",session="a"*32,clock=clock))["decision"])
             self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
-            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
-                EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
+            reads=0
+            def overlap_correction(*args):
+                nonlocal reads
+                reply=draft_action(*args)
+                reads+=1
+                if reads==2:
+                    with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                        EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
+                return reply
+            with patch("engine.python.local_product_diff.draft_action", side_effect=overlap_correction):
+                self.assertEqual(read_local_product_diff(root,fresh,current_query),{
+                    "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
             self.assertEqual(overview(root,overview_request,approval_owner=fresh)["decision"],
                              {"state":"needs_review"})
