@@ -1165,6 +1165,30 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     return item
             return None
         ui.wait(process,retained_opener,"The retained source reader did not restore keyboard focus.")
+        ui.activate(process,window,keyboard,"Product")
+        ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
+                "Product did not reopen before the retained-evidence re-entry.")
+        ui.activate(process,window,keyboard,"Evidence")
+        ui.activate(process,window,keyboard,label)
+        def focused_retained_heading():
+            node=text_node(label,{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_retained_heading,"Re-entered retained source did not focus its exact reader.")
+        def retained_citation_control():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)=="Exact citation" and
+                         ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        ui.tab_to(process,window,keyboard,retained_citation_control,"Exact citation",required=True)
+        keyboard.key("Return")
+        require_text(retained["reference"])
+        keyboard.key("Escape")
+        ui.wait(process,retained_opener,"Re-entered retained source did not restore its keyboard launcher.")
+        print("PRODUCTBRAIN_ORDINARY_RETAINED_SOURCE_REENTRY_PASS",flush=True)
+
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after Product Overview and Evidence returned an error.")

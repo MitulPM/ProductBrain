@@ -35,7 +35,14 @@ from engine.python.build_report_owner import read_build_reports
 from engine.python.overview_api import action as overview
 request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
-if operation == 'read_attention' and data is None:
+if operation == 'seed_retained_test_row':
+    import sqlite3
+    from pathlib import Path
+    from contextlib import closing
+    from engine.python.evidence_store import EvidenceStore
+    with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection:
+        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],'9'*64,'Retained review note',b'Exact retained evidence.')
+elif operation == 'read_attention' and data is None:
     result = read_unchecked()
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
@@ -80,7 +87,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -105,7 +112,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let overrideNextBuildHistory;
+  let overrideNextBuildHistory, holdRetained;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
@@ -115,6 +122,7 @@ try{
     }
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
+    if(args.operation==='list_retained_sources'&&holdRetained){const hold=holdRetained;holdRetained=undefined;return await hold();}
     if(args.operation==='approve_baseline'&&loseApprovalReply){
       loseApprovalReply=false;
       throw Error('Synthetic lost reply after real disposable SQLite commit');
@@ -137,7 +145,14 @@ try{
     return answer;
   });
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
-    value:{invoke:(command,args)=>window.productbrainBrowserOwner(command,args)}
+    value:{invoke:async(command,args)=>{
+      const result=await window.productbrainBrowserOwner(command,args);
+      if(result?.drainRetainedTestReply){
+        requestAnimationFrame(()=>requestAnimationFrame(()=>{window.retainedTestReplyDrained=true;}));
+        return {state:result.state};
+      }
+      return result;
+    }}
   }));
   const page=await context.newPage();
   page.setDefaultTimeout(4500);
@@ -276,6 +291,38 @@ try{
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
   assert.ok(saved.receipt);
+  if(process.argv.includes('--retained-evidence-reentry')){
+    engine('seed_retained_test_row',{product:saved.product});
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    const evidence=nav.getByRole('button',{name:'Evidence',exact:true});
+    const product=nav.getByRole('button',{name:'Product',exact:true});
+    const retained=page.getByRole('button',{name:'Retained review note',exact:true});
+    await evidence.press('Enter');await visible(retained);
+    await product.press('Enter');
+    let started,finish;
+    const request=new Promise(resolve=>{started=resolve;});
+    holdRetained=()=>new Promise(resolve=>{finish=resolve;started();});
+    await evidence.press('Enter');await request;
+    await visible(page.getByText('Checking kept sources…',{exact:true}));
+    assert.equal(await retained.count(),0,'unverified retained metadata must not persist during re-entry');
+    finish({state:'unavailable'});
+    await visible(page.getByText('Kept sources couldn’t be checked.',{exact:true}));
+    assert.equal(await retained.count(),0);
+    await product.press('Enter');
+    let originalStarted,finishOldList;
+    const pendingList=new Promise(resolve=>{originalStarted=resolve;});
+    holdRetained=()=>new Promise(resolve=>{finishOldList=resolve;originalStarted();});
+    await evidence.press('Enter');await pendingList;
+    await button('Refresh sources').press('Enter');await visible(retained);
+    finishOldList({state:'unavailable',drainRetainedTestReply:true});
+    await page.waitForFunction(()=>window.retainedTestReplyDrained===true);
+    assert.equal(await retained.count(),1);
+    assert.equal(await page.getByText('Kept sources couldn’t be checked.',{exact:true}).count(),0);
+
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+    await button('Open decision draft').click();
+  }
+
   assert.equal(saved.body.cases[0].condition,condition);
   if(process.argv.includes('--investigation-scope')){
     let release, sent;
