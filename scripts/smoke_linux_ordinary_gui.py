@@ -597,7 +597,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 return None
             ui.wait(process,present,f"Installed comparison did not expose: {text}")
 
-        def check_history():
+        def check_history(*,read_decision=False):
             ui.activate(process,window,keyboard,"Approval history")
             ui.wait(process,lambda:text_node("Approved baseline 1",{"heading"}),"Approval history omitted baseline 1")
             require_text("Past approvals are kept here even if their evidence changes. This list does not establish what applies now.")
@@ -611,6 +611,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 private_capture(capture_dir,keyboard,"03-approval-history")
             if text_node("Approved baseline 2",{"heading"}) is not None:
                 raise Failed("A comparison or draft save created a second approval.")
+            if read_decision:
+                ui.activate(process,window,keyboard,"Read decision for baseline 1")
+                require_text("Historical decision. It does not establish what applies now.")
+                require_text(row["outcome"])
+                require_text(protection)
+                button=ui.button(window,"Hide decision for baseline 1",enabled=True)
+                if button is None or not ui.has(button,api.STATE_FOCUSED):
+                    raise Failed("Opening recorded wording moved focus away from its disclosure.")
+                print("PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS",flush=True)
             ui.activate(process,window,keyboard,"Close approval history")
 
         def check_packet(*, expected_check=None):
@@ -992,7 +1001,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if ui.button(window,"Preview approved implementation packet") is not None:
             raise Failed("A corrected source left an obsolete packet accessible.")
         ui.activate(process,window,keyboard,"Close Product Diff")
-        check_history()
+        check_history(read_decision=True)
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")

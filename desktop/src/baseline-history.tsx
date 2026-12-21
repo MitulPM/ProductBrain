@@ -19,10 +19,49 @@ function valid(entry:HistoryRow){
       (entry.effective_end?.state==='at'&&Number.isFinite(Date.parse(entry.effective_end.at))));
 }
 
-export function BaselineHistory({product,caseId,onClose}:{product:string;caseId:string;onClose:()=>void}){
+type Items={state:'recorded'|'none'|'unknown';items:string[]};
+type Snapshot={state:'historical_decision';product:string;case_id:string;receipt:string;version:number;
+  outcome:string;conditions:Record<string,string>[];protections:Items;exclusions:Items;questions:Items};
+function RecordedItems({title,value}:{title:string;value:Items}){
+  return <><dt>{title}</dt><dd>{value.state==='recorded'?<ul>{value.items.map((text,index)=><li key={index}>{text}</li>)}</ul>:
+    value.state==='none'?'The owner recorded none.':'Not established.'}</dd></>;
+}
+
+function HistoricalDecision({product,caseId,row}:{product:string;caseId:string;row:HistoryRow}){
+  const [state,setState]=useState<Snapshot|'pending'|'unavailable'>('pending');
+  useEffect(()=>{
+    let active=true;
+    void invoke<Snapshot|{state:'unavailable'}>('edit_draft',{operation:'read_historical_decision',
+      value:{product,case_id:caseId,receipt:row.receipt}}).then(reply=>{
+        if(!active)return;
+        setState(reply?.state==='historical_decision'&&reply.product===product&&reply.case_id===caseId&&
+          reply.receipt===row.receipt&&reply.version===row.version?reply:'unavailable');
+      }).catch(()=>{if(active)setState('unavailable');});
+    return ()=>{active=false;};
+  },[product,caseId,row.receipt,row.version]);
+  if(state==='pending')return <p role="status">Reading the recorded decision…</p>;
+  if(state==='unavailable')return <p role="status">This exact recorded decision could not be read.</p>;
+  return <div className="baseline-history__decision">
+    <p>Historical decision. It does not establish what applies now.</p>
+    <dl><dt>Approved outcome</dt><dd>{state.outcome}</dd>
+      <dt>When it was meant to apply</dt><dd>{state.conditions.map((group,index)=><p key={index}>
+        {Object.entries(group).map(([key,value])=>key==='condition'?value:`${key}: ${value}`).join(' · ')}</p>)}</dd>
+      <RecordedItems title="Protected behavior" value={state.protections}/>
+      <RecordedItems title="Excluded" value={state.exclusions}/>
+      <RecordedItems title="Open questions" value={state.questions}/>
+    </dl>
+  </div>;
+}
+
+export function BaselineHistory(props:{product:string;caseId:string;onClose:()=>void}){
+  return <ScopedHistory key={JSON.stringify([props.product,props.caseId])} {...props}/>;
+}
+
+function ScopedHistory({product,caseId,onClose}:{product:string;caseId:string;onClose:()=>void}){
   const label=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<Reply|'pending'|'unavailable'>('pending');
   const [revealed,setRevealed]=useState<string>();
+  const [decision,setDecision]=useState<string>();
   useEffect(()=>{
     let active=true;
     invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_baseline_history',value:{product,case_id:caseId}})
@@ -53,6 +92,12 @@ export function BaselineHistory({product,caseId,onClose}:{product:string;caseId:
           <button className="quiet" type="button" aria-controls={detail} aria-expanded={expanded}
             onClick={()=>setRevealed(expanded?undefined:row.receipt)}>{expanded?'Hide':'Show'} receipt for {n}</button>
           <p id={detail} hidden={!expanded}><code>{row.receipt}</code></p>
+          <button className="quiet" type="button" aria-controls={detail+'-decision'} aria-expanded={decision===row.receipt}
+            onClick={()=>setDecision(value=>value===row.receipt?undefined:row.receipt)}>
+            {decision===row.receipt?'Hide decision for':'Read decision for'} {n}
+          </button>
+          <div id={detail+'-decision'} hidden={decision!==row.receipt}>{decision===row.receipt&&
+            <HistoricalDecision key={row.receipt} product={product} caseId={caseId} row={row}/>}</div>
         </li>;
       })}</ol>
       {state.more&&<p>Only the 20 most recent approvals are shown.</p>}

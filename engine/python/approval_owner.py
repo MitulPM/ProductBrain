@@ -16,14 +16,14 @@ if __package__:
     from .draft_store import _readonly
     from .evidence_api import _existing_product, _private_file
     from .evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
-    from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
+    from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require
 else:
     from draft_store import _readonly
     from evidence_api import _existing_product, _private_file
     from evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
-    from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _require
+    from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require
 
-_OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt","read_baseline_history"}
+_OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt","read_baseline_history","read_historical_decision"}
 _FILE = "local-approvals-v1.sqlite3"
 
 
@@ -116,6 +116,33 @@ class ApprovalOwner:
         return {"state":"approval_history","product":product,"case_id":case_id,
                 "versions":history,"more":len(rows)>20}
 
+    def _historical_decision(self,path,product,case_id,receipt):
+        unavailable={"state":"unavailable"}
+        if _existing_product(_private_file(self.root,"drafts-v1.sqlite3"))!=product or not path.exists():
+            return unavailable
+        with closing(self._open(path,read_only=True)) as db:
+            _require(db.execute("PRAGMA user_version").fetchone()==(1,),"Unsupported approval store.")
+            row=db.execute("""SELECT version,body,selection FROM approvals
+                WHERE product=? AND case_id=? AND receipt=? AND length(CAST(body AS BLOB))<=400000""",
+                (product,case_id,receipt)).fetchone()
+        if row is None:
+            return unavailable
+        version,body,selection=row
+        stored=json.loads(body)
+        basis,meta=stored["basis"],stored["metadata"]
+        _observation(basis)
+        _metadata(meta)
+        if (stored["principal"]!="local-workspace-owner" or stored["choice"]!="approve_selected" or
+                basis["incarnation"]!=self.workspace_binding or
+                (basis["product"],basis["case_id"])!=(product,case_id) or _digest(stored)!=selection or
+                type(version) is not int or not 0<version<2**53):
+            return unavailable
+        # A record of a past choice, not authorization or current proof. No
+        # draft, source bytes, revision tokens or private metadata escape.
+        return {"state":"historical_decision","product":product,"case_id":case_id,"receipt":receipt,"version":version,
+                "conditions":meta["conditions"],"outcome":meta["outcome"],"protections":meta["protections"],
+                "exclusions":meta["exclusions"],"questions":meta["questions"]}
+
     def __call__(self, operation, data):
         if operation not in _OPERATIONS:
             return {"state":"invalid"}
@@ -129,11 +156,15 @@ class ApprovalOwner:
                 fields.add("attempt")
             elif operation=="read_baseline":
                 fields|={"recorded_at","effective_at"}
+            elif operation=="read_historical_decision":
+                fields.add("receipt")
             _exact(data,fields)
             product,case_id=_hex(data["product"]),_hex(data["case_id"])
             path=_private_file(self.root,_FILE)
             if operation=="read_baseline_history":
                 return self._history(path,product,case_id)
+            if operation=="read_historical_decision":
+                return self._historical_decision(path,product,case_id,_hex(data["receipt"]))
             binding=None
             if operation in ("prepare_baseline","approve_baseline"):
                 revision=data["draft_revision"]

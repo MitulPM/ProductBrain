@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
@@ -37,7 +37,7 @@ request = json.load(sys.stdin)
 root, operation, data = sys.argv[1], request['operation'], request['value']
 if operation == 'read_attention' and data is None:
     result = read_unchecked()
-elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history'):
+elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
@@ -1119,6 +1119,13 @@ try{
     await button('Approval history').press('Enter');
     await button('Show receipt for baseline 1').press('Enter');
     await visible(page.getByText(result.answer.receipt,{exact:true}));
+    await button('Read decision for baseline 1').press('Enter');
+    const archived=page.locator('.baseline-history__decision');
+    await visible(archived.getByText('Historical decision. It does not establish what applies now.',{exact:true}));
+    await visible(archived.getByText('Guest comments without a paid editor seat.',{exact:true}));
+    await visible(archived.getByText('Existing paid editors keep access.',{exact:true}));
+    assert.equal(await archived.getByText('Guests can comment and react without a paid editor seat.',{exact:true}).count(),0);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
