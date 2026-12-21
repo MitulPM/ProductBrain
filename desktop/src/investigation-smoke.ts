@@ -34,7 +34,9 @@ export function installInvestigationSmoke() {
       const pane = document.querySelector<HTMLElement>('.investigation-preview');
       // WebKit applies text-transform to innerText (the eyebrow is uppercase).
       const visibleCopy = pane?.innerText.toLowerCase();
-      if (!visibleCopy?.includes('nothing sent') || !visibleCopy.includes('no agent launched'))
+      if (!visibleCopy?.includes('nothing sent') || !visibleCopy.includes('no agent launched') ||
+          !visibleCopy.includes('local preview') || !visibleCopy.includes('no linked evidence') ||
+          !visibleCopy.includes('most consequential gap'))
         throw new Error('Expected outbound boundary was missing.');
       step = 'select';
       (await until(() => button('Select Markdown'))).click();
