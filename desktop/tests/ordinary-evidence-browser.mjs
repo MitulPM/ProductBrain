@@ -16,7 +16,7 @@ const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
 const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
-const draftOps=new Set(['read_draft','save_draft','read_overview']);
+const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
 const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
@@ -28,6 +28,7 @@ from engine.python.evidence_api import action as evidence
 from engine.python.attention_fixture import read_unchecked
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff
+from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
 from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.build_report_owner import read_build_reports
@@ -52,6 +53,8 @@ elif operation == 'qualification_canary_runs':
     from test_observed_guest_billing import run_disposable_canaries
     result = run_disposable_canaries(Path(root),ApprovalOwner(root,workspace_identity='1:1',session='a'*32),
                                      {'product':data['product'],'case_id':data['case_id']},data['check_receipt'])
+elif operation == 'prepare_investigation':
+    result = prepare_investigation(root, data)
 elif operation == 'read_overview':
     result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
@@ -73,7 +76,7 @@ const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
 const paperShell=process.argv.slice(2).includes('--paper-shell');
 const fixedSearch=process.argv.slice(2).includes('--fixed-search');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
-let afterNextEvidence, overrideNextSearch, waitForSearch;
+let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
@@ -124,6 +127,7 @@ try{
       if(waitForSearch){const waiting=waitForSearch; waitForSearch=undefined;await waiting;}
       if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
+    if(args.operation==='prepare_investigation'&&holdInvestigation){const hold=holdInvestigation;holdInvestigation=undefined;await hold();}
     return answer;
   });
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
@@ -252,6 +256,37 @@ try{
   const saved=engine('read_draft',null).record;
   assert.ok(saved.receipt);
   assert.equal(saved.body.cases[0].condition,condition);
+  if(process.argv.includes('--investigation-scope')){
+    let release, sent;
+    const started=new Promise(resolve=>{sent=resolve;});
+    holdInvestigation=()=>new Promise(resolve=>{release=resolve;sent();});
+    const prepare=button('Prepare investigation');
+    await prepare.press('Enter');
+    await started;
+    await openEvidence();
+    release();
+    await button('Return to evidence list').click();
+    await button('Return to draft').click();
+    const pane=page.getByRole('complementary',{name:'Investigation preview'});
+    assert.equal(await pane.count(),0,'late packet must not reopen after leaving the editor surface');
+    await prepare.press('Enter');
+    await visible(pane);
+    assert.equal(await pane.getByRole('heading').evaluate(el=>document.activeElement===el),true);
+    for(const copy of ['Saved case only. No linked evidence.','Local preview. No agent is connected for this handoff.',
+        'No model call. No agent launched or billed.'])
+      await visible(pane.getByText(copy,{exact:true}));
+    await button('Select Markdown').press('Enter');
+    const markdown=page.getByLabel('Investigation Markdown');
+    assert.equal(await markdown.evaluate(el=>document.activeElement===el&&el.selectionEnd===el.value.length),true);
+    await visible(pane.getByText('If you copy this to an agent, its provider may receive the text.',{exact:true}));
+    await page.keyboard.press('Escape');
+    assert.equal(await prepare.evaluate(el=>document.activeElement===el),true);
+    const work=actions.filter(row=>row.operation==='prepare_investigation').map(row=>row.answer);
+    assert.equal(work.length,2);
+    assert.equal(work[0].state,'prepared');
+    assert.deepEqual(work[0],work[1]);
+    assert.deepEqual(engine('read_draft',null).record,saved);
+  }
 
   if(fixedSearch){
     const launcher=page.locator('.command-palette__launcher');

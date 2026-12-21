@@ -34,7 +34,8 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
   const [problem, setProblem] = useState('');
   const [recovery, setRecovery] = useState(false);
   const [note, setNote] = useState('');
-  const [investigation, setInvestigation] = useState<Extract<Investigation, { state: 'prepared' }> | null>(null);
+  const [investigation, setInvestigation] = useState<(Extract<Investigation, { state: 'prepared' }> & { scopeKey: string }) | null>(null);
+  const investigationEpoch = useRef<object | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [investigationStatus, setInvestigationStatus] = useState('');
   const prepareButton = useRef<HTMLButtonElement>(null);
@@ -235,12 +236,23 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     setBody(old => old && { ...old, cases: old.cases.map(row => row.id === old.active_case ? { ...row, ...patch } : row) });
   }
 
+  const investigationScope = draft && body && visible && !reviewOpen && !evidenceOpen && !overviewOpen &&
+    !canvasBusy && JSON.stringify(body) === JSON.stringify(draft.body)
+    ? JSON.stringify([draft.product,draft.draft,draft.revision,draft.receipt,body.active_case]) : null;
   useLayoutEffect(() => {
-    if (investigation) packetTitle.current?.focus();
-  }, [investigation]);
+    investigationEpoch.current = investigationScope === null ? null : {};
+    setInvestigation(null);
+    setInvestigationStatus('');
+    setPreparing(false);
+    return () => { investigationEpoch.current = null; };
+  }, [investigationScope]);
+  useLayoutEffect(() => {
+    if (investigation && investigation.scopeKey === investigationScope) packetTitle.current?.focus();
+  }, [investigation,investigationScope]);
 
   async function prepareInvestigation() {
-    if (!draft || !body || preparing || draft.revision < 1 || canvasBusy || JSON.stringify(body) !== JSON.stringify(draft.body)) return;
+    const epoch=investigationEpoch.current;
+    if (!draft || !body || !investigationScope || !epoch || preparing || draft.revision < 1) return;
     setPreparing(true);
     setInvestigationStatus('');
     try {
@@ -248,8 +260,10 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
         operation: 'prepare_investigation',
         value: { product: draft.product, draft: draft.draft, revision: draft.revision, case: body.active_case },
       });
+      if (investigationEpoch.current !== epoch) return;
       if (reply.state === 'prepared') {
-        setInvestigation(reply);
+        if (reply.revision === draft.revision) setInvestigation({...reply,scopeKey:investigationScope});
+        else setInvestigationStatus('This case changed. Reopen the saved draft.');
       } else {
         setInvestigationStatus({
           conflict: 'This case changed. Reopen the saved draft before preparing it again.',
@@ -260,9 +274,9 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
         }[reply.state]);
       }
     } catch {
-      setInvestigationStatus('Could not prepare the local packet. Nothing was sent.');
+      if (investigationEpoch.current === epoch) setInvestigationStatus('Could not prepare the local packet. Nothing was sent.');
     } finally {
-      setPreparing(false);
+      if (investigationEpoch.current === epoch) setPreparing(false);
     }
   }
 
@@ -405,9 +419,9 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
       {preparing ? 'Preparing…' : 'Prepare investigation'}
     </button>
     {investigationStatus && <p role="alert">{investigationStatus}</p>}
-    {investigation && !dirty && !canvasBusy && investigation.revision === draft.revision &&
+    {investigation && investigation.scopeKey === investigationScope &&
       <InvestigationPreview title={investigation.case} packet={investigation.packet} titleRef={packetTitle} packetRef={packetField}
-        context={`Saved case · Revision ${investigation.revision} · No linked evidence · No agent launched or billed`}
+        context={`Saved case · Revision ${investigation.revision}`} task={investigation.question}
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
     {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}

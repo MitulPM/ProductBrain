@@ -480,6 +480,61 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     authorized_values={"Exact citation":reference})
             ui.activate(process,window,keyboard,"Read case and citation")
             ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact source did not open")
+        def investigation_text(expected):
+            root=doc()
+            roles={"paragraph","static","text","label","description value","definition"}
+            if root is not None:
+                for node in ui.nodes(root):
+                    if node.getRoleName() not in roles or not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    if ui.label(node)==expected:
+                        return node
+                    try:
+                        if ui.value(node).strip()==expected:
+                            return node
+                    except Unsupported:
+                        pass
+            return None
+
+        def select_investigation_packet():
+            ui.activate(process,window,keyboard,"Prepare investigation")
+            ui.wait(process,lambda:text_node(row["name"],{"heading"}),"Saved-case investigation did not open.")
+            for expected in (
+                "Saved case only. No linked evidence.",
+                "Local preview. No agent is connected for this handoff.",
+                "No model call. No agent launched or billed.",
+            ):
+                ui.wait(process,lambda:investigation_text(expected),"Missing an exact local investigation boundary: "+expected)
+            ui.activate(process,window,keyboard,"Select Markdown")
+            ui.wait(process,lambda:investigation_text("If you copy this to an agent, its provider may receive the text."),
+                    "Missing manual transfer disclosure.")
+            def focused_packet():
+                field=ui.field(window,"Investigation Markdown")
+                if field is not None:
+                    field.clearCache()
+                    if ui.has(field,api.STATE_FOCUSED):
+                        return field
+                return None
+            packet=ui.value(ui.wait(process,focused_packet,"Select Markdown did not focus the exact packet."))
+            if (row["id"] not in packet or "Case: "+row["name"] not in packet or
+                    "most consequential gap" not in packet or raw.decode("ascii").splitlines()[0] in packet):
+                raise Failed("Investigation packet did not preserve exact draft-only scope.")
+            keyboard.key("Escape")
+            def return_to_prepare():
+                control=ui.button(window,"Prepare investigation",enabled=True)
+                if control is not None:
+                    control.clearCache()
+                    if ui.has(control,api.STATE_FOCUSED):
+                        return control
+                return None
+            ui.wait(process,return_to_prepare,"Escape did not restore the investigation opener.")
+            return packet
+
+        first_investigation=select_investigation_packet()
+        if select_investigation_packet()!=first_investigation:
+            raise Failed("Reopening changed the same saved-case investigation packet.")
+        print("PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS",flush=True)
+
         open_review()
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
