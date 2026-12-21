@@ -68,7 +68,31 @@ def observe(database, target, observed):
 
 
 
-def run_disposable_canaries(root,owner,fields,check_receipt):
+def canary_measure(root,delta):
+    artifact=root/f"canary-{delta}.py"
+    artifact.write_text(f"SEAT_DELTA = {delta}\n"+BUILD)
+    digest=sha256(artifact.read_bytes()).hexdigest()
+    database=root/f"canary-{delta}.sqlite"
+    run=ObservedBuild(digest,"canary-"+sys.platform,uuid4().hex,time_ns()//1_000_000)
+    subprocess.run([sys.executable,str(artifact),str(database),run.run],check=True,timeout=5,cwd=root)
+    TestCase().assertEqual(digest,sha256(artifact.read_bytes()).hexdigest())
+    return run,lambda target,selected:observe(database,target,selected)
+
+
+def pilot_measure(root,delta):
+    from disposable_pilot_adapter import run_known_pilot, observe_known_pilot
+    run,bundle=run_known_pilot(root,delta)
+    def read(target,selected):
+        result=observe_known_pilot(bundle,target,selected,run)
+        if result:
+            for altered in (replace(bundle,archive=bundle.archive+b"wrong artifact"),
+                            replace(bundle,snapshot=bundle.snapshot+b"wrong state")):
+                TestCase().assertEqual(observe_known_pilot(altered,target,selected,run),())
+        return result
+    return run,read
+
+
+def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False):
     """Trusted qualification harness only; never expose as a product action."""
     self=TestCase()
     observed={}
@@ -84,32 +108,26 @@ def run_disposable_canaries(root,owner,fields,check_receipt):
     ledger_file=root/"measured-runs.sqlite3"
     saved_runs={}
     for delta in (1,0):
-        artifact=root/f"canary-{delta}.py"
-        artifact.write_text(f"SEAT_DELTA = {delta}\n"+BUILD)
-        digest=sha256(artifact.read_bytes()).hexdigest()
-        database=root/f"canary-{delta}.sqlite"
-        built_at=time_ns()//1_000_000
-        run=ObservedBuild(digest,"canary-"+sys.platform,uuid4().hex,built_at)
+        run,read=(pilot_measure if frozen_pilot else canary_measure)(root,delta)
         target,expected=bind(approved,reviewed,run)
-        subprocess.run([sys.executable,str(artifact),str(database),run.run],check=True,timeout=5,cwd=root)
-        self.assertEqual(digest,sha256(artifact.read_bytes()).hexdigest())
-        observations=observe(database,target,run)
-        self.assertEqual(observe(database,replace(target,build="b"*64),run),())
-        self.assertEqual(observe(database,target,replace(run,environment="another-env")),())
-        self.assertEqual(observe(database,target,replace(run,run=uuid4().hex)),())
-        saved_runs[target]=(run,database,observations,expected)
+        observations=read(target,run)
+        self.assertEqual(read(replace(target,build="b"*64),run),())
+        self.assertEqual(read(target,replace(run,environment="another-env")),())
+        self.assertEqual(read(target,replace(run,run=uuid4().hex)),())
+        saved_runs[target]=(run,read,observations,expected)
 
     token=object()
     def authorize(_db,current,target):
-        return Collector(target,"canary-observer","machine_checked",True,True) if current is token and target in saved_runs else None
+        return Collector(target,"disposable-pilot-observer" if frozen_pilot else "canary-observer",
+            "machine_checked",True,True) if current is token and target in saved_runs else None
     def assertion(_db,target,key):
         if target not in saved_runs:return None
         run,_,_,expect=saved_runs[target]
         planned=next((item for item in expect if item.id==key),None)
         return CatalogAssertion(target,key,run.built_at,planned.unit,type(planned.expected)) if planned else None
     def live_samples(target):
-        run,database,original,_=saved_runs[target]
-        measured=observe(database,target,run)
+        run,read,original,_=saved_runs[target]
+        measured=read(target,run)
         # Pin both the persisted test run and its original sealed artifacts.
         return [r for r in original if any((c.assertion,c.value,c.source)==(r.assertion,r.value,r.source) for c in measured)]
     def source(_db,collector,artifact):
@@ -216,6 +234,12 @@ def run_disposable_canaries(root,owner,fields,check_receipt):
 
 class ObservedGuestAndBilling(TestCase):
     def test_observed_seat_increase_cannot_hide_behind_a_working_comment(self):
+        self._verify_builds(frozen_pilot=False)
+
+    def test_frozen_product_build_proof_cannot_hide_a_seat_increase(self):
+        self._verify_builds(frozen_pilot=True)
+
+    def _verify_builds(self,*,frozen_pilot):
         with TemporaryDirectory() as temp:
             root=Path(temp)
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
@@ -250,5 +274,5 @@ class ObservedGuestAndBilling(TestCase):
             self.assertEqual(checked["state"],"reviewed_checks")
             self.assertEqual(check_owner("read_build_checks",{**fields,"baseline_receipt":recorded["receipt"],
                                                               "check_receipt":checked["check_receipt"]}),checked)
-            result=run_disposable_canaries(root,owner,fields,checked["check_receipt"])
+            result=run_disposable_canaries(root,owner,fields,checked["check_receipt"],frozen_pilot=frozen_pilot)
             self.assertEqual(len(result["runs"]),2)
