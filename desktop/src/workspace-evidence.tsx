@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceLibrary, type EvidenceLibraryProps, type EvidenceLocator, type EvidenceSnapshot } from './evidence-library';
 import { locatorKey } from './evidence-library-model';
@@ -38,11 +38,16 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
   const [retainedUnavailable,setRetainedUnavailable]=useState(false);
   const [lastChecked,setLastChecked]=useState<string>();
   const known = useRef(new Map<string, OpenedEvidence>());
-  useEffect(()=>{
+  const retainedEpoch = useRef(0);
+  const retainedRead = useRef(0);
+  useLayoutEffect(()=>{
+    const epoch=++retainedEpoch.current;
+    setRetained(undefined);setRetainedUnavailable(false);setLastChecked(undefined);
     if(!visible||citation)return;
+    const request=++retainedRead.current;
     let active=true;
     void listRetained(product).then(result=>{
-      if(active){setRetained(result);setRetainedUnavailable(!result);}
+      if(active&&epoch===retainedEpoch.current&&request===retainedRead.current){setRetained(result);setRetainedUnavailable(!result);}
     });
     return ()=>{active=false;};
   },[product,visible,citation]);
@@ -60,12 +65,14 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
   }, []);
 
   const refresh: NonNullable<EvidenceLibraryProps['refresh']> = async signal => {
+    const epoch=retainedEpoch.current,request=++retainedRead.current;
+    const obsolete=()=>signal.aborted||epoch!==retainedEpoch.current||request!==retainedRead.current;
     const verified: OpenedEvidence[] = [];
     let interrupted = false;
     for (const source of [...known.current.values()]) {
-      if (signal.aborted) return { status:'unavailable' };
+      if (obsolete()) return { status:'unavailable' };
       const result = await readExactEvidence({ reference: source.reference, startLine:source.startLine, endLine:source.endLine }, source.source_id);
-      if (signal.aborted) return { status:'unavailable' };
+      if (obsolete()) return { status:'unavailable' };
       // A specific owner response outranks a transient connection failure from
       // another source. Only a completely verified list may replace the snapshot.
       if (result.state === 'unavailable') { interrupted = true; continue; }
@@ -74,7 +81,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
       verified.push({...source,reference,source_id,caption,prior});
     }
     const selected=await listRetained(product);
-    if(signal.aborted)return {status:'unavailable'};
+    if(obsolete())return {status:'unavailable'};
     if (interrupted||!selected){setRetained(undefined);setRetainedUnavailable(true);return { status:'unavailable' };}
     const checked=new Date().toISOString();
     for(const item of verified)known.current.set(locatorKey(item),item);
