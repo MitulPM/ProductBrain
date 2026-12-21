@@ -880,7 +880,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 lab=ApprovalOwner(workspace,workspace_identity=identity.workspace,session=identity.incarnation)
                 if lab("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active:
                     raise Failed("The disposable observer was not bound to the installed approval.")
-                reports=run_disposable_canaries(workspace,lab,scope,check_receipt)
+                # Exercise the fixed separately packaged synthetic product.
+                # This adapter is test-only and not exposed to the app.
+                reports=run_disposable_canaries(workspace,lab,scope,check_receipt,frozen_pilot=True)
         except (OSError,ValueError,AssertionError,subprocess.SubprocessError):
             raise Failed("Independent actual canary observations could not be admitted.") from None
         def expected_reports(value):
@@ -986,6 +988,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
+        print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
     # The packaged owner adds a synthetic correction between desktop runs.
     # On restart the old approval remains visible only as history, never as
