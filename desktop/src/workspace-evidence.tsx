@@ -14,7 +14,7 @@ type Props = {
 const limit = 32;
 
 type Retained={rows:OpenedEvidence[];partial:boolean};
-async function listRetained(product:string):Promise<Retained|undefined>{
+export async function listRetained(product:string):Promise<Retained|undefined>{
   try {
     const reply=await invoke<{state:string;product?:string;rows?:OpenedEvidence[];partial?:boolean}>('edit_draft',{
       operation:'list_retained_sources',value:{product},

@@ -102,3 +102,10 @@ export function exactEvidenceRequest(route: WorkspaceRoute) {
   if (start !== null && end !== null && (start > end || end > 20000)) return null;
   return { reference: version + '#text', source, start, end };
 }
+
+export function keptEvidenceRoute(product:string,item:{kind:string;id:string;exactSource?:string}):WorkspaceRoute|null{
+  const version=/^([a-f0-9]{32})#text$/.exec(item.id)?.[1];
+  if(item.kind!=='evidence'||!version||!item.exactSource||!/^[a-f0-9]{32}$/.test(product))return null;
+  const route:WorkspaceRoute={product,destination:'evidence',object:item.exactSource,revision:version,locator:'text'};
+  return exactEvidenceRequest(route)?route:null;
+}

@@ -2,14 +2,14 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import { WorkspaceSettings, readLocalDiagnostics } from './workspace-settings';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
-import { WorkspaceEvidence } from './workspace-evidence';
+import { listRetained, WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
 import { matchScoped, type Lookup } from './command-search';
-import { exactEvidenceRequest } from './workspace-navigation';
+import { exactEvidenceRequest, keptEvidenceRoute } from './workspace-navigation';
 
 type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
 type LocalDraft = {
@@ -143,13 +143,19 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
   const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
     const saved = await readLocalDraft();
     if (signal.aborted || saved.product !== scope.product) return [];
+    const retained=await listRetained(scope.product);
+    if(signal.aborted)return [];
     const title = saved.body.title.trim();
-    return matchScoped(scope, [
+    return {rows:matchScoped(scope, [
       ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
       ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
         ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
       })),
-    ], query);
+      ...(retained?.rows??[]).map(row=>({
+        ...scope,id:row.reference,kind:'evidence' as const,label:row.caption,
+        exactSource:row.source_id,context:'Kept from discovery',
+      })),
+    ], query),partial:!retained||retained.partial};
   }, []);
   if (failed) return <div className="welcome-shell">
     <p role="status">Couldn’t open the local workspace.</p>
@@ -163,9 +169,13 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
 
   return <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
     readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Product' }]} quit={quit}
-    search={<CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
-      scopeLabel="Search saved draft names and cases." lookup={lookup} prepare={setPrepared}
-      inspect={row => <p>{row.context}. Open the saved draft in Home to continue.</p>} />}
+    search={navigate=><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
+      scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} prepare={setPrepared}
+      inspect={(row,close) => {
+        const target=keptEvidenceRoute(identity.product,row);
+        return target ? <button type="button" onClick={()=>close(navigate(target))}>Open exact source</button>
+          : <p>{row.context}. Open the saved draft in Home to continue.</p>;
+      }} />}
     notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
     render={renderLocalSurface} settings={openEvidence=>

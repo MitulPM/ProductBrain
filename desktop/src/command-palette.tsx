@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
-import { formerName, sameScope, searchKey, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
+import { formerName, sameScope, searchKey, searchMatchStatus, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
 import { WorkspaceIcon } from './workspace-icons';
 import { FixedDialog, FixedDialogRoot, FixedDialogTrigger } from './ui/fixed-dialog';
 import './command-palette.css';
@@ -12,7 +12,7 @@ type Props = {
   enhanced?: boolean;
   pinned?: readonly ScopedSearchItem[];
   links?: readonly { label: string; href: string }[];
-  inspect: (item: SearchItem) => React.ReactNode;
+  inspect: (item: SearchItem, close: (navigated: boolean) => void) => React.ReactNode;
   prepare: (text: string) => void;
 };
 
@@ -29,9 +29,10 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   const [recent, setRecent] = useState<ScopedSearchItem[]>([]);
   const [selected, setSelected] = useState<ScopedSearchItem | null>(null);
   const [active, setActive] = useState('');
-  const [result, setResult] = useState<{ term: string; rows: readonly ScopedSearchItem[]; failed?: boolean } | null>(null);
+  const [result, setResult] = useState<{ term: string; rows: readonly ScopedSearchItem[]; failed?: boolean; partial?:boolean } | null>(null);
   const [composing, setComposing] = useState(false);
   const navigated = useRef(false);
+  const closedForRoute=useRef(false);
   const launcher = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const details = useRef<HTMLHeadingElement>(null);
@@ -57,7 +58,9 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void lookup(stableScope, term, controller.signal).then(results => {
-        if (!controller.signal.aborted) setResult({ term, rows: results.filter(item => sameScope(item,stableScope)).slice(0, 24) });
+        const scoped='rows' in results ? results : {rows:results,partial:false};
+        if (!controller.signal.aborted) setResult({term,
+          rows:scoped.rows.filter(item=>sameScope(item,stableScope)).slice(0,24),partial:scoped.partial});
       }).catch(() => { if (!controller.signal.aborted) setResult({ term, rows: [], failed: true }); });
     }, native ? 0 : 140);
     return () => { window.clearTimeout(timer); controller.abort(); };
@@ -85,8 +88,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   }
   function update(value: string) { navigated.current = false; setActive(''); setQuery(value.slice(0, 160)); }
   const status = !term ? '' : composing || result?.term !== term ? 'Searching…' : result.failed ? 'Search is unavailable.'
-    : rows.length === 24 ? 'Showing up to 24 matches. Narrow your search to check for others.'
-    : rows.length ? `${rows.length} match${rows.length === 1 ? '' : 'es'}` : 'No matches in this scope.';
+    : searchMatchStatus(rows.length,Boolean(result.partial));
   const itemText = (row: ScopedSearchItem) => <>{row.label} · {row.context ?? row.kind}{formerName(row, term) && ' · Former name'}</>;
   return <FixedDialogRoot open={open} onOpenChange={next=>{if(next)setOpen(true);else close();}}>
     <FixedDialogTrigger asChild>
@@ -96,7 +98,11 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     </FixedDialogTrigger>
     <FixedDialog className="command-palette" title="Find in ProductBrain" description={scopeLabel}
       onOpenAutoFocus={event=>{if(input.current){event.preventDefault();input.current.focus();}}}
-      onCloseAutoFocus={event=>{event.preventDefault();if(launcher.current?.isConnected)launcher.current.focus();}}
+      onCloseAutoFocus={event=>{
+        event.preventDefault();
+        if(!closedForRoute.current&&launcher.current?.isConnected)launcher.current.focus();
+        closedForRoute.current=false;
+      }}
       onEscapeKeyDown={event=>{if(selected){event.preventDefault();back();}}}
       onPointerDownOutside={event=>event.preventDefault()}>
       <button type="button" className="quiet" onClick={close}>Close search</button>
@@ -131,7 +137,9 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
         <button type="button" disabled={!query.trim() || composing} onClick={() => { prepare(query.trim()); close(); }}>Prepare a request</button>
         {!!links.length && <nav aria-label="Browse directly"><ul>{links.map(link => <li key={link.href}><a href={link.href}>{link.label}</a></li>)}</ul></nav>}
       </div>
-      {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected)}
+      {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected,(moved)=>{
+        closedForRoute.current=moved;close();
+      })}
         <button type="button" onClick={back}>Back to results</button></section>}
     </FixedDialog>
   </FixedDialogRoot>;

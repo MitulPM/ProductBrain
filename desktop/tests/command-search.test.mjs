@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { matchScoped,formerName,lookupFromScopedRows } from '../src/command-search.ts';
+import { matchScoped,formerName,lookupFromScopedRows,searchMatchStatus } from '../src/command-search.ts';
 const scope={product:'p',cohort:'guest',authority:'epoch-2'};
 const row=(id,label,aliases=[],other={})=>({...scope,id,label,aliases,kind:'evidence',...other});
 const records=[row('a','Guest Evidence',['Earlier invitations']),row('b','Guest Policy',['Earlier invitations']),
   row('c','Private scope',['Earlier invitations'],{authority:'epoch-1'})];
+test('missing or incomplete evidence does not claim a complete negative search',()=>{
+  assert.equal(searchMatchStatus(0,true),'No matches in available sources. Some kept sources couldn’t be checked.');
+  assert.match(searchMatchStatus(1,true),/^1 match in available/);
+  assert.equal(searchMatchStatus(0,false),'No matches in this scope.');
+});
 test('search stays scoped, preserves ambiguous aliases and prefers exact IDs',()=>{
   assert.deepEqual(matchScoped(scope,records,'earlier invitations').map(r=>r.id),['a','b']);
   assert.deepEqual(matchScoped(scope,records,'Guest policy').map(r=>r.id),['b']);
