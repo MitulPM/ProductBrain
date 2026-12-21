@@ -1183,20 +1183,27 @@ try{
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
     await button('Compare with approved baseline').press('Enter');
     await previewPacket.press('Enter');
-    afterNextEvidence=()=>{
+    const correctApprovedSource=()=>{
       const revisedSource=engine('add_evidence',{caption:'Invitations.md',
         bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
       assert.equal(revisedSource.state,'added');
     };
-    await button('Open exact citation').press('Enter');
-    await visible(cited.getByRole('alert'));
-    assert.equal(await cited.locator('pre').count(),0,'prior bytes withheld after exact reply but before display');
-    await page.keyboard.press('Escape');
-    await visible(packet.getByRole('status'));
-    assert.equal(await button('Review pasted wording').count(),0,'invalidated packet cannot start another action');
-    assert.equal(await packet.getByRole('heading').evaluate(el=>el===document.activeElement),true);
+    if(process.argv.includes('--diff-recheck-on-packet-return')){
+      await visible(packet.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      correctApprovedSource();
+    }else{
+      afterNextEvidence=correctApprovedSource;
+      await button('Open exact citation').press('Enter');
+      await visible(cited.getByRole('alert'));
+      assert.equal(await cited.locator('pre').count(),0,'prior bytes withheld after exact reply but before display');
+      await page.keyboard.press('Escape');
+      await visible(packet.getByRole('status'));
+      assert.equal(await button('Review pasted wording').count(),0,'invalidated packet cannot start another action');
+      assert.equal(await packet.getByRole('heading').evaluate(el=>el===document.activeElement),true);
+    }
     await page.keyboard.press('Escape');
     await visible(diff.getByText('The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.',{exact:true}));
+    assert(await diff.getByRole('heading',{name:'Product Diff',exact:true}).evaluate(el=>el===document.activeElement));
     assert.equal(await previewPacket.count(),0);
     assert.equal(await diff.getByText('Guest comments without a paid editor seat.',{exact:true}).count(),0);
     assert.equal(engine('preview_implementation_packet',packetRead.value).state,'unavailable');
