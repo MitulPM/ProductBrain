@@ -412,11 +412,28 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     approval_db = workspace / "local-approvals-v1.sqlite3"
     if approval_db.exists():
         raise Failed("Disposable profile already has approval history.")
+    selected_folder=cwd/"reviewed-discovery"
+    selected_folder.mkdir(mode=0o700)
+    retained_raw=b"Reviewed discovery observation.\r\nNot an approved claim.\r\n"
+    (selected_folder/"Discovery exercise.txt").write_bytes(retained_raw)
     with owner(workspace,runtime) as send:
         saved=send("read_draft",None)["record"]
         row=next(case for case in saved["body"]["cases"] if case["id"]==saved["body"]["active_case"])
         if saved["revision"]!=1 or row["name"]!=FIELDS["Case name"] or row["outcome"]!=FIELDS["Expected outcome"]:
             raise Failed("Expected the real saved keyboard-authored case before adding evidence.")
+        preview=send("discover_preview",{"path":str(selected_folder)})
+        selection={"selection":preview["selection"]}
+        staged=send("discover_step",selection)["files"][0]["staged"]
+        intent={**selection,"staged":staged,"choice":"keep_as_evidence"}
+        if send("retain_staged_source",intent)!={"state":"unavailable"}:
+            raise Failed("Unreviewed discovery could be kept as evidence.")
+        opened=send("inspect_staged_source",{**selection,"staged":staged,"start_line":None,"end_line":None})
+        retained=send("retain_staged_source",intent)
+        if (not opened.get("can_retain") or retained.get("state")!="retained_evidence"
+                or send("retain_staged_source",intent)!=retained or approval_db.exists()
+                or send("discover_discard",selection)!={"state":"discarded"}
+                or send("read_draft",None)["record"]!=saved):
+            raise Failed("Explicit source retention did not preserve the separate draft and approval boundary.")
         raw=b"Next invitations can comment without a new paid seat.\r\nPaid editors keep existing access.\r\n"
         addition=send("add_evidence",{"caption":"Owner review.txt","bytes":b64encode(raw).decode("ascii"),"replaces":None})
         reference=addition.get("reference","")
@@ -795,6 +812,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         metadata=data["metadata"]
         pin=data["basis"]["pins"]
         latest=send("read_draft",None)["record"]
+        retained_list=send("list_retained_sources",{"product":scope["product"]})
+        retained_exact=send("read_evidence",{"reference":retained["reference"],"start_line":None,"end_line":None})
+        if (retained_list.get("state")!="retained_sources" or retained_list.get("partial")
+                or len(retained_list.get("rows",[]))!=1
+                or retained_list["rows"][0]["reference"]!=retained["reference"]
+                or retained_exact.get("passage",{}).get("bytes")!=b64encode(retained_raw).decode("ascii")):
+            raise Failed("The exact retained discovery source did not survive discard and restart.")
+        print("PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS",flush=True)
         from copy import deepcopy
         expected_body=deepcopy(saved["body"])
         next(row for row in expected_body["cases"] if row["id"]==scope["case_id"])["outcome"]=replacement
@@ -998,6 +1023,32 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 raise Failed("Normal Quit after cold observed reports returned an error.")
         print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Product")
+        ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
+                "Product Overview did not expose the approved decision.")
+        require_text(row["outcome"])
+        require_text(protection)
+        if investigation_text(replacement):
+            raise Failed("The Product Overview displayed later draft wording as approved.")
+        ui.activate(process,window,keyboard,"Evidence")
+        label="Discovery exercise.txt"
+        ui.activate(process,window,keyboard,label)
+        ui.wait(process,lambda:text_node(label,{"heading"}),"Kept source did not reopen from Evidence.")
+        keyboard.key("Escape")
+        def retained_opener():
+            item=ui.button(window,label,enabled=True)
+            if item is not None:
+                item.clearCache()
+                if ui.has(item,api.STATE_FOCUSED):
+                    return item
+            return None
+        ui.wait(process,retained_opener,"The retained source reader did not restore keyboard focus.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Normal Quit after Product Overview and Evidence returned an error.")
+    print("PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS",flush=True)
     # The packaged owner adds a synthetic correction between desktop runs.
     # On restart the old approval remains visible only as history, never as
     # a current comparison or implementation packet.
@@ -1031,6 +1082,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("A corrected source left an obsolete packet accessible.")
         ui.activate(process,window,keyboard,"Close Product Diff")
         check_history(read_decision=True)
+        ui.activate(process,window,keyboard,"Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "Product Overview did not disclose the corrected decision state.")
+        if text_node("Approved decision",{"heading"}) is not None:
+            raise Failed("Product Overview still displayed the outdated decision.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")

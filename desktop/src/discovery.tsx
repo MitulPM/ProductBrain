@@ -8,7 +8,7 @@ type Preview = { state: 'preview'; selection: string; folder: string; files: Fil
 type Stage = { state: 'staging'; files: FileRow[]; done: boolean };
 type Reply = Preview | Stage | { state: 'cancelled' | 'unavailable' | 'discarded' };
 
-type StagedWording = { file: string; text: string; lines: number };
+type StagedWording = { file: string; text: string; lines: number; staged:string; canRetain:boolean };
 
 function verifiedWording(reply: unknown, expected: { file: string; staged: string }): StagedWording | undefined {
   if (!reply || typeof reply !== 'object' || !('state' in reply) || reply.state !== 'staged_passage' ||
@@ -22,7 +22,8 @@ function verifiedWording(reply: unknown, expected: { file: string; staged: strin
     const raw = Uint8Array.from(atob(value.bytes), c => c.charCodeAt(0));
     if (raw.length > 131072 || raw.includes(0)) return;
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw);
-    return {file: expected.file, text, lines:value.lines};
+    return {file:expected.file,text,lines:value.lines,staged:expected.staged,
+      canRetain:'can_retain' in reply && reply.can_retain===true};
   } catch { return; }
 }
 
@@ -42,6 +43,9 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   const [review, setReview] = useState<StagedWording | null>(null);
   const [reviewBusy, setReviewBusy] = useState('');
   const [reviewError, setReviewError] = useState(false);
+  const [retaining,setRetaining]=useState(false);
+  const [retained,setRetained]=useState('');
+  const [retentionError,setRetentionError]=useState(false);
   const paused = useRef(false);
   const reviewGeneration = useRef(0);
   const reviewOpener = useRef<HTMLButtonElement | null>(null);
@@ -55,6 +59,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   function clearReview(restoreFocus = false) {
     reviewGeneration.current += 1;
     setReviewBusy(''); setReview(null); setReviewError(false);
+    setRetaining(false);setRetained('');setRetentionError(false);
     if (restoreFocus) reviewOpener.current?.focus();
   }
 
@@ -63,6 +68,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
     const generation = ++reviewGeneration.current;
     const staged = row.staged;
     setReview(null); setReviewError(false); setReviewBusy(staged);
+    setRetaining(false);setRetained('');setRetentionError(false);
     reviewOpener.current = button;
     try {
       const reply = await invoke<unknown>('edit_draft', {
@@ -78,6 +84,23 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
     } finally {
       if (generation === reviewGeneration.current) setReviewBusy('');
     }
+  }
+
+  async function retain() {
+    if (!preview||!review?.canRetain||retaining||retained) return;
+    const generation=reviewGeneration.current;
+    setRetaining(true);setRetentionError(false);
+    try {
+      const reply=await invoke<{state:string;reference?:string}>('edit_draft',{
+        operation:'retain_staged_source',
+        value:{selection:preview.selection,staged:review.staged,choice:'keep_as_evidence'},
+      });
+      if (generation!==reviewGeneration.current) return;
+      if (reply.state==='retained_evidence'&&/^[0-9a-f]{32}#text$/.test(reply.reference??''))
+        setRetained(reply.reference!);
+      else setRetentionError(true);
+    } catch {if (generation===reviewGeneration.current) setRetentionError(true);}
+    finally {if (generation===reviewGeneration.current) setRetaining(false);}
   }
 
   async function choose() {
@@ -156,6 +179,10 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
           <h4 ref={reviewTitle} tabIndex={-1}>{review.file}</h4>
           <p>Staged copy · {review.lines} {review.lines === 1 ? 'line' : 'lines'} · Not approved</p>
           {review.text ? <pre tabIndex={0} aria-label="Original staged wording">{review.text}</pre> : <p>This file is empty.</p>}
+          {review.canRetain&&<button type="button" aria-disabled={retaining||Boolean(retained)}
+            onClick={()=>void retain()}>{retained?'Kept as evidence':retaining?'Keeping source…':'Keep as evidence'}</button>}
+          {retained&&<p role="status">Source is in Evidence. Its claims are not approved.</p>}
+          {retentionError&&<p role="alert">Couldn’t confirm that this source was kept. You can try again.</p>}
           <button className="quiet" type="button" onClick={() => clearReview(true)}>Close staged wording</button>
         </section>}
       </details>}

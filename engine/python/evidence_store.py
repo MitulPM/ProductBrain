@@ -88,6 +88,26 @@ class EvidenceReader:
             raise sqlite3.DatabaseError("Unexpected evidence schema.")
         return row is not None
 
+    def retained_sources(self, product):
+        _product(product)
+        if not self._has_table("retained_discovery_evidence"):
+            return [], False
+        selected = self._db.execute("""SELECT r.revision, r.content_sha
+            FROM retained_discovery_evidence r WHERE r.product=?
+            ORDER BY r.rowid DESC LIMIT 21""",(product,)).fetchall()
+        rows,partial=[],len(selected)>20
+        for revision,digest in selected[:20]:
+            try:
+                reference=revision+"#text"
+                value=self.passage(product,reference)
+                if value["content_sha"]!=digest:
+                    raise DamagedRevision("Retained evidence digest does not match.")
+            except (DamagedRevision, InvalidLocator, MissingRevision, TypeError, ValueError):
+                partial=True
+                continue
+            rows.append({key:value[key] for key in ("reference","source_id","caption")})
+        return rows,partial
+
     def prior_of(self, product, reference):
         # Older sources may have a shared identity but no explicit predecessor.
         # Return unknown rather than guessing a prior from names or upload order.
@@ -162,6 +182,39 @@ class EvidenceStore(EvidenceReader):
             self._db.execute("""CREATE TABLE IF NOT EXISTS explicit_evidence_revisions (
                 product TEXT NOT NULL, revision TEXT NOT NULL, prior TEXT NOT NULL,
                 PRIMARY KEY(product,revision))""")
+
+    def retain_selected_snapshot(self, product, origin, caption, raw):
+        """Keep reviewed source bytes; this neither approves claims nor corrects older evidence."""
+        _product(product)
+        if (not isinstance(origin,str) or re.fullmatch(r"[0-9a-f]{64}",origin) is None
+                or not isinstance(caption,str) or not caption or len(caption.encode("utf-8"))>512
+                or any(char in caption for char in ("/","\\","\0","\r","\n"))):
+            raise ValueError("Expected a local selected snapshot and display name.")
+        offsets = _validate(raw)
+        digest = sha256(raw).hexdigest()
+        with _write(self._db):
+            self._db.execute("""CREATE TABLE IF NOT EXISTS retained_discovery_evidence (
+                product TEXT NOT NULL, origin TEXT NOT NULL, content_sha TEXT NOT NULL,
+                revision TEXT NOT NULL, PRIMARY KEY(product,origin,content_sha))""")
+            existing = self._db.execute("""SELECT revision FROM retained_discovery_evidence
+                WHERE product=? AND origin=? AND content_sha=?""",(product,origin,digest)).fetchone()
+            if existing:
+                reference=existing[0]+"#text"
+                if self.passage(product,reference)["raw"] != raw:
+                    raise DamagedRevision("Retained evidence no longer matches the exact snapshot.")
+                return reference
+            known = self._db.execute("""SELECT DISTINCT e.source_id FROM retained_discovery_evidence r
+                LEFT JOIN evidence_revisions e ON e.product=r.product AND e.revision=r.revision
+                WHERE r.product=? AND r.origin=? LIMIT 2""",(product,origin)).fetchall()
+            if len(known)>1 or (known and (not isinstance(known[0][0],str)
+                    or re.fullmatch(r"[0-9a-f]{32}",known[0][0]) is None)):
+                raise DamagedRevision("The selected origin no longer has one source identity.")
+            revision, source = uuid4().hex, known[0][0] if known else uuid4().hex
+            self._db.execute("INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
+                             (product,source,revision,caption,raw,digest,"utf-8",json.dumps(offsets)))
+            self._db.execute("INSERT INTO retained_discovery_evidence VALUES (?,?,?,?)",
+                             (product,origin,digest,revision))
+            return revision+"#text"
 
     def ingest(self, product, caption, raw, prior_reference=None):
         _product(product)

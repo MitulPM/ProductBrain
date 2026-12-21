@@ -120,6 +120,21 @@ def action(workspace, name, value):
     try:
         if name == "search_evidence_attachments":
             return _search_attachments(root, value)
+        if name == "list_retained_sources":
+            if value.keys()!={"product"}:
+                return {"state":"invalid"}
+            drafts=_private_file(root,"drafts-v1.sqlite3")
+            product=_existing_product(drafts)
+            if value["product"]!=product:
+                return {"state":"unavailable"}
+            store=_private_file(root,"evidence-v1.sqlite3")
+            rows,partial=[],False
+            if store.exists():
+                with closing(_readonly(store)) as db:
+                    rows,partial=EvidenceReader(db).retained_sources(product)
+            if _existing_product(drafts)!=product:
+                return {"state":"unavailable"}
+            return {"state":"retained_sources","product":product,"rows":rows,"partial":partial}
         if name == "add_evidence":
             if set(value) != {"caption", "bytes", "replaces"}:
                 return {"state": "invalid"}
