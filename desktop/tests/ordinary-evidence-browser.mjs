@@ -105,6 +105,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
+  let overrideNextBuildHistory;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
@@ -128,6 +129,11 @@ try{
       if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     if(args.operation==='prepare_investigation'&&holdInvestigation){const hold=holdInvestigation;holdInvestigation=undefined;await hold();}
+    if(args.operation==='read_build_verification_history'&&overrideNextBuildHistory){
+      const transform=overrideNextBuildHistory;
+      overrideNextBuildHistory=undefined;
+      return transform(answer);
+    }
     return answer;
   });
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
@@ -1015,6 +1021,24 @@ try{
     assert.equal(actions.filter(row=>row.operation==='approve_build_checks').length,1);
     await button('Open observed build results').click();
     await visible(page.getByText('Mismatch · Expected 10 · Observed 11',{exact:true}));
+    const opener=button('Investigate mismatch in run 1');
+    await opener.press('Enter');
+    const inquiry=page.getByRole('region',{name:'Investigate build mismatch',exact:true});
+    await visible(inquiry.getByText('Expected 10 · Observed 11',{exact:true}));
+    await visible(inquiry.getByText('The cause is unknown. A replacement result won’t change this original record.',{exact:true}));
+    assert.equal(await inquiry.getByRole('heading',{name:'Guest comment',exact:true}).count(),0,'matching comment did not become a failure');
+    assert.equal(await inquiry.getByRole('button',{name:/send|approve|retry/i}).count(),0);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Investigate mismatch in run 1');
+    await visible(page.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
+    overrideNextBuildHistory=answer=>({...answer,runs:answer.runs.filter(run=>run.all_pass)});
+    await opener.press('Enter');
+    await visible(inquiry.getByText('The exact result is no longer available for these checks. Reopen build results.',{exact:true}));
+    assert.equal(await inquiry.getByText('Expected 10 · Observed 11',{exact:true}).count(),0);
+    await button('Back to observed builds').press('Enter');
+    await visible(page.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
+
+
 
     console.log('Ordinary typed checks: explicit boolean and seat count, no record before approval, exact durable receipt; no fabricated proof, 11-seat mismatch and 10-seat match both visible after reopening.');
 

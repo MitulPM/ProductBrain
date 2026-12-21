@@ -1,4 +1,4 @@
-import React,{useEffect,useId,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './observed-build-reports.css';
 
@@ -26,18 +26,68 @@ function current(value:Reply):boolean{
         (check.id==='comment'?typeof row.value==='boolean':typeof row.value==='number'&&Number.isFinite(row.value)))));
 }
 
-export function ObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>void}){
+function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(reload:boolean)=>void}){
+  const id=useId(),heading=useRef<HTMLHeadingElement>(null);
+  const [run,setRun]=useState<Run|'pending'|'unavailable'>('pending');
+  useLayoutEffect(()=>{heading.current?.focus();},[]);
+  useEffect(()=>{
+    let alive=true;
+    void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_build_verification_history',value:scope})
+      .then(value=>{
+        if(!alive)return;
+        const match=value?.state==='build_reports'&&current(value)?
+          value.runs.find(row=>row.run===source.run&&row.receipt===source.receipt):undefined;
+        setRun(match&&mismatch(match)&&JSON.stringify(match)===JSON.stringify(source)?match:'unavailable');
+      }).catch(()=>{if(alive)setRun('unavailable');});
+    return ()=>{alive=false;};
+  },[scope,source]);
+  return <section className="observed-build-reports" aria-labelledby={id} onKeyDown={event=>{
+    if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();onBack(typeof run==='string');}
+  }}>
+    <h4 id={id} ref={heading} tabIndex={-1}>Investigate build mismatch</h4>
+    {run==='pending'?<p role="status">Checking the original result…</p>:
+      run==='unavailable'?<p role="status">The exact result is no longer available for these checks. Reopen build results.</p>:<>
+      <p>Recorded in {run.environment} · <time dateTime={new Date(run.recorded_at).toISOString()}>{date.format(run.recorded_at)} UTC</time></p>
+      {run.checks.filter(check=>check.status==='mismatch').map(check=><div key={check.id} className="observed-build-reports__run">
+        <h5>{FEEDBACK[check.id]}</h5>
+        <p>Expected {display(check.expected)} · Observed {[...new Set(check.observations.map(row=>display(row.value)))].join(', ')}</p>
+        <p>{check.id==='billing'?'Check why this build changed the paid-seat count. Confirm billing independently on the replacement build.':
+          'Check whether the comment survives reopening. Confirm persistence independently on the replacement build.'}</p>
+      </div>)}
+      <p>The cause is unknown. A replacement result won’t change this original record.</p>
+      <details><summary>Original build and receipt</summary><dl>
+        <dt>Exact build digest</dt><dd><code>{run.artifact_digest}</code></dd>
+        <dt>Verification receipt</dt><dd><code>{run.receipt}</code></dd>
+      </dl></details>
+    </>}
+    <button type="button" className="quiet" onClick={()=>onBack(typeof run==='string')}>Back to observed builds</button>
+  </section>;
+}
+
+export function ObservedBuildReports(props:{scope:Scope;onClose:()=>void}){
+  const {scope}=props;
+  return <ScopedObservedBuildReports key={JSON.stringify([scope.product,scope.case_id,scope.baseline_receipt,scope.check_receipt])} {...props}/>;
+}
+
+function ScopedObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<Reply|'pending'|'unavailable'>('pending');
   const [expanded,setExpanded]=useState<string>();
+  const [investigating,setInvestigating]=useState<Run>();
+  const [refresh,setRefresh]=useState(0);
+  const focusedRun=useRef<string|undefined>(undefined),openers=useRef(new Map<string,HTMLButtonElement>());
+  useLayoutEffect(()=>{
+    if(!investigating&&focusedRun.current){(openers.current.get(focusedRun.current)??heading.current)?.focus();focusedRun.current=undefined;}
+  },[investigating]);
   useEffect(()=>{
     let alive=true;
     void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_build_verification_history',value:scope})
       .then(value=>{if(alive)setState(value?.state==='build_reports'&&current(value)?value:'unavailable');})
       .catch(()=>{if(alive)setState('unavailable');});
     return ()=>{alive=false;};
-  },[scope.product,scope.case_id,scope.baseline_receipt,scope.check_receipt]);
+  },[scope.product,scope.case_id,scope.baseline_receipt,scope.check_receipt,refresh]);
   useEffect(()=>{heading.current?.focus();},[]);
+  if(investigating)return <MismatchReview scope={scope} source={investigating} onBack={reload=>{if(reload){setState('pending');setRefresh(value=>value+1);}setInvestigating(undefined);}}/>;
   const mismatchCount=typeof state==='string'?0:state.runs.filter(mismatch).length;
   const ordered=typeof state==='string'?[]:[...state.runs].sort((a,b)=>Number(mismatch(b))-Number(mismatch(a))||b.recorded_at-a.recorded_at);
   return <section className="observed-build-reports" aria-labelledby={id} onKeyDown={event=>{
@@ -65,6 +115,9 @@ export function ObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>vo
                 }</dd>
               </div>)}
             </dl>
+            {mismatch(run)&&<button className="quiet" type="button"
+              ref={button=>{if(button)openers.current.set(run.run,button);else openers.current.delete(run.run);}}
+              onClick={()=>{focusedRun.current=run.run;setInvestigating(run);}}>Investigate mismatch in run {index+1}</button>}
             <button className="quiet" type="button" aria-expanded={isOpen} aria-controls={details}
               onClick={()=>setExpanded(isOpen?undefined:run.run)}>{isOpen?'Hide':'Show'} build details for run {index+1}</button>
             <dl hidden={!isOpen} id={details}>

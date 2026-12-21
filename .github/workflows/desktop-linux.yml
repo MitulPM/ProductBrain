@@ -65,7 +65,7 @@ jobs:
         env:
           PB_ORDINARY_BUILD_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
-            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && github.head_ref == 'fix/observed-build-details' && github.event.pull_request.head.repo.full_name == github.repository)
+            || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'fix/observed-build-details' || github.head_ref == 'fix/investigate-observed-mismatch') && github.event.pull_request.head.repo.full_name == github.repository)
             || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/verified-build-receipts' || github.head_ref == 'feat/approved-implementation-packet' || (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository)))))) && '1' || '0' }}
           PB_ORDINARY_CODEX_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')

@@ -962,6 +962,22 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                         ui.wait(process,lambda:row_label(statement),
                                 "An observed value, UTC time, and exact source were not presented together.")
                 ui.activate(process,window,keyboard,f"Hide build details for run {i}")
+            inquiry="Investigate mismatch in run 1"
+            ui.activate(process,window,keyboard,inquiry)
+            ui.wait(process,lambda:text_node("Investigate build mismatch",{"heading"}),
+                    "Mismatch investigation did not open.")
+            require_text("Expected 10 · Observed 11")
+            require_text("The cause is unknown. A replacement result won’t change this original record.")
+            keyboard.key("Escape")
+            def mismatch_opener():
+                node=ui.button(window,inquiry,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,mismatch_opener,"Mismatch investigation did not restore the original run control.")
+            print("PRODUCTBRAIN_ORDINARY_BUILD_MISMATCH_REVIEW_PASS",flush=True)
             ui.activate(process,window,keyboard,"Close observed builds")
             ui.activate(process,window,keyboard,"Close build expectations")
             ui.activate(process,window,keyboard,"Compare with approved baseline")
