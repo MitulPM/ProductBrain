@@ -4,6 +4,7 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.check_review_owner import CheckReviewOwner
@@ -85,7 +86,21 @@ class ImplementationPacketTests(TestCase):
                     self.assertEqual(preview(owner,{**selected,**change}),{"state":"unavailable"})
             self.assertEqual({p.name:p.read_bytes() for p in root.iterdir()},before)
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
-                corrected=EvidenceStore(db).ingest(product,"Invitations.md",b"Corrected evidence.\n",ref)
+                wrong=EvidenceStore(db).ingest(product,"Invitations.md",b"Policy\r\nExisting paid editors keep access.\r\n")
+            self.assertNotEqual(wrong,ref)
+            self.assertEqual(preview(owner,{**selected,"citation":{**selected["citation"],"reference":wrong}}),{"state":"unavailable"})
+            original_call=CheckReviewOwner.__call__
+            corrected=None
+            def resolve_then_correct(wrapper,operation,payload):
+                nonlocal corrected
+                result=original_call(wrapper,operation,payload)
+                if operation=="read_build_checks" and result.get("state")=="reviewed_checks":
+                    with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                        corrected=EvidenceStore(db).ingest(product,"Invitations.md",b"Corrected evidence.\n",ref)
+                return result
+            with patch.object(CheckReviewOwner,"__call__",resolve_then_correct):
+                self.assertEqual(preview(owner,selected),{"state":"unavailable"})
+            self.assertIsNotNone(corrected)
             self.assertEqual(preview(owner,selected),{"state":"unavailable"})
 
             whole={"reference":corrected,"start_line":None,"end_line":None}
