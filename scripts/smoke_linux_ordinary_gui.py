@@ -814,6 +814,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         require_text(row["outcome"])
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
+        # Product Overview hid the same mounted review, just like Settings.
+        # Preserve the selection and explicitly read it before invoking Diff.
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),
+                "Returning from Product Overview did not reopen the saved-case review.")
+        if text_node("What the source says",{"heading"}) is not None:
+            raise Failed("Returning from Product Overview displayed the cached passage.")
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),
+                "Explicit review after Product Overview did not reopen the source.")
         print("PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS",flush=True)
         print("Installed comparison/history: disclosed receipt and same saved wording, explicit coverage limits.",flush=True)
         # Use the exact approved revision before the independently edited
