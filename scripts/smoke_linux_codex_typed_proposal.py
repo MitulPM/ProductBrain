@@ -13,17 +13,21 @@ from time import monotonic
 from uuid import uuid4
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tests"))
 from engine.python.agent_reply import Binding, Session
 from engine.python.approval_owner import ApprovalOwner
+from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.draft_store import DraftStore
 from engine.python.evidence_store import EvidenceStore
 from engine.python.local_implementation_packet import preview_implementation_packet
 from engine.python.local_jobs import LocalJobs
-from engine.python.local_proposal_staging import ProposalStaging, read_owner_candidate
+from engine.python.local_proposal_staging import ProposalStaging, read_owner_candidate, save_owner_proposal_to_draft
 from engine.python.local_recipient_assignment import BoundRecipient, RecipientAssignments, resolve_assignment_scope
 from smoke_linux_codex import codex, selected_tools, start_thread
 from smoke_linux_codex_proposal_broker import proposal_broker
 from smoke_linux_codex_proposal_worker import TOOL, stage_socket
+from smoke_linux_codex_same_implementation_packet import qualify_same_implementation_packet
+from test_observed_guest_billing import run_disposable_canaries
 
 
 def exercise(executable):
@@ -42,7 +46,8 @@ def exercise(executable):
                        env={"HOME":str(profile),"PATH":os.environ["PATH"],"GIT_CONFIG_NOSYSTEM":"1"})
         word="A newly invited guest can add one comment without a new seat."
         baseline="A newly invited guest can view without a new seat."
-        clock=lambda:datetime(2026,12,20,12,tzinfo=timezone.utc)
+        today=[datetime(2026,12,20,12,tzinfo=timezone.utc)]
+        clock=lambda:today[0]
         time_ms=lambda:int(monotonic()*1000)
         draft_path=root/"drafts-v1.sqlite3"
         with closing(DraftStore(draft_path)) as drafts:
@@ -78,8 +83,8 @@ def exercise(executable):
         chosen=live()
         assert chosen is not None
         binding=Binding(chosen.workspace,product,saved["revision"],chosen.packet_digest,recipient.recipient,(group,))
-        timestamp=clock().isoformat().replace("+00:00","Z")
         def approved():
+            timestamp=clock().isoformat().replace("+00:00","Z")
             return owner("read_baseline",{**case,"recorded_at":timestamp,"effective_at":timestamp})
         saved_approval=approved()
         jobstore,assignments_path=root/"proposals.sqlite3",root/"assignments.sqlite3"
@@ -135,7 +140,49 @@ def exercise(executable):
             assert reopened.execute("SELECT count(*) FROM results").fetchone()==(1,)
             assert drafts.read(product,saved["draft"])=={**saved,"body":body}
             assert approved()==saved_approval and preview_implementation_packet(owner,query)==inspected
-    print("PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_TRANSPORT_PASS",flush=True)
+            print("PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_TRANSPORT_PASS",flush=True)
+
+            # Separate scripted local-owner decision, never an MCP operation.
+            from engine.python.local_proposal_staging import plan_owner_draft_adoption
+            planner=LocalJobs(reopened,time_ms)
+            offered=plan_owner_draft_adoption(planner,resolve,job,lambda:drafts.read(product,saved["draft"]))
+            assert offered["comparison"]["proposal"]=={"status":"not-approved","outcome":word}
+            intent={"choice":"use_proposal_in_draft","review_digest":offered["review_digest"]}
+            saved_change=save_owner_proposal_to_draft(planner,resolve,job,drafts,intent)
+            assert saved_change["state"]=="saved-to-draft"
+            new=saved_change["draft"]
+            assert new["revision"]==saved["revision"]+1 and approved()==saved_approval
+            assert save_owner_proposal_to_draft(planner,resolve,job,drafts,intent)=={"state":"unavailable"}
+        today[0]+=timedelta(seconds=1)
+        replacement={**choice,"draft_revision":new["revision"],"draft_receipt":new["receipt"],
+                     "metadata":{**choice["metadata"],"outcome":word}}
+        approval_preview=owner("prepare_baseline",replacement)
+        assert approval_preview["state"]=="review_required"
+        revised=owner("approve_baseline",{**replacement,"choice":"approve_selected","attempt":uuid4().hex,
+                                        "review_digest":approval_preview["review_digest"]})
+        assert revised["state"]=="recorded" and revised["version"]==decision["version"]+1
+        assert preview_implementation_packet(owner,query)=={"state":"unavailable"}
+        check_owner=CheckReviewOwner(owner)
+        must_match={**case,"baseline_receipt":revised["receipt"],"expected_comment":True,"expected_seats":10}
+        preview=check_owner("prepare_build_checks",must_match)
+        checks=check_owner("approve_build_checks",{**must_match,"choice":"approve_checks","attempt":uuid4().hex,
+                                                  "review_digest":preview["review_digest"]})
+        receipt=checks["check_receipt"]
+        checked=check_owner("read_build_checks",{**case,"baseline_receipt":revised["receipt"],"check_receipt":receipt})
+        assert checked["state"]=="reviewed_checks"
+        active=approved()
+        # The second host is independently pinned by the existing packet witness.
+        # Neither test host is a real model session or an ordinary recipient grant.
+        qualify_same_implementation_packet(executable,read_packet=lambda payload:preview_implementation_packet(owner,payload),
+                                           scope=case,approval=active,reference=source,visible_receipt=revised["receipt"],
+                                           check_receipt=receipt,checks=checked)
+        run_disposable_canaries(root,owner,case,receipt)
+        cold=ApprovalOwner(root,workspace_identity="synthetic:assigned-project",session=uuid4().hex,clock=clock)
+        history=cold("read_baseline_history",case)
+        assert {entry["receipt"] for entry in history["versions"]}=={decision["receipt"],revised["receipt"]}
+        with closing(DraftStore(draft_path)) as drafts:
+            assert drafts.read(product,saved["draft"])=={**new,"body":{**body,"cases":[{**body["cases"][0],"outcome":word}]}}
+    print("PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_REVIEWED_PACKET_BUILD_PASS",flush=True)
 
 
 if __name__=="__main__":

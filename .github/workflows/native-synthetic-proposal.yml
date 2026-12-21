@@ -34,6 +34,7 @@ jobs:
           if ! command -v bwrap >/dev/null; then sudo apt-get install -y --no-install-recommends bubblewrap; fi
           parent="$(readlink /proc/self/ns/net)"
           sudo unshare --net -- sudo -u "$USER" env PATH="$PATH" GITHUB_ACTIONS=true \
-            PB_TEST_TYPED_PROPOSAL_NATIVE=1 PB_PARENT_NET="$parent" \
+            PB_TEST_TYPED_PROPOSAL_NATIVE=1 PB_PARENT_NET="$parent" PB_ORDINARY_PARENT_NET_NS="$parent" PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE=1 \
             "$(command -v python)" scripts/smoke_linux_codex_typed_proposal.py "$native" | tee "$RUNNER_TEMP/typed-proposal.log"
           grep -qx PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_TRANSPORT_PASS "$RUNNER_TEMP/typed-proposal.log"
+          grep -qx PRODUCTBRAIN_NATIVE_SYNTHETIC_PROPOSAL_REVIEWED_PACKET_BUILD_PASS "$RUNNER_TEMP/typed-proposal.log"
