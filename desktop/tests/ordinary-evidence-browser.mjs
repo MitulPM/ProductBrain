@@ -190,6 +190,21 @@ try{
   }
   await page.goto(origin+'/index.html');
   await openHome();
+  if(process.argv.includes('--product-browse-focus')){
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
+    const browse=page.getByRole('button',{name:'Browse product items',exact:true});
+    const explorer=page.locator('.pb-product-explorer');
+    for(const width of [1280,320]){
+      await page.setViewportSize({width,height:800});
+      await browse.press('Enter');
+      await page.waitForFunction(()=>document.activeElement===document.querySelector('.pb-product-explorer h2'));
+      await explorer.getByRole('button',{name:'Return to workspace',exact:true}).press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Browse product items');
+    }
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+  }
+
   if(paperShell){
     await page.setViewportSize({width:1280,height:900});
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});

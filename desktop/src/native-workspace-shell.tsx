@@ -71,7 +71,7 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
       } />
     </div>
     {visited && <div hidden={!exploring}>
-      <ProductExplorer expectedProduct={surface.product.product} onClose={() => {
+      <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
         setExploring(false);
         requestAnimationFrame(() => browseButton.current?.focus());
       }} />

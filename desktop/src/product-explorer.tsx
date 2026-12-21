@@ -22,6 +22,7 @@ type Props = {
   initialFilters?: Partial<Filters>;
   initialFeature?: { id:string; revision?:string };
   useFeatureView?: boolean;
+  visible?: boolean;
 };
 const basisLabels = { observed:'Observed', intended:'Approved intent', implemented:'Implemented', verified:'Verified', measured:'Measured' };
 const proofStates: Record<string,string> = { stale:'Out of date', conflicting:'Conflicting', inapplicable:'Not applicable' };
@@ -47,7 +48,7 @@ export function ProductExplorer(props: Props) {
 }
 
 function ProductWorkspace({
-  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, useNativeList = false, initialFilters, initialFeature, useFeatureView = true,
+  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, useNativeList = false, initialFilters, initialFeature, useFeatureView = true, visible = true,
 }: Props) {
   const [snapshot, setSnapshot] = useState<Candidate | null>(null);
   const [waiting, setWaiting] = useState<Candidate | null>(null);
@@ -89,7 +90,7 @@ function ProductWorkspace({
     }).catch(() => { if (active) setUnavailable(true); });
     return () => { active = false; mounted.current = false; };
   }, [scope, expectedProduct, load, retry, initialFeature?.id, initialFeature?.revision]);
-  useEffect(() => { heading.current?.focus(); }, [mode, selected]);
+  useEffect(() => { if(visible) heading.current?.focus(); }, [mode, selected, visible]);
 
   const index = useMemo(() => snapshot ? createProductIndex(rowsFromDimensions(snapshot.dimensions), candidateKey(snapshot)) : null, [snapshot]);
   const summary = useMemo(() => snapshot ? productSummary(snapshot.dimensions) : [], [snapshot]);
