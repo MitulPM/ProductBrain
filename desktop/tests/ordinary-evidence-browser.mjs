@@ -20,7 +20,7 @@ const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_inves
 const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
-const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments']);
+const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
@@ -59,7 +59,7 @@ elif operation == 'read_overview':
     result = overview(root, data)
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
-elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments'):
+elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments', 'list_retained_sources'):
     result = evidence(root, operation, data)
 else:
     raise ValueError('Unexpected test action')
@@ -444,16 +444,16 @@ try{
       const transferStart=actions.length;
       await button('Compare with a saved case').click();
       await focus(heading);
-      assert.equal(await select.inputValue(),'');
-      assert.equal(await submit.isDisabled(),true);
+      assert.equal(saved.body.cases.length,1);
+      assert.equal(await select.inputValue(),record.id);
+      assert.equal(await submit.isDisabled(),false);
       assert.equal(await quote.count(),0);
       assert.equal(await page.locator('.evidence-reader').count(),0);
       assert.equal(await cite.inputValue(),original);
       assert.equal(await page.getByLabel('First line (optional)',{exact:true}).inputValue(),'2');
       assert.equal(await page.getByLabel('Last line (optional)',{exact:true}).inputValue(),'2');
       assert.equal(actions.length,transferStart,'handoff alone must not read or write');
-      await select.selectOption(record.id);
-      await submit.click();
+      await submit.press('Enter');
       await focus(ack);
       assert.equal(await quote.textContent(),priorLine);
       const [before,explicit,after,...extra]=actions.slice(transferStart);
@@ -1158,8 +1158,8 @@ try{
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
-      saved_case_review:true,no_default_selection:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
+      saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,
+      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();
