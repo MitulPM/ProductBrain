@@ -84,4 +84,7 @@ def read_local_product_diff(workspace, approval_owner, request):
     })
     if draft_action(workspace,"read_draft",request)!=current:
         return unavailable
+    if accepted == {"state":"needs_review"}:
+        return {"state":"baseline_needs_review","product":request["product"],"case_id":request["case_id"],
+                "draft_revision":request["revision"]}
     return compare_local_product_diff(accepted,current)
