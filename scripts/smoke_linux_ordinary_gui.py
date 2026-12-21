@@ -743,6 +743,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             if inspect_packet:
                 private_capture(capture_dir,keyboard,"02-product-diff")
                 check_packet()
+                # Ordinary Escape has already restored the exact packet
+                # launcher. Recheck the scoped comparison, not the packet
+                # (which intentionally never showed the saved proposal).
+                ui.wait(process,lambda:text_node("Product Diff",{"heading"}),
+                        "Returning from the packet did not expose Product Diff.")
+                for text in ("Approved baseline 1",f"Proposed · Draft {revision}",row["outcome"],outcome,
+                             "Whether the proposal preserves these outcomes is unverified."):
+                    require_text(text)
+                print("PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS",flush=True)
                 ui.activate(process,window,keyboard,"Preview approved implementation packet")
                 ui.activate(process,window,keyboard,"Review pasted wording")
                 ui.wait(process,lambda:text_node("Proposal unavailable",{"heading"}),
