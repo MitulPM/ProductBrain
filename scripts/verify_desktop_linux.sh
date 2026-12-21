@@ -207,6 +207,7 @@ chmod 700 "$work/run"
           fi
           if [[ "$7" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_MISMATCH_REVIEW_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS "$1/ordinary-baseline.log"
             if [[ "$chain" == 1 ]]; then

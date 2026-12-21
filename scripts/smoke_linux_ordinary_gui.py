@@ -1016,6 +1016,20 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     "Mismatch investigation did not open.")
             require_text("Expected 10 · Observed 11")
             require_text("The cause is unknown. A replacement result won’t change this original record.")
+            compare_button="Compare selected build"
+            if ui.button(window,compare_button,enabled=True) is not None:
+                raise Failed("Mismatch comparison selected another build without an explicit choice.")
+            select_item("Compare another recorded build",1)
+            ui.activate(process,window,keyboard,compare_button)
+            ui.wait(process,lambda:text_node("Selected comparison · not a confirmed replacement",{"heading"}),
+                    "The selected independent build comparison did not open.")
+            for seats in (11,10):
+                check=next(row for row in by_seats[seats]["checks"] if row["id"]=="billing")
+                for observation in check["observations"]:
+                    utc=datetime.fromtimestamp(observation["observed_at"]/1000,timezone.utc)
+                    stamp=utc.isoformat(timespec="milliseconds").replace("+00:00","Z")
+                    require_text(f"Observed {seats} · {stamp} · Source {observation['source']}")
+            require_text("This comparison does not resolve the investigation or change either build record.")
             keyboard.key("Escape")
             def mismatch_opener():
                 node=ui.button(window,inquiry,enabled=True)
@@ -1025,6 +1039,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                         return node
                 return None
             ui.wait(process,mismatch_opener,"Mismatch investigation did not restore the original run control.")
+            print("PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS",flush=True)
             print("PRODUCTBRAIN_ORDINARY_BUILD_MISMATCH_REVIEW_PASS",flush=True)
             ui.activate(process,window,keyboard,"Close observed builds")
             ui.activate(process,window,keyboard,"Close build expectations")
