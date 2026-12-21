@@ -245,7 +245,7 @@ def run(stream=None, report=None):
                         return check_reviews(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
-                    if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source"}:
+                    if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source"}:
                         return discovery(name, payload)
                     if name == "discovery_fixture":
                         if is_fixture and payload is None:
@@ -312,7 +312,8 @@ def run(stream=None, report=None):
                                 "principal": payload["principal"], "reference": payload["reference"],
                             }, fixture_expiry=True)
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
-                    action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments"} else draft_action
+                    action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments",
+                                                         "list_retained_sources"} else draft_action
                     return action(workspace_root, name, payload)
 
                 _report(report, state="owned", workspace=identity.workspace,

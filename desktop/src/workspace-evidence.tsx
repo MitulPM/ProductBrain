@@ -1,4 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import { EvidenceLibrary, type EvidenceLibraryProps, type EvidenceLocator, type EvidenceSnapshot } from './evidence-library';
 import { locatorKey } from './evidence-library-model';
 import type { PinnedEvidence } from './read-first-canvas-model';
@@ -12,15 +13,39 @@ type Props = {
 
 const limit = 32;
 
-// The only records here were explicitly opened/attached through this owner-native reader.
-// This is a bounded list for this visit, not a catalog, filesystem search or case projection.
+type Retained={rows:OpenedEvidence[];partial:boolean};
+async function listRetained(product:string):Promise<Retained|undefined>{
+  try {
+    const reply=await invoke<{state:string;product?:string;rows?:OpenedEvidence[];partial?:boolean}>('edit_draft',{
+      operation:'list_retained_sources',value:{product},
+    });
+    if(reply.state!=='retained_sources'||reply.product!==product||typeof reply.partial!=='boolean'
+      ||!Array.isArray(reply.rows)||reply.rows.length>20||!reply.rows.every(row=>
+        /^[0-9a-f]{32}#text$/.test(row.reference)&&/^[0-9a-f]{32}$/.test(row.source_id)
+        &&typeof row.caption==='string'&&row.caption.length<=512))return;
+    return {rows:reply.rows,partial:reply.partial};
+  } catch {return;}
+}
+
+// Retained discovery sources and this visit's explicit links, never a filesystem search.
 export function WorkspaceEvidence(props: Props) {
   return <OwnerEvidence key={JSON.stringify([props.product,props.expectedSource ?? null,props.citation ?? null])} {...props} />;
 }
 
 function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSource, visible=true, onCompareSavedCase, compareUnavailable }: Props) {
-  const [snapshot, setSnapshot] = useState<EvidenceSnapshot>();
+  const [visit, setVisit] = useState<OpenedEvidence[]>([]);
+  const [retained,setRetained]=useState<Retained>();
+  const [retainedUnavailable,setRetainedUnavailable]=useState(false);
+  const [lastChecked,setLastChecked]=useState<string>();
   const known = useRef(new Map<string, OpenedEvidence>());
+  useEffect(()=>{
+    if(!visible||citation)return;
+    let active=true;
+    void listRetained(product).then(result=>{
+      if(active){setRetained(result);setRetainedUnavailable(!result);}
+    });
+    return ()=>{active=false;};
+  },[product,visible,citation]);
   const register = useCallback((source: OpenedEvidence) => {
     const key = locatorKey(source);
     const current = known.current.get(key);
@@ -31,7 +56,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
       const oldest = known.current.keys().next();
       if (!oldest.done) known.current.delete(oldest.value);
     }
-    setSnapshot(toSnapshot([...known.current.values()]));
+    setVisit([...known.current.values()]);
   }, []);
 
   const refresh: NonNullable<EvidenceLibraryProps['refresh']> = async signal => {
@@ -48,28 +73,42 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
       const {reference, source_id, caption, prior} = result.exact.source;
       verified.push({...source,reference,source_id,caption,prior});
     }
-    if (interrupted) return { status:'unavailable' };
-    return { status:'ready', snapshot:toSnapshot(verified, new Date().toISOString()) };
+    const selected=await listRetained(product);
+    if(signal.aborted)return {status:'unavailable'};
+    if (interrupted||!selected){setRetained(undefined);setRetainedUnavailable(true);return { status:'unavailable' };}
+    const checked=new Date().toISOString();
+    for(const item of verified)known.current.set(locatorKey(item),item);
+    setVisit([...known.current.values()]);setLastChecked(checked);
+    setRetained(selected);setRetainedUnavailable(false);
+    return { status:'ready', snapshot:toSnapshot([...known.current.values()], selected.rows, checked) };
   };
   // A range opened in a reader does not create another searchable revision.
   // Keep the registry at exactly the same per-visit boundary as the library.
   const unique=new Map<string,SearchableAttachment>();
-  for(const {reference,source_id,caption,prior} of known.current.values())unique.set(reference,{reference,source_id,caption,prior});
+  for(const {reference,source_id,caption,prior} of [...(retained?.rows??[]),...visit])
+    unique.set(reference,{reference,source_id,caption,prior});
   const sources=[...unique.values()].sort((a,b)=>a.reference.localeCompare(b.reference));
+  const snapshot=useMemo(()=>toSnapshot(visit,retained?.rows??[],lastChecked),[visit,retained,lastChecked]);
   return <EvidenceLibrary authorityKey={product} snapshot={snapshot}
-    scopeLabel="Only sources opened or attached here. Up to 32, for this view only."
-    refresh={snapshot ? refresh : undefined} initialCitation={citation} callerLabel={callerLabel} onReturn={onReturn}
+    scopeLabel={retainedUnavailable?'Kept sources couldn’t be checked.':!retained?'Checking kept sources…':retained.partial?
+      'Showing part of the kept evidence, plus sources opened during this visit.':
+      'Sources kept from discovery and sources opened during this visit.'}
+    refresh={!citation ? refresh : undefined} initialCitation={citation} callerLabel={callerLabel} onReturn={onReturn}
     renderAttachmentSearch={visible&&!citation&&sources.length>0?props=><EvidenceAttachmentSearch
       key={JSON.stringify([product,sources])} product={product} sources={sources} {...props} />:undefined}
     renderReader={({ citation: target, boundSource, correction, onClose, returnLabel, refreshing }) => <EvidenceReader
       citation={target} correction={correction}
-      expectedSource={expectedSource ?? boundSource ?? (target ? known.current.get(locatorKey(target))?.source_id : undefined)}
+      expectedSource={expectedSource ?? boundSource ?? (target ?
+        known.current.get(locatorKey(target))?.source_id??retained?.rows.find(row=>row.reference===target.reference)?.source_id : undefined)}
       onCompareSavedCase={refreshing ? undefined : onCompareSavedCase} compareUnavailable={compareUnavailable}
       readOnly={Boolean(citation || boundSource)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />;
 }
 
-function toSnapshot(sources: readonly OpenedEvidence[], lastChecked?: string): EvidenceSnapshot {
-  return {lastChecked, rows: [...sources].reverse().map(source => ({
-    reference:source.reference, startLine:source.startLine, endLine:source.endLine, title:source.caption, source:'Local attachment', corrects:source.prior ?? undefined,
+function toSnapshot(sources: readonly OpenedEvidence[], retained:readonly OpenedEvidence[], lastChecked?: string): EvidenceSnapshot {
+  const retainedIds=new Set(retained.map(item=>item.reference));
+  const rows=new Map([...retained,...[...sources].reverse()].map(source=>[locatorKey(source),source]));
+  return {lastChecked, rows: [...rows.values()].map(source => ({
+    reference:source.reference, startLine:source.startLine, endLine:source.endLine, title:source.caption,
+    source:retainedIds.has(source.reference)?'Kept from discovery':'Local attachment', corrects:source.prior ?? undefined,
   }))};
 }
