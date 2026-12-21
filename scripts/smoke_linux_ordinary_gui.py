@@ -1008,30 +1008,38 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     raise Failed("The disposable observer was not bound to the installed approval.")
                 # Exercise the fixed separately packaged synthetic product.
                 # This adapter is test-only and not exposed to the app.
-                reports=run_disposable_canaries(workspace,lab,scope,check_receipt,frozen_pilot=True)
+                reports=run_disposable_canaries(workspace,lab,scope,check_receipt,frozen_pilot=True,include_missing=True)
         except (OSError,ValueError,AssertionError,subprocess.SubprocessError):
             raise Failed("Independent actual canary observations could not be admitted.") from None
         def expected_reports(value):
             by_seats={}
-            if value.get("state")!="build_reports" or len(value.get("runs",[]))!=2:
-                raise Failed("The exact recorded build run pair is missing.")
+            missing=[]
+            if value.get("state")!="build_reports" or len(value.get("runs",[]))!=3:
+                raise Failed("The recorded mismatch, match, or missing-proof build is absent.")
             for run in value["runs"]:
                 checks={item["id"]:item for item in run["checks"]}
                 comment,billing=checks["comment"],checks["billing"]
+                if billing["status"]=="missing":
+                    if (comment["status"]!="pass" or comment["observations"][0]["value"] is not True or
+                            billing["expected"]!=10 or billing["observations"] or billing["more_observations"] or
+                            run["all_pass"] is not False or not re.fullmatch(r"[0-9a-f]{32}",run["receipt"])):
+                        raise Failed("The missing billing run fabricated proof or lost its real comment observation.")
+                    missing.append(run)
+                    continue
                 seats=billing["observations"][0]["value"]
                 if (comment["status"]!="pass" or comment["observations"][0]["value"] is not True or
                         billing["status"]!=("mismatch" if seats==11 else "pass") or
                         run["all_pass"]!=(seats==10) or not re.fullmatch(r"[0-9a-f]{32}",run["receipt"])):
                     raise Failed("Persisted evidence did not match the independent comment and billing observations.")
                 by_seats[seats]=run
-            if set(by_seats)!={10,11} or by_seats[10]["receipt"]==by_seats[11]["receipt"]:
+            if set(by_seats)!={10,11} or len(missing)!=1 or len({row["receipt"] for row in value["runs"]})!=3 or len({row["run"] for row in value["runs"]})!=3:
                 raise Failed("Recorded builds did not preserve distinct actual results and receipts.")
-            return by_seats
-        by_seats=expected_reports(reports)
+            return by_seats,missing[0]
+        by_seats,missing_billing=expected_reports(reports)
         # Real packaged, fresh owner reads identical scoped receipt history.
         with owner(workspace,runtime) as reopened:
             recovered=reopened("read_build_verification_history",check_scope)
-            if (expected_reports(recovered)!=by_seats or reopened("read_build_checks",check_scope)!=checks or
+            if (expected_reports(recovered)!=(by_seats,missing_billing) or reopened("read_build_checks",check_scope)!=checks or
                     reopened("read_baseline",{**scope,"recorded_at":now,"effective_at":now})!=active or
                     reopened("read_draft",None)["record"]!=latest):
                 raise Failed("Cold packaged owner changed the baseline, check, observed receipt, or draft.")
@@ -1049,8 +1057,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             require_text("Results describe the recorded build and environment, not the current deployment.")
             require_text("One recorded run has a mismatch.")
             private_capture(capture_dir,keyboard,"05-observed-builds")
-            for i,seats in enumerate((11,10),1):
-                title,status=("Mismatch","Mismatch") if seats==11 else ("All checks matched","Matched")
+            ordered=sorted(reports["runs"],key=lambda run:(
+                -int(any(check["status"]=="mismatch" for check in run["checks"])),-run["recorded_at"]))
+            seats_by_receipt={row["receipt"]:seats for seats,row in by_seats.items()}
+            for i,run in enumerate(ordered,1):
+                seats=seats_by_receipt.get(run["receipt"])
+                title,status=(("Mismatch","Mismatch") if seats==11 else ("All checks matched","Matched")
+                              if seats==10 else ("Unverified","Unverified"))
                 heading=ui.wait(process,lambda:text_node(title,{"heading"}),"Expected measured build summary is missing.")
                 block=heading.parent
                 def row_label(expected):
@@ -1074,13 +1087,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                             if " ".join(" ".join(leaves).split())==expected:
                                 return True
                     return None
+                observed=seats if seats is not None else "No qualifying observation"
                 for statement in ("Matched · Expected Persisted · Observed Persisted",
-                                  f"{status} · Expected 10 · Observed {seats}"):
+                                  f"{status} · Expected 10 · Observed {observed}"):
                     ui.wait(process,lambda:row_label(statement),"A measured run is missing its exact independent readbacks.")
                 ui.activate(process,window,keyboard,f"Show build details for run {i}")
-                receipt=by_seats[seats]["receipt"]
+                receipt=run["receipt"]
                 ui.wait(process,lambda:row_label(receipt),"The visible measured build receipt does not match the cold owner.")
-                for check in by_seats[seats]["checks"]:
+                for check in run["checks"]:
                     for observation in check["observations"]:
                         observed=datetime.fromtimestamp(observation["observed_at"]/1000,timezone.utc)
                         stamp=observed.isoformat(timespec="milliseconds").replace("+00:00","Z")
@@ -1089,7 +1103,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                         statement=f"Observed {label} · {stamp} · Source {observation['source']}"
                         ui.wait(process,lambda:row_label(statement),
                                 "An observed value, UTC time, and exact source were not presented together.")
+                if seats is None:
+                    ui.wait(process,lambda:row_label("No qualifying proof"),
+                            "The missing billing run displayed a proof source.")
                 ui.activate(process,window,keyboard,f"Hide build details for run {i}")
+            print("PRODUCTBRAIN_ORDINARY_MISSING_BILLING_PROOF_PASS",flush=True)
             inquiry="Investigate mismatch in run 1"
             ui.activate(process,window,keyboard,inquiry)
             ui.wait(process,lambda:text_node("Investigate build mismatch",{"heading"}),
