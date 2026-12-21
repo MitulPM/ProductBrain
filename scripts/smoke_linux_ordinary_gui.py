@@ -1055,6 +1055,37 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Open exact source")
         ui.wait(process,lambda:text_node(term,{"heading"}),
                 "Search did not open the exact kept evidence.")
+        def retained_quote():
+            root=doc()
+            if root is None:
+                return None
+            return next((node for node in ui.nodes(root) if ui.label(node)=="Cited source text" and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None)
+        quote=ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
+        def quote_words(node):
+            try:
+                return " ".join(ui.value(node).split())
+            except Unsupported:
+                return ui.label(node)
+        expected=" ".join(retained_raw.decode("ascii").split())
+        leaves=(quote_words(node) for node in ui.nodes(quote) if node!=quote and
+                node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if quote_words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+            raise Failed("Search opened text other than the exact retained source.")
+        # Selecting the same result again leaves the route unchanged, so
+        # closing Search must restore its launcher rather than body focus.
+        ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
+        keyboard.key("Return")
+        ui.activate(process,window,keyboard,term+" · Kept from discovery")
+        ui.activate(process,window,keyboard,"Open exact source")
+        def returned_search():
+            node=ui.search_launcher(window)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,returned_search,"Reopening the same exact route lost Search launcher focus.")
+        ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
         keyboard.key("Escape")
         ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
                 "Closing the exact evidence search result did not return to Product.")

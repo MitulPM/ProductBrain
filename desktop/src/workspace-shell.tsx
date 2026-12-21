@@ -33,7 +33,7 @@ export type WorkspaceSurface = {
   visible: boolean;
   restored?: ReturnFrame;
   remember: (patch: Pick<ReturnFrame, 'selectedCase' | 'revision' | 'evidenceAnchor' | 'filter'>) => void;
-  navigate: (next: WorkspaceRoute) => void;
+  navigate: (next: WorkspaceRoute) => boolean;
   goBack: () => void;
 };
 type Props = {
@@ -139,10 +139,11 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
   }
 
   function navigate(next: WorkspaceRoute) {
-    if (!permitted.has(next.product) || workspacePath(next) === currentPath) return;
+    if (!permitted.has(next.product) || workspacePath(next) === currentPath) return false;
     if (next.product === active.route.product) saveReturn();
     window.history.pushState(null, '', '#' + workspacePath(next));
     activate(next);
+    return true;
   }
 
   function back() {

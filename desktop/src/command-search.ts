@@ -2,7 +2,14 @@ export type SearchKind = 'product' | 'decision' | 'evidence';
 export type SearchScope = Readonly<{ product: string; cohort: string; authority: string }>;
 export type SearchItem = Readonly<{ id: string; kind: SearchKind; label: string; aliases?: readonly string[]; context?: string; exactSource?:string }>;
 export type ScopedSearchItem = SearchItem & Readonly<{ product: string; cohort: string; authority: string }>;
-export type Lookup = (scope: SearchScope, query: string, signal: AbortSignal) => Promise<readonly ScopedSearchItem[]>;
+export type LookupResult = readonly ScopedSearchItem[] | {rows:readonly ScopedSearchItem[];partial:boolean};
+export type Lookup = (scope: SearchScope, query: string, signal: AbortSignal) => Promise<LookupResult>;
+export function searchMatchStatus(count:number,partial:boolean) {
+  const number=count ? `${count} match${count===1?'':'es'}` : 'No matches';
+  if(partial) return `${number} in available sources. Some kept sources couldn’t be checked.`;
+  if(count===24)return 'Showing up to 24 matches. Narrow your search to check for others.';
+  return count?number:'No matches in this scope.';
+}
 export const sameScope = (a: SearchScope, b: SearchScope) =>
   a.product === b.product && a.cohort === b.cohort && a.authority === b.authority;
 export const searchKey = (item: SearchItem) => JSON.stringify([item.kind, item.id]);

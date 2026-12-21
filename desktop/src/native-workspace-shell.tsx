@@ -146,7 +146,7 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
     const retained=await listRetained(scope.product);
     if(signal.aborted)return [];
     const title = saved.body.title.trim();
-    return matchScoped(scope, [
+    return {rows:matchScoped(scope, [
       ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
       ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
         ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
@@ -155,7 +155,7 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
         ...scope,id:row.reference,kind:'evidence' as const,label:row.caption,
         exactSource:row.source_id,context:'Kept from discovery',
       })),
-    ], query);
+    ], query),partial:!retained||retained.partial};
   }, []);
   if (failed) return <div className="welcome-shell">
     <p role="status">Couldn’t open the local workspace.</p>
@@ -173,7 +173,7 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
       scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} prepare={setPrepared}
       inspect={(row,close) => {
         const target=keptEvidenceRoute(identity.product,row);
-        return target ? <button type="button" onClick={()=>{close();navigate(target);}}>Open exact source</button>
+        return target ? <button type="button" onClick={()=>close(navigate(target))}>Open exact source</button>
           : <p>{row.context}. Open the saved draft in Home to continue.</p>;
       }} />}
     notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
