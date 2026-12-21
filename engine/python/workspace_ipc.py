@@ -134,7 +134,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
-                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "recover_baseline_receipt", "read_baseline_history",
+                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
                 "prepare_build_checks", "approve_build_checks", "read_build_checks", "read_current_build_checks", "read_build_verification_history", "preview_implementation_packet",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
                 "read_attention", "attention_fixture", "private_alternatives_fixture",

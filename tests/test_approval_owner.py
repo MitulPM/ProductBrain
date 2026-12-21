@@ -104,9 +104,22 @@ class OwnerApprovalTests(TestCase):
                 "recorded_at":approved["recorded_at"],"draft_revision":saved["revision"],
                 "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}])
             self.assertFalse(history["more"])
+            selected={**fields,"receipt":approved["receipt"]}
+            old=fresh("read_historical_decision",selected)
+            self.assertEqual(old,{"state":"historical_decision",**selected,"version":1,
+                **{k:data["metadata"][k] for k in ("conditions","outcome","protections","exclusions","questions")}})
+            for foreign in ({"case_id":"d"*32},{"product":"d"*32},{"receipt":"d"*32}):
+                self.assertEqual(fresh("read_historical_decision",{**selected,**foreign}),{"state":"unavailable"})
+            self.assertEqual(ApprovalOwner(root,workspace_identity="foreign",session="9"*32)(
+                "read_historical_decision",selected),{"state":"unavailable"})
+
             self.assertEqual(fresh("read_baseline_history",{**fields,"product":"d"*32}),{"state":"unavailable"})
             self.assertEqual(fresh("read_baseline_history",{**fields,"case_id":"d"*32}),{"state":"unavailable"})
             self.assertEqual((root/"local-approvals-v1.sqlite3").read_bytes(),fingerprint)
 
             self.assertEqual(checks("read_build_checks",select_check),{"state":"unavailable"})
+            with closing(sqlite3.connect(root/"local-approvals-v1.sqlite3")) as forged, forged:
+                forged.execute("UPDATE approvals SET body=replace(body, ?, ?) WHERE receipt=?",
+                               ("Guest comments without a paid editor seat.","Replaced outcome.",approved["receipt"]))
+            self.assertEqual(fresh("read_historical_decision",selected),{"state":"unavailable"})
             self.assertEqual(fresh("recover_baseline_receipt",{**fields,"attempt":intent["attempt"]}),approved)

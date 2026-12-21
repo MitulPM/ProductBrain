@@ -829,7 +829,7 @@ enum DraftOperation {
     InspectStagedSource,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
-    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, RecoverBaselineReceipt, ReadBaselineHistory,
+    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -956,6 +956,7 @@ fn draft_request(
         DraftOperation::ReadLocalProductDiff => "read_local_product_diff",
         DraftOperation::RecoverBaselineReceipt => "recover_baseline_receipt",
         DraftOperation::ReadBaselineHistory => "read_baseline_history",
+        DraftOperation::ReadHistoricalDecision => "read_historical_decision",
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
