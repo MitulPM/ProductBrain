@@ -16,10 +16,12 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  const [label,setLabel]=useState(''),[option,setOption]=useState('A'),[expires,setExpires]=useState(''),[at,setAt]=useState(''),[excludeSecondary,setExcludeSecondary]=useState(false);
  const [comparison,setComparison]=useState<Reply>(),[fixed,setFixed]=useState(false),[selected,setSelected]=useState<string[]>([]);
  const firstSelector=useRef<HTMLSelectElement>(null);
+ const comparisonHeading=useRef<HTMLHeadingElement>(null);
  const [preview,setPreview]=useState<Reply>(),[exported,setExported]=useState<Reply>();
 
  useEffect(()=>{setModel(undefined);setComparison(undefined);setPreview(undefined);setExported(undefined);setFirst('');setSecond('');},[action,object,actor,cohort,secondary,extent,controls,exclusions,optionA,optionB,effectA,effectB,confirmed]);
  useLayoutEffect(()=>{if(!busy&&msg==='First variant discarded. Other variants and approved decision remain.')firstSelector.current?.focus();},[busy,msg]);
+ useLayoutEffect(()=>{if(comparison?.first&&comparison.second)comparisonHeading.current?.focus();},[comparison]);
  const mapping=basis&&{action,object,actor,cohort,secondary_cohort:secondary,extent,condition:basis.metadata.conditions[0]?.condition,outcome:basis.metadata.outcome,
   controls:basis.metadata.protections.items.map((text,i)=>({text,actor:controls[i]||''})),exclusions:basis.metadata.exclusions.items.map((text,i)=>({text,cohort:exclusions[i]||''})),
   options:[{outcome:optionA,effects:effectA?[effectA]:[]},{outcome:optionB,effects:effectB?[effectB]:[]}],confirmed};
@@ -36,7 +38,20 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  async function reload(){const value=await run('model');if(value?.state==='model_ready'){setModel(value);return value;}}
  const field=(label:string,value:string,set:(value:string)=>void,modelField=true)=><label>{label}<input aria-label={label} value={value} onChange={e=>{if(modelField)setConfirmed(false);set(e.target.value);}}/></label>;
  const time=(value:string)=>/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
- const cell=(row:Row)=><>{row.state} · {row.outcome??'Unknown'}{row.reason&&<> · {row.reason.replaceAll('_',' ')}</>}<br/>{row.evidence.join(' · ')}</>;
+ const rowTitle=(row:Row)=>{
+   if(row.id===scope.case_id)return 'Selected saved case';
+   if(row.id==='secondary-cohort')return 'Overlapping cohort: '+secondary;
+   if(row.id==='unknown-cohort')return 'Unknown customer cohort';
+   if(row.id==='different-extent')return 'Different action extent';
+   const match=/^protection-(\d+)$/.exec(row.id);
+   return match&&controls[Number(match[1])]? 'Protected control: '+controls[Number(match[1])] : 'Modeled case';
+ };
+ const resultText=(row:Row)=>row.state.replaceAll('_',' ')+' · '+(row.outcome??'Unknown')+(row.reason?' · '+row.reason.replaceAll('_',' '):'');
+ // Explicit labels and separate paragraph nodes keep the exact row identity,
+ // outcome, and provenance independently readable through native AT-SPI.
+ const cell=(row:Row,variant:string)=><><p>{variant+': '+resultText(row)}</p><p>{'Evidence: '+(row.evidence.join(' · ')||'Unknown')}</p></>;
+ const peer=(row:Row)=>comparison?.second?.cases.find(other=>other.id===row.id);
+ const rowReference=(row:Row)=><p className="quiet">{'Row reference: '+row.id}</p>;
  if(!opened)return <button className="quiet" type="button" onClick={()=>void open()}>Explore private alternatives</button>;
  return <section className="approved-diff__section" aria-label="Private what-if model">
  <h4>Explore private alternatives</h4><p>Owner-authored assumptions, not observed customer effects. The accepted decision remains untouched.</p><p>Customer counts and measured impact are unknown. Effects and protected fulfillment are not verified.</p>
@@ -65,10 +80,10 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  <label>Second variant<select aria-label="Second variant" value={second} onChange={e=>{setSecond(e.target.value);setComparison(undefined);setPreview(undefined);setSelected([]);}}><option value="">Select</option>{model.variants?.map(v=><option key={v.id} value={v.id}>{v.edit.label}</option>)}</select></label>
  {field('Evaluation time (Unix seconds)',at,v=>{setAt(v);setComparison(undefined);setPreview(undefined);},false)}
  <button type="button" disabled={!first||!second||first===second||time(at)===null} onClick={async()=>{setSelected([]);setPreview(undefined);const result=await run('compare',{first,second,at:time(at)});if(result?.state==='variant_comparison')setComparison(result);}}>Compare variants</button>
- {comparison?.first&&comparison.second&&<><label><input type="checkbox" checked={fixed} onChange={e=>setFixed(e.target.checked)}/>Fixed matrix layout</label>
+ {comparison?.first&&comparison.second&&<><h5 ref={comparisonHeading} tabIndex={-1}>Modeled comparison</h5><label><input type="checkbox" checked={fixed} onChange={e=>setFixed(e.target.checked)}/>Fixed matrix layout</label>
  <p>First variant exclusions: {comparison.first.edit.excludes.join(', ')||'None'} · Second variant exclusions: {comparison.second.edit.excludes.join(', ')||'None'}</p><p>Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.</p>
- {fixed?<table><thead><tr><th>Modeled row</th><th>Current</th><th>{comparison.first.edit.label}</th><th>{comparison.second.edit.label}</th></tr></thead><tbody>{comparison.first.cases.map((row,i)=><tr key={row.id}><th>{row.id}</th><td>{row.baseline??'Unknown'}</td><td>{cell(row)}</td><td>{cell(comparison.second!.cases[i])}</td></tr>)}</tbody></table>:
- <ul>{comparison.first.cases.map((row,i)=><li key={row.id}><strong>{row.id}</strong><p>Current: {row.baseline??'Unknown'}</p><p>{comparison.first!.edit.label}: {cell(row)}</p><p>{comparison.second!.edit.label}: {cell(comparison.second!.cases[i])}</p></li>)}</ul>}
+ {fixed?<table aria-label="Modeled variant matrix"><caption>Modeled variant matrix</caption><thead><tr><th scope="col">Modeled row</th><th scope="col">Current</th><th scope="col">{comparison.first.edit.label}</th><th scope="col">{comparison.second.edit.label}</th></tr></thead><tbody>{comparison.first.cases.map(row=><tr key={row.id} data-model-row={row.id}><th scope="row"><span>{rowTitle(row)}</span>{rowReference(row)}</th><td><p>{'Current: '+(row.baseline??'Unknown')}</p></td><td>{cell(row,comparison.first!.edit.label)}</td><td>{peer(row)?cell(peer(row)!,comparison.second!.edit.label):<p>Comparison unavailable.</p>}</td></tr>)}</tbody></table>:
+ <ul aria-label="Modeled variant rows">{comparison.first.cases.map(row=><li key={row.id} data-model-row={row.id}><h5>{rowTitle(row)}</h5>{rowReference(row)}<p>{'Current: '+(row.baseline??'Unknown')}</p>{cell(row,comparison.first!.edit.label)}{peer(row)?cell(peer(row)!,comparison.second!.edit.label):<p>Comparison unavailable.</p>}</li>)}</ul>}
  {comparison.first.cases.filter(row=>row.state==='changed').map(row=><label key={row.id}><input type="checkbox" checked={selected.includes(row.id)} onChange={e=>{setPreview(undefined);setSelected(rows=>e.target.checked?[...rows,row.id]:rows.filter(x=>x!==row.id));}}/>Select {row.id} for draft preview</label>)}
  <button type="button" disabled={!selected.length} onClick={async()=>setPreview(await run('preview',{variant:first,at:time(at),selected}))}>Preview selected changes</button>
  {preview?.case_edits?.map(row=><p key={row.id}>Draft preview only: {row.id} → {row.outcome}</p>)}</>}

@@ -2053,18 +2053,35 @@ for line in sys.stdin:
       await lab.getByRole('textbox',{name:'Evaluation time (Unix seconds)'}).fill('1799999999');
       await lab.getByRole('button',{name:'Compare variants'}).click();
       await visible(lab.getByText('Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.'));
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Modeled comparison');
       const cmp=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='compare').answer;
       assert.equal(cmp.first.cases.find(row=>row.id==='protection-0').state,'protected');
       assert.equal(cmp.first.cases.find(row=>row.id==='unknown-cohort').state,'unknown');
       assert.equal(cmp.first.cases.find(row=>row.id==='secondary-cohort').reason,'excluded');
       assert.deepEqual(cmp.first.edit.excludes,['enterprise']);
-      const normal=await lab.locator('ul').innerText();
-      await lab.getByRole('checkbox',{name:'Fixed matrix layout'}).check();
-      const matrix=lab.getByRole('table');await visible(matrix);
-      const fixedText=await matrix.innerText();
-      for(const row of cmp.first.cases)for(const value of [row.id,row.baseline??'Unknown',...row.evidence]){
-        assert(normal.includes(value));assert(fixedText.includes(value));
+      const normal=lab.getByRole('list',{name:'Modeled variant rows',exact:true});
+      const titleById={'protection-0':'Protected control: paid-editor','unknown-cohort':'Unknown customer cohort','secondary-cohort':'Overlapping cohort: enterprise','different-extent':'Different action extent'};
+      const presentation=(row,variant)=>variant+': '+row.state.replaceAll('_',' ')+' · '+(row.outcome??'Unknown')+(row.reason?' · '+row.reason.replaceAll('_',' '):'');
+      async function verifyModelRows(container,listMode){
+        assert.deepEqual(await container.locator('[data-model-row]').evaluateAll(rows=>rows.map(r=>r.getAttribute('data-model-row'))),cmp.first.cases.map(row=>row.id));
+        for(const row of cmp.first.cases){
+          const item=container.locator('[data-model-row="'+row.id+'"]');
+          const peer=cmp.second.cases.find(other=>other.id===row.id);
+          assert.ok(peer);
+          const title=titleById[row.id]??'Selected saved case';
+          if(listMode)await visible(item.getByRole('heading',{name:title,exact:true}));
+          else await visible(item.getByText(title,{exact:true}));
+          for(const text of ['Row reference: '+row.id,'Current: '+(row.baseline??'Unknown'),
+            presentation(row,cmp.first.edit.label),presentation(peer,cmp.second.edit.label)]){
+            await visible(item.getByText(text,{exact:true}));
+          }
+          assert.equal(await item.getByText('Evidence: '+row.evidence.join(' · '),{exact:true}).count(),2);
+        }
       }
+      await verifyModelRows(normal,true);
+      await lab.getByRole('checkbox',{name:'Fixed matrix layout'}).check();
+      const matrix=lab.getByRole('table',{name:'Modeled variant matrix',exact:true});await visible(matrix);
+      await verifyModelRows(matrix,false);
       await lab.getByRole('checkbox',{name:/Select .* for draft preview/}).check();
       await lab.getByRole('button',{name:'Preview selected changes'}).click();
       await visible(lab.getByText(/Draft preview only:/));

@@ -2341,9 +2341,62 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 authorized_values={"Evaluation time (Unix seconds)":"1799999999"},required=True)
         ui.activate(process,window,keyboard,"Compare variants")
         require_text("Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.")
-        require_text("protection-0")
-        require_text("unknown-cohort")
-        require_text("secondary-cohort")
+        def comparison_focus():
+            heading=text_node("Modeled comparison",{"heading"})
+            if heading is not None:
+                heading.clearCache()
+                if ui.has(heading,api.STATE_FOCUSED) and ui.has(heading,api.STATE_SHOWING):return heading
+        ui.wait(process,comparison_focus,"Comparing variants did not focus the actual results heading.")
+        # Prior hosted verification exposed the comparison disclaimer but did
+        # not find the bare <strong> ID. The independently readable heading/
+        # paragraph structure now permits strict scoped row verification,
+        # including accepted protection, unknown/exclusion and evidence.
+        def modeled_row(title,row_id,expected):
+            root=doc()
+            heading=ui.find(root,title,{"heading"}) if root else None
+            if heading is None:return None
+            item=heading.parent
+            for _ in range(5):
+                if item is None or item.getRoleName()=="list item":break
+                item=item.parent
+            if item is None or item.getRoleName()!="list item":return None
+            allowed={"paragraph","static","text","label","description term","description value","term","definition"}
+            texts=set()
+            for node in ui.nodes(item):
+                if node.getRoleName() not in allowed or not ui.has(node,api.STATE_VISIBLE):continue
+                texts.add(ui.label(node))
+                try:texts.add(ui.value(node).strip())
+                except Unsupported:pass
+            required={"Row reference: "+row_id,*expected}
+            return item if required<=texts else None
+        pin_ref=current_archive["citations"][0]["reference"]
+        control_text="protected · "+second_protection+" · accepted control"
+        unknown_text="unknown · Unknown · cohort not recorded"
+        excluded_text="unchanged · "+next_case["outcome"]+" · excluded"
+        expected_rows=(
+            ("Protected control: paid-editor","protection-0",("Current: "+second_protection,"A: "+control_text,"B: "+control_text,"Evidence: "+pin_ref)),
+            ("Unknown customer cohort","unknown-cohort",("Current: Unknown","A: "+unknown_text,"B: "+unknown_text,"Evidence: "+pin_ref)),
+            ("Overlapping cohort: enterprise","secondary-cohort",("Current: "+next_case["outcome"],"A: "+excluded_text,"B: "+excluded_text,"Evidence: "+pin_ref)),
+        )
+        for title,row_id,values in expected_rows:
+            try:
+                ui.wait(process,lambda:modeled_row(title,row_id,values),"Installed comparison did not expose exact scoped modeled row: "+row_id)
+            except Failed:
+                root=doc()
+                heading=ui.find(root,title,{"heading"}) if root else None
+                role_counts={}
+                present=set()
+                for node in ui.nodes(root) if root else ():
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    role=node.getRoleName()
+                    role_counts[role]=role_counts.get(role,0)+1
+                    for expected_text in ("Row reference: "+row_id,*values):
+                        try: exposed=ui.label(node)==expected_text or ui.value(node).strip()==expected_text
+                        except Unsupported: exposed=ui.label(node)==expected_text
+                        if exposed:present.add(expected_text)
+                print("Modeled row accessibility diagnostic: "+str({"title_found":heading is not None,
+                    "role_counts":role_counts,"exact_required_texts_found":len(present),"required":1+len(values)}),flush=True)
+                raise
         require_text("First variant exclusions: enterprise · Second variant exclusions: enterprise")
         selected_label="Select "+scope["case_id"]+" for draft preview"
         selected=ui.tab_to(process,window,keyboard,lambda:check_named(selected_label),selected_label,required=True)
@@ -2355,8 +2408,23 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         matrix=ui.tab_to(process,window,keyboard,lambda:check_named(matrix_label),matrix_label,required=True)
         keyboard.key("space")
         ui.wait(process,lambda:checked(matrix_label,matrix),"Fixed comparison did not become checked.")
-        ui.wait(process,lambda:next((node for node in ui.nodes(doc()) if node.getRoleName()=="table"),None),
-                "Fixed comparison did not expose a semantic table.")
+        table=ui.wait(process,lambda:ui.find(doc(),"Modeled variant matrix",{"table"}) if doc() else None,
+                "Fixed comparison did not expose the named semantic table.")
+        # Actual fixed-layout rows must still expose the same IDs, controls,
+        # unknown/excluded outcomes and evidence; not just table presence.
+        def table_texts(expected):
+            current_table=ui.find(doc(),"Modeled variant matrix",{"table"}) if doc() else None
+            if current_table is None:return None
+            found=set()
+            for node in ui.nodes(current_table):
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                if node.getRoleName() not in {"paragraph","static","text","label","table cell","table row header","table column header","row header","column header","heading","description term","description value"}:continue
+                found.add(ui.label(node))
+                try:found.add(ui.value(node).strip())
+                except Unsupported:pass
+            return current_table if expected<=found else None
+        all_expected={value for _,row_id,values in expected_rows for value in ("Row reference: "+row_id,*values)}
+        ui.wait(process,lambda:table_texts(all_expected),"Fixed matrix lost one or more exact original modeled row IDs, outcomes or evidence.")
         eval_label="Evaluation time (Unix seconds)"
         eval_field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,eval_label),eval_label,required=True)
         if ui.value(eval_field)!="1799999999":
