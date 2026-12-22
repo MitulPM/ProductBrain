@@ -1,7 +1,7 @@
 /** Ordinary production bundle paired with real local SQLite engine actions. No Tauri, AF_UNIX or provider. */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, rm, mkdir} from 'node:fs/promises';
+import {mkdtemp, readFile, readdir, rm, mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve, join, extname, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -17,7 +17,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 let loseApprovalReply=false;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
@@ -57,8 +57,9 @@ elif operation in ('prepare_baseline','approve_baseline','recover_baseline_recei
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
-elif operation == 'read_local_product_diff':
-    result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data)
+elif operation in ('read_local_product_diff','preview_diff_source_correction'):
+    result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data,
+        correction_preview=operation=='preview_diff_source_correction')
 elif operation in ('prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks'):
     result = CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
 elif operation == 'read_build_verification_history':
@@ -122,9 +123,10 @@ try{
     await route.abort('blockedbyclient');
   });
   let holdComparisonHistory, overrideNextBuildHistory, holdRetained;
+  let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
-    if(command==='open_workspace') return {phase:'owned',message:'Disposable browser test'};
+    if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
     if(command==='first_launch_rendered') return;
     if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
@@ -214,7 +216,32 @@ try{
     await button('Open citation').click();
   }
   await page.goto(origin+'/index.html');
-  await openHome();
+  if(process.argv.includes('--ordinary-sample-isolation')){
+    const sample=button('Explore a fictional example');
+    const sampleHeading=page.getByRole('heading',{name:'Would free comments change billing?',exact:true});
+    await sample.press('Enter');
+    await visible(sampleHeading);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Would free comments change billing?');
+    await visible(page.getByText('This example is read-only. Nothing from it is added to your product.',{exact:true}));
+    assert.equal(workspaceOpens,0,'sample must not open the owner workspace');
+    assert.deepEqual(actions,[],'sample must not make local owner calls');
+    assert.deepEqual(await readdir(workspace),[],'sample must not write workspace files');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),null);
+    await page.getByRole('button',{name:/Starting points/}).press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Explore a fictional example');
+    await sample.press('Enter');await visible(sampleHeading);
+    await button('Leave example and open my product').press('Enter');
+    await visible(button('Open decision draft'));
+    assert.equal(workspaceOpens,1);
+    assert(actions.every(row=>['read_draft','read_attention'].includes(row.operation)));
+    const empty=engine('read_draft',null).record;
+    assert.equal(empty.revision,0);assert.equal(empty.receipt,null);
+    assert.equal(empty.body.title,'');assert.equal(empty.body.cases.length,1);
+    const only=empty.body.cases[0];
+    assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
+    assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
+    assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
+  }else await openHome();
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -520,13 +547,77 @@ try{
     await visible(page.getByLabel('Decision title'));
   }
 
-  await openEvidence();
+  const originalSelectedXreg=process.argv.includes('--same-name-evidence-original-return');
+  const xregUnsaved=condition+' First citation review stays unsaved.';
+  if(originalSelectedXreg){
+    await conditionInput.press('End');
+    await page.keyboard.type(' First citation review stays unsaved.');
+    assert.equal(await conditionInput.inputValue(),xregUnsaved);
+    const inspector=button('Inspect evidence');
+    const outcome=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+    let traversedOutcome=false;
+    for(let step=0;step<20&&!await inspector.evaluate(el=>el===document.activeElement);step++){
+      await page.keyboard.press('Tab');
+      traversedOutcome ||= await outcome.evaluate(el=>el===document.activeElement);
+    }
+    assert.equal(traversedOutcome,true);
+    assert.equal(await inspector.evaluate(el=>el===document.activeElement),true);
+    await page.keyboard.press('Enter');
+    await button('Open a citation or attach a file').press('Enter');
+    await visible(page.getByRole('heading',{name:'Read the original evidence',exact:true}));
+  }else await openEvidence();
   const original=await attach(Buffer.from('Original rules\r\n'+priorLine));
   const correction=await attach(Buffer.from('Corrected rules\n'+changed),original);
   assert.notEqual(original,correction);
   assert.equal(actions.findLast(row=>row.operation==='read_evidence').answer.passage.prior,original);
   await button('Return to evidence list').click();
-  await button('Return to draft').click();
+  if(originalSelectedXreg){
+    const draftPath=join(workspace,'drafts-v1.sqlite3');
+    const unchanged=await readFile(draftPath);
+    await button('Filter sources').press('Enter');
+    await page.getByLabel('Title or exact citation',{exact:true}).fill(original);
+    await button('Apply filters').press('Enter');
+    const chosen=page.locator('.evidence-library__rows').getByRole('button',{name:'Invitations.md',exact:true});
+    assert.equal(await chosen.count(),1);
+    await chosen.press('Enter');
+    const reader=page.locator('.evidence-reader');
+    await visible(reader.locator('pre'));
+    assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
+    await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
+    await visible(reader.getByText(original,{exact:true}));
+    const beforeCompare=actions.length;
+    await button('Compare with corrected revision').press('Enter');
+    for(const [title,label,reference,bytes] of [
+      ['Earlier wording','Earlier exact citation',original,'Original rules\r\n'+priorLine],
+      ['Revised wording','Revised exact citation',correction,'Corrected rules\n'+changed],
+    ]){
+      const column=reader.getByRole('article',{name:title,exact:true});
+      assert.equal(await column.locator('pre').textContent(),bytes);
+      await column.locator('summary').filter({hasText:label}).press('Enter');
+      await visible(column.getByText(reference,{exact:true}));
+    }
+    await page.keyboard.press('Escape');
+    await visible(reader.locator('pre'));
+    assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
+    assert.equal(await reader.getByRole('heading',{name:'Invitations.md',exact:true}).evaluate(el=>el===document.activeElement),true);
+    const pairReads=actions.slice(beforeCompare).filter(row=>row.operation==='read_evidence');
+    assert.deepEqual(pairReads.map(row=>row.value.reference).sort(),[original,correction].sort());
+    await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
+    await visible(reader.getByText(original,{exact:true}));
+    assert.equal(await reader.getByText(correction,{exact:true}).count(),0);
+    await page.keyboard.press('Escape');
+    await reader.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Invitations.md');
+    await button('Return to draft').press('Enter');
+    await visible(conditionInput);
+    assert.equal(await conditionInput.inputValue(),xregUnsaved);
+    assert.equal(await conditionInput.evaluate(el=>el===document.activeElement),true);
+    await visible(page.getByRole('status').filter({hasText:/^Unsaved changes$/}));
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    assert.deepEqual(await readFile(draftPath),unchanged);
+    await conditionInput.fill(condition);
+    console.log('Earlier selected original XREG: ordinary real same-name attachments, exact forward comparison, keyboard dirty-return, unchanged saved draft.');
+  }else await button('Return to draft').click();
   assert.equal(await conditionInput.inputValue(),condition);
   if(process.argv.includes('--same-name-evidence-dirty-return')){
     const unsaved=condition+' This change remains unsaved.';
@@ -1403,6 +1494,28 @@ try{
     assert(await diff.getByRole('heading',{name:'Product Diff',exact:true}).evaluate(el=>el===document.activeElement));
     assert.equal(await previewPacket.count(),0);
     assert.equal(await diff.getByText('Guest comments without a paid editor seat.',{exact:true}).count(),0);
+    const correctionQuestion=diff.getByText('Does this source correction change the decision?',{exact:true});
+    await visible(correctionQuestion);
+    const ownerPreview=actions.filter(row=>row.operation==='preview_diff_source_correction').at(-1);
+    const defaultReview=engine('read_local_product_diff',ownerPreview.value);
+    assert.deepEqual(defaultReview,{state:'baseline_needs_review',product:saved.product,
+      case_id:ownerPreview.value.case_id,draft_revision:2});
+    assert.equal(await diff.locator('pre:visible').count(),0,'exact text needs deliberate disclosure');
+    const stateFiles=['drafts-v1.sqlite3','local-approvals-v1.sqlite3'].map(name=>join(workspace,name));
+    const beforeCorrectionReview=await Promise.all(stateFiles.map(path=>readFile(path)));
+    await correctionQuestion.press('Enter');
+    await visible(diff.getByRole('heading',{name:'Linked replacement',exact:true}));
+    assert.deepEqual(await diff.locator('pre').allTextContents(),['Corrected rules\n'+changed,'Correction: guest access needs another review.\r\n']);
+    const approvedQuote=diff.getByRole('region',{name:'Original cited text',exact:true});
+    const replacementQuote=diff.getByRole('region',{name:'Linked replacement text',exact:true});
+    await visible(approvedQuote);
+    await visible(replacementQuote);
+    await visible(diff.getByText(ownerPreview.answer.source_correction.original.reference,{exact:true}));
+    await visible(diff.getByText(ownerPreview.answer.source_correction.replacement.reference,{exact:true}));
+    assert.equal(ownerPreview.answer.source_correction.previous_receipt,result.answer.receipt);
+    assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
+    assert.deepEqual(engine('preview_diff_source_correction',{...ownerPreview.value,receipt:'0'.repeat(32)}),{state:'unavailable'});
+    console.log('Ordinary correction preview: approved original and linked replacement exact, no write, unchanged default response.');
     assert.equal(engine('preview_implementation_packet',packetRead.value).state,'unavailable');
     await page.keyboard.press('Escape');
     await page.waitForFunction(()=>document.activeElement?.textContent==='Compare with approved baseline');
