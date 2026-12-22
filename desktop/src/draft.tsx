@@ -437,6 +437,12 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
     {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}
+      onReviseCorrection={caseId=>{
+        if(!canReview||draft.body.active_case!==caseId||body.active_case!==caseId)return false;
+        reviewReturn.current=undefined;setReviewOpen(false);setReviewCitation(undefined);
+        requestAnimationFrame(()=>requestAnimationFrame(()=>adoptedOutcomeField.current?.focus()));
+        return true;
+      }}
       onUsePastedOutcome={enableAdoptionCandidate&&!readFirst?acceptPastedOutcome:undefined} onReload={next=>acceptLatestSaved(draft,next)} onClose={()=>{setReviewOpen(false);setReviewCitation(undefined);}} />}
     {evidenceOpen && (evidenceLibrary && !readFirst ? <WorkspaceEvidence product={draft.product} onReturn={closeEvidence} callerLabel="draft" visible={visible}
       onCompareSavedCase={canReview ? compareOpenedCitation : undefined} compareUnavailable={explainReviewUnavailable} /> :

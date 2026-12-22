@@ -189,6 +189,45 @@ class FeatureOwner:
         _hex(review_digest,64);_utc(recorded)
         return {"state":"recorded","feature":feature,"receipt":receipt,"recorded_at":recorded,"selection":selected}
 
+    def _recorded_origin(self,product,locator):
+        """Read explicitly classified full-source lineage, never infer from a filename.
+
+        A report span may use a reviewed whole-source classification only while
+        its exact source and retained origin chain still verify. No history or
+        authority is changed by this projection.
+        """
+        path=_private_file(self.approval.root,"evidence-v1.sqlite3")
+        try:
+            with closing(_readonly(path)) as db:
+                reader=EvidenceReader(db)
+                if not all(reader._has_table(t) for t in ("local_lineage_pins","evidence_origins")):
+                    return None
+                raw=reader.passage(product,locator["reference"])
+                if raw["source_id"]!=locator["source_id"] or self._proof(product,{k:locator[k] for k in ("reference","start_line","end_line")})!=locator:
+                    return None
+                key=(locator["reference"],1,raw["lines"])
+                seen=set(); origin=None
+                for _ in range(16):
+                    if key in seen:return None
+                    seen.add(key)
+                    row=db.execute("""SELECT o.origin,o.relation,o.parent,o.parent_first,o.parent_last,p.source,p.digest
+                       FROM evidence_origins o JOIN local_lineage_pins p USING(product,reference,first,last)
+                       WHERE o.product=? AND o.reference=? AND o.first=? AND o.last=?""",(product,*key)).fetchone()
+                    if row is None:return None
+                    stored,relation,parent,first,last,source,digest=row
+                    exact=reader.passage(product,key[0],key[1],key[2])
+                    if (exact["source_id"],exact["content_sha"])!=(source,digest):return None
+                    if len(seen)==1:origin=stored
+                    if stored!=origin:return None
+                    if relation=="original":
+                        return origin if parent is None and origin==source else None
+                    if relation not in ("derivation","correction") or parent is None:return None
+                    if relation=="correction" and reader.prior_of(product,key[0])!=parent:return None
+                    key=(parent,first,last)
+        except (OSError,sqlite3.Error,ValueError,InvalidApproval,DamagedRevision,MissingRevision,InvalidLocator,KeyError,TypeError):
+            return None
+        return None
+
     def _view(self,saved,recorded,effective):
         selected=saved["selection"]
         def cohort(conditions):
@@ -216,7 +255,7 @@ class FeatureOwner:
                   "feature":saved["feature"],"revision":saved["receipt"],"knownAt":recorded,
                   "effectiveAt":effective,"authority":_POLICY}
         return {"state":"feature","feature":saved["feature"],"receipt":saved["receipt"],
-                "conflict":selected["comparison"],"report_locators":[item["proof"] for item in selected["reports"]],
+                "conflict":selected["comparison"],"report_contexts":[{"revision":item["revision"],**{key:item["report"][key] for key in ("predicate","cohort","start","end","unit","polarity")}} for item in selected["reports"]],"report_locators":[item["proof"] for item in selected["reports"]],
                 "case_locators":[pin for role in ("general","exception") for pin in selected[role]["pins"]],
                 "view":{"baseline":baseline,"title":selected["request"]["title"],"promise":None,
                         "rows":rows,"coverage":"partial","mayPrepareWhatIf":False}}
@@ -249,7 +288,7 @@ class FeatureOwner:
                         if reader._has_table("explicit_evidence_revisions") and db.execute(
                             "SELECT 1 FROM explicit_evidence_revisions WHERE product=? AND prior=? LIMIT 1",(product,ref)).fetchone():continue
                         sources.append({"reference":ref,"source_id":_hex(source),"caption":caption})
-        if path.exists():
+        if path is not None and path.exists():
             with closing(self.approval._open(path,read_only=True)) as db:
                 self._check_db(db)
                 rows=db.execute("SELECT * FROM feature_membership WHERE product=? ORDER BY recorded_at DESC LIMIT 21",(product,)).fetchall()
@@ -271,7 +310,17 @@ class FeatureOwner:
                 return self._catalog(_hex(data["product"]),now,path)
             if operation=="read_current_feature":
                 _exact(data,{"product","feature","receipt"})
-                return self("read_feature",{**data,"recorded_at":now,"effective_at":now})
+                request={**data,"recorded_at":now,"effective_at":now}
+                result=self("read_feature",request)
+                if result.get("state")!="feature":return result
+                origins=[self._recorded_origin(data["product"],loc) for loc in result["report_locators"]]
+                # The independent classification is current owner-local provenance,
+                # not a change to the immutable saved feature review.
+                if self("read_feature",request)!=result or origins!=[self._recorded_origin(data["product"],loc) for loc in result["report_locators"]]:
+                    return {"state":"needs_review"}
+                result["conflict"]={**result["conflict"],"source_independence":
+                    ("unknown" if None in origins else "shared" if origins[0]==origins[1] else "distinct_recorded_origins")}
+                return result
             if operation in ("prepare_feature","approve_feature"):
                 approve=operation=="approve_feature"
                 _exact(data,_FIELDS|({"choice","attempt","review_digest"} if approve else set()))

@@ -10,12 +10,18 @@ if __package__:
     from .draft_api import action as draft_action
     from .local_product_diff import read_local_product_diff
     from .product_projection import ScopedRecord, View, project
+    from .product_case_understanding import read_product_cases
+    from .product_statement_preflight import read_statement_candidate
+    from .product_feature_understanding import read_feature_summary
 else:
     from draft_store import DraftStore
     from evidence_api import _private_file
     from draft_api import action as draft_action
     from local_product_diff import read_local_product_diff
     from product_projection import ScopedRecord, View, project
+    from product_case_understanding import read_product_cases
+    from product_statement_preflight import read_statement_candidate
+    from product_feature_understanding import read_feature_summary
 
 _REQUEST = re.compile(r"[0-9a-f]{16,64}\Z")
 
@@ -32,10 +38,18 @@ def _fixture():
 
 
 def action(workspace, value, *, is_fixture=False, approval_owner=None, include_attention_reason=False):
-    if (not isinstance(value, dict) or value.keys() != {"scope", "request"}
-            or not isinstance(value["request"], str) or not _REQUEST.fullmatch(value["request"])):
+    if (not isinstance(value, dict) or not isinstance(value.get("request"), str)
+            or not _REQUEST.fullmatch(value["request"])):
         return {"state":"unavailable"}
-    scope = value["scope"]
+    scope = value.get("scope")
+    if scope=="product-statement-candidate":
+        return read_statement_candidate(workspace,value,approval_owner)
+    if value.keys() != {"scope","request"}:
+        return {"state":"unavailable"}
+    if scope=="current-case-understanding":
+        return read_product_cases(workspace,value["request"],approval_owner)
+    if scope=="current-feature-understanding":
+        return read_feature_summary(workspace,value["request"],approval_owner)
     if is_fixture and scope in ("fixture-a", "fixture-b"):
         return {"state":"overview", "scope":scope, "focus":None, **project(_fixture(), scope, value["request"])}
     include_citations = scope == "current-citation-coverage"

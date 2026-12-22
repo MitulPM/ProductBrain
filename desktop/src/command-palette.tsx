@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
 import { formerName, sameScope, searchKey, searchMatchStatus, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
 import { WorkspaceIcon } from './workspace-icons';
@@ -22,6 +22,7 @@ export function CommandPalette(props: Props) {
 }
 
 function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = [], links = [], inspect, prepare }: Props) {
+  const searchId=useId();
   const [open, setOpen] = useState(false);
   const [native, setNative] = useState(!enhanced);
   const [query, setQuery] = useState('');
@@ -47,7 +48,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
     const listener = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.isComposing && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        setOpen(true);
+        setResult(null);setOpen(true);
       }
     };
     window.addEventListener('keydown', listener);
@@ -69,6 +70,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
 
   function close() {
     setSelected(null);
+    setResult(null);
     setOpen(false);
     navigated.current = false;
   }
@@ -90,7 +92,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
   const status = !term ? '' : composing || result?.term !== term ? 'Searching…' : result.failed ? 'Search is unavailable.'
     : searchMatchStatus(rows.length,Boolean(result.partial));
   const itemText = (row: ScopedSearchItem) => <>{row.label} · {row.context ?? row.kind}{formerName(row, term) && ' · Former name'}</>;
-  return <FixedDialogRoot open={open} onOpenChange={next=>{if(next)setOpen(true);else close();}}>
+  return <FixedDialogRoot open={open} onOpenChange={next=>{if(next){setResult(null);setOpen(true);}else close();}}>
     <FixedDialogTrigger asChild>
       <button ref={launcher} className="quiet command-palette__launcher" type="button" aria-label="Search" aria-keyshortcuts="Control+K Meta+K">
         <WorkspaceIcon name="search" size={16}/> <span>Search</span> <kbd aria-hidden="true">Ctrl / ⌘ K</kbd>
@@ -108,7 +110,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
       <button type="button" className="quiet" onClick={close}>Close search</button>
       <div hidden={!!selected}>
         {native ? <><form role="search" onSubmit={event => { event.preventDefault(); if (!composing) setSubmitted(query); }}>
-          <label>Search by name or ID<input ref={input} value={query} maxLength={160} onChange={e => update(e.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} /></label>
+          <label id={searchId+'-label'} htmlFor={searchId}>Search by name or ID</label><input id={searchId} aria-labelledby={searchId+'-label'} ref={input} value={query} maxLength={160} onChange={e => update(e.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
           <button type="submit">Search</button>
         </form><ul ref={nativeRows}>{rows.map(row => <li key={searchKey(row)}><button type="button" data-key={searchKey(row)} onClick={() => choose(row)}>{itemText(row)}</button></li>)}</ul></>
           : <div onKeyDownCapture={event => {
@@ -118,7 +120,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
             if (['ArrowDown','ArrowUp'].includes(event.key) && !composing) navigated.current = true;
           }}>
             <Command label="Search by name or ID" shouldFilter={false} value={active} onValueChange={setActive}>
-              <Command.Input ref={input} value={query} onValueChange={update} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
+              <Command.Input aria-label="Search by name or ID" ref={input} value={query} onValueChange={update} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
               <Command.List aria-label={term ? 'Search matches' : 'Recent and pinned'}>
                 {(['product','decision','evidence'] as const).map(kind => rows.some(row => row.kind === kind) &&
                   <Command.Group key={kind} heading={{ product:'Products', decision:'Decisions', evidence:'Evidence' }[kind]}>

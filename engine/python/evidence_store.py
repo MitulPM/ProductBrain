@@ -246,9 +246,55 @@ class EvidenceStore(EvidenceReader):
             if len(known)>1 or (known and (not isinstance(known[0][0],str)
                     or re.fullmatch(r"[0-9a-f]{32}",known[0][0]) is None)):
                 raise DamagedRevision("The selected origin no longer has one source identity.")
-            revision, source = uuid4().hex, known[0][0] if known else uuid4().hex
-            self._db.execute("INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
-                             (product,source,revision,caption,raw,digest,"utf-8",json.dumps(offsets)))
+            source = known[0][0] if known else uuid4().hex
+            # An explicitly staged file correction can already own these
+            # exact bytes but not yet have a kept-origin mapping. A new
+            # explicit retain must not duplicate the revision or alias an
+            # older, superseded revision as the newly reviewed source head.
+            reused = self._db.execute("""SELECT revision FROM evidence_revisions
+                WHERE product=? AND source_id=? AND content_sha=?""",(product,source,digest)).fetchone() if known else None
+            if reused:
+                revision = reused[0]
+                reference = revision+"#text"
+                verified = self.passage(product,reference)
+                if verified["source_id"]!=source or verified["raw"]!=raw:
+                    raise DamagedRevision("The existing exact revision does not match the reviewed source.")
+                if self._db.execute("""SELECT 1 FROM explicit_evidence_revisions
+                    WHERE product=? AND prior=? LIMIT 1""",(product,reference)).fetchone():
+                    raise DamagedRevision("The reviewed revision already has a linked correction.")
+                if self._db.execute("""SELECT 1 FROM retained_discovery_evidence r
+                    JOIN evidence_revisions e ON e.product=r.product AND e.revision=r.revision
+                    WHERE r.product=? AND e.source_id=? AND r.origin<>? LIMIT 1""",
+                    (product,source,origin)).fetchone():
+                    raise DamagedRevision("The source does not have one exact selected origin.")
+                # Verify the unbranched explicit chain back to a retained
+                # snapshot of this exact origin, not just a shared digest.
+                current = reference
+                for _ in range(8):
+                    prior = self.prior_of(product,current)
+                    if prior is None:
+                        raise DamagedRevision("No exact kept source precedes the reviewed revision.")
+                    successors=self._db.execute("""SELECT revision FROM explicit_evidence_revisions
+                        WHERE product=? AND prior=? LIMIT 2""",(product,prior)).fetchall()
+                    if successors!=[(current.removesuffix("#text"),)]:
+                        raise DamagedRevision("The correction lineage is ambiguous.")
+                    previous=self.passage(product,prior)
+                    if previous["source_id"]!=source:
+                        raise DamagedRevision("A correction changed its origin.")
+                    anchor=self._db.execute("""SELECT content_sha FROM retained_discovery_evidence
+                        WHERE product=? AND origin=? AND revision=? LIMIT 2""",
+                        (product,origin,prior.removesuffix("#text"))).fetchall()
+                    if anchor:
+                        if anchor!=[(previous["content_sha"],)]:
+                            raise DamagedRevision("The retained origin bytes do not match.")
+                        break
+                    current=prior
+                else:
+                    raise DamagedRevision("The reviewed lineage exceeds its verification limit.")
+            else:
+                revision=uuid4().hex
+                self._db.execute("INSERT INTO evidence_revisions VALUES (?,?,?,?,?,?,?,?)",
+                                 (product,source,revision,caption,raw,digest,"utf-8",json.dumps(offsets)))
             self._db.execute("INSERT INTO retained_discovery_evidence VALUES (?,?,?,?)",
                              (product,origin,digest,revision))
             return revision+"#text"

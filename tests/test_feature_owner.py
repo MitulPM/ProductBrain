@@ -78,6 +78,54 @@ class FeatureMembershipTest(TestCase):
                             "receipt":recorded["receipt"],"recorded_at":"2026-12-22T13:00:00Z",
                             "effective_at":"2026-12-22T13:00:00Z",**overrides})
 
+    def test_current_conflict_origin_and_context_is_read_only_and_scope_bound(self):
+        from engine.python.ordinary_evidence_lineage import action
+        record=self.confirm(self.preview())
+        scope={"product":self.product,"feature":record["feature"],"receipt":record["receipt"]}
+        first=self.features("read_current_feature",scope)
+        self.assertEqual(first["conflict"]["source_independence"],"unknown")
+        binding={k:self.saved[k] for k in ("product","draft","revision","receipt")}
+        binding["case_id"]=self.cases[0]
+        options=action(self.root,"list_evidence_lineage",{"product":self.product},approval_owner=self.owner)
+        source={x["reference"]:{k:x[k] for k in ("reference","source_id","content_sha")} for x in options["sources"]}
+        for ref in self.refs[3:]:
+            result=action(self.root,"record_evidence_lineage",{"binding":binding,"source":source[ref],"relation":"independent","parent":None},approval_owner=self.owner)
+            self.assertEqual(result["state"],"lineage")
+        sealed={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
+        confirmed=self.features("read_current_feature",scope)
+        self.assertEqual(confirmed["conflict"]["source_independence"],"distinct_recorded_origins")
+        self.assertEqual(confirmed["conflict"]["comparison"],{"predicate":"same","audience":"overlaps","time":"overlaps","unit":"same"})
+        self.assertEqual([r["polarity"] for r in confirmed["report_contexts"]],[True,False])
+        self.assertEqual(confirmed["report_contexts"][0]["cohort"],["pilot-guests"])
+        self.assertEqual(self.features("read_current_feature",{**scope,"product":"f"*32}),{"state":"unavailable"})
+        self.assertEqual(self.features("read_current_feature",{**scope,"receipt":"f"*32}),{"state":"unknown"})
+        self.assertEqual(sealed,{p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")})
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.product,"Report.md",b"Revised report.\n",prior_reference=self.refs[3])
+        self.assertEqual(self.features("read_current_feature",scope),{"state":"needs_review"})
+
+    def test_current_conflict_derived_origin_not_independent_and_damaged_lineage_unknown(self):
+        from engine.python.ordinary_evidence_lineage import action
+        record=self.confirm(self.preview())
+        scope={"product":self.product,"feature":record["feature"],"receipt":record["receipt"]}
+        binding={k:self.saved[k] for k in ("product","draft","revision","receipt")}
+        binding["case_id"]=self.cases[0]
+        options=action(self.root,"list_evidence_lineage",{"product":self.product},approval_owner=self.owner)
+        source={x["reference"]:{k:x[k] for k in ("reference","source_id","content_sha")} for x in options["sources"]}
+        original,derived=(source[ref] for ref in self.refs[3:])
+        for item,relation,parent in ((original,"independent",None),(derived,"derivation",original)):
+            out=action(self.root,"record_evidence_lineage",{"binding":binding,"source":item,"relation":relation,"parent":parent},approval_owner=self.owner)
+            self.assertEqual(out["state"],"lineage")
+        self.assertEqual(self.features("read_current_feature",scope)["conflict"]["source_independence"],"shared")
+        # Corrupt the provenance pin only, never the retained report. This
+        # must not silently convert an unverifiable origin into independence.
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            db.execute("UPDATE local_lineage_pins SET digest=? WHERE product=? AND reference=?",("0"*64,self.product,original["reference"]))
+            db.commit()
+        damaged=self.features("read_current_feature",scope)
+        self.assertEqual(damaged["conflict"]["source_independence"],"unknown")
+        self.assertEqual(damaged["state"],"feature")
+
     def test_general_exception_conflict_keep_exact_originals_separate_and_restart(self):
         before={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
         self.assertEqual(self.read({"feature":"f"*32,"receipt":"e"*32}),{"state":"unknown"})

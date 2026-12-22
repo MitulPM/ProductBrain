@@ -1,3 +1,4 @@
+import {LocalCaseAlias} from './local-case-alias';
 import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
@@ -149,9 +150,9 @@ export type PendingOutcomeHandoff = {
   onUseInDraft?:(scope:PendingOutcomeScope,choice:PendingOutcomeChoice)=>void;
 };
 
-export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome,onUsePastedOutcome}:{
+export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome,onUsePastedOutcome,onReviseCorrection}:{
   basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;pendingOutcome?:PendingOutcomeHandoff;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void;
-  onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;
+  onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;onReviseCorrection?:(caseId:string)=>boolean;
 }) {
   const id=useId();
   const heading=useRef<HTMLHeadingElement>(null), previewHeading=useRef<HTMLHeadingElement>(null);
@@ -163,6 +164,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   const [checkOpen,setCheckOpen]=useState(false);
   const artifactButton=useRef<HTMLButtonElement>(null), artifactReturn=useRef(false);
   const [artifactOpen,setArtifactOpen]=useState(false);
+  const [aliasOpen,setAliasOpen]=useState(false);
+  const aliasButton=useRef<HTMLButtonElement>(null),aliasReturn=useRef(false);
+  useLayoutEffect(()=>{if(!aliasOpen&&aliasReturn.current){aliasReturn.current=false;aliasButton.current?.focus();}},[aliasOpen]);
   const baselineButton=useRef<HTMLButtonElement>(null), baselineReturn=useRef(false);
   const [baselineOpen,setBaselineOpen]=useState(false),[baselineBusy,setBaselineBusy]=useState(false);
   const diffButton=useRef<HTMLButtonElement>(null),diffReturn=useRef(false);
@@ -182,7 +186,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   const measurementButton=useRef<HTMLButtonElement>(null),measurementReturn=useRef(false);
   const [measurementOpen,setMeasurementOpen]=useState(false);
   useLayoutEffect(()=>{if(!measurementOpen&&measurementReturn.current){measurementReturn.current=false;measurementButton.current?.focus();}},[measurementOpen]);
-  const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen||measurementOpen;
+  const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||aliasOpen||baselineOpen||diffOpen||historyOpen||buildOpen||measurementOpen;
   const request=useRef(0);
   const [selected,setSelected]=useState(()=>transferred?.sourceId&&basis.body.cases.length===1?basis.body.cases[0].id:'');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -204,7 +208,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     // Keep the user's explicit selection, not a previously disclosed passage.
     // Returning to this mounted review requires a new scoped case/citation read.
     setPreview(undefined);setPrevious(undefined);setPreviousNotice('');
-    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);setMeasurementOpen(false);
+    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false);setAliasOpen(false); setBaselineOpen(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);setMeasurementOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -232,7 +236,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     if(baselineBusy)return;
     baselineReturn.current=true;setBaselineOpen(false);
   }
-  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setMeasurementOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setAliasOpen(false);setBaselineOpen(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setMeasurementOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -364,12 +368,12 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     {!preview&&!stale&&<form onSubmit={event=>{event.preventDefault();void review();}}>
       <fieldset disabled={pending}>
         <legend>Case and evidence</legend>
-        <label>Saved case<select aria-label="Saved case" ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
+        <div className="saved-case-field"><label id={id+"-case-label"} htmlFor={id+"-case"}>Saved case</label><select id={id+"-case"} aria-labelledby={id+"-case-label"} ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
           <option value="" disabled>Choose a case</option>
           {basis.body.cases.map((row,index)=><option key={row.id} value={row.id}>{row.name ? (basis.body.cases.some(other=>other.id!==row.id&&other.name===row.name) ? `${row.name} · Case ${index+1}` : row.name) : `Case ${index+1}`}</option>)}
-        </select></label>
-        <label>Exact citation<input aria-label="Exact citation" maxLength={37} value={citation}
-          onChange={event=>{clear();setSourceId(undefined);setCitation(event.target.value);}} placeholder="version#text" /></label>
+        </select></div>
+        <div className="saved-case-field"><label id={id+"-citation-label"} htmlFor={id+"-citation"}>Exact citation</label><input id={id+"-citation"} aria-labelledby={id+"-citation-label"} maxLength={37} value={citation}
+          onChange={event=>{clear();setSourceId(undefined);setCitation(event.target.value);}} placeholder="version#text" /></div>
         {sourceId&&<p>Editing the citation or range starts a fresh exact lookup.</p>}
         <div className="evidence-range">
           <label>First line (optional)<input type="number" min={1} max={20000} value={start}
@@ -424,7 +428,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         ? <PendingOutcomeComparison name={preview.saved.name} result={openMatch.result} saving={openMatch.saving} onClose={closeProposal}
           onUseInDraft={useProposal?choice=>useProposal(openMatch.scope,choice):undefined}/>
         : <PendingOutcomeComparison name={preview.saved.name} result={openMatch?.result??{state:'unavailable'}} onClose={closeProposal}/>)
-      : diffOpen && basis.receipt ? <ApprovedProductDiff onUsePastedOutcome={onUsePastedOutcome} name={preview.saved.name}
+      : diffOpen && basis.receipt ? <ApprovedProductDiff onReviseCorrection={onReviseCorrection} onUsePastedOutcome={onUsePastedOutcome} name={preview.saved.name}
         citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
       : historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}
@@ -436,6 +440,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         onClose={()=>{measurementReturn.current=true;setMeasurementOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
+       aliasOpen && basis.receipt ? <LocalCaseAlias scope={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,case_id:preview.saved.id}}
+          citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}}
+          onClose={()=>{aliasReturn.current=true;setAliasOpen(false);}} /> :
        artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
           saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote,sourceId:preview.sourceId}}
           recheck={signal=>recheckReviewed(signal,'brief')} onClose={()=>{artifactReturn.current=true;setArtifactOpen(false);}} /> :
@@ -455,6 +462,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
               onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBaselineOpen(true);}}>Prepare a baseline</button>}
           <button type="button" className="quiet" ref={checkButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setCheckOpen(true);}}>Draft a verification check</button>
+          {basis.revision>1&&<button type="button" className="quiet" ref={aliasButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setAliasOpen(true);}}>Review previous case name</button>}
           <button type="button" className="quiet" ref={artifactButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setArtifactOpen(true);}}>Preview a brief</button>
         </div>}

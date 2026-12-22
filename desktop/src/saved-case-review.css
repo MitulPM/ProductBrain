@@ -51,3 +51,5 @@
 .saved-case-artifact pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .saved-case-review__case-header[hidden], .saved-case-review__case-comparison[hidden] { display: none; }
+
+.saved-case-field { display: grid; gap: var(--space-1); margin-block: var(--space-2); }

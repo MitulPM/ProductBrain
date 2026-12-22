@@ -1,4 +1,4 @@
-import React,{useLayoutEffect,useRef} from 'react';
+import React,{useLayoutEffect,useRef,useState} from 'react';
 import cytoscape,{type Core,type ElementDefinition} from 'cytoscape';
 import {relationshipElements,type RelationshipPage} from './relationships-model';
 import './relationships.css';
@@ -10,6 +10,7 @@ export function RelationshipGraph({page,selected,pins,onSelect}:{
 }) {
   const region=useRef<HTMLDivElement>(null), engine=useRef<Core|null>(null);
   const pick=useRef(onSelect);
+  const [count,setCount]=useState<{nodes:number;edges:number}>();
   pick.current=onSelect;
   const positions=useRef(new Map<string,{x:number;y:number}>());
   const clusterCounts=useRef(new Map<string,number>());
@@ -74,6 +75,7 @@ export function RelationshipGraph({page,selected,pins,onSelect}:{
     if(region.current){
       region.current.dataset.loadedNodes=String(core.nodes().length);
       region.current.dataset.loadedEdges=String(core.edges().length);
+      setCount({nodes:core.nodes().length,edges:core.edges().length});
     }
     if(initial)core.fit(undefined,30);
   },[page]);
@@ -93,5 +95,6 @@ export function RelationshipGraph({page,selected,pins,onSelect}:{
   return <div className="pb-relationship-canvas">
     <button className="quiet" type="button" onClick={()=>engine.current?.fit(undefined,30)}>Fit loaded graph</button>
     <div aria-hidden="true" ref={region} className="pb-relationship-graph" />
+    {count&&<p role="status">Graph: {count.nodes} records · {count.edges} directed connections.</p>}
   </div>;
 }
