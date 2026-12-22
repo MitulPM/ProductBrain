@@ -130,7 +130,7 @@ local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
-if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=320; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=390; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -197,6 +197,7 @@ chmod 700 "$work/run"
             /usr/bin/python3 -u "$2" "$3" --discovery-picker-only | tee "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS "$1/ordinary-discovery.log"
           exit
         fi
         args=("$3")
@@ -393,6 +394,12 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
     timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
       "$(command -v python)" -m unittest discover -s tests -p test_approval_owner_ipc.py || approval_status=$?
+    connector_status=0
+    timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
+      "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
+      "$(command -v python)" -m unittest discover -s tests -p test_local_connector_owner.py | tee "$root/installed-local-connector.log" || connector_status=$?
+    if ! grep -qx PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_REVOKE_OWNER_PASS "$root/installed-local-connector.log"; then connector_status=1; fi
+    if [[ "$connector_status" != 0 ]]; then approval_status=1; fi
   else
     echo 'Exact installed approval engine not found.' >&2
     approval_status=1

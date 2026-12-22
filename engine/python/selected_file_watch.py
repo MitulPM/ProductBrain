@@ -168,6 +168,7 @@ class SelectedFileWatch:
         self._sequence = {}
         self._queue = {}
         self._cursor = 0
+        self.fetch_attempts = 0 # Actual post-authorize file-read attempts, not queued hints.
         self._stopped = False
         self._lock = RLock()
         if not self._allowed():
@@ -295,6 +296,7 @@ class SelectedFileWatch:
                         target = self._targets[source]
                         self._queue.pop(source,None)
                         checked += 1
+                        self.fetch_attempts += 1
                         try:
                             raw = self._read(fd,target)
                         except RootWithdrawn:
