@@ -1,4 +1,4 @@
-import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
+import React,{lazy,Suspense,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {mergeRelationshipPage,relationshipPageSize,scopeKey,type GraphScope,type ReadRelationships,type RelationshipPage,type RelatedEdge} from './relationships-model';
 import './relationships.css';
 
@@ -28,37 +28,63 @@ function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enable
   const active=useRef<AbortController|null>(null);
   const requestedCursors=useRef(new Set<string>());
   const graphChoice=useRef(false);
+  const moreButton=useRef<HTMLButtonElement>(null);
+  const expansionFocus=useRef<{controller:AbortController;opener:HTMLButtonElement;page?:RelationshipPage;cancelled:boolean;dispose:()=>void}|null>(null);
+  function clearExpansionFocus(){expansionFocus.current?.dispose();expansionFocus.current=null;}
   const result=page&&scopeKey(page.scope)===scopeKey(scopeChoice)?page:null;
   const labels=new Map((result?.nodes??[]).map(node=>[node.id,node]));
   const node=labels.get(selected);
 
-  async function load(current:GraphScope, prior:RelationshipPage|null) {
+  async function load(current:GraphScope, prior:RelationshipPage|null, opener?:HTMLButtonElement) {
+    clearExpansionFocus();
     active.current?.abort();
     const controller=new AbortController();
     active.current=controller;
+    if(opener&&document.activeElement===opener){
+      const intent={controller,opener,page:undefined as RelationshipPage|undefined,cancelled:false,dispose:()=>{}};
+      // Do not steal focus when the owner navigates or clicks elsewhere while loading.
+      const moved=(event:Event)=>{if(event.target!==opener&&event.target!==document.body)intent.cancelled=true;};
+      const clicked=(event:Event)=>{if(event.target!==opener)intent.cancelled=true;};
+      const tabbed=(event:KeyboardEvent)=>{if(event.key==='Tab'||event.key==='Escape')intent.cancelled=true;};
+      document.addEventListener('focusin',moved);document.addEventListener('pointerdown',clicked);document.addEventListener('keydown',tabbed);
+      intent.dispose=()=>{document.removeEventListener('focusin',moved);document.removeEventListener('pointerdown',clicked);document.removeEventListener('keydown',tabbed);};
+      expansionFocus.current=intent;
+    }
     const cursor=prior?.next;
     if(cursor&&requestedCursors.current.has(cursor)){setStatus('No additional paths could be opened. Existing paths are incomplete.');
-      setPage(prior?{...prior,next:undefined,incomplete:true}:null);return;}
+      clearExpansionFocus();setPage(prior?{...prior,next:undefined,incomplete:true}:null);return;}
     setBusy(true);setStatus('');
     try{
       const report=await read({scope:current,root,cursor,limit:pageSize,signal:controller.signal});
       if(controller.signal.aborted)return;
       const merged=mergeRelationshipPage(prior,report,{scope:current,root,cursor});
-      if(!merged){setPage(null);setStatus('The relationship scope changed or is unavailable. No previous paths are shown.');return;}
+      if(!merged){clearExpansionFocus();setPage(null);setStatus('The relationship scope changed or is unavailable. No previous paths are shown.');return;}
       if(cursor)requestedCursors.current.add(cursor);
+      if(expansionFocus.current?.controller===controller)expansionFocus.current.page=merged;
       setPage(merged);
-      if(prior?.next&&!merged.next)requestAnimationFrame(()=>pathsHeading.current?.focus({preventScroll:true}));
     }catch{
       if(!controller.signal.aborted){
-        setPage(null);
+        clearExpansionFocus();setPage(null);
         setStatus('Couldn’t open relationship paths. No previous paths are shown.');
       }
     }finally{if(!controller.signal.aborted)setBusy(false);}
   }
+  useLayoutEffect(()=>{
+    const intent=expansionFocus.current;
+    if(!intent||busy||!intent.page||page!==intent.page)return;
+    const destination=page.next?(moreButton.current===intent.opener&&intent.opener.isConnected?intent.opener:null):pathsHeading.current;
+    const owned=document.activeElement===intent.opener||document.activeElement===document.body;
+    const permitted=!intent.cancelled&&!intent.controller.signal.aborted&&active.current===intent.controller&&owned;
+    clearExpansionFocus();
+    if(!permitted||!destination?.isConnected)return;
+    // Appending long paths moves the still-focused button beyond the scroll
+    // viewport. Restore actual visibility to that exact control after commit.
+    destination.focus({preventScroll:true});destination.scrollIntoView({block:'nearest',inline:'nearest'});
+  },[page,busy]);
   useEffect(()=>{
     heading.current?.focus();
     void load(scope,null);
-    return()=>active.current?.abort();
+    return()=>{clearExpansionFocus();active.current?.abort();};
   },[read]);
   useEffect(()=>{
     const narrow=matchMedia('(max-width: 48rem)');
@@ -116,7 +142,7 @@ function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enable
             onClick={()=>onCitation(hop.citation!,hop)}>Read exact evidence</button>:<span className="pb-relationship-muted"> · No source opened</span>}
         </li>)}</ol>
       </li>)}</ol>:<p>{result.incomplete?'No paths are visible in this incomplete result.':'No paths are recorded in this scope.'}</p>}
-      {result.next&&<button type="button" aria-disabled={busy} onClick={()=>{if(!busy)void load(scopeChoice,result);}}>Load more paths</button>}
+      {result.next&&<button ref={moreButton} type="button" aria-disabled={busy} onClick={event=>{if(!busy)void load(scopeChoice,result,event.currentTarget);}}>Load more paths</button>}
     </>}
   </section>;
 }

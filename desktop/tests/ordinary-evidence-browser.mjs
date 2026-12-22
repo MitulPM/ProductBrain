@@ -339,7 +339,7 @@ for line in sys.stdin:
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage;
   let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
@@ -393,6 +393,7 @@ for line in sys.stdin:
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
     if(args.operation==='read_overview'&&holdOverview){const hold=holdOverview;holdOverview=undefined;await hold;}
+    if(args.operation==='read_relationship_page'&&args.value?.cursor&&holdRelationshipPage){const hold=holdRelationshipPage;holdRelationshipPage=undefined;await hold();}
     if(args.operation==='list_retained_sources'&&holdRetained){const hold=holdRetained;holdRetained=undefined;return await hold();}
     if(args.operation==='approve_baseline'&&loseApprovalReply){
       loseApprovalReply=false;
@@ -652,11 +653,15 @@ for line in sys.stdin:
     await visible(page.getByText('Graph: 4 records · 4 directed connections.',{exact:true}));
     assert.equal(await ordered.innerText(),listBefore);
     const more=button('Load more paths');
+    const exactMore=await more.elementHandle();
     for(const [paths,nodes,omitted] of [[8,8,5],[12,12,1]]){
       await more.press('Enter');
       await visible(page.getByText(paths+' loaded paths · '+nodes+' loaded records · Incomplete view · '+omitted+' omitted from this page.',{exact:true}));
       await visible(page.getByText('Graph: '+nodes+' records · '+paths+' directed connections.',{exact:true}));
-      assert.equal(await more.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await more.evaluate((el,original)=>el===original,exactMore),true,'retained exact expansion control');
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      const showing=await more.evaluate(el=>{const r=el.getBoundingClientRect(),outlet=el.closest('.pb-workspace__outlet');const box=outlet?.getBoundingClientRect()??{top:0,bottom:innerHeight};return {focus:el===document.activeElement,showing:r.top>=Math.max(0,box.top)-1&&r.bottom<=Math.min(innerHeight,box.bottom)+1,top:r.top,bottom:r.bottom,viewportBottom:Math.min(innerHeight,box.bottom)};});
+      assert.equal(showing.focus&&showing.showing,true,'expanded paths must retain keyboard focus and scroll-visible opener: '+JSON.stringify(showing));
       assert.equal(await ordered.locator(':scope > li').count(),paths);
       await exactRows(paths);
       const graph=page.locator('.pb-relationship-graph');
@@ -700,6 +705,33 @@ for line in sys.stdin:
       await button('Explore relationships').press('Enter');await visible(ordered);
       assert.equal(await ordered.innerText(),listBefore);
       await visible(page.getByText('Selected: '+hub.name+' · Accepted behavior',{exact:true}));
+      let entered,release;
+      const requested=new Promise(done=>{entered=done;});
+      const delayed=new Promise(done=>{release=done;});
+      holdRelationshipPage=async()=>{entered();await delayed;};
+      const lastOriginal=ordered.getByRole('button',{name:'Read exact evidence',exact:true}).nth(3);
+      const lastIdentity=await lastOriginal.elementHandle();
+      await button('Load more paths').press('Enter');await requested;
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await lastOriginal.evaluate(el=>el===document.activeElement),true,'keyboard owner moved to existing source during pagination');
+      release();
+      await visible(page.getByText('8 loaded paths · 8 loaded records · Incomplete view · 5 omitted from this page.',{exact:true}));
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.equal(await lastOriginal.evaluate((el,old)=>el===old&&el===document.activeElement,lastIdentity),true,'late page must not steal owner focus');
+      await exactRows(8);
+      await page.setViewportSize({width:320,height:800});
+      await button('Load more paths').press('Enter');
+      await visible(page.getByText('12 loaded paths · 12 loaded records · Incomplete view · 1 omitted from this page.',{exact:true}));
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.equal(await button('Load more paths').evaluate(el=>{const r=el.getBoundingClientRect();return el===document.activeElement&&r.top>=-1&&r.bottom<=innerHeight+1;}),true,'narrow expansion retains visible keyboard focus');
+      await button('Load more paths').press('Enter');
+      await button('Load more paths').waitFor({state:'hidden'});
+      await exactRows(13);
+      const pathHeading=page.getByRole('heading',{name:'Ordered paths',exact:true});
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Ordered paths');
+      assert.equal(await pathHeading.evaluate(el=>{const r=el.getBoundingClientRect(),o=el.closest('.pb-workspace__outlet').getBoundingClientRect();return r.top>=Math.max(0,o.top)-1&&r.bottom<=Math.min(innerHeight,o.bottom)+1;}),true,'final page returns focus to visible ordered paths');
+      console.log('Ordinary relationship pagination: exact button stays focused and scroll-visible at desktop and 320px; a deliberate keyboard move wins over a late result, final page returns to visible ordered heading.');
+      await page.setViewportSize({width:1040,height:840});
       await button('Back to previous view').press('Enter');
       console.log('Literal owner-approved rule / billing / seat dependencies; independently selected seat root with both exact source lines; unrelated cancellation has no recorded link.');
     }

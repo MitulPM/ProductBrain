@@ -7698,7 +7698,18 @@ def qualify_rule_billing_relationships(api,bus_error,binary,cwd,engine):
                     node.clearCache()
                     if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
                 return None
-            return ui.wait(process,locate,"Rule billing keyboard focus did not return: "+label)
+            try:
+                return ui.wait(process,locate,"Rule billing keyboard focus did not return: "+label)
+            except Failed:
+                root=doc()
+                diagnostics=[]
+                for node in ui.nodes(root) if root else ():
+                    node.clearCache()
+                    if ui.label(node)==label:
+                        diagnostics.append((node.getRoleName(), *(ui.has(node,state) for state in
+                            (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSED,api.STATE_SHOWING))))
+                print(f"Rule billing exact focus diagnostic: role/visible/sensitive/focused/showing {diagnostics[:8]}",flush=True)
+                raise
         def choose(index):
             def control():
                 root=doc()
