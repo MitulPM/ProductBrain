@@ -352,7 +352,12 @@ for line in sys.stdin:
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),chooseFile.press('Enter')]);
     await chooser.setFiles({name:'Invitations.md',mimeType:'text/markdown',buffer:bytes});
     await visible(page.getByText('Invitations.md',{exact:true}).and(page.getByRole('status')));
-    await page.getByLabel('Previous citation, only if this is a revision').fill(prior??'');
+    const previousCitation=page.getByRole('textbox',{name:'Previous citation, only if this is a revision',exact:true});
+    await visible(previousCitation);
+    assert.equal(await previousCitation.evaluate(node=>node.labels.length===1&&node.labels[0].control===node&&node.labels[0].id===node.getAttribute('aria-labelledby')&&!node.labels[0].contains(node)),true);
+    await previousCitation.fill(prior??'');
+    assert.equal(await previousCitation.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await previousCitation.inputValue(),prior??'');
     await button('Attach selected file').click();
     await visible(page.getByText(prior
       ? 'The new revision was attached. The old citation still points to its original bytes.'
@@ -820,7 +825,13 @@ for line in sys.stdin:
     assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:entries[0].reference,bytes:entries[0].text}),1);
     await button('Retry next kept source page').press('Enter');
     await visible(newest);
-    await button('Filter sources').press('Enter');
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('.evidence-library__listing h2'));
+    await page.keyboard.press('Tab');
+    const focusedReturn=await page.evaluate(()=>document.activeElement?.textContent?.trim());
+    assert.equal(focusedReturn,'Return to previous view');
+    await page.keyboard.press('Tab');
+    assert.equal(await button('Filter sources').evaluate(node=>document.activeElement===node),true);
+    await page.keyboard.press('Enter');
     await checkQuery(entries[20].caption);
     await query.fill('');
     await checkQuery('');
@@ -1032,6 +1043,7 @@ for line in sys.stdin:
   assert.notEqual(original,correction);
   assert.equal(actions.findLast(row=>row.operation==='read_evidence').answer.passage.prior,original);
   await button('Return to evidence list').click();
+  await page.waitForFunction(()=>document.activeElement?.textContent==='Open a citation or attach a file');
   if(originalSelectedXreg){
     const draftPath=join(workspace,'drafts-v1.sqlite3');
     const unchanged=await readFile(draftPath);

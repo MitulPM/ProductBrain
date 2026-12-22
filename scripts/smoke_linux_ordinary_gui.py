@@ -2608,7 +2608,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 node=exact_named_query()
                 if node is None or (original is not None and node!=original): return None
                 node.clearCache()
-                return node if ui.has(node,api.STATE_FOCUSED) and ui.value(node)==expected else None
+                return node if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING) and ui.value(node)==expected else None
             try:
                 return ui.wait(process,qualified,"Retained filter "+phase+": exact named focused query/value unavailable.")
             except Failed:
@@ -2620,7 +2620,29 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                       f" focused={sum(ui.has(n,api.STATE_FOCUSED) for n in candidates)}.",flush=True)
                 raise
         def open_filter(expected,phase):
-            ui.activate(process,window,keyboard,"Filter sources")
+            print("Retained filter keyboard phase: "+phase,flush=True)
+            def filter_button():
+                candidate=ui.button(window,"Filter sources",enabled=True)
+                if candidate is not None:
+                    candidate.clearCache()
+                    if ui.has(candidate,api.STATE_FOCUSABLE) and ui.has(candidate,api.STATE_VISIBLE):
+                        return candidate
+                return None
+            def anchor():
+                root=ui.document(window)
+                if root is None:return None
+                for item in ui.nodes(root):
+                    item.clearCache()
+                    if ui.has(item,api.STATE_FOCUSED) and ui.has(item,api.STATE_SHOWING) and ui.has(item,api.STATE_VISIBLE):
+                        if (item.getRoleName()=="heading" and ui.label(item)=="Evidence") or ui.label(item) in ("Filter sources",first_caption):
+                            return item
+                return None
+            ui.wait(process,anchor,"Retained filter "+phase+": genuine heading, exact row or filter opener focus unavailable.")
+            ui.tab_to(process,window,keyboard,filter_button,"Filter sources",required=True)
+            button=filter_button()
+            if button is None or not ui.has(button,api.STATE_FOCUSED) or not ui.has(button,api.STATE_SHOWING):
+                raise Failed("Retained filter did not receive exact showing keyboard focus.")
+            keyboard.key("Return")
             return filter_value(expected,phase)
         def fill_filter(current,value,phase):
             # This requirement explicitly qualifies the stable native name;
@@ -2706,6 +2728,16 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 "Restored exact continuation did not finish.")
         if checked_time()!=timestamp:
             raise Failed("Retry changed the first page's original verified check timestamp.")
+        def pagination_returned():
+            root=ui.document(window)
+            if root is None:return None
+            for item in ui.nodes(root):
+                item.clearCache()
+                if item.getRoleName()=="heading" and ui.label(item)=="Evidence" and all(ui.has(item,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):
+                    return item
+            return None
+        ui.wait(process,pagination_returned,"Terminal kept-source page did not return to the exact Evidence heading.")
         query=open_filter(first_caption,"after continuation retry")
         fill_filter(query,"","clear applied")
         finish_filter("Apply filters","clear applied")
@@ -3181,7 +3213,22 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 select_file(path,body)
                 if i:
                     label="Previous citation, only if this is a revision"
-                    ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+                    def previous_citation_field():
+                        root=ui.document(window)
+                        if root is None:return None
+                        hits=[node for node in ui.nodes(root) if ui.label(node)==label and node.getRoleName() in {"entry","text"}
+                              and all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_EDITABLE,api.STATE_FOCUSABLE))]
+                        return hits[0] if len(hits)==1 else None
+                    def exact_previous_citation(value):
+                        item=previous_citation_field()
+                        if item is not None:
+                            item.clearCache()
+                            if ui.has(item,api.STATE_SHOWING) and ui.has(item,api.STATE_FOCUSED) and ui.value(item)==value:return item
+                        return None
+                    ui.tab_to(process,window,keyboard,previous_citation_field,label,required=True)
+                    ui.wait(process,lambda:exact_previous_citation(""),"Named previous citation did not expose genuine keyboard focus.")
+                    keyboard.type(label,references[0],authorized_values={label:references[0]})
+                    ui.wait(process,lambda:exact_previous_citation(references[0]),"Named previous citation lost accessible focus or exact value.")
                 ui.activate(process,window,keyboard,"Attach selected file")
                 expected_status=("The new revision was attached. The old citation still points to its original bytes."
                                  if i else "Source attached with its own exact citation.")
@@ -3192,7 +3239,24 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                     raise Failed("Attachment did not expose a distinct bounded exact citation.")
                 references.append(ref)
             ui.activate(process,window,keyboard,"Return to evidence list")
-            ui.activate(process,window,keyboard,"Filter sources")
+            def attachment_return():
+                item=ui.button(window,"Open a citation or attach a file",enabled=True)
+                if item is not None:
+                    item.clearCache()
+                    if all(ui.has(item,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return item
+                return None
+            ui.wait(process,attachment_return,"Closing the attached source reader did not restore its exact showing opener.")
+            def attachment_filter():
+                item=ui.button(window,"Filter sources",enabled=True)
+                if item is not None:
+                    item.clearCache()
+                    if all(ui.has(item,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE)):return item
+                return None
+            ui.tab_to(process,window,keyboard,attachment_filter,"Filter sources",required=True)
+            item=attachment_filter()
+            if item is None or not ui.has(item,api.STATE_SHOWING) or not ui.has(item,api.STATE_FOCUSED):
+                raise Failed("Attachment return did not establish exact showing Filter sources focus.")
+            keyboard.key("Return")
             label="Title or exact citation"
             ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
             ui.activate(process,window,keyboard,"Apply filters")

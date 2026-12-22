@@ -56,6 +56,8 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
   const [visit, setVisit] = useState<OpenedEvidence[]>([]);
   const [retained,setRetained]=useState<PagedRetained>();
   const [pageStatus,setPageStatus]=useState<'idle'|'pending'|'unavailable'>('idle');
+  const [pageReturn,setPageReturn]=useState(0);
+  const pageButton=useRef<HTMLButtonElement>(null);
   const [retainedUnavailable,setRetainedUnavailable]=useState(false);
   const [lastChecked,setLastChecked]=useState<string>();
   const known = useRef(new Map<string, OpenedEvidence>());
@@ -97,6 +99,11 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
     if(!next||next.rows.some(row=>base.rows.some(prior=>prior.reference===row.reference))){
       setPageStatus('unavailable');return;
     }
+    // The terminal control disappears after a successful continuation.
+    // Do not leave keyboard focus on a detached WebKit accessible; return
+    // to the listing heading only if the owner stayed on that control.
+    if((!next.next||base.rows.length+next.rows.length>=100)&&document.activeElement===pageButton.current)
+      setPageReturn(value=>value+1);
     setRetained({rows:[...base.rows,...next.rows],next:next.next,partial:next.partial,
       checkedAt:base.checkedAt,checkedByReference:{...base.checkedByReference,...next.checkedByReference}});
     setPageStatus('idle');
@@ -139,10 +146,10 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
     scopeLabel={retainedUnavailable?'Kept sources couldn’t be checked.':!retained?'Checking kept sources…':retained.partial?
       'Showing part of the kept evidence, plus sources opened during this visit.':
       'Sources kept from discovery and sources opened during this visit.'}
-    moreSources={Boolean(retained?.next)}
+    moreSources={Boolean(retained?.next)} pageReturn={pageReturn}
     pagination={retained?.next&&<section aria-label="Kept source pages">
       {retained.rows.length>=100?<p>Showing the first 100 kept sources. Refresh or open an exact citation to inspect more.</p>:<>
-        <button type="button" className="quiet" aria-disabled={pageStatus==='pending'} onClick={()=>void loadMore()}>{pageStatus==='unavailable'?'Retry next kept source page':'Load more kept sources'}</button>
+        <button type="button" className="quiet" ref={pageButton} aria-disabled={pageStatus==='pending'} onClick={()=>void loadMore()}>{pageStatus==='unavailable'?'Retry next kept source page':'Load more kept sources'}</button>
         {pageStatus==='pending'&&<p role="status">Checking next kept source page…</p>}
         {pageStatus==='unavailable'&&<p role="status">The next kept source page could not be checked. Previous results retain their original check times; no new results were verified.</p>}
       </>}

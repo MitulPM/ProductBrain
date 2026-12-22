@@ -25,6 +25,7 @@ export type EvidenceLibraryProps = {
   scopeLabel?: string;
   moreSources?:boolean;
   pagination?:React.ReactNode;
+  pageReturn?:number;
 };
 
 export function EvidenceLibrary(props: EvidenceLibraryProps) {
@@ -32,7 +33,7 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
   return <LibraryWithinAuthority key={JSON.stringify([props.authorityKey, launch])} {...props} />;
 }
 
-function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, moreSources, pagination, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
+function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, moreSources, pagination, pageReturn=0, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
   const filterId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
@@ -54,6 +55,12 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
   const filterInput = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
+  const lastPageReturn=useRef(pageReturn);
+  useLayoutEffect(()=>{
+    if(lastPageReturn.current===pageReturn)return;
+    lastPageReturn.current=pageReturn;
+    if(visible&&!full)heading.current?.focus();
+  },[pageReturn,visible,full]);
   useEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
     if (visible || !request.current) return;
@@ -61,11 +68,18 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
     request.current = null;
     setRefreshState(state => state === 'pending' ? 'idle' : state);
   }, [visible]);
-  useLayoutEffect(() => { if (staged) filterInput.current?.focus(); }, [Boolean(staged)]);
+  const restoreFilterFocus=useRef(false);
+  useLayoutEffect(() => {
+    if(staged)filterInput.current?.focus();
+    else if(restoreFilterFocus.current){restoreFilterFocus.current=false;if(visible&&!full)filterButton.current?.focus();}
+  }, [Boolean(staged),visible,full]);
   useLayoutEffect(() => {
     if (!readerOpen && restoreFocus.current) {
       restoreFocus.current = false;
-      (opener.current?.isConnected ? opener.current : heading.current)?.focus();
+      const target=opener.current;
+      if(target?.isConnected&&!target.closest('[hidden],[inert]')&&
+        !(target instanceof HTMLButtonElement&&target.disabled))target.focus();
+      if(!target||document.activeElement!==target)heading.current?.focus();
     }
   }, [readerOpen]);
 
@@ -99,8 +113,7 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
 
   function finishFilters(apply: boolean) {
     if (staged && apply) setFilters(staged);
-    setStaged(null);
-    filterButton.current?.focus();
+    restoreFilterFocus.current=true;setStaged(null);
   }
 
   function closeUnverifiedReader() {
