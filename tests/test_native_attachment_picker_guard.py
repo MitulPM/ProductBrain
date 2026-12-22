@@ -68,5 +68,33 @@ class GtkPickerGuard(unittest.TestCase):
         self.assertIsNone(gtk_location_field(Ui(), [Node(name="Location", role="label")]))
 
 
+class OwnedMemoGuard(unittest.TestCase):
+    def test_exact_owned_file_unchanged_and_aliases_rejected(self):
+        import os
+        from tempfile import TemporaryDirectory
+        from smoke_linux_ordinary_gui import owned_memo_identity
+        with TemporaryDirectory() as directory:
+            root=Path(directory).resolve(strict=True)
+            memo=root/"Backdated memo.md"
+            raw=b"Memo\r\n"
+            memo.write_bytes(raw)
+            first=owned_memo_identity(root,memo,raw)
+            self.assertIsNotNone(first)
+            self.assertEqual(owned_memo_identity(root,memo,raw),first)
+            alias=root/"Alias.md"
+            alias.symlink_to(memo)
+            self.assertIsNone(owned_memo_identity(root,alias,raw))
+            alias.unlink()
+            os.link(memo,alias)
+            self.assertIsNone(owned_memo_identity(root,memo,raw))
+            alias.unlink()
+            self.assertIsNone(owned_memo_identity(root,memo,b"Other"))
+            self.assertIsNone(owned_memo_identity(root.parent,memo,raw))
+            replacement=root/"Replacement.md"
+            replacement.write_bytes(raw)
+            replacement.replace(memo)
+            self.assertNotEqual(owned_memo_identity(root,memo,raw),first)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -31,7 +31,7 @@ export function HistoricalMemos({product,caseId}:{product:string;caseId:string})
   const [effective,setEffective]=useState(''),[recorded,setRecorded]=useState('');
   const [view,setView]=useState<View|null>(null),[historical,setHistorical]=useState(false),[message,setMessage]=useState('');
   const [choice,setChoice]=useState<Memo|null>(null),[quote,setQuote]=useState<string|null>(null),[reading,setReading]=useState(false),[busy,setBusy]=useState(false);
-  const viewEpoch=useRef(0),readEpoch=useRef(0),alive=useRef(true);
+  const viewEpoch=useRef(0),readEpoch=useRef(0),alive=useRef(true),sourceInput=useRef<HTMLInputElement>(null);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;viewEpoch.current++;readEpoch.current++;};},[]);
   async function load(asOf?:{effective_at:string;recorded_at:string}){
     const epoch=++viewEpoch.current;setView(null);setHistorical(Boolean(asOf));setMessage('');
@@ -64,7 +64,9 @@ export function HistoricalMemos({product,caseId}:{product:string;caseId:string})
   return <section className="historical-memos" aria-labelledby={label}>
     <h5 id={label}>Memo history</h5>
     <p>Keep a dated memo as unreviewed evidence. Its stated effective date is not an approved product fact. Recorded time is set by ProductBrain.</p>
-    <label htmlFor={label+'-file'}>Memo file</label><input key={inputEpoch} id={label+'-file'} aria-label="Memo file" type="file" accept=".md,.txt,text/plain,text/markdown" onChange={e=>setFile(e.target.files?.[0]??null)} disabled={busy||historical}/>
+    <input ref={sourceInput} key={inputEpoch} hidden id={label+'-file'} aria-label="Memo file" type="file" accept=".md,.txt,text/plain,text/markdown" onChange={e=>setFile(e.target.files?.[0]??null)} disabled={busy||historical}/>
+    <button className="quiet" type="button" disabled={busy||historical} aria-describedby={label+'-file-status'} onClick={()=>sourceInput.current?.click()}>Choose memo file</button>
+    <p id={label+'-file-status'} role="status">{file?.name??'No memo file selected'}</p>
     <label htmlFor={label+'-date'}>Memo stated effective from (UTC)</label><input id={label+'-date'} aria-label="Memo stated effective from (UTC)" value={date} onChange={e=>setDate(e.target.value)} placeholder="YYYY-MM-DDTHH:mm:ssZ" disabled={busy||historical}/>
     <button type="button" className="quiet" onClick={()=>void retain()} disabled={!file||!stamp(date)||busy||historical||file.size>128*1024||file.size===0}>Retain memo as evidence</button>
     <label htmlFor={label+'-effective'}>Memo effective cutoff (UTC)</label><input id={label+'-effective'} aria-label="Memo effective cutoff (UTC)" value={effective} onChange={e=>setEffective(e.target.value)}/>

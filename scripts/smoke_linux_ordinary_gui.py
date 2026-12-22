@@ -1920,27 +1920,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_baseline_history",{**scope,"recorded_at":dates[second["receipt"]],
                     "effective_at":"1900-01-01T00:00:00Z"})!={"state":"unavailable"}:
             raise Failed("The packaged owner substituted a historical selection before the first effective date.")
-        # Actual ordinary packaged owner import; the browser scenario separately
-        # selects the local file through the normal visible input.
+        # Genuine earlier recorded time before any memo import. The normal
+        # WebKit file picker and Retain action below exclusively write it.
         memo_prior=send("read_historical_memos",scope)
         if memo_prior.get("state")!="historical_memos" or memo_prior.get("memos")!=[]:
             raise Failed("The fresh ordinary memo history was not empty.")
         memo_raw=b"Late memo: new context, not approved.\r\n"
-        memo_reply=send("record_historical_memo",{**scope,"caption":"Backdated memo.md",
-            "bytes":b64encode(memo_raw).decode("ascii"),"asserted_effective_from":"2020-01-01T00:00:00Z"})
-        if memo_reply.get("state")!="memo_recorded":
-            raise Failed("The ordinary packaged owner could not retain the memo.")
-        memo_pin=memo_reply["memo"]
         memo_cutoffs={"effective_at":memo_prior["effective_at"],"recorded_at":memo_prior["recorded_at"]}
-        past=send("read_historical_memos",{**scope,**memo_cutoffs})
-        if (memo_pin.get("authority")!="unreviewed_evidence" or memo_pin["recorded_at"]<=memo_prior["recorded_at"]
-                or memo_pin["digest"]!=sha256(memo_raw).hexdigest() or past.get("memos")!=[]):
-            raise Failed("The owner did not exclude the later backdated memo at the earlier recorded cutoff.")
-        if send("read_historical_memos",scope).get("memos")!=[memo_pin] or send("read_baseline_history",scope)!=journal:
-            raise Failed("Memo recording changed the approval journal or lost the exact memo.")
-        memo_source=send("read_evidence",{"reference":memo_pin["reference"],"start_line":None,"end_line":None})
-        if memo_source.get("passage",{}).get("bytes")!=b64encode(memo_raw).decode("ascii"):
-            raise Failed("The original scoped memo could not be read independently of the cutoff.")
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -2024,6 +2010,35 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return None
         ui.wait(process,cutoff_return,"Returning from cutoffs did not restore the exact opener.")
         ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"History list was not restored.")
+        # Actual ordinary UI: select the owned disposable file, enter its
+        # stated UTC date, and retain it without any helper/fixture write.
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(prefix="pb-historical-memo-",dir=cwd) as temp:
+            fixtures=Path(temp).resolve(strict=True)
+            memo_path=fixtures/"Backdated memo.md"
+            memo_path.write_bytes(memo_raw)
+            select_native_memo_file(ui,process,window,keyboard,fixtures,memo_path,memo_raw)
+            enter_cutoff("Memo stated effective from (UTC)","2020-01-01T00:00:00Z")
+            ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Retain memo as evidence",enabled=True),
+                      "Retain memo as evidence",required=True)
+            keyboard.key("Return")
+            check_correction_text("Exact memo text",memo_raw)
+        def memo_reference():
+            root=doc()
+            if root is None:
+                return None
+            matches=[node for node in ui.nodes(root) if ui.label(node)=="Memo citation reference"
+                     and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)]
+            if len(matches)!=1:
+                return None
+            refs={quote_words(node) for node in ui.nodes(matches[0]) if ui.has(node,api.STATE_VISIBLE)}
+            refs={ref for ref in refs if re.fullmatch(r"[0-9a-f]{32}#text",ref)}
+            return next(iter(refs)) if len(refs)==1 else None
+        memo_ref=ui.wait(process,memo_reference,"The retained memo did not expose exactly one citation.")
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
+        if tuple(path.read_bytes() for path in history_paths[:2])!=history_bytes[:2]:
+            raise Failed("Native memo import mutated the approval journal or saved draft.")
+        history_bytes=tuple(path.read_bytes() for path in history_paths)
         def current_memo_button():
             root=doc()
             if root is None:
@@ -2032,10 +2047,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 node.getRoleName() in {"push button","toggle button"} and
                 all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))]
             return matches[0] if len(matches)==1 else None
-        ui.tab_to(process,window,keyboard,current_memo_button,"Backdated memo.md",required=True)
-        keyboard.key("Return")
-        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
-        check_correction_text("Exact memo text",memo_raw)
+        ui.wait(process,current_memo_button,"Native memo import did not add the exact title to the current view.")
         enter_cutoff("Memo effective cutoff (UTC)",memo_cutoffs["effective_at"])
         enter_cutoff("Memo recorded cutoff (UTC)",memo_cutoffs["recorded_at"])
         ui.activate(process,window,keyboard,"View earlier memo history")
@@ -2064,11 +2076,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return region if "No matching memos at these cutoffs." in words and button is None else None
         ui.wait(process,lambda:memo_view("Earlier recorded view"),"Earlier recorded memo view did not exclude the later memo.")
         ui.activate(process,window,keyboard,"Read selected exact memo")
-        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
         check_correction_text("Exact memo text",memo_raw)
         ui.activate(process,window,keyboard,"Return to now")
         ui.wait(process,lambda:memo_view("Current recorded view",True),"Return to now omitted the selected memo.")
-        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
         check_correction_text("Exact memo text",memo_raw)
         ui.activate(process,window,keyboard,"Read decision for baseline 2")
         compare_label="Compare with previous recorded baseline"
@@ -2127,6 +2139,24 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive or
                 send("read_draft",None)["record"]!=latest):
             raise Failed("The ordinary history comparison changed a persisted decision or draft.")
+        cold_memos=send("read_historical_memos",scope)
+        rows=cold_memos.get("memos",[])
+        if (cold_memos.get("state")!="historical_memos" or cold_memos.get("product")!=scope["product"]
+                or cold_memos.get("case_id")!=scope["case_id"] or len(rows)!=1):
+            raise Failed("The cold packaged owner did not preserve one scoped native-imported memo.")
+        memo_pin=rows[0]
+        past=send("read_historical_memos",{**scope,**memo_cutoffs})
+        memo_source=send("read_evidence",{"reference":memo_ref,"start_line":None,"end_line":None})
+        if (memo_pin.get("reference")!=memo_ref or memo_pin.get("caption")!="Backdated memo.md"
+                or memo_pin.get("authority")!="unreviewed_evidence"
+                or memo_pin.get("asserted_effective_from")!="2020-01-01T00:00:00.000000Z"
+                or memo_pin.get("recorded_at","")<=memo_prior["recorded_at"]
+                or memo_pin.get("digest")!=sha256(memo_raw).hexdigest()
+                or past.get("state")!="historical_memos" or past.get("memos")!=[]
+                or memo_source.get("passage",{}).get("bytes")!=b64encode(memo_raw).decode("ascii")
+                or memo_source.get("passage",{}).get("source_id")!=memo_pin.get("source_id")
+                or send("read_baseline_history",scope)!=journal):
+            raise Failed("Cold owner did not preserve the exact native-imported memo, cutoffs, and unmodified approval.")
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
@@ -2228,6 +2258,82 @@ def gtk_location_field(ui, dialog):
                 name == "" and placeholders == ["Location"]):
             hits.append(node)
     return hits[0] if len(hits) == 1 else None
+
+
+def owned_memo_identity(root,path,body):
+    """Exact owned disposable bytes and inode; no symlink or hard link."""
+    import stat
+    try:
+        if root.resolve(strict=True)!=root or path.parent!=root or path.resolve(strict=True)!=path:
+            return None
+        parent=root.lstat()
+        item=path.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=os.geteuid()
+                or not stat.S_ISREG(item.st_mode) or item.st_uid!=os.geteuid()
+                or item.st_nlink!=1 or item.st_size!=len(body) or path.read_bytes()!=body):
+            return None
+        return (parent.st_dev,parent.st_ino,item.st_dev,item.st_ino,item.st_mtime_ns,item.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def select_native_memo_file(ui,process,window,keyboard,fixtures,path,body):
+    """Same exact WebKitGTK single-file picker path as native attachment."""
+    api=ui.api
+    identity=owned_memo_identity(fixtures,path,body)
+    if identity is None:
+        raise Failed("Memo chooser requires the exact owned disposable file.")
+    title="Select File"
+    def dialog():
+        apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+        hits=[n for app in apps for n in ui.nodes(app) if ui.label(n)==title
+              and n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+        return hits[0] if len(hits)==1 else None
+    def picker_window():
+        try:
+            active=x11("getactivewindow")
+            return active if (active!=keyboard.id and re.fullmatch(r"[1-9][0-9]*",active)
+                and x11("getwindowpid",active)==str(process.pid)
+                and x11("getwindowname",active)==title and dialog() is not None) else None
+        except Unsupported:
+            return None
+    def picker_field():
+        return gtk_location_field(ui,dialog())
+    ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Choose memo file",enabled=True),
+              "Choose memo file",required=True)
+    keyboard.key("Return")
+    picker=ui.wait(process,picker_window,"No exact same-process native memo Select File dialog.",unsupported=True)
+    def guarded_key(key):
+        if picker_window()!=picker:
+            raise Failed("Native memo picker identity changed; no keystroke sent.")
+        x11("key","--clearmodifiers","--delay","16",key)
+    if picker_field() is None:
+        guarded_key("ctrl+l")
+    field=ui.wait(process,picker_field,"No unique editable memo Location control.",unsupported=True)
+    def owns_field():
+        return picker_window()==picker and picker_field()==field
+    if not owns_field():
+        raise Failed("Memo picker lost the exact focused Location field.")
+    guarded_key("ctrl+a")
+    if not owns_field() or owned_memo_identity(fixtures,path,body)!=identity:
+        raise Failed("Memo picker lost the exact field or file identity.")
+    x11("type","--clearmodifiers","--delay","18","--",str(path))
+    def exact_target():
+        return owns_field() and ui.value(field)==str(path) and owned_memo_identity(fixtures,path,body)==identity
+    ui.wait(process,lambda:True if exact_target() else None,"Native memo Location did not contain the exact fixed path.")
+    def returned():
+        return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
+    # GTK can consume an initial Return to complete the inline path, as in
+    # legacy inspection. Reuse its bounded exact-target retry, never guess.
+    class NativeKeys:
+        def key(self,key):
+            guarded_key(key)
+    accept_legacy_location(NativeKeys(),exact_target,returned,
+                           lambda predicate,reason,**kwargs:ui.wait(process,predicate,reason,**kwargs))
+    ui.wait(process,returned,"Memo chooser did not return to the original ProductBrain window.")
+    keyboard.check()
+    if owned_memo_identity(fixtures,path,body)!=identity:
+        raise Failed("The exact selected memo file changed before acceptance.")
 
 
 def qualify_native_attachment(api,bus_error,binary,cwd,engine):
