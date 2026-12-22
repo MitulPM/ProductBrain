@@ -120,28 +120,31 @@ python_bin="$(command -v python)"
 
 # Opt-in qualification; an absent desktop accessibility capability is not a pass.
 smoke_ordinary_gui() {
+local mode="${1:-ordinary}"
 local work="$RUNNER_TEMP/PB ordinary GUI"
+if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
+if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=140; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
 fi
 executable="$(command -v productbrain)"
-if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
+if [[ "$mode" == ordinary && "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
   [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
   gui_timeout=244
 fi
-if [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 ]]; then
+if [[ "$mode" == ordinary && "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 ]]; then
   same_profile_codex="${PB_CODEX_FIXTURE_EXE:-}"
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" && -n "$same_profile_codex" && -x "$same_profile_codex" ]] || return 1
   gui_timeout=304
 fi
-if [[ "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
+if [[ "$mode" == ordinary && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   build_chain=1
   gui_timeout=$((gui_timeout + 108))
@@ -179,6 +182,12 @@ chmod 700 "$work/run"
         if [[ "$available" != true ]]; then
           echo "UNVERIFIED: private X11 window manager never became ready."
           exit 77
+        fi
+        if [[ "${12}" == legacy ]]; then
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+            /usr/bin/python3 -u "$2" "$3" --legacy-picker-only | tee "$1/ordinary-legacy.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LEGACY_ARCHIVE_PICKER_PASS "$1/ordinary-legacy.log"
+          exit
         fi
         args=("$3")
         if [[ -n "$4" ]]; then args+=(--baseline-engine "$4"); fi
@@ -245,7 +254,7 @@ chmod 700 "$work/run"
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$mode"
 )
 }
 
@@ -377,6 +386,14 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
   printf '::endgroup::\n'
 fi
 
+legacy_status=0
+if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
+  test "${GITHUB_ACTIONS:-}" = true
+  printf '::group::Ordinary installed sealed archive picker qualification\n'
+  time smoke_ordinary_gui legacy || legacy_status=$?
+  printf '::endgroup::\n'
+fi
+
 baseline_status=0
 wait "$baseline_pid" || baseline_status=$?
 trap - EXIT
@@ -395,3 +412,6 @@ fi
 
 # Owner approval requires an exact packaged round trip when requested.
 test "$approval_status" -eq 0
+
+# An opted-in native picker witness is required.
+test "$legacy_status" -eq 0
