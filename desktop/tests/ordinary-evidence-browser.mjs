@@ -122,6 +122,17 @@ function engine(operation,value) {
 
 let browser;
 const legacyInspection=process.argv.includes('--legacy-archive-inspection');
+const localConnector=process.argv.includes('--local-source-connector');
+const selectedRoot=join(temp,'selected-notes');
+const localSource=join(selectedRoot,'policy.md');
+let connectorWorker, connectorPending=[];
+const connectorOps=new Set(['read_local_connector','authorize_local_connector','queue_local_connector','run_local_connector','revoke_local_connector']);
+function connectorCall(operation,value){
+  return new Promise((resolve,reject)=>{
+    connectorPending.push({resolve,reject});
+    connectorWorker.stdin.write(JSON.stringify({operation,value})+'\n');
+  });
+}
 const archivePath=join(temp,'selected-backup.sqlite3');
 let archiveWorker,cancelArchive=false;
 const archivePending=[];
@@ -150,6 +161,20 @@ function stagedFiles() {
 }
 try{
   await mkdir(workspace,{mode:0o700});
+  if(localConnector){
+    await mkdir(selectedRoot,{mode:0o700});
+    await writeFile(localSource,'Guest can comment.\r\nNo extra seat.\r\n',{mode:0o600});
+    connectorWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
+import json,sys
+from engine.python.discovery_api import Discovery
+owner=Discovery(sys.argv[1])
+for line in sys.stdin:
+    request=json.loads(line)
+    print(json.dumps(owner(request['operation'],request['value'])))
+`,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+    connectorWorker.on('exit',()=>{for(const request of connectorPending.splice(0))request.reject(Error('Disposable connector owner exited'));});
+    createInterface({input:connectorWorker.stdout}).on('line',line=>connectorPending.shift()?.resolve(JSON.parse(line)));
+  }
   if(legacyInspection){
     archiveWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
 import json, sys, shutil, os
@@ -212,6 +237,21 @@ for line in sys.stdin:
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
     if(command==='first_launch_rendered') return;
+    if(command==='edit_draft'&&connectorOps.has(args?.operation)){
+      assert.ok(!Object.hasOwn(args.value??{},'path'));
+      if(localConnector)return connectorCall(args.operation,args.value);
+      assert.equal(args.operation,'read_local_connector');
+      return {state:'unselected',fetch_attempts:0};
+    }
+    if(localConnector&&command==='choose_discovery_folder'){
+      assert.ok(!args||Object.keys(args).length===0);
+      return connectorCall('discover_preview',{path:selectedRoot});
+    }
+    if(localConnector&&command==='edit_draft'&&['discover_step','discover_discard','inspect_staged_source','retain_staged_source'].includes(args?.operation)){
+      assert.ok(!Object.hasOwn(args.value??{},'path'));
+      return connectorCall(args.operation,args.value);
+    }
+
     if(legacyInspection&&command==='choose_legacy_archive'){
       assert.ok(!args||Object.keys(args).length===0,'renderer must not supply a path');
       const selection=cancelArchive?null:{path:archivePath};
@@ -2409,6 +2449,49 @@ for line in sys.stdin:
     if(priorApproval)assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),priorApproval);
     console.log('Ordinary Settings archive inspection: exact historical source and receipt, separate authority, stale selection refused, cancellation and keyboard return, 320px, no writes.');
   }
+  if(localConnector){
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
+    await button('Preview a source folder').press('Enter');
+    await visible(button('Stage reviewed files'));
+    await button('Stage reviewed files').press('Enter');
+    await visible(button('Review staged wording: policy.md'));
+    await button('Review staged wording: policy.md').press('Enter');
+    await visible(page.getByLabel('Original staged wording'));
+    assert.equal(await page.getByLabel('Original staged wording').textContent(),'Guest can comment.\r\nNo extra seat.\r\n');
+    await button('Keep as evidence').press('Enter');
+    await visible(page.getByText('Source is in Evidence. Its claims are not approved.',{exact:true}));
+    await button('Settings').press('Enter');
+    await visible(button('Authorize this local source'));
+    await button('Authorize this local source').press('Enter');
+    await visible(button('Queue local refresh'));
+    await button('Queue local refresh').press('Enter');
+    await visible(button('Run queued refresh'));
+    await button('Run queued refresh').press('Enter');
+    await visible(page.getByText('Refresh reads attempted: 1',{exact:true}));
+    await button('Queue local refresh').press('Enter');
+    await visible(button('Run queued refresh'));
+    const before=await readFile(join(workspace,'evidence-v1.sqlite3'));
+    const queued=await connectorCall('read_local_connector',{});
+    await writeFile(localSource,'Changed after queue.\r\n');
+    await button('Revoke local source access').press('Enter');
+    await visible(page.getByText('Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Local source access');
+    assert.equal(await button('Run queued refresh').count(),0);
+    assert.deepEqual(await connectorCall('run_local_connector',{selection:queued.selection}),{state:'revoked',fetch_attempts:1});
+    assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),before);
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+    await button('Open decision draft').press('Enter');
+    await visible(page.getByLabel('Decision title'));
+    await page.getByLabel('Decision title').fill('Unrelated local save after revoke');
+    await button('Save draft').press('Enter');
+    await page.waitForFunction(()=>document.querySelector('[role="status"]')!==null);
+    assert.equal(engine('read_draft',null).record.body.title,'Unrelated local save after revoke');
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    console.log('Ordinary Settings local connector: source retained, explicit scoped grant, real queued fetch positive control, revoke and old tick denied, exact evidence unchanged, unrelated local save.');
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
@@ -2420,6 +2503,7 @@ for line in sys.stdin:
 }finally{
   archiveWorker?.stdin.end();
   discoveryWorker?.stdin.end();
+  connectorWorker?.stdin.end();
   await browser?.close();
   await rm(temp,{recursive:true,force:true});
 }

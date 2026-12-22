@@ -5,23 +5,112 @@ from hashlib import sha256
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
+from time import monotonic
 
 if __package__:
     from .draft_store import DraftStore, _readonly
     from .evidence_api import _existing_product, _private_file
     from .evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from .selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
+    from .selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 else:
     from draft_store import DraftStore, _readonly
     from evidence_api import _existing_product, _private_file
     from evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
+    from selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 
 
 class Discovery:
     def __init__(self, workspace):
         self.workspace = Path(workspace)
         self._choice = None
+        self._eligible = None
+        self._grant = None
+        self._watch = None
+        self._connector_state = "unselected"
+        self._revoked_selection = None
+        self._session = uuid4().hex
+        self._fetch_attempts = 0
+
+    def _stop_connector(self,state="revoked"):
+        self._grant=None
+        if self._watch is not None:
+            self._fetch_attempts=self._watch.fetch_attempts
+            self._watch.disable()
+            self._watch=None
+        self._revoked_selection=self._eligible["selection"] if self._eligible else None
+        self._eligible=None
+        self._connector_state=state
+
+    def _local_connector(self,name,value):
+        eligible=self._eligible
+        if eligible:
+            try:
+                valid=_existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))==eligible["product"]
+            except (MissingRevision,OSError,sqlite3.Error,ValueError):
+                valid=False
+            if not valid or self._grant and monotonic()>=self._grant.expires_at:
+                self._stop_connector("expired")
+                eligible=None
+        if name=="read_local_connector":
+            if value!={}:return {"state":"unavailable"}
+        elif eligible is None:
+            if (name=="run_local_connector" and self._connector_state in {"revoked","expired"}
+                and self._revoked_selection is not None and value=={"selection":self._revoked_selection}):
+                return {"state":self._connector_state,"fetch_attempts":self._fetch_attempts}
+            return {"state":"unavailable"}
+        elif name=="authorize_local_connector":
+            if value!={"selection":eligible["selection"],"choice":"authorize_one_local_source"}:
+                return {"state":"unavailable"}
+        elif value!={"selection":eligible["selection"]}:
+            return {"state":"unavailable"}
+        if name=="revoke_local_connector":
+            self._stop_connector()
+        elif name=="authorize_local_connector":
+            if self._connector_state!="eligible" or eligible is None:
+                return {"state":"unavailable"}
+            target=eligible["target"]
+            grant=WatchGrant(self._session,eligible["product"],uuid4().hex,1,
+                selection_digest((target,)),eligible["key"],monotonic()+600)
+            self._grant=grant
+            def stage(observation,raw,allowed):
+                if (not allowed() or self._eligible is not eligible or
+                    _existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))!=eligible["product"]):
+                    return None
+                with closing(sqlite3.connect(_private_file(self.workspace,"evidence-v1.sqlite3"),isolation_level=None)) as db:
+                    db.execute("PRAGMA trusted_schema=OFF")
+                    return stage_local_evidence(EvidenceStore(db),observation,raw,allowed)
+            try:
+                self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,coalesce=0)
+            except (OSError,ValueError):
+                self._stop_connector("unavailable")
+            else:
+                self._connector_state="active"
+                self._fetch_attempts=0
+        elif name=="queue_local_connector":
+            if self._connector_state!="active" or self._watch is None or eligible is None:
+                return {"state":"unavailable"}
+            if self._watch.notify(eligible["target"].source_id):
+                self._connector_state="queued"
+            else:self._stop_connector("unavailable")
+        elif name=="run_local_connector":
+            if self._connector_state=="queued" and self._watch is not None:
+                result=self._watch.tick()
+                self._fetch_attempts=self._watch.fetch_attempts
+                if result.state=="checked":
+                    self._connector_state="active"
+                else:self._stop_connector("unavailable")
+            elif self._connector_state not in {"expired","revoked"}:
+                return {"state":"unavailable"}
+        elif name!="read_local_connector":
+            return {"state":"unavailable"}
+        state=self._connector_state
+        result={"state":state,"fetch_attempts":self._fetch_attempts}
+        if self._eligible and state in {"eligible","active","queued"}:
+            result["source"]=self._eligible["target"].selected.path
+            result["selection"]=self._eligible["selection"]
+        return result
 
     def __call__(self, name, value):
         try:
@@ -97,13 +186,24 @@ class Discovery:
         dest=_private_file(self.workspace,"evidence-v1.sqlite3")
         with closing(sqlite3.connect(dest,isolation_level=None)) as db:
             db.execute("PRAGMA trusted_schema=OFF")
-            reference=EvidenceStore(db).retain_selected_snapshot(
-                choice["product"],origin,Path(path).name,raw)
+            store=EvidenceStore(db)
+            reference=store.retain_selected_snapshot(choice["product"],origin,Path(path).name,raw)
+            source=store.passage(choice["product"],reference)["source_id"]
+        # Keeping evidence grants no future read. Expose only this exact
+        # retained selection for a separate explicit session grant in Settings.
+        self._stop_connector("unselected")
+        matches=[row for row in choice["rows"] if row.path==path and row.state=="selected"]
+        if len(matches)==1:
+            self._eligible={"selection":uuid4().hex,"root":choice["path"],"key":choice["key"],"product":choice["product"],
+                "target":WatchTarget(source,matches[0],reference,sha256(raw).hexdigest(),())}
+            self._connector_state="eligible"
         return {"state":"retained_evidence","reference":reference}
 
     def _handle(self, name, value):
         if not isinstance(value, dict):
             return {"state":"unavailable"}
+        if name in {"read_local_connector","authorize_local_connector","queue_local_connector","run_local_connector","revoke_local_connector"}:
+            return self._local_connector(name,value)
         if name == "inspect_staged_source":
             return self._inspect_staged(value)
         if name == "retain_staged_source":
@@ -125,6 +225,7 @@ class Discovery:
                     cx.execute("PRAGMA trusted_schema=OFF")
                     Staging(cx, initialize=False).discard_root(product, choice["key"])
             self._choice = None
+            self._stop_connector("unselected")
             return {"state":"discarded"}
         if not path.exists():
             return {"state":"unavailable"}
@@ -132,6 +233,7 @@ class Discovery:
             product = draft.initial()["product"]
 
         if name == "discover_preview" and value.keys() == {"path"} and isinstance(value["path"], str):
+            self._stop_connector("unselected")
             self._choice = None
             with owner_selected(value["path"]) as (root, key):
                 rows, truncated = preview(root)

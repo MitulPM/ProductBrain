@@ -320,8 +320,8 @@ class Desktop:
 
 
 @contextmanager
-def launched(binary, cwd):
-    process = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.DEVNULL)
+def launched(binary, cwd, *, env=None):
+    process = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.DEVNULL, env=env)
     try:
         yield process
     finally:
@@ -2538,7 +2538,78 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     safeguard=second_protection+" Guest reactions must not create a paid editor seat."
     question_a="Earlier invitation exceptions are unresolved."
     question_b="Earlier invitation exceptions remain unresolved; review expired invitations separately."
-    with launched(binary,cwd) as process:
+    # Do not transfer a prior workspace's approved authority. Seed the
+    # independent installed witness through its own authenticated ordinary
+    # owner, which creates its own workspace-bound approval receipts.
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    parent_paths=(*history_paths,observation_path,deferrals_path)
+    parent_state=tuple(path.read_bytes() for path in parent_paths)
+    parent_product=scope["product"]
+    stale_profile=TemporaryDirectory(prefix="pbs-",dir=cwd.resolve().parent)
+    stale_root=Path(stale_profile.name)
+    stale_xdg={key:str(stale_root / leaf) for key,leaf in (
+        ("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+        ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+    for value in stale_xdg.values():
+        Path(value).mkdir(mode=0o700)
+    stale_workspace=Path(stale_xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+    stale_workspace.parent.mkdir(mode=0o700)
+    stale_workspace.mkdir(mode=0o700)
+    stale_runtime=Path(stale_xdg["XDG_RUNTIME_DIR"])/"productbrain"
+    stale_runtime.mkdir(mode=0o700)
+    if len(os.fsencode(stale_runtime / ("0"*32+".sock")))>107:
+        raise Failed("Independent stale witness requires a shorter private runtime directory.")
+    stale_env={**os.environ,**stale_xdg}
+    stale_approval_db=stale_workspace/approval_db.name
+    with owner(stale_workspace,stale_runtime) as send:
+        initial=send("read_draft",None)["record"]
+        case_id=initial["body"]["active_case"]
+        if initial["product"]==parent_product or initial["revision"]!=0 or stale_approval_db.exists():
+            raise Failed("Independent stale witness did not start as a fresh unapproved workspace.")
+        scope={"product":initial["product"],"case_id":case_id}
+        sibling={"id":uuid4().hex,"name":"Unreviewed editor","condition":"Other paid editor","outcome":"Retain access"}
+        if send("read_baseline_history",scope)!={"state":"unavailable"}:
+            raise Failed("New workspace inherited a product approval.")
+        recorded=[]
+        for index,outcome in enumerate((FIELDS["Expected outcome"], "Guests may comment on new invitations without a paid editor seat.")):
+            case={"id":case_id,"name":FIELDS["Case name"],"condition":FIELDS["When"],"outcome":outcome}
+            saved_seed=send("save_draft",{"revision":index,"body":{**initial["body"],"title":FIELDS["Decision title"],"cases":[case,sibling]}})
+            if saved_seed.get("state")!="saved" or saved_seed.get("revision")!=index+1:
+                raise Failed("Independent exact saved case was not created through its owner.")
+            note=f"{outcome}\r\n{second_protection}\r\n".encode()
+            source=send("add_evidence",{"caption":f"Independent policy {index+1}.txt",
+                         "bytes":b64encode(note).decode("ascii"),"replaces":None})
+            if source.get("state")!="added":
+                raise Failed("Independent owner could not attach exact evidence.")
+            reference=source["reference"]
+            request={**scope,"draft":saved_seed["draft"],"draft_revision":saved_seed["revision"],
+                     "draft_receipt":saved_seed["receipt"],
+                     "locators":[{"reference":reference,"start_line":None,"end_line":None}],
+                     "metadata":{"conditions":original_conditions,"outcome":outcome,
+                        "protections":{"state":"recorded","items":[second_protection]},
+                        "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                        "effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}}
+            review=send("prepare_baseline",request)
+            if review.get("state")!="review_required":
+                raise Failed("Independent ordinary owner did not prepare an explicit approval.")
+            receipt=send("approve_baseline",{**request,"choice":"approve_selected",
+                         "attempt":uuid4().hex,"review_digest":review["review_digest"]})
+            if receipt.get("state")!="recorded":
+                raise Failed("Independent ordinary owner did not commit an explicit approval.")
+            recorded.append(receipt)
+        first,second=recorded
+        visible=first["receipt"]
+        previous=send("read_historical_decision",{**scope,"receipt":visible})
+        current_archive=send("read_historical_decision",{**scope,"receipt":second["receipt"]})
+        extended=send("read_draft",None)["record"]
+        cutoff=datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+        active=send("read_baseline",{**scope,"recorded_at":cutoff,"effective_at":cutoff})
+        if (active.get("state")!="accepted" or active.get("receipt")!=second["receipt"]
+                or current_archive.get("conditions")!=original_conditions
+                or active["selection"]["basis"]["pins"][0]["reference"]!=reference):
+            raise Failed("Independent stale witness lacks its own still-applicable exact approval.")
+    with launched(binary,stale_root,env=stale_env) as process:
         window,keyboard=enter(ui,process)
         # Earlier invitations are a different applicability condition, not
         # just outcome wording under the original new-invitation scope.
@@ -2596,11 +2667,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Review approval")
             ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),"Independent review did not prepare an exact digest.")
         set_review_policy(question_a)
-        before_second=approval_db.read_bytes()
+        before_second=stale_approval_db.read_bytes()
         ui.activate(process,window,keyboard,"Set aside and open another review")
         ui.wait(process,lambda:text_node("Review 2 of 2",{"heading"}),"Independent second review did not open.")
         set_review_policy(question_b)
-        if approval_db.read_bytes()!=before_second:
+        if stale_approval_db.read_bytes()!=before_second:
             raise Failed("Preparing the independent policy review changed approval storage.")
         ui.activate(process,window,keyboard,"Approve this baseline")
         ui.wait(process,success,"Second explicit owner policy review did not record a receipt.")
@@ -2609,13 +2680,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if accepted_third in (visible,second["receipt"]):
             raise Failed("Independent policy review did not record a new exact receipt.")
         ui.activate(process,window,keyboard,"Hide approval receipt")
-        after_second=approval_db.read_bytes()
+        after_second=stale_approval_db.read_bytes()
         ui.activate(process,window,keyboard,"Return to earlier review")
         ui.wait(process,lambda:text_node("Review 1 of 2",{"heading"}),"Earlier exact review did not return.")
         ui.activate(process,window,keyboard,"Approve this baseline")
         ui.wait(process,lambda:ui.has_status(window,"This exact draft or citation could not be rechecked. Return to review before approving."),
                 "Stale earlier confirmation did not reject.")
-        if approval_db.read_bytes()!=after_second:
+        if stale_approval_db.read_bytes()!=after_second:
             raise Failed("Stale confirmation changed the approval journal.")
         ui.activate(process,window,keyboard,"Cancel baseline")
         ui.activate(process,window,keyboard,"Compare with approved baseline")
@@ -2628,7 +2699,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after stale confirmation regression failed.")
-    with owner(workspace,runtime) as send:
+    with owner(stale_workspace,stale_runtime) as send:
         refreshed=send("read_baseline_history",scope)
         if [record["receipt"] for record in refreshed["versions"]] != [accepted_third,second["receipt"],visible]:
             raise Failed("Stale confirmation created a receipt or changed historical order.")
@@ -2652,8 +2723,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 active_earlier["selection"]["basis"]["draft_case"]!={k:exact_case[k] for k in ("name","condition","outcome")} or
                 active_earlier["selection"]["basis"]["pins"][0]["reference"]!=reference):
             raise Failed("The refreshed exact owner scope and cited approval did not match the ordinary earlier invitation review.")
-    if approval_db.read_bytes()!=after_second:
+    if stale_approval_db.read_bytes()!=after_second:
         raise Failed("Refresh after stale confirmation changed the approval journal.")
+    stale_profile.cleanup()
+    if tuple(path.read_bytes() for path in parent_paths)!=parent_state:
+        raise Failed("Independent stale witness changed grouped workspace databases.")
     print("PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS",flush=True)
 
 
@@ -3763,6 +3837,92 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             keep("B/Plan.md")
             if retained_snapshot()!=receipts or staged_snapshot(4,retained=True)!=complete:
                 raise Failed("Same-root retry duplicated kept sources or changed staged bytes.")
+            # The exact B/Plan.md selection just came from the real native
+            # picker and the real kept-evidence control, not an injected path.
+            # Observe kernel open/access counts on B and unrelated A only.
+            import ctypes,struct
+            libc=ctypes.CDLL(None,use_errno=True)
+            watch_fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            if watch_fd<0:raise Unsupported("Local connector file-open observation unavailable.")
+            try:
+                source=selected/"B/Plan.md"
+                other=selected/"A/Plan.md"
+                watched_b=libc.inotify_add_watch(watch_fd,os.fsencode(source),0x20|0x1)
+                watched_a=libc.inotify_add_watch(watch_fd,os.fsencode(other),0x20|0x1)
+                if watched_b<0 or watched_a<0 or watched_b==watched_a:
+                    raise Unsupported("Exact selected and unrelated file-open observation unavailable.")
+                def drain_reads():
+                    counts={watched_a:0,watched_b:0}
+                    while True:
+                        try:data=os.read(watch_fd,64*1024)
+                        except BlockingIOError:return counts
+                        offset=0
+                        while offset<len(data):
+                            wd,mask,cookie,length=struct.unpack_from("iIII",data,offset)
+                            if wd not in counts or not mask&0x21:
+                                raise Failed("Kernel watch lost its exact disposable source.")
+                            counts[wd]+=1
+                            offset+=16+length
+                ui.activate(process,window,keyboard,"Settings")
+                ui.wait(process,lambda:ui.find(ui.document(window),"Workspace settings",{"heading"}),
+                        "Ordinary Settings did not open from selected sources.")
+                ui.wait(process,lambda:exact_review_text("B/Plan.md"),
+                        "Settings did not identify the exact selected relative source.")
+                ui.activate(process,window,keyboard,"Authorize this local source")
+                ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Explicit local authorization failed.")
+                grant_reads=drain_reads()
+                if grant_reads[watched_b]==0 or grant_reads[watched_a]!=0:
+                    raise Failed("Authorization did not open only its exact selected baseline.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Queue itself opened a file.")
+                ui.activate(process,window,keyboard,"Run queued refresh")
+                ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Positive real refresh count missing.")
+                read_counts=drain_reads()
+                if read_counts[watched_b]==0 or read_counts[watched_a]!=0:
+                    raise Failed("Queued refresh failed exact positive local-read control.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Second local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Second queue itself opened a file.")
+                source.write_bytes(b"Changed selected source after queue.\r\n")
+                drain_reads() # Test fixture edit is not an application fetch.
+                saved_evidence=(workspace/"evidence-v1.sqlite3").read_bytes()
+                ui.activate(process,window,keyboard,"Revoke local source access")
+                recovery="Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here."
+                ui.wait(process,lambda:ui.has_status(window,recovery),"Clear recovery instructions were not exposed.")
+                ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Revocation changed the actual fetch counter.")
+                if (ui.button(window,"Run queued refresh",enabled=True) is not None
+                    or ui.button(window,"Authorize this local source",enabled=True) is not None
+                    or any(drain_reads().values())):
+                    raise Failed("Revocation retained queue, grant or actually reopened a source.")
+                def focused_access():
+                    node=ui.find(ui.document(window),"Local source access",{"heading"})
+                    if node is not None:
+                        node.clearCache()
+                        if ui.has(node,api.STATE_FOCUSED):return node
+                    return None
+                ui.wait(process,focused_access,"Revocation did not restore native heading focus.")
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Home")
+                ui.activate(process,window,keyboard,"Open decision draft")
+                for label,value in FIELDS.items():
+                    ui.fill(process,window,keyboard,label,value)
+                ui.activate(process,window,keyboard,"Save draft")
+                ui.wait(process,lambda:ui.button(window,"Review saved case",enabled=True),
+                        "Unrelated ordinary draft could not save after revocation.")
+                if any(drain_reads().values()) or (workspace/"evidence-v1.sqlite3").read_bytes()!=saved_evidence:
+                    raise Failed("Unrelated local save reopened revoked sources or changed evidence.")
+                import sqlite3,json
+                from contextlib import closing
+                with closing(sqlite3.connect((workspace/"drafts-v1.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
+                    row=db.execute("SELECT r.body FROM draft_heads h JOIN draft_revisions r ON r.product=h.product AND r.draft=h.draft AND r.revision=h.revision").fetchone()
+                if row is None or json.loads(row[0])["title"]!=FIELDS["Decision title"]:
+                    raise Failed("The unrelated draft save was not durably recorded.")
+            finally:
+                os.close(watch_fd)
+            if retained_snapshot()!=receipts:
+                raise Failed("Revocation or unrelated save changed retained historical wording.")
+            print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS",flush=True)
             evidence_read_both(process,window,keyboard,receipts)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
