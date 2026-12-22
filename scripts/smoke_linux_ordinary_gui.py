@@ -2123,21 +2123,33 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
     # by the packaged owner helper. The owner helper only reads exact history.
+    earlier_case="Earlier guest invitations"
+    earlier_condition="Guest received an invitation before the policy changed."
+    original_conditions=current_archive["conditions"]
+    if original_conditions!=[{"condition":FIELDS["When"]}]:
+        raise Failed("The source baseline did not retain the original new-invitation scope.")
     new_outcome="Earlier invitations may permit guest reactions without a paid editor seat."
     safeguard=second_protection+" Guest reactions must not create a paid editor seat."
     question_a="Earlier invitation exceptions are unresolved."
     question_b="Earlier invitation exceptions remain unresolved; review expired invitations separately."
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
-        node=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
-        keyboard.key("ctrl+a")
-        keyboard.key("BackSpace")
-        ui.fill(process,window,keyboard,"Expected outcome",new_outcome,authorized_values={"Expected outcome":new_outcome})
+        # Earlier invitations are a different applicability condition, not
+        # just outcome wording under the original new-invitation scope.
+        for label,value in (("Case name",earlier_case),("When",earlier_condition),("Expected outcome",new_outcome)):
+            ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value},required=True)
         ui.activate(process,window,keyboard,"Save draft")
         ui.wait(process,lambda:ui.button(window,"Review saved case",enabled=True),"The changed earlier-invitation proposal was not saved.")
         open_review()
         ui.activate(process,window,keyboard,"Compare with approved baseline")
-        require_text("The proposed outcome changes. The draft keeps the recorded condition.")
+        require_text("Customer conditions differ or cannot be compared.")
+        require_text(earlier_case)
+        require_text(FIELDS["When"])
+        require_text(earlier_condition)
+        require_text(new_outcome)
         keyboard.key("Escape")
         ui.activate(process,window,keyboard,"Prepare a baseline")
         def set_review_policy(question):
@@ -2176,6 +2188,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         require_text(safeguard)
         require_text(question_b)
         require_text("The draft keeps the recorded condition and outcome wording.")
+        require_text(earlier_case)
+        require_text(earlier_condition)
+        require_text(new_outcome)
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after stale confirmation regression failed.")
@@ -2187,9 +2202,22 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive):
             raise Failed("A prior recorded policy was changed.")
         accepted=send("read_historical_decision",{**scope,"receipt":accepted_third})
-        if (accepted.get("outcome")!=new_outcome or accepted.get("protections")!={"state":"recorded","items":[safeguard]} or
+        if (accepted.get("outcome")!=new_outcome or accepted.get("conditions")!=[{"condition":earlier_condition}] or
+                accepted.get("protections")!={"state":"recorded","items":[safeguard]} or
                 accepted.get("questions")!={"state":"recorded","items":[question_b]}):
-            raise Failed("Refreshed recorded policy lost safeguards or unresolved exceptions.")
+            raise Failed("Refreshed recorded policy lost the exact earlier-invitation scope, safeguards or unresolved exceptions.")
+        saved_earlier=send("read_draft",None)["record"]
+        exact_case=next((case for case in saved_earlier["body"]["cases"] if case["id"]==scope["case_id"]),None)
+        if exact_case!={"id":scope["case_id"],"name":earlier_case,"condition":earlier_condition,"outcome":new_outcome}:
+            raise Failed("Earlier-invitation case identity or applicability was not saved exactly.")
+        if next((case for case in saved_earlier["body"]["cases"] if case["id"]==sibling["id"]),None)!=sibling:
+            raise Failed("The unrelated saved editor case changed.")
+        cutoff=datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+        active_earlier=send("read_baseline",{**scope,"recorded_at":cutoff,"effective_at":cutoff})
+        if (active_earlier.get("state")!="accepted" or active_earlier.get("receipt")!=accepted_third or
+                active_earlier["selection"]["basis"]["draft_case"]!={k:exact_case[k] for k in ("name","condition","outcome")} or
+                active_earlier["selection"]["basis"]["pins"][0]["reference"]!=reference):
+            raise Failed("The refreshed exact owner scope and cited approval did not match the ordinary earlier invitation review.")
     if approval_db.read_bytes()!=after_second:
         raise Failed("Refresh after stale confirmation changed the approval journal.")
     print("PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS",flush=True)

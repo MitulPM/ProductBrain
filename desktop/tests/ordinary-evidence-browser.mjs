@@ -1459,17 +1459,27 @@ for line in sys.stdin:
       // This scenario uses only the ordinary rendered owner actions. The engine
       // receives independent prepare/approve requests from the two review forms.
       await button('Return to draft').press('Enter');
-      await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Earlier invitations may permit guest reactions without a paid editor seat.');
+      const earlierCase='Unaccepted earlier invitations';
+      const earlierCondition='Guest received an invitation before the policy changed and has not accepted it.';
+      const earlierOutcome='Earlier invitations may permit guest reactions without a paid editor seat.';
+      await page.getByRole('textbox',{name:'Case name',exact:true}).fill(earlierCase);
+      await page.getByRole('textbox',{name:'When',exact:true}).fill(earlierCondition);
+      await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(earlierOutcome);
       await button('Save draft').press('Enter');
       await visible(button('Review saved case'));
       const next=engine('read_draft',null).record;
       assert.equal(next.revision,2);
+      assert.deepEqual(next.body.cases[0],{id:saved.body.cases[0].id,name:earlierCase,condition:earlierCondition,outcome:earlierOutcome});
       await button('Review saved case').press('Enter');
-      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
+      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:earlierCase});
       await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
       await button('Read case and citation').press('Enter');
       await button('Compare with approved baseline').press('Enter');
-      await visible(page.getByText('The proposed outcome changes. The draft keeps the recorded condition.',{exact:true}));
+      const changedScope=page.getByRole('region',{name:'Product Diff',exact:true});
+      await visible(changedScope.getByText('Customer conditions differ or cannot be compared.',{exact:true}));
+      await visible(changedScope.getByText(condition,{exact:true}));
+      await visible(changedScope.getByText(earlierCondition,{exact:true}));
+      await visible(changedScope.getByText(earlierOutcome,{exact:true}));
       await page.keyboard.press('Escape');
       const protect='Existing paid editors keep access. Guest reactions must not create a paid editor seat.';
       async function setPolicy(question){
@@ -1492,6 +1502,8 @@ for line in sys.stdin:
       await setPolicy('Earlier invitation exceptions remain unresolved; review expired invitations separately.');
       const preparedSecond=actions.filter(row=>row.operation==='prepare_baseline').at(-1);
       assert.notEqual(first.answer.review_digest,preparedSecond.answer.review_digest);
+      assert.deepEqual(first.value.metadata.conditions,[{condition:earlierCondition}]);
+      assert.deepEqual(preparedSecond.value.metadata.conditions,[{condition:earlierCondition}]);
       await button('Approve this baseline').press('Enter');
       await visible(page.getByRole('heading',{name:'Baseline approved',exact:true}));
       const second=actions.filter(row=>row.operation==='approve_baseline').at(-1);
@@ -1516,7 +1528,12 @@ for line in sys.stdin:
       await visible(page.getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
       await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
       assert.equal(engine('read_baseline_history',scope).versions.length,2);
-      assert.equal(engine('read_baseline',{...scope,recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,second.answer.receipt);
+      const fresh=engine('read_baseline',{...scope,recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'});
+      assert.equal(fresh.receipt,second.answer.receipt);
+      assert.deepEqual(fresh.selection.metadata.conditions,[{condition:earlierCondition}]);
+      assert.deepEqual(fresh.selection.basis.draft_case,{name:earlierCase,condition:earlierCondition,outcome:earlierOutcome});
+      assert.equal(fresh.selection.basis.pins[0].reference,correction);
+      await visible(changedScope.getByText(earlierCondition,{exact:true}));
       assert.deepEqual(engine('read_draft',null).record,next);
       assert.deepEqual(await readFile(journal),beforeReject);
       console.log('Ordinary parallel reviews: genuine owner policy revision, earlier digest rejected, exact refreshed Product Diff protects paid editors and no-seat invariant, unresolved exceptions visible, original receipt immutable.');
