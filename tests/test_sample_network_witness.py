@@ -109,10 +109,39 @@ class SampleTraceParserTest(unittest.TestCase):
     def test_failure_diagnostic_is_category_only(self):
         self.trace.write_text('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n19 connect(3, {sa_family=AF_UNIX, sun_path="/tmp/private-name"}, 99) = 0\n19 +++ exited with 0 +++\n',encoding="ascii")
         scope=(frozenset(("/tmp/dbus-test",)),"/tmp/test-run/productbrain")
-        self.assertEqual(failure_category(self.trace,19,destinations=scope),"unapproved_or_opaque_local_destination")
+        self.assertEqual(failure_category(self.trace,19,destinations=scope),"unapproved_or_opaque_local_destination:connect:unrecognized_absolute")
         self.assertFalse(inspect(self.trace,19,destinations=scope))
         self.trace.write_text('19 socket(AF_INET, SOCK_STREAM, 0) = 3\n19 +++ exited with 0 +++\n',encoding="ascii")
         self.assertEqual(failure_category(self.trace,19),"direct_ip_family:socket")
+
+    def test_local_diagnostics_never_emit_address_or_payload(self):
+        scope=(frozenset(("/tmp/dbus-test",)),"/tmp/test-run/productbrain")
+        prefix='19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+        suffix='\n19 +++ exited with 0 +++\n'
+        for address, category in (
+                ('{sa_family=AF_UNIX}', 'missing_path'),
+                ('{sa_family=AF_UNIX, sun_path=""}', 'empty_path'),
+                ('{sa_family=AF_UNIX, sun_path=0x123}', 'opaque_path'),
+                ('{sa_family=AF_UNIX, sun_path="/tmp/private"...}', 'truncated_path'),
+                (r'{sa_family=AF_UNIX, sun_path="/tmp/private\001"}', 'escaped_path'),
+                ('{sa_family=AF_UNIX, sun_path=@"/tmp/private"}', 'unrecognized_abstract'),
+                ('{sa_family=AF_UNIX, sun_path="/tmp/test-run/productbrain/private"}', 'unrecognized_owner_endpoint'),
+                ('{sa_family=AF_UNIX, sun_path="/run/dbus/system_bus_socket"}', 'system_bus'),
+                ('{sa_family=AF_UNIX, sun_path="relative-private"}', 'unrecognized_relative'),
+                ('{sa_family=AF_UNIX, sun_path="/tmp/private", unexpected=1}', 'unrecognized_address_shape')):
+            with self.subTest(category=category):
+                self.trace.write_text(prefix+'19 connect(3, '+address+', 99) = 0'+suffix,encoding="ascii")
+                self.assertEqual(failure_category(self.trace,19,destinations=scope),
+                                 "unapproved_or_opaque_local_destination:connect:"+category)
+                self.assertFalse(inspect(self.trace,19,destinations=scope))
+        for operation,args in (
+                ("sendto",'3, "secret-payload", 14, 0, {sa_family=AF_UNIX, sun_path="/tmp/private"}, 99'),
+                ("sendmsg",'3, {msg_name={sa_family=AF_UNIX, sun_path="/tmp/private"}, msg_namelen=99}, 0'),
+                ("sendmmsg",'3, [{msg_hdr={msg_name={sa_family=AF_UNIX, sun_path="/tmp/private"}, msg_namelen=99}}], 1, 0')):
+            self.trace.write_text(prefix+'19 '+operation+'('+args+') = 0'+suffix,encoding="ascii")
+            self.assertEqual(failure_category(self.trace,19,destinations=scope),
+                             "unapproved_or_opaque_local_destination:"+operation+":unrecognized_absolute")
+            self.assertFalse(inspect(self.trace,19,destinations=scope))
 
     def test_streaming_crosses_previous_whole_file_limit_and_checks_tail(self):
         prefix = b'19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'

@@ -166,19 +166,45 @@ def private_unix_destinations(runtime):
     return frozenset((x11,"@"+x11,session,accessibility)),str(runtime/"productbrain")
 
 
-def _local_unix_only(name,args,destinations):
+def _local_unix_failure(name,args,destinations):
+    """Fixed reason labels only; never disclose a path, address, or payload."""
     if name not in {"connect","sendto","sendmsg","sendmmsg"}:
-        return True
+        return None
     addresses = list(re.finditer(r"\bsa_family\s*=\s*(?:AF_UNIX|AF_LOCAL)\b",args))
     local, owner_dir = destinations
     for address in addresses:
-        bound = re.match(r'\s*,\s*sun_path=(@?)"([^"\\]+)"\s*}',args[address.end():])
+        tail = args[address.end():]
+        # Preserve the exact original acceptance expression.  Diagnostics
+        # classify a rejection but must not supply an alternate parser.
+        bound = re.match(r'\s*,\s*sun_path=(@?)"([^"\\]+)"\s*}',tail)
         if bound is None:
-            return False
-        path = bound[1]+bound[2]
-        if path not in local and re.fullmatch(re.escape(owner_dir)+r"/[a-f0-9]{32}\.sock",path) is None:
-            return False
-    return True
+            candidate = re.match(r'\s*,\s*sun_path=(@?)"((?:[^"\\]|\\.)*)"',tail)
+            if candidate is None:
+                kind = "opaque_path" if re.match(r'\s*,\s*sun_path=',tail) else "missing_path"
+            elif not candidate[2]:
+                kind = "empty_path"
+            elif re.match(r'\s*\.\.\.',tail[candidate.end():]):
+                kind = "truncated_path"
+            elif "\\" in candidate[2]:
+                kind = "escaped_path"
+            else:
+                kind = "unrecognized_address_shape"
+        else:
+            path = bound[1]+bound[2]
+            if path in local or re.fullmatch(re.escape(owner_dir)+r"/[a-f0-9]{32}\.sock",path):
+                continue
+            if path.startswith(owner_dir + "/"):
+                kind = "unrecognized_owner_endpoint"
+            elif path in {"/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket"}:
+                kind = "system_bus"
+            elif path.startswith("@"):
+                kind = "unrecognized_abstract"
+            elif path.startswith("/"):
+                kind = "unrecognized_absolute"
+            else:
+                kind = "unrecognized_relative"
+        return "unapproved_or_opaque_local_destination:"+name+":"+kind
+    return None
 
 
 def failure_category(trace: Path, pid: int, *, positive=False, destinations=None):
@@ -207,9 +233,10 @@ def failure_category(trace: Path, pid: int, *, positive=False, destinations=None
             phase = name if name in {"socket","socketpair","bind","connect","sendto","sendmsg","sendmmsg"} else "other"
             first_failure = kind+":"+phase
             return
-        if destinations is not None and not _local_unix_only(name,args,destinations):
-            first_failure = "unapproved_or_opaque_local_destination"
-            return
+        if destinations is not None:
+            first_failure = _local_unix_failure(name,args,destinations)
+            if first_failure is not None:
+                return
         families.update(decoded)
 
     try:
