@@ -2332,7 +2332,9 @@ def gtk_discovery_folder_row(ui, dialog, parent_name, folder_name, *, selected=F
         node.clearCache()
         if not all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING)):
             continue
-        if role in {"push button","toggle button"} and label==parent_name:
+        # GTK GtkPathBar marks the current directory's toggle active.
+        # Merely seeing an ancestor breadcrumb is not sufficient.
+        if role=="toggle button" and label==parent_name and ui.has(node,api.STATE_CHECKED):
             crumbs.append(node)
         if role in {"table cell","table row"} and label==folder_name:
             rows.append(node)
@@ -2476,11 +2478,13 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
     cwd=cwd.resolve(strict=True)
     profile=Path(os.environ["XDG_DATA_HOME"])
     runtime=Path(os.environ["XDG_RUNTIME_DIR"])
+    home=Path(os.environ["HOME"])
     if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or runtime!=cwd/"run"
+            or home!=cwd/"home" or home.resolve(strict=True)!=home
             or profile.resolve(strict=True)!=profile or runtime.resolve(strict=True)!=runtime
             or (profile/".productbrain-draft-smoke").exists()):
         raise Failed("Discovery picker witness requires a private unmarked hosted profile.")
-    for directory in (cwd,profile,runtime):
+    for directory in (cwd,profile,runtime,home):
         info=directory.stat()
         if info.st_uid!=os.geteuid() or not stat.S_ISDIR(info.st_mode) or directory.is_symlink():
             raise Failed("Discovery picker profile must be an owned directory.")
@@ -2495,11 +2499,11 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
     def stores_absent():
         if any(os.path.lexists(workspace/name) for name in removed):
             raise Failed("A preview, cancel or rejected stage wrote a staging, retained, or approval store.")
-    with TemporaryDirectory(prefix="pb-discovery-picker-",dir=cwd) as temp:
-        fixture=Path(temp).resolve(strict=True)
-        selected=fixture/"Owner-selected notes"
-        detached=fixture/"Renamed notes"
-        selected.mkdir(mode=0o700)
+    # A unique owned folder directly in the isolated HOME avoids fragile
+    # GTK filename autocomplete entirely. No production picker bypass.
+    with TemporaryDirectory(prefix="Owner-selected-notes-",dir=home) as temp:
+        selected=Path(temp).resolve(strict=True)
+        detached=selected.with_name(selected.name+"-renamed")
         (selected/"Owner note.md").write_text("Disposable product notes.\n",encoding="utf-8")
         with launched(binary,cwd) as process:
             window=ui.wait(process,lambda:ui.window(process),"Installed ProductBrain window not exposed",unsupported=True)
@@ -2533,47 +2537,25 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 if cancel:
                     picker.key("Escape")
                 else:
-                    def destination():
-                        return gtk_location_field(ui,native_dialog())
-                    # GtkFileChooserWidget toggles the location prompt on
-                    # Ctrl+L; preserve a currently proven focused field.
-                    if destination() is None:
-                        picker.key("ctrl+l")
-                    field=ui.wait(process,destination,
-                                  "GTK picker did not expose a unique focused editable location",unsupported=True)
-                    def owns_field():
-                        picker.check()
-                        return destination()==field
-                    if not owns_field():
-                        raise Failed("Native chooser lost the exact focused location.")
-                    # Navigate into the owned parent, not the folder to be
-                    # selected. A typed folder path alone does not select a
-                    # file-list row and GTK correctly keeps Accept disabled.
-                    picker.key("ctrl+a")
-                    if not owns_field() or picker.directory_identity(selected.parent)!=picker.parent_identity:
-                        raise Failed("Exact disposable parent destination unavailable.")
-                    x11("type","--clearmodifiers","--delay","18","--",str(selected.parent)+os.sep)
-                    ui.wait(process,lambda:True if owns_field() and picker.parent_matches(ui.value(field)) else None,
-                            "Exact disposable parent path was not entered")
-                    if not owns_field() or not picker.parent_matches(ui.value(field)):
-                        raise Failed("Native chooser parent path changed before navigation.")
-                    picker.key("Return")
+                    # GTK 3.24 FileChooserWidget::home-folder binds Alt+Home.
+                    # Navigate only the already verified dialog, then prove
+                    # the current Home breadcrumb and unique nonce folder.
+                    # https://docs.gtk.org/gtk3/signal.FileChooserWidget.home-folder.html
+                    def parent_identity_verified():
+                        return (picker.root.parent==home and
+                                picker.directory_identity(home)==picker.parent_identity and
+                                picker.directory_identity()==picker.root_identity)
+                    if not parent_identity_verified():
+                        raise Failed("Exact disposable home destination unavailable.")
+                    picker.key("alt+Home")
                     def row(*, selected_only=False):
                         picker.check()
-                        return gtk_discovery_folder_row(ui,native_dialog(),fixture.name,selected.name,
+                        return gtk_discovery_folder_row(ui,native_dialog(),home.name,selected.name,
                                                         selected=selected_only)
                     def parent_verified():
-                        return (row() is not None and picker.directory_identity(selected.parent)==picker.parent_identity
-                                and picker.directory_identity()==picker.root_identity)
+                        return row() is not None and parent_identity_verified()
                     def bounds(node):
                         return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
-                    # Ctrl+L is only necessary when GTK kept the location
-                    # entry visible after navigation. Do not toggle an
-                    # unidentified control or guess any file-list position.
-                    if row() is None:
-                        current_field=destination()
-                        if current_field is not None and picker.parent_matches(ui.value(current_field)):
-                            picker.key("ctrl+l")
                     ui.wait(process,row,"No exact owned parent breadcrumb and target folder row",unsupported=True)
                     picker.click_verified(row,parent_verified,bounds)
                     ui.wait(process,lambda:row(selected_only=True),"Exact folder row was not selected")

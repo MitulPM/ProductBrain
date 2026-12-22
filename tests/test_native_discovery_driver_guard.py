@@ -12,7 +12,8 @@ from smoke_linux_ordinary_gui import DiscoveryPicker, Failed, PICKER_TITLE
 class NativePickerGuards(TestCase):
     def test_unverified_focus_or_window_blocks_all_text(self):
         with TemporaryDirectory() as tmp:
-            path=Path(tmp).resolve()
+            path=Path(tmp).resolve()/"Owned folder"
+            path.mkdir()
             process=SimpleNamespace(pid=30,poll=lambda:None)
             def trusted(*args):
                 return {"getwindowpid":"30","getwindowname":PICKER_TITLE,"getactivewindow":"9"}[args[0]]
@@ -30,7 +31,8 @@ class NativePickerGuards(TestCase):
 
     def test_a_focus_change_after_typing_fails_before_acceptance(self):
         with TemporaryDirectory() as tmp:
-            path=Path(tmp).resolve()
+            path=Path(tmp).resolve()/"Owned folder"
+            path.mkdir()
             typed=[]
             def seat(*args):
                 if args[0]=="type":
@@ -60,7 +62,8 @@ class NativePickerGuards(TestCase):
 
     def test_lost_field_before_typing_blocks_all_input(self):
         with TemporaryDirectory() as tmp:
-            path=Path(tmp).resolve()
+            path=Path(tmp).resolve()/"Owned folder"
+            path.mkdir()
             def seat(*args):
                 return {"getwindowpid":"30","getwindowname":PICKER_TITLE,
                         "getactivewindow":"9"}[args[0]]
@@ -118,7 +121,8 @@ class NativePickerGuards(TestCase):
 
     def test_explicit_native_click_only_for_exact_folder_and_stable_in_bounds_button(self):
         with TemporaryDirectory() as tmp:
-            path=Path(tmp).resolve()
+            path=Path(tmp).resolve()/"Owned folder"
+            path.mkdir()
             process=SimpleNamespace(pid=30,poll=lambda:None)
             button=object()
             def seat(*args):
@@ -146,11 +150,11 @@ class NativePickerGuards(TestCase):
 
     def test_folder_row_requires_exact_parent_and_selection(self):
         from smoke_linux_ordinary_gui import gtk_discovery_folder_row
-        api=SimpleNamespace(STATE_VISIBLE=1,STATE_SHOWING=2,STATE_SELECTED=3)
+        api=SimpleNamespace(STATE_VISIBLE=1,STATE_SHOWING=2,STATE_SELECTED=3,STATE_CHECKED=4)
         def node(label,role,states=(1,2)):
             return SimpleNamespace(label=label,getRoleName=lambda:role,
                                    clearCache=lambda:None,states=states)
-        crumb=node("Owned parent","toggle button")
+        crumb=node("Owned parent","toggle button",(1,2,4))
         folder=node("Selected notes","table cell")
         chosen=node("Selected notes","table cell",(1,2,3))
         ui=SimpleNamespace(api=api,nodes=lambda d:d,label=lambda n:n.label,
@@ -160,6 +164,7 @@ class NativePickerGuards(TestCase):
         self.assertIsNone(locate(ui,[crumb,folder],"Owned parent","Selected notes",selected=True))
         self.assertIs(locate(ui,[crumb,chosen],"Owned parent","Selected notes",selected=True),chosen)
         self.assertIsNone(locate(ui,[folder],"Owned parent","Selected notes"))
+        self.assertIsNone(locate(ui,[node("Owned parent","toggle button"),folder],"Owned parent","Selected notes"))
         self.assertIsNone(locate(ui,[crumb,folder,chosen],"Owned parent","Selected notes"))
         self.assertIsNone(locate(ui,[crumb,node("Selected notes","label")],"Owned parent","Selected notes"))
 
