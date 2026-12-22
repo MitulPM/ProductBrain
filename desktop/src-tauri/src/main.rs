@@ -828,7 +828,7 @@ enum DraftOperation {
     ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
@@ -971,6 +971,7 @@ fn draft_request(
         DraftOperation::ReadEvidence => "read_evidence",
         DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
+        DraftOperation::AttentionObservations => "attention_observations",
         DraftOperation::ReadAttention => "read_attention",
         DraftOperation::ReadCurrentCorrectionDeferral => "read_current_correction_deferral",
         DraftOperation::DeferCurrentCorrection => "defer_current_correction",

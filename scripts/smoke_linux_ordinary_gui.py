@@ -2119,6 +2119,190 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+    # Independent new same-approval correction chain after the history proof.
+    # Both additions enter through the packaged owner on disposable evidence.
+    # No scan, materiality classification, or approval is implied.
+    deferrals_path=workspace/"correction-attention-v1.sqlite3"
+    with owner(workspace,runtime) as send:
+        intermediate=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Intermediate linked review.\r\n").decode("ascii"),"replaces":reference})
+        if intermediate.get("state")!="added" or intermediate.get("reference") in (None,reference):
+            raise Failed("Intermediate correction was not retained by the packaged owner.")
+        event=send("read_current_correction_deferral",None)
+        if event.get("deferred") is not False or event.get("correction")!="linked_source_correction":
+            raise Failed("An earlier approval's deferral suppressed a new exact correction.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "The intermediate exact correction deferral did not appear.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after correction deferral returned an error.")
+    with owner(workspace,runtime) as send:
+        prior=send("read_current_correction_deferral",None)
+        if prior.get("deferred") is not True or prior.get("event")!=event["event"]:
+            raise Failed("The intermediate deferral did not survive restart.")
+        old_deferrals=deferrals_path.read_bytes()
+        final_correction=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Later linked review.\r\n").decode("ascii"),"replaces":intermediate["reference"]})
+        if final_correction.get("state")!="added":
+            raise Failed("The later linked correction was not retained.")
+        changed=send("read_current_correction_deferral",None)
+        change_preview=send("preview_diff_source_correction",{**diff_scope,"revision":extended["revision"],"receipt":extended["receipt"]}).get("source_correction",{})
+        if (change_preview.get("previous_receipt")!=second["receipt"]
+                or change_preview.get("original")!={"reference":reference,"start_line":None,"end_line":None,"text":corrected.decode("ascii")}
+                or change_preview.get("replacement")!={"reference":final_correction["reference"],"text":"Later linked review.\r\n"}):
+            raise Failed("The later correction was not anchored to the exact second approval and latest source.")
+        new_attention=send("read_attention",None)
+        if (new_attention.get("current_decision")!="review_needed"
+                or new_attention.get("current_reason")!="linked_source_correction"
+                or new_attention.get("view",{}).get("quiet") is not False
+                or new_attention.get("view",{}).get("coverage")!="not_checked"):
+            raise Failed("A distinct correction did not preserve the review and unknown scan coverage.")
+        if (changed.get("event")==prior["event"] or changed.get("deferred") is not False
+                or changed.get("earlier_deferral")!=prior["prior_deferral"]
+                or changed.get("change")!="different_linked_revision_or_approval"
+                or changed!=send("read_current_correction_deferral",None)):
+            raise Failed("A changed linked correction did not preserve the earlier deferral without inheriting it.")
+    new_evidence_bytes=(workspace/"evidence-v1.sqlite3").read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        notice=("The linked correction no longer matches the earlier deferral recorded at "+
+                prior["prior_deferral"]["recorded"]+". Review the latest revision; whether it materially changes the decision is unknown.")
+        def exact_visible_notice():
+            root=doc()
+            if root is not None:
+                for node in ui.nodes(root):
+                    if node.getRoleName() not in {"status bar","paragraph","static","text","label"} or not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    if ui.label(node)==notice:
+                        return True
+                    try:
+                        if ui.value(node).strip()==notice:
+                            return True
+                    except Unsupported:
+                        pass
+            return None
+        ui.wait(process,exact_visible_notice,"Home omitted earlier exact deferral or unknown materiality.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"The new correction was still deferred.")
+        ui.activate(process,window,keyboard,"Review in Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "The changed correction did not return to the exact Product review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after reawakened correction returned an error.")
+    if (deferrals_path.read_bytes()!=old_deferrals or approval_db.read_bytes()!=extended_bytes[0]
+            or (workspace/"drafts-v1.sqlite3").read_bytes()!=extended_bytes[1]
+            or (workspace/"evidence-v1.sqlite3").read_bytes()!=new_evidence_bytes):
+        raise Failed("A read of the later correction changed the earlier deferral or approval/draft.")
+    print("PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS",flush=True)
+    # Actual owner observation intake: separate explicit observation receipts,
+    # same cause and exact attached revision; distinct blocking question.
+    def owner_observation(send,command):
+        prepared=send("attention_observations",{"action":"preview","command":command})
+        if prepared.get("state")!="observation_preview" or not prepared.get("quotes"):
+            raise Failed("Owner observation preview did not resolve its exact attached evidence.")
+        stored=send("attention_observations",{"action":"commit","command":command,
+            "choice":"record_owner_observation","token":prepared["token"],"attempt":uuid4().hex})
+        if stored.get("state")!="recorded":
+            raise Failed("Explicit owner observation was not recorded.")
+        return prepared,stored
+    with owner(workspace,runtime) as send:
+        policy=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations excluded.\r\n").decode("ascii"),"replaces":None})["reference"]
+        blocker=send("add_evidence",{"caption":"Owner billing.md",
+            "bytes":b64encode(b"Billing unresolved.\r\n").decode("ascii"),"replaces":None})["reference"]
+        observations=[]
+        for _ in range(3):
+            _,row_ob=owner_observation(send,{"kind":"observe","reference":policy,"question":"Review earlier invitations","category":"question"})
+            observations.append(row_ob["receipt"])
+        if len(set(observations))!=3:
+            raise Failed("The owner observation journal did not record three distinct receipts.")
+        owner_observation(send,{"kind":"observe","reference":blocker,"question":"Resolve billing blocker","category":"blocker"})
+        grouped=send("attention_observations",{"action":"read"})
+        items=grouped["groups"]
+        if len(items)!=2 or items[0]["observations"]!=3 or items[1]["category"]!="blocker" or grouped.get("coverage")!="not_checked":
+            raise Failed("Owner evidence intake did not group three observations and a distinct blocker.")
+        cause=items[0]["cause"]
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("Review earlier invitations",{"heading"}),"Ordinary grouped invitation question missing.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Distinct blocking question missing.")
+        require_text("Blocker reported by owner (effects unverified).")
+        ui.activate(process,window,keyboard,"Defer: Review earlier invitations")
+        ui.fill(process,window,keyboard,"Deferral reason","Wait for owner policy review",
+            authorized_values={"Deferral reason":"Wait for owner policy review"},required=True)
+        ui.activate(process,window,keyboard,"Preview owner action")
+        ui.wait(process,lambda:text_node("Exact evidence for review",{"heading"}),"The deferral did not show exact evidence.")
+        ui.activate(process,window,keyboard,"Confirm owner action")
+        ui.wait(process,lambda:ui.has_status(window,"Owner observation recorded."),"Owner deferral was not confirmed.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after grouped owner deferral failed.")
+    with owner(workspace,runtime) as send:
+        deferred=send("attention_observations",{"action":"read"})["groups"][0]
+        if not deferred.get("deferred") or deferred.get("observations")!=3:
+            raise Failed("Grouped deferral did not survive restart.")
+        fmt=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations excluded.\n").decode("ascii"),"replaces":policy})["reference"]
+        preview,_=owner_observation(send,{"kind":"classify","cause":cause,"reference":fmt,
+            "question":"Review earlier invitations","classification":"formatting","reason":"Line endings only"})
+        if [quote["text"] for quote in preview["quotes"]]!=["Earlier invitations excluded.\r\n","Earlier invitations excluded.\n"]:
+            raise Failed("Formatting review did not show exact old and new passages.")
+        formatted=send("attention_observations",{"action":"read"})["groups"][0]
+        if not formatted["deferred"] or formatted["generation"]!=deferred["generation"]:
+            raise Failed("Owner-marked formatting incorrectly reopened a question.")
+        mat=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations included.\n").decode("ascii"),"replaces":fmt})["reference"]
+        preview,_=owner_observation(send,{"kind":"classify","cause":cause,"reference":mat,
+            "question":"Review changed earlier invitation exception","classification":"material","reason":"Earlier invitations now included"})
+        if [quote["text"] for quote in preview["quotes"]]!=["Earlier invitations excluded.\n","Earlier invitations included.\n"]:
+            raise Failed("Material review did not show exact old and new passages.")
+        reopened=send("attention_observations",{"action":"read"})["groups"]
+        if (len(reopened)!=2 or reopened[0]["deferred"] or reopened[0]["generation"]!=deferred["generation"]+1
+                or reopened[0]["earlier_deferral"]!=deferred["earlier_deferral"] or reopened[1]!=items[1]):
+            raise Failed("Material review did not preserve one reawakened question and its prior deferral.")
+    observation_path=workspace/"owner-attention-observations-v1.sqlite3"
+    observation_bytes=observation_path.read_bytes()
+    witness_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("Review changed earlier invitation exception",{"heading"}),"One materially reviewed question did not reopen.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Unrelated blocker was lost.")
+        require_text("Returned after owner-reviewed material change.")
+        require_text("Earlier deferral: Wait for owner policy review · "+deferred["earlier_deferral"]["recorded"])
+        if text_node("Review earlier invitations",{"heading"}) is not None:
+            raise Failed("The previous question was duplicated.")
+        ui.activate(process,window,keyboard,"Inspect evidence: Review changed earlier invitation exception")
+        ui.wait(process,lambda:text_node("Exact evidence for review",{"heading"}),"The ordinary evidence access was unavailable.")
+        for text in ("Earlier invitations excluded.","Earlier invitations included."):
+            def visible_quote():
+                root=doc()
+                return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                             and quote_words(node)==text),None) if root else None
+            ui.wait(process,visible_quote,"An exact reviewed evidence passage was missing.")
+        ui.activate(process,window,keyboard,"Close owner review")
+        def returned_group():
+            node=ui.button(window,"Inspect evidence: Review changed earlier invitation exception",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,returned_group,"Closing grouped evidence lost its exact keyboard opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after group reentry failed.")
+    if observation_path.read_bytes()!=observation_bytes or tuple(path.read_bytes() for path in history_paths)!=witness_bytes:
+        raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
+    print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
+
 
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)

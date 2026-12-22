@@ -17,7 +17,7 @@ const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
 const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
-const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
+const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
 const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
@@ -30,6 +30,7 @@ from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
 from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
+from engine.python.attention_observations import action as observations
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
@@ -55,6 +56,8 @@ elif operation == 'change_retained_test_bytes':
             'UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?',
             (data['bytes'].encode('ascii'),data['product'],data['reference'].removesuffix('#text'))
         ).rowcount
+elif operation == 'attention_observations':
+    result=observations(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_current_correction_deferral','defer_current_correction'):
     result = correction_deferral(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
 elif operation == 'read_attention' and data is None:
@@ -1908,11 +1911,67 @@ for line in sys.stdin:
       await coverageNav.getByRole('button',{name:'Product',exact:true}).click();
       await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
       await visible(page.getByText('This exact correction is deferred until it changes. The approved decision still needs review.',{exact:true}));
+      const priorDeferral=engine('read_current_correction_deferral',null);
+      const deferralPath=join(workspace,'correction-attention-v1.sqlite3');
+      const beforeDeferral=await readFile(deferralPath);
+      const newCorrection=engine('add_evidence',{caption:'Invitations.md',bytes:Buffer.from('Later linked review note.\r\n').toString('base64'),replaces:replacementLocator});
+      assert.equal(newCorrection.state,'added');
+      await coverageNav.getByRole('button',{name:'Product',exact:true}).click();
+      await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
+      const changedDeferral=engine('read_current_correction_deferral',null);
+      assert.equal(changedDeferral.earlier_deferral.receipt,priorDeferral.prior_deferral.receipt);
+      assert.notEqual(changedDeferral.event,priorDeferral.event);
+      assert.equal(changedDeferral.deferred,false);
+      assert.deepEqual(engine('read_current_correction_deferral',null),changedDeferral);
+      await visible(page.getByText('The linked correction no longer matches the earlier deferral recorded at '+changedDeferral.earlier_deferral.recorded+'. Review the latest revision; whether it materially changes the decision is unknown.',{exact:true}));
+      await visible(button('Defer this correction'));
+      assert.equal(actions.filter(row=>row.operation==='defer_current_correction').length,1);
+      assert.deepEqual(await readFile(deferralPath),beforeDeferral);
       await button('Review in Product').press('Enter');
       await visible(page.getByText('The selected case’s approved decision needs review.',{exact:true}));
       assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
     }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
+  }
+  if(process.argv.includes('--owner-observations')){
+    const policy=engine('add_evidence',{caption:'Owner invitations.md',bytes:Buffer.from('Prior invitations excluded.\r\n').toString('base64'),replaces:null});
+    const billing=engine('add_evidence',{caption:'Owner billing.md',bytes:Buffer.from('Billing uncertain.\r\n').toString('base64'),replaces:null});
+    await button('Home').press('Enter');
+    const section=page.getByRole('region',{name:'Owner evidence questions',exact:true});
+    const obButton=name=>section.getByRole('button',{name,exact:true});
+    const field=(name,v)=>section.getByRole('textbox',{name,exact:true}).fill(v);
+    async function confirm(){
+      await obButton('Preview owner action').press('Enter');
+      await visible(section.getByRole('heading',{name:'Exact evidence for review',exact:true}));
+      await obButton('Confirm owner action').press('Enter');
+      await visible(section.getByText('Owner observation recorded.',{exact:true}));
+    }
+    for(const [reference,question] of [[policy.reference,'Review prior invitations'],[policy.reference,'Review prior invitations'],[policy.reference,'Review prior invitations'],[billing.reference,'Resolve billing']]){
+      await obButton('Record evidence observation').press('Enter');
+      await field('Exact evidence reference',reference);await field('Evidence question',question);if(reference===billing.reference)await section.getByRole('combobox',{name:'Observation category',exact:true}).selectOption('blocker');await confirm();
+    }
+    await visible(section.getByText('2 questions for review',{exact:true}));
+    await visible(section.getByText('3 recorded observations',{exact:true}));
+    await visible(section.getByText('Blocker reported by owner (effects unverified).',{exact:true}));
+    await obButton('Defer: Review prior invitations').press('Enter');
+    await field('Deferral reason','Wait for policy review');await confirm();
+    await visible(section.getByText('1 questions for review',{exact:true}));
+    const fmt=engine('add_evidence',{caption:'Owner invitations.md',bytes:Buffer.from('Prior invitations excluded.\n').toString('base64'),replaces:policy.reference});
+    await obButton('Review linked revision: Review prior invitations').press('Enter');await field('Exact replacement reference',fmt.reference);
+    await field('Owner reason','Line endings only');await section.getByRole('combobox',{name:'Change classification',exact:true}).selectOption('formatting');await confirm();
+    await visible(section.getByText('1 questions for review',{exact:true}));
+    const mat=engine('add_evidence',{caption:'Owner invitations.md',bytes:Buffer.from('Prior invitations included.\n').toString('base64'),replaces:fmt.reference});
+    await obButton('Review linked revision: Review prior invitations').press('Enter');await field('Exact replacement reference',mat.reference);
+    await field('Owner reason','Earlier invites now included');await field('Question after review','Review changed exception');await section.getByRole('combobox',{name:'Change classification',exact:true}).selectOption('material');await confirm();
+    await button('Product').press('Enter');await button('Home').press('Enter');
+    await visible(section.getByText('2 questions for review',{exact:true}));
+    await visible(section.getByText('Returned after owner-reviewed material change.',{exact:true}));
+    await obButton('Inspect evidence: Review changed exception').press('Enter');
+    await visible(section.getByRole('heading',{name:'Exact evidence for review',exact:true}));
+    assert.deepEqual(await section.locator('pre').allTextContents(),['Prior invitations excluded.\n','Prior invitations included.\n']);
+    await obButton('Close owner review').press('Enter');
+    assert.equal(await obButton('Inspect evidence: Review changed exception').evaluate(el=>el===document.activeElement),true);
+    console.log('Ordinary owner observation groups: 3 distinct receipts, 2 groups, explicit formatting and material reviews, earlier deferral reopened; exact old/new evidence.');
   }
   if(legacyInspection){
     const before=engine('read_draft',null).record,archiveBytes=await readFile(archivePath);

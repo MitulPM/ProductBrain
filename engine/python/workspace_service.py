@@ -33,6 +33,7 @@ if __package__:
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff, read_other_saved_cases
     from .local_attention import read_local_attention
+    from .attention_observations import action as attention_observations
     from .local_correction_deferral import action as correction_deferral
     from .local_implementation_packet import preview_implementation_packet
     from .local_pasted_proposal import owner_proposal_action
@@ -71,6 +72,7 @@ else:
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff, read_other_saved_cases
     from local_attention import read_local_attention
+    from attention_observations import action as attention_observations
     from local_correction_deferral import action as correction_deferral
     from local_implementation_packet import preview_implementation_packet
     from local_pasted_proposal import owner_proposal_action
@@ -274,6 +276,8 @@ def run(stream=None, report=None):
                         return agent_reply_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
                     if name in {"read_current_correction_deferral", "defer_current_correction"}:
                         return correction_deferral(approvals,name,payload)
+                    if name == "attention_observations":
+                        return attention_observations(approvals,payload)
                     if name == "read_attention":
                         return read_local_attention(workspace_root,approvals) if payload is None else {"state":"unavailable"}
                     if name == "private_alternatives_fixture":

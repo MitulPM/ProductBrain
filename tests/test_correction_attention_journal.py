@@ -106,12 +106,22 @@ class CorrectionAttentionTests(TestCase):
                 self.assertEqual(journal.read(fresh,request),{"state":"review_needed","coverage":"not_checked","correction":"unknown"})
                 with db: db.execute("UPDATE correction_deferrals SET receipt=? WHERE attempt=?",(row,"b"*32))
                 self.assertEqual({p:p.read_bytes() for p in stable},stable)
-                # A chained correction is not supported by the current
-                # correction resolver. It must not hide the generic review.
+                # A unique explicit later correction does not inherit the
+                # earlier exact deferral, and does not infer materiality.
                 with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as evidence:
-                    EvidenceStore(evidence).ingest(product,"Invitations.md",b"Second changed policy.\n",revised)
-                self.assertEqual(journal.read(fresh,request),{"state":"review_needed","coverage":"not_checked","correction":"unknown"})
+                    newest=EvidenceStore(evidence).ingest(product,"Invitations.md",b"Second changed policy.\n",revised)
+                changed=journal.read(fresh,request)
+                self.assertEqual(changed["correction"],"linked_source_correction")
+                self.assertFalse(changed["deferred"])
+                self.assertNotEqual(changed["event"],view["event"])
+                self.assertEqual(changed["change"],"different_linked_revision_or_approval")
+                self.assertEqual(changed["earlier_deferral"]["receipt"],row)
+                self.assertEqual(journal.read(fresh,request),changed)
                 self.assertEqual(journal.defer(fresh,request,later),{"state":"review_again"})
+                self.assertEqual(fresh.correction_context(product,case_id,saved["draft"],"2026-12-20T18:00:00.000000Z")["replacement"]["reference"],newest)
+                with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as evidence:
+                    EvidenceStore(evidence).ingest(product,"Invitations.md",b"Competing successor.\n",revised)
+                self.assertEqual(journal.read(fresh,request),{"state":"review_needed","coverage":"not_checked","correction":"unknown"})
                 self.assertEqual(db.execute("SELECT count(*) FROM correction_deferrals").fetchone(),(2,))
                 self.assertEqual({p:p.read_bytes() for p in stable if p.name!="evidence-v1.sqlite3"},
                                  {p:b for p,b in stable.items() if p.name!="evidence-v1.sqlite3"})
