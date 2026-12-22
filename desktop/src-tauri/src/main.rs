@@ -193,10 +193,15 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                       const refBox = () => library.querySelector('.evidence-reader input[placeholder="version#text"]');
                       await need('reader', refBox);
                       const fileInput = await need('reader', () => library.querySelector('.evidence-reader input[type=file]'));
-                      const prior = [...library.querySelectorAll('.evidence-reader label')]
-                        .find(el => el.textContent.startsWith('Previous citation'))?.querySelector('input');
-                      if (!prior) throw Error('Missing provenance inputs.');
-                      fileInput.closest('details').open = true;
+                      const attachDetails = fileInput.closest('details');
+                      const priorLabel = [...library.querySelectorAll('.evidence-reader label')]
+                        .filter(el => el.textContent.trim() === 'Previous citation, only if this is a revision');
+                      const prior = priorLabel.length === 1 ? priorLabel[0].control : null;
+                      if (!(prior instanceof HTMLInputElement) || !attachDetails?.contains(prior)
+                        || prior.id !== priorLabel[0].htmlFor || prior.getAttribute('aria-labelledby') !== priorLabel[0].id)
+                        throw Error('Missing exact associated provenance input.');
+                      attachDetails.open = true;
+                      await need('reader', () => rendered(prior));
                       async function attach(phase,text) {
                         step = phase;
                         const batch = new DataTransfer();
