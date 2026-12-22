@@ -2298,12 +2298,112 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,sibling_focus,"Closing sibling comparison lost its keyboard opener.")
         if text_node("Unreviewed editor",{"heading"}) is not None:
             raise Failed("Closed sibling comparison retained old content.")
+        ui.activate(process,window,keyboard,"Explore private alternatives")
+        ui.wait(process,lambda:ui.field(window,"Modeled action"),"Ordinary private model did not load accepted basis.")
+        values={"Modeled action":"comment","Modeled object":"document","Modeled actor":"guest",
+                "Modeled cohort key":"new-guests","Modeled overlapping cohort key":"enterprise",
+                "Protected actor for "+second_protection:"paid-editor",
+                "Alternative A modeled outcome":"Guest may add feedback without adding a paid seat.",
+                "Alternative B modeled outcome":next_case["outcome"]}
+        for label,value in values.items():
+            ui.fill(process,window,keyboard,label,value,authorized_values=values,required=True)
+        check_label="I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval."
+        def check_named(label):
+            return next((node for node in ui.nodes(doc()) if ui.label(node)==label and
+                         node.getRoleName() in {"check box","checkbox"}),None)
+        check=ui.tab_to(process,window,keyboard,lambda:check_named(check_label),check_label,required=True)
+        keyboard.key("space")
+        def checked(label,expected):
+            node=check_named(label)
+            if node is not None:
+                node.clearCache()
+                return node if node==expected and ui.has(node,api.STATE_CHECKED) else None
+        ui.wait(process,lambda:checked(check_label,check),"Owner mapping confirmation did not become checked.")
+        ui.activate(process,window,keyboard,"Load private model")
+        ui.fill(process,window,keyboard,"Variant name","A",authorized_values={"Variant name":"A"},required=True)
+        ui.fill(process,window,keyboard,"Expiry (Unix seconds; optional)","1800000000",
+                authorized_values={"Expiry (Unix seconds; optional)":"1800000000"},required=True)
+        exclude_label="Exclude overlapping modeled cohort from variant"
+        exclude=ui.tab_to(process,window,keyboard,lambda:check_named(exclude_label),exclude_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(exclude_label,exclude),"Explicit enterprise exclusion not checked.")
+        ui.activate(process,window,keyboard,"Save private variant")
+        ui.wait(process,lambda:node if (node:=ui.field(window,"Variant name")) is not None and ui.value(node)=="" else None,
+                "First private variant did not save.")
+        ui.fill(process,window,keyboard,"Variant name","B",authorized_values={"Variant name":"B"},required=True)
+        select_item("Modeled outcome",1)
+        ui.activate(process,window,keyboard,"Save private variant")
+        ui.wait(process,lambda:node if (node:=ui.field(window,"Variant name")) is not None and ui.value(node)=="" else None,
+                "Second private variant did not save.")
+        select_item("First variant",1)
+        select_item("Second variant",2)
+        ui.fill(process,window,keyboard,"Evaluation time (Unix seconds)","1799999999",
+                authorized_values={"Evaluation time (Unix seconds)":"1799999999"},required=True)
+        ui.activate(process,window,keyboard,"Compare variants")
+        require_text("Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.")
+        require_text("protection-0")
+        require_text("unknown-cohort")
+        require_text("secondary-cohort")
+        require_text("First variant exclusions: enterprise · Second variant exclusions: enterprise")
+        selected_label="Select "+scope["case_id"]+" for draft preview"
+        selected=ui.tab_to(process,window,keyboard,lambda:check_named(selected_label),selected_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(selected_label,selected),"Exact selected preview row not checked.")
+        ui.activate(process,window,keyboard,"Preview selected changes")
+        require_text("Draft preview only: "+scope["case_id"]+" → Guest may add feedback without adding a paid seat.")
+        matrix_label="Fixed matrix layout"
+        matrix=ui.tab_to(process,window,keyboard,lambda:check_named(matrix_label),matrix_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(matrix_label,matrix),"Fixed comparison did not become checked.")
+        ui.wait(process,lambda:next((node for node in ui.nodes(doc()) if node.getRoleName()=="table"),None),
+                "Fixed comparison did not expose a semantic table.")
+        eval_label="Evaluation time (Unix seconds)"
+        eval_field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,eval_label),eval_label,required=True)
+        if ui.value(eval_field)!="1799999999":
+            raise Failed("Comparison did not preserve prior explicit modeled time.")
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,eval_label,"1800000000",authorized_values={eval_label:"1800000000"},required=True)
+        ui.activate(process,window,keyboard,"Compare variants")
+        require_text("Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.")
+        if ui.button(window,"Preview selected changes",enabled=True) is not None or check_named(selected_label) is not None:
+            raise Failed("Expired variant retained a selectable changed row.")
+        ui.activate(process,window,keyboard,"Prepare private local copy of first variant")
+        copied=ui.wait(process,lambda:ui.field(window,"Local copy only"),"Explicit private variant copy did not appear.")
+        lifted=json.loads(ui.value(copied))
+        if (lifted.get("format")!="productbrain-private-variant-v1" or lifted.get("edit",{}).get("label")!="A"
+                or lifted["edit"].get("excludes")!=["enterprise"] or lifted["edit"].get("expires_at")!=1800000000):
+            raise Failed("Local copy was not the exact selected private variant.")
+        ui.activate(process,window,keyboard,"Discard only first variant")
+        ui.wait(process,lambda:ui.has_status(window,"First variant discarded. Other variants and approved decision remain."),
+                "Explicit discard of first variant was not recorded.")
         keyboard.key("Escape")
         ui.wait(process,lambda:ui.button(window,"Compare with approved baseline",enabled=True),"Product Diff did not return to review.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after sibling comparison failed.")
     with owner(workspace,runtime) as send:
+        what_if_request={"scope":{k:v for k,v in sibling_query.items() if k!="baseline_receipt"},
+            "baseline_receipt":second["receipt"],"mapping":{
+            "action":"comment","object":"document","actor":"guest","cohort":"new-guests","secondary_cohort":"enterprise","extent":"single",
+            "condition":next_case["condition"],"outcome":next_case["outcome"],
+            "controls":[{"actor":"paid-editor","text":second_protection}],"exclusions":[],
+            "options":[{"outcome":"Guest may add feedback without adding a paid seat.","effects":[]},
+                       {"outcome":next_case["outcome"],"effects":[]}],"confirmed":True}}
+        saved_mapping=send("local_what_if",{k:v for k,v in {**what_if_request,"action":"basis"}.items() if k!="mapping"})
+        if saved_mapping.get("remembered")!=what_if_request["mapping"]:
+            raise Failed("Cold model mapping did not recover exact owner inputs.")
+        variants=send("local_what_if",{**what_if_request,"action":"model"})
+        if (variants.get("state")!="model_ready" or len(variants["variants"])!=1
+                or variants["variants"][0]["edit"]["label"]!="B"
+                or variants["digest"]!=lifted.get("base_digest") or variants["variants"][0]["id"]==lifted.get("variant")):
+            raise Failed("Cold owner did not retain only the second private variant.")
+        surviving=send("local_what_if",{**what_if_request,"action":"simulate","variant":variants["variants"][0]["id"],"at":1800000000})
+        if (surviving.get("state")!="simulated" or not any(r["state"]=="protected" and r["outcome"]==second_protection for r in surviving["cases"])
+                or not any(r["state"]=="unknown" for r in surviving["cases"])):
+            raise Failed("Cold simulation lost exact protection or unknown cohort.")
+        if send("local_what_if",{**what_if_request,"baseline_receipt":visible,"action":"model"})!={"state":"unavailable"}:
+            raise Failed("Ordinary model accepted a stale baseline.")
         if (send("read_draft",None)["record"]!=extended
                 or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
                 or send("read_other_saved_cases",sibling_query)!=comparison):
@@ -2311,6 +2411,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS",flush=True)
 
     # Independent new same-approval correction chain after the history proof.
     # Both additions enter through the packaged owner on disposable evidence.

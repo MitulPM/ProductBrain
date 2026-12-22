@@ -158,7 +158,7 @@ if [[ "$first_attach" == 1 ]]; then
   gui_timeout=$((gui_timeout + 150))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 515))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 635))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -220,6 +220,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"

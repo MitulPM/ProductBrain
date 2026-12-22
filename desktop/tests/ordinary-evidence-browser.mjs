@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
-const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -67,6 +67,9 @@ elif operation == 'read_attention' and data is None:
     result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation == 'local_what_if':
+    from engine.python.local_what_if import action as what_if
+    result=what_if(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation=='read_other_saved_cases':
@@ -2028,6 +2031,73 @@ for line in sys.stdin:
       await visible(diff.getByText('No verified matching approval. Effects unknown.',{exact:true}));
       await button('Hide other saved cases').press('Enter');
       assert.deepEqual(engine('read_draft',null).record,beforeCases);
+    }
+    if(process.argv.includes('--ordinary-what-if')){
+      const original=await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
+      await button('Explore private alternatives').click();
+      const lab=page.getByRole('region',{name:'Private what-if model'});
+      for(const [name,value] of Object.entries({'Modeled action':'comment','Modeled object':'document','Modeled actor':'guest','Modeled cohort key':'new-guests','Modeled overlapping cohort key':'enterprise','Protected actor for Existing paid editors keep access.':'paid-editor','Alternative A modeled outcome':'Guests may comment and react without a paid editor seat.','Alternative B modeled outcome':'Guest comments without a paid editor seat.'})){
+        await lab.getByRole('textbox',{name,exact:true}).fill(value);
+      }
+      await lab.getByRole('checkbox',{name:'I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval.'}).check();
+      await lab.getByRole('button',{name:'Load private model'}).click();
+      await lab.getByRole('textbox',{name:'Variant name'}).fill('A');
+      await lab.getByRole('textbox',{name:'Expiry (Unix seconds; optional)'}).fill('1800000000');
+      await lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant'}).check();
+      await lab.getByRole('button',{name:'Save private variant'}).click();
+      await lab.getByRole('combobox',{name:'First variant'}).selectOption({label:'A'});
+      await lab.getByRole('textbox',{name:'Variant name'}).fill('B');
+      await lab.getByRole('combobox',{name:'Modeled outcome'}).selectOption('B');
+      await lab.getByRole('button',{name:'Save private variant'}).click();
+      await lab.getByRole('combobox',{name:'Second variant'}).selectOption({label:'B'});
+      await lab.getByRole('textbox',{name:'Evaluation time (Unix seconds)'}).fill('1799999999');
+      await lab.getByRole('button',{name:'Compare variants'}).click();
+      await visible(lab.getByText('Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.'));
+      const cmp=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='compare').answer;
+      assert.equal(cmp.first.cases.find(row=>row.id==='protection-0').state,'protected');
+      assert.equal(cmp.first.cases.find(row=>row.id==='unknown-cohort').state,'unknown');
+      assert.equal(cmp.first.cases.find(row=>row.id==='secondary-cohort').reason,'excluded');
+      assert.deepEqual(cmp.first.edit.excludes,['enterprise']);
+      const normal=await lab.locator('ul').innerText();
+      await lab.getByRole('checkbox',{name:'Fixed matrix layout'}).check();
+      const matrix=lab.getByRole('table');await visible(matrix);
+      const fixedText=await matrix.innerText();
+      for(const row of cmp.first.cases)for(const value of [row.id,row.baseline??'Unknown',...row.evidence]){
+        assert(normal.includes(value));assert(fixedText.includes(value));
+      }
+      await lab.getByRole('checkbox',{name:/Select .* for draft preview/}).check();
+      await lab.getByRole('button',{name:'Preview selected changes'}).click();
+      await visible(lab.getByText(/Draft preview only:/));
+      await lab.getByRole('textbox',{name:'Evaluation time (Unix seconds)'}).fill('1800000000');
+      await lab.getByRole('button',{name:'Compare variants'}).click();
+      await visible(lab.getByText(/unchanged · Guest comments without a paid editor seat. · expired/).first());
+      await lab.getByRole('button',{name:'Prepare private local copy of first variant'}).click();
+      const copy=lab.getByRole('textbox',{name:'Local copy only'});await visible(copy);
+      const portable=JSON.parse(await copy.inputValue());
+      assert.equal(portable.variant,cmp.first.variant);assert.equal(portable.base_digest,cmp.first.base_digest);
+      assert.deepEqual(portable.edit,cmp.first.edit);assert.notEqual(portable.variant,cmp.second.variant);
+      await lab.getByRole('button',{name:'Discard only first variant'}).click();
+      await visible(lab.getByText('First variant discarded. Other variants and approved decision remain.'));
+      assert.equal(await lab.getByRole('combobox',{name:'Second variant'}).inputValue(),cmp.second.variant);
+      const last=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='model');
+      assert.deepEqual(last.answer.variants.map(row=>row.id),[cmp.second.variant]);
+      const {mapping:rememberedMapping,...basisRequest}=last.value;
+      const remembered=engine('local_what_if',{...basisRequest,action:'basis'});
+      assert.deepEqual(remembered.remembered,last.value.mapping);
+      assert.equal(engine('local_what_if',{...basisRequest,baseline_receipt:'0'.repeat(32),action:'basis'}).state,'unavailable');
+      await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='First variant');
+      await page.keyboard.press('Escape');
+      await button('Compare with approved baseline').click();
+      await button('Explore private alternatives').click();
+      await visible(lab.getByRole('textbox',{name:'Modeled action'}));
+      assert.equal(await lab.getByRole('textbox',{name:'Modeled overlapping cohort key'}).inputValue(),'enterprise');
+      assert.equal(await lab.getByRole('checkbox',{name:/I explicitly mapped/}).isChecked(),false);
+      await lab.getByRole('checkbox',{name:/I explicitly mapped/}).check();
+      await lab.getByRole('button',{name:'Load private model'}).click();
+      await lab.getByRole('combobox',{name:'First variant'}).selectOption({label:'B'});
+      assert.equal(await lab.getByRole('combobox',{name:'First variant'}).inputValue(),cmp.second.variant);
+      assert.deepEqual(await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name)))),original);
+      console.log('Ordinary owner-authored what-if: private alternatives, selected preview, expiry, protected/unknown, local export and discard, cold subprocess persistent B; original DB bytes unchanged.');
     }
     const previewPacket=button('Preview approved implementation packet');
     await previewPacket.press('Enter');

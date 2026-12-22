@@ -828,7 +828,7 @@ enum DraftOperation {
     ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     ReadLocalConnector, AuthorizeLocalConnector, QueueLocalConnector, RunLocalConnector, RevokeLocalConnector,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
@@ -980,6 +980,7 @@ fn draft_request(
         DraftOperation::DeferCurrentCorrection => "defer_current_correction",
         DraftOperation::AttentionFixture => "attention_fixture",
         DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
+        DraftOperation::LocalWhatIf => "local_what_if",
         DraftOperation::ExplorerFixture => "explorer_fixture",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",

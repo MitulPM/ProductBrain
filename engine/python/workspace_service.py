@@ -25,6 +25,7 @@ if __package__:
     from .investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from .material_review_fixture import action as material_review_fixture
     from .attention_fixture import replay as attention_fixture
+    from .local_what_if import action as local_what_if
     from .private_alternatives_fixture import action as private_alternatives_fixture
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -65,6 +66,7 @@ else:
     from investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from material_review_fixture import action as material_review_fixture
     from attention_fixture import replay as attention_fixture
+    from local_what_if import action as local_what_if
     from private_alternatives_fixture import action as private_alternatives_fixture
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -284,6 +286,8 @@ def run(stream=None, report=None):
                         return attention_observations(approvals,payload)
                     if name == "read_attention":
                         return read_local_attention(workspace_root,approvals) if payload is None else {"state":"unavailable"}
+                    if name == "local_what_if":
+                        return local_what_if(approvals, payload)
                     if name == "private_alternatives_fixture":
                         return private_alternatives_fixture(workspace_root, payload) if is_fixture else {"state":"unavailable"}
                     if name == "attention_fixture":
