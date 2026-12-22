@@ -32,10 +32,13 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
   const [run,setRun]=useState<Run|'pending'|'unavailable'>('pending');
   const [candidates,setCandidates]=useState<Run[]>([]);
   const [selection,setSelection]=useState('');
+  const [brief,setBrief]=useState<'billing'|'comment'>();
+  const [briefPending,setBriefPending]=useState(false);
+  const briefEpoch=useRef(0);
   const [compared,setCompared]=useState<{run:Run;assertion:string}>();
   const [compareState,setCompareState]=useState<'idle'|'pending'|'unavailable'>('idle');
   const compareEpoch=useRef(0);
-  useEffect(()=>()=>{compareEpoch.current++;},[scope,source]);
+  useEffect(()=>()=>{compareEpoch.current++;briefEpoch.current++;},[scope,source]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   useEffect(()=>{
     let alive=true;
@@ -51,6 +54,22 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
   },[scope,source]);
   const choices=typeof run==='string'?[]:run.checks.flatMap(check=>comparisonChoices(run,candidates,check.id)
     .map(candidate=>({candidate,assertion:check.id,key:check.id+':'+candidate.receipt})));
+  async function previewBrief(assertion:'billing'|'comment'){
+    if(briefPending||typeof run==='string')return;
+    if(brief===assertion){setBrief(undefined);return;}
+    const failed=run.checks.find(check=>check.id===assertion&&check.status==='mismatch');
+    if(!failed||!failed.observations.length||failed.more_observations)return;
+    const epoch=++briefEpoch.current;
+    setBrief(undefined);setBriefPending(true);
+    try{
+      const fresh=await invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_build_verification_history',value:scope});
+      if(epoch!==briefEpoch.current)return;
+      const candidates=fresh?.state==='build_reports'&&current(fresh)?fresh.runs.filter(row=>row.run===run.run||row.receipt===run.receipt):[];
+      if(candidates.length===1&&JSON.stringify(candidates[0])===JSON.stringify(run))setBrief(assertion);
+      else{setRun('unavailable');setCandidates([]);}
+    }catch{if(epoch===briefEpoch.current){setRun('unavailable');setCandidates([]);}}
+    finally{if(epoch===briefEpoch.current)setBriefPending(false);}
+  }
   async function compare(){
     const choice=choices.find(row=>row.key===selection);
     if(!choice||typeof run==='string'||compareState==='pending')return;
@@ -77,6 +96,31 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
         <p>Expected {display(check.expected)} · Observed {[...new Set(check.observations.map(row=>display(row.value)))].join(', ')}</p>
         <p>{check.id==='billing'?'Check why this build changed the paid-seat count. Confirm billing independently on the replacement build.':
           'Check whether the comment survives reopening. Confirm persistence independently on the replacement build.'}</p>
+        <details><summary>Prior proof for {FEEDBACK[check.id]}</summary>
+          <ul>{check.observations.map((observation,i)=><li key={i}>
+            {display(observation.value)} · <time dateTime={new Date(observation.observed_at).toISOString()}>{new Date(observation.observed_at).toISOString()}</time> · Source <code>{observation.source}</code>
+          </li>)}</ul>
+          {check.more_observations&&<p>Additional observations exist; this view cannot prepare a complete repair brief.</p>}
+        </details>
+        <button type="button" className="quiet" disabled={!check.observations.length||check.more_observations} aria-disabled={briefPending||undefined}
+          aria-expanded={brief===check.id}
+          onClick={()=>void previewBrief(check.id)}>{brief===check.id?'Hide':'Preview'} repair brief for {FEEDBACK[check.id]}</button>
+        {briefPending&&<p role="status">Rechecking the original receipt…</p>}
+        {brief===check.id&&<section aria-label={'Local repair brief for '+FEEDBACK[check.id]}>
+          <h6>Local repair brief · not sent</h6>
+          <p>Investigate {FEEDBACK[check.id].toLowerCase()} in the exact original build. The cause is not established.</p>
+          <dl>
+            <dt>Approved baseline receipt</dt><dd><code>{scope.baseline_receipt}</code></dd>
+            <dt>Reviewed checks receipt</dt><dd><code>{scope.check_receipt}</code></dd>
+            <dt>Original verification receipt</dt><dd><code>{run.receipt}</code></dd>
+            <dt>Original run and artifact</dt><dd><code>{run.run}</code> · <code>{run.artifact_digest}</code></dd>
+            <dt>Environment</dt><dd>{run.environment}</dd>
+            <dt>Expected invariant</dt><dd>{display(check.expected)} {check.unit}</dd>
+            <dt>Independent prior proof</dt>{check.observations.map((observation,i)=><dd key={i}>{display(observation.value)} · {new Date(observation.observed_at).toISOString()} · Source <code>{observation.source}</code></dd>)}
+            <dt>Other reviewed invariant to preserve</dt>{run.checks.filter(other=>other.id!==check.id).map(other=><dd key={other.id}>{FEEDBACK[other.id]} · Expected {display(other.expected)} · {LABEL[other.status]}</dd>)}
+          </dl>
+          <p>Confirm both invariants independently on an explicitly reviewed new build. No replacement, investigation resolution or build chronology is established here.</p>
+        </section>}
       </div>)}
       <p>The cause is unknown. A replacement result won’t change this original record.</p>
       {choices.length>0&&<form onSubmit={event=>{event.preventDefault();void compare();}}>
