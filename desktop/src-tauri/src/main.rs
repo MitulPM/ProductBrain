@@ -825,6 +825,9 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
+    ReadLegacyArchiveRecord, CloseLegacyArchive,
+    #[serde(skip_deserializing)]
+    SelectLegacyArchive,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
@@ -940,6 +943,9 @@ fn draft_request(
     getrandom::fill(&mut random).map_err(|_| OFFLINE)?;
     let nonce = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let op = match operation {
+        DraftOperation::SelectLegacyArchive => "select_legacy_archive",
+        DraftOperation::ReadLegacyArchiveRecord => "read_legacy_archive_record",
+        DraftOperation::CloseLegacyArchive => "close_legacy_archive",
         DraftOperation::ReadDraft => "read_draft",
         DraftOperation::PrepareBuildChecks => "prepare_build_checks",
         DraftOperation::ApproveBuildChecks => "approve_build_checks",
@@ -1700,6 +1706,29 @@ async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, St
         draft_request(&app, DraftOperation::DiscoverPreview, Some(serde_json::json!({"path":path})))
             .map_err(String::from)
     }).await.map_err(|_| "Could not preview the folder.".to_string())?
+}
+
+#[tauri::command]
+async fn choose_legacy_archive(app: AppHandle) -> Result<serde_json::Value, String> {
+    let (send, receive) = mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let dialog = gtk::FileChooserNative::new(
+            Some("Choose a sealed ProductBrain backup"), None::<&gtk::Window>,
+            gtk::FileChooserAction::Open, Some("Inspect read-only"), Some("Cancel")
+        );
+        dialog.set_local_only(true);
+        dialog.set_select_multiple(false);
+        let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+        let _ = send.send(chosen);
+    }).map_err(|_| "Could not open the backup picker.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = receive.recv().map_err(|_| "The backup picker closed.".to_string())?;
+        let value = chosen.as_ref().and_then(|path| path.to_str())
+            .map(|path| serde_json::json!({"path":path}));
+        // Cancellation also revokes any earlier selection. The renderer can
+        // never supply a path through edit_draft.
+        draft_request(&app, DraftOperation::SelectLegacyArchive, value).map_err(String::from)
+    }).await.map_err(|_| "Could not inspect the backup.".to_string())?
 }
 
 fn draft_fixture_enabled(app: &AppHandle) -> bool {
@@ -2502,7 +2531,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

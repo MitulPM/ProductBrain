@@ -28,6 +28,7 @@ if __package__:
     from .private_alternatives_fixture import action as private_alternatives_fixture
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
+    from .legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff
@@ -64,6 +65,7 @@ else:
     from private_alternatives_fixture import action as private_alternatives_fixture
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
+    from legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff
@@ -229,12 +231,15 @@ def run(stream=None, report=None):
                     _publish_identity(workspace_fd, identity, desktop_key):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
+                legacy_archive = LegacyArchiveOwner()
                 discovery = Discovery(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
 
                 check_reviews=CheckReviewOwner(approvals)
 
                 def desktop_action(name, payload):
+                    if name in legacy_operations:
+                        return legacy_archive(name, payload)
                     if name in {"read_local_product_diff", "preview_diff_source_correction"}:
                         return read_local_product_diff(workspace_root, approvals, payload,
                             correction_preview=name == "preview_diff_source_correction")
