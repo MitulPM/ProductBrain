@@ -2301,6 +2301,12 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
             ui.wait(process,lambda:visible_content("Original archived receipt",receipt),"Exact archived receipt was not displayed.")
             ui.wait(process,lambda:ui.has_status(window,"Historical proposal receipt · not a current approval"),
                     "Historical receipt was not distinguished from current approval.")
+            ui.activate(process,window,keyboard,"Recheck copy integrity")
+            ui.wait(process,lambda:ui.has_status(window,"The same selected historical copy passed its integrity recheck. No restore was performed."),
+                    "Read-only integrity recheck did not pass.")
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Recheck did not restore historical heading.")
+            if visible_content("Original archived receipt",receipt) is not None:
+                raise Failed("Recheck retained earlier record preview.")
             # Replace the selected file with identical bytes but a new inode.
             replacement=fixture/"replacement"
             replacement.write_bytes(raw);replacement.chmod(0o600);replacement.replace(selected)
@@ -2309,6 +2315,13 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     "Replaced selected archive did not invalidate its token.")
             if visible_content("Original archived source text",text) is not None:
                 raise Failed("Replaced archive retained stale content.")
+            ui.activate(process,window,keyboard,"Recheck copy integrity")
+            ui.wait(process,lambda:ui.has_status(window,"Integrity recheck failed or the selection expired. Inspect the sealed copy again. Nothing was restored."),
+                    "Recheck of invalidated selection did not fail closed.")
+            ui.wait(process,lambda:focused(choose,{"push button"}),"Failed recheck did not restore launcher.")
+            if summary() is not None: raise Failed("Failed recheck retained stale summary.")
+            pick(choose)
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Fresh selection failed before replacement cancel.")
             pick("Inspect another backup",cancel=True)
             ui.wait(process,lambda:focused(choose,{"push button"}),"Replacement cancel did not restore exact launcher.")
             if summary() is not None: raise Failed("Cancel retained the prior archive.")

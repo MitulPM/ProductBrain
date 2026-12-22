@@ -171,7 +171,7 @@ for line in sys.stdin:
       cancelArchive=false;
       return archiveCall('select_legacy_archive',selection);
     }
-    if(legacyInspection&&command==='edit_draft'&&['read_legacy_archive_record','close_legacy_archive'].includes(args?.operation)){
+    if(legacyInspection&&command==='edit_draft'&&['read_legacy_archive_record','recheck_legacy_archive','close_legacy_archive'].includes(args?.operation)){
       assert.ok(!Object.hasOwn(args.value,'path'),'record operations must not allow a path');
       return archiveCall(args.operation,args.value);
     }
@@ -1843,6 +1843,13 @@ for line in sys.stdin:
     const receipt=page.getByLabel('Original archived receipt',{exact:true});
     await visible(receipt);
     assert.equal(await receipt.textContent(),'{"historical": true}');
+    await button('Recheck copy integrity').press('Enter');
+    await visible(page.getByText('The same selected historical copy passed its integrity recheck. No restore was performed.',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Historical backup · v0.0.1');
+    assert.equal(await receipt.count(),0);
+    await button('Receipts (1)').press('Enter');
+    await visible(receipt);
+
     await visible(page.getByText('Historical proposal receipt · not a current approval',{exact:true}));
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
@@ -1860,7 +1867,10 @@ for line in sys.stdin:
     await button('Sources (1)').press('Enter');
     await visible(page.getByText('This record could not be read. The backup may have changed or the selection may have expired. Inspect the copy again.',{exact:true}));
     assert.equal(await quote.count(),0);
-    await button('Close backup').press('Enter');
+    await button('Recheck copy integrity').press('Enter');
+    await visible(page.getByText('Integrity recheck failed or the selection expired. Inspect the sealed copy again. Nothing was restored.',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Inspect an older backup');
+    assert.equal(await heading.count(),0);
     await page.keyboard.press('Escape');
     assert.deepEqual(engine('read_draft',null).record,before);
     assert.deepEqual(await readFile(archivePath),archiveBytes);

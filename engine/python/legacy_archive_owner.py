@@ -9,7 +9,7 @@ if __package__:
 else:
     from legacy_archive import inspect_backup
 
-OPERATIONS = frozenset({"select_legacy_archive", "read_legacy_archive_record", "close_legacy_archive"})
+OPERATIONS = frozenset({"select_legacy_archive", "read_legacy_archive_record", "recheck_legacy_archive", "close_legacy_archive"})
 UNAVAILABLE = {"state": "unavailable"}
 # Below the desktop IPC frame limit, including worst-case JSON escaping.
 MAX_RESPONSE = 240_000
@@ -54,6 +54,19 @@ class LegacyArchiveOwner:
         if name == "close_legacy_archive" and value.keys() == {"selection"}:
             self._selection = None
             return {"state": "closed"}
+        if name == "recheck_legacy_archive":
+            if value.keys() != {"selection"}:
+                return UNAVAILABLE.copy()
+            archive, current_signature = inspect_backup(path, with_signature=True)
+            if archive["archive_sha256"] != digest or current_signature != signature:
+                self._selection = None
+                return UNAVAILABLE.copy()
+            # Rechecking does not extend expiry, return source data, or grant authority.
+            if monotonic() >= expiry:
+                self._selection = None
+                return UNAVAILABLE.copy()
+            return {"state": "historical_archive_rechecked", "selection": token,
+                    "archive_sha256": digest, "current_authority": "none"}
         if (name != "read_legacy_archive_record" or value.keys() != {"selection", "kind", "index"}
                 or value["kind"] not in ("source", "receipt") or type(value["index"]) is not int
                 or value["index"] < 0):

@@ -825,7 +825,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadLegacyArchiveRecord, CloseLegacyArchive,
+    ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
@@ -945,6 +945,7 @@ fn draft_request(
     let op = match operation {
         DraftOperation::SelectLegacyArchive => "select_legacy_archive",
         DraftOperation::ReadLegacyArchiveRecord => "read_legacy_archive_record",
+        DraftOperation::RecheckLegacyArchive => "recheck_legacy_archive",
         DraftOperation::CloseLegacyArchive => "close_legacy_archive",
         DraftOperation::ReadDraft => "read_draft",
         DraftOperation::PrepareBuildChecks => "prepare_build_checks",
