@@ -1891,6 +1891,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         previous=send("read_historical_decision",{**scope,"receipt":visible})
         if previous.get("state")!="historical_decision" or previous.get("outcome")!=row["outcome"]:
             raise Failed("The original recorded decision was unavailable before a separate approval.")
+        # The historical locator must match the earlier authoritative receipt,
+        # not just today's current source or a renderer-supplied reference.
+        old_claim=data["basis"]["pins"][0]
+        expected_pin={key:old_claim[key] for key in ("reference","source_id","start_line","end_line","digest")}
+        if (previous.get("citations")!=[expected_pin] or expected_pin["reference"]==reference
+                or expected_pin["digest"]!=sha256(raw).hexdigest()
+                or expected_pin["start_line"] is not None or expected_pin["end_line"] is not None):
+            raise Failed("The historical citation did not match the earlier approved exact pin.")
+        locator={k:expected_pin[k] for k in ("reference","start_line","end_line")}
+        old_source=send("read_evidence",{**locator,"include_prior":True})
+        if (old_source.get("state")!="passage"
+                or old_source["passage"].get("source_id")!=expected_pin["source_id"]
+                or old_source["passage"].get("reference")!=expected_pin["reference"]
+                or old_source["passage"].get("bytes")!=b64encode(raw).decode("ascii")):
+            raise Failed("Cold owner could not read the original exact historical source.")
+        try:
+            send("read_historical_decision",{**scope,"receipt":visible},authenticated=False)
+        except (LocalPeerError,ConnectionError):
+            pass
+        else:
+            raise Failed("Unauthenticated owner IPC returned a historical citation.")
         prepared=send("prepare_baseline",second_request)
         if prepared.get("state")!="review_required" or not prepared.get("review_digest"):
             raise Failed("The separate history candidate could not be reviewed.")
@@ -2041,6 +2062,33 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,matching,f"Archived baseline {version} did not show its exact outcome and protection.")
         exact_archived_text(1,row["outcome"],protection)
         exact_archived_text(2,next_case["outcome"],second_protection)
+        # Inspect the original approved source, not the linked replacement.
+        cite_label="Inspect original citation 1 for baseline 1"
+        if text_node("Recorded evidence for baseline 1",{"heading"}) is not None:
+            raise Failed("The historical source was shown before explicit disclosure.")
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,cite_label,enabled=True),cite_label,required=True)
+        keyboard.key("Return")
+        def focused_historical_citation():
+            node=text_node("Recorded evidence for baseline 1",{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_historical_citation,"The historical citation did not focus its exact heading.")
+        check_correction_text("Original citation reference",expected_pin["reference"].encode("ascii"))
+        check_correction_text("Original cited text",raw)
+        keyboard.key("Escape")
+        def cite_focus_return():
+            node=ui.button(window,cite_label,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,cite_focus_return,"Escape did not restore the original historical citation opener.")
+        exact_archived_text(1,row["outcome"],protection)
+        exact_archived_text(2,next_case["outcome"],second_protection)
         keyboard.key("Escape")
         def historical_focus_return():
             node=pair_opener()
@@ -2063,6 +2111,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
 
     # A distinct late-stage saved-case scenario does not change the prior
@@ -2119,6 +2168,94 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+
+    # Independent new same-approval correction chain after the history proof.
+    # Both additions enter through the packaged owner on disposable evidence.
+    # No scan, materiality classification, or approval is implied.
+    # Sibling scenario deliberately saved a new draft revision; bind the
+    # reawakening to that current exact draft and unchanged active case.
+    diff_scope={**{k:extended[k] for k in ("product","draft","revision","receipt")},
+                "case_id":scope["case_id"]}
+    if extended["body"]["active_case"]!=scope["case_id"]:
+        raise Failed("The sibling save changed the selected case.")
+    deferrals_path=workspace/"correction-attention-v1.sqlite3"
+    with owner(workspace,runtime) as send:
+        intermediate=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Intermediate linked review.\r\n").decode("ascii"),"replaces":reference})
+        if intermediate.get("state")!="added" or intermediate.get("reference") in (None,reference):
+            raise Failed("Intermediate correction was not retained by the packaged owner.")
+        event=send("read_current_correction_deferral",None)
+        if event.get("deferred") is not False or event.get("correction")!="linked_source_correction":
+            raise Failed("An earlier approval's deferral suppressed a new exact correction.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "The intermediate exact correction deferral did not appear.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after correction deferral returned an error.")
+    with owner(workspace,runtime) as send:
+        prior=send("read_current_correction_deferral",None)
+        if prior.get("deferred") is not True or prior.get("event")!=event["event"]:
+            raise Failed("The intermediate deferral did not survive restart.")
+        old_deferrals=deferrals_path.read_bytes()
+        final_correction=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Later linked review.\r\n").decode("ascii"),"replaces":intermediate["reference"]})
+        if final_correction.get("state")!="added":
+            raise Failed("The later linked correction was not retained.")
+        changed=send("read_current_correction_deferral",None)
+        change_preview=send("preview_diff_source_correction",diff_scope).get("source_correction",{})
+        if (change_preview.get("previous_receipt")!=second["receipt"]
+                or change_preview.get("original")!={"reference":reference,"start_line":None,"end_line":None,"text":corrected.decode("ascii")}
+                or change_preview.get("replacement")!={"reference":final_correction["reference"],"text":"Later linked review.\r\n"}):
+            raise Failed("The later correction was not anchored to the exact second approval and latest source.")
+        new_attention=send("read_attention",None)
+        if (new_attention.get("current_decision")!="review_needed"
+                or new_attention.get("current_reason")!="linked_source_correction"
+                or new_attention.get("view",{}).get("quiet") is not False
+                or new_attention.get("view",{}).get("coverage")!="not_checked"):
+            raise Failed("A distinct correction did not preserve the review and unknown scan coverage.")
+        if (changed.get("event")==prior["event"] or changed.get("deferred") is not False
+                or changed.get("earlier_deferral")!=prior["prior_deferral"]
+                or changed.get("change")!="different_linked_revision_or_approval"
+                or changed!=send("read_current_correction_deferral",None)):
+            raise Failed("A changed linked correction did not preserve the earlier deferral without inheriting it.")
+    new_evidence_bytes=(workspace/"evidence-v1.sqlite3").read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        notice=("The linked correction no longer matches the earlier deferral recorded at "+
+                prior["prior_deferral"]["recorded"]+". Review the latest revision; whether it materially changes the decision is unknown.")
+        def exact_visible_notice():
+            root=doc()
+            if root is not None:
+                for node in ui.nodes(root):
+                    if node.getRoleName() not in {"status bar","paragraph","static","text","label"} or not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    if ui.label(node)==notice:
+                        return True
+                    try:
+                        if ui.value(node).strip()==notice:
+                            return True
+                    except Unsupported:
+                        pass
+            return None
+        ui.wait(process,exact_visible_notice,"Home omitted earlier exact deferral or unknown materiality.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"The new correction was still deferred.")
+        ui.activate(process,window,keyboard,"Review in Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "The changed correction did not return to the exact Product review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after reawakened correction returned an error.")
+    if (deferrals_path.read_bytes()!=old_deferrals or approval_db.read_bytes()!=extended_bytes[0]
+            or (workspace/"drafts-v1.sqlite3").read_bytes()!=extended_bytes[1]
+            or (workspace/"evidence-v1.sqlite3").read_bytes()!=new_evidence_bytes):
+        raise Failed("A read of the later correction changed the earlier deferral or approval/draft.")
+    print("PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS",flush=True)
 
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)

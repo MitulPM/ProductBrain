@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { AttentionQueue, type AttentionSource, type AttentionView, type AttentionWork } from './attention-queue';
 import { verifyAttentionHome } from './attention-home-smoke';
 
-type Correction = {state:'review_needed';correction:'linked_source_correction';event:string;pin:string;deferred:boolean}
+type Correction = {state:'review_needed';correction:'linked_source_correction';event:string;pin:string;deferred:boolean;change?:'different_linked_revision_or_approval';earlier_deferral?:{receipt:string;recorded:string;until:string|null}}
   | {state:'review_needed';correction:'unknown'} | {state:'unavailable'};
 type DeferralReply = {state:'recorded';receipt:string}|{state:'review_again'|'unavailable'};
 
@@ -32,6 +32,10 @@ function CorrectionDeferral(){
     } catch{if(alive.current)setNotice('Deferral result unavailable. Reopen the current correction before retrying.');}
     finally{busy.current=false;if(alive.current){setPending(false);setConfirm(false);group.current?.focus();await refresh();}}
   }
+  const earlierNotice=view?.state==='review_needed'&&view.correction==='linked_source_correction'&&
+    view.change==='different_linked_revision_or_approval'&&view.earlier_deferral
+    ? `The linked correction no longer matches the earlier deferral recorded at ${view.earlier_deferral.recorded}. Review the latest revision; whether it materially changes the decision is unknown.`
+    : null;
   return <div aria-label="Correction deferral" ref={group} tabIndex={-1}>
     {view?.state==='review_needed'&&view.correction==='linked_source_correction'&&
       (view.deferred?<p role="status">This exact correction is deferred until it changes. The approved decision still needs review.</p>:
@@ -39,6 +43,7 @@ function CorrectionDeferral(){
           <button type="button" disabled={pending} onClick={()=>void defer()}>Confirm correction deferral</button>
           <button type="button" disabled={pending} onClick={()=>{setConfirm(false);group.current?.focus();}}>Cancel</button></div>:
           <button type="button" className="quiet" onClick={()=>setConfirm(true)}>Defer this correction</button>)}
+    {earlierNotice&&<p role="status" aria-label={earlierNotice}>{earlierNotice}</p>}
     {notice&&<p role="status">{notice}</p>}
   </div>;
 }

@@ -1,6 +1,7 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './baseline-history.css';
+import { HistoricalCitations, validHistoricalCitations, type HistoricalCitation } from './historical-citations';
 
 type HistoryRow={version:number;receipt:string;recorded_at:string;draft_revision:number;effective_from:string;
   effective_end:{state:'open'|'unknown'}|{state:'at';at:string}};
@@ -21,7 +22,7 @@ function valid(entry:HistoryRow){
 
 type Items={state:'recorded'|'none'|'unknown';items:string[]};
 type Snapshot={state:'historical_decision';product:string;case_id:string;receipt:string;version:number;
-  outcome:string;conditions:Record<string,string>[];protections:Items;exclusions:Items;questions:Items};
+  outcome:string;conditions:Record<string,string>[];protections:Items;exclusions:Items;questions:Items;citations:HistoricalCitation[]};
 function RecordedItems({title,value}:{title:string;value:Items}){
   return <><dt>{title}</dt><dd>{value.state==='recorded'?<ul>{value.items.map((text,index)=><li key={index}>{text}</li>)}</ul>:
     value.state==='none'?'The owner recorded none.':'Not established.'}</dd></>;
@@ -39,17 +40,18 @@ function readRecorded(product:string,caseId:string,row:HistoryRow){
       reply.receipt===row.receipt&&reply.version===row.version&&typeof reply.outcome==='string'&&
       Array.isArray(reply.conditions)&&reply.conditions.every(group=>group&&typeof group==='object'&&
         !Array.isArray(group)&&Object.values(group).every(value=>typeof value==='string'))&&
-      [reply.protections,reply.exclusions,reply.questions].every(validItems)?reply:null);
+      [reply.protections,reply.exclusions,reply.questions].every(validItems)&&
+      validHistoricalCitations(reply.citations)?reply:null);
 }
 
 function RecordedDecision({state}:{state:Snapshot}){
-  return <dl><dt>Approved outcome</dt><dd>{state.outcome}</dd>
+  return <><dl><dt>Approved outcome</dt><dd>{state.outcome}</dd>
     <dt>When it was meant to apply</dt><dd>{state.conditions.map((group,index)=><p key={index}>
       {Object.entries(group).map(([key,value])=>key==='condition'?value:`${key}: ${value}`).join(' · ')}</p>)}</dd>
     <RecordedItems title="Protected behavior" value={state.protections}/>
     <RecordedItems title="Excluded" value={state.exclusions}/>
     <RecordedItems title="Open questions" value={state.questions}/>
-  </dl>;
+  </dl><HistoricalCitations key={state.receipt} version={state.version} citations={state.citations}/></>;
 }
 
 function HistoricalComparison({product,caseId,row,previous,onClose}:{
