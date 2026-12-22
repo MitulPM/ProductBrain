@@ -1,6 +1,6 @@
 use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MAX_ENGINE_BYTES, MAX_HANDSHAKE_BYTES};
 use serde::{Deserialize, Serialize};
-use gtk::prelude::{FileChooserExt, NativeDialogExt};
+use gtk::prelude::{DialogExt, FileChooserExt, GtkWindowExt, NativeDialogExt};
 use std::{
     fs,
     mem,
@@ -828,7 +828,7 @@ enum DraftOperation {
     ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
@@ -969,8 +969,11 @@ fn draft_request(
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
+        DraftOperation::RecordHistoricalMemo => "record_historical_memo",
+        DraftOperation::ReadHistoricalMemos => "read_historical_memos",
         DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
+        DraftOperation::AttentionObservations => "attention_observations",
         DraftOperation::ReadAttention => "read_attention",
         DraftOperation::ReadCurrentCorrectionDeferral => "read_current_correction_deferral",
         DraftOperation::DeferCurrentCorrection => "defer_current_correction",
@@ -1692,15 +1695,28 @@ fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String, case_i
 #[tauri::command]
 async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, String> {
     let (send, receive) = mpsc::sync_channel(1);
+    let chooser_app = app.clone();
     app.run_on_main_thread(move || {
-        // This is the platform-native folder chooser. No renderer input can
-        // supply an arbitrary filesystem path to the engine.
-        let dialog = gtk::FileChooserNative::new(
-            Some("Choose a folder with product notes"), None::<&gtk::Window>,
-            gtk::FileChooserAction::SelectFolder, Some("Preview folder"), Some("Cancel")
+        // Use an in-process GTK file chooser with actual dialog action widgets
+        // and a transient owner. Native wrappers may replace or omit custom
+        // action buttons from the accessibility tree. Renderer input still
+        // cannot supply a path, and only explicit Accept can authorize preview.
+        let Some(parent) = chooser_app.get_webview_window("main")
+            .and_then(|window| window.gtk_window().ok()) else {
+            let _ = send.send(None);
+            return;
+        };
+        let dialog = gtk::FileChooserDialog::with_buttons(
+            Some("Choose a folder with product notes"), Some(&parent),
+            gtk::FileChooserAction::SelectFolder,
+            &[("Cancel", gtk::ResponseType::Cancel), ("Preview folder", gtk::ResponseType::Accept)]
         );
+        dialog.set_modal(true);
         dialog.set_local_only(true);
+        dialog.set_select_multiple(false);
+        dialog.set_create_folders(false);
         let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+        GtkWindowExt::close(&dialog);
         let _ = send.send(chosen);
     }).map_err(|_| "Could not open the folder picker.".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {

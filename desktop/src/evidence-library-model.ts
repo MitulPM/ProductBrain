@@ -82,3 +82,12 @@ export function evidenceCaption(caption:string,reference:string) {
   const name=caption.trim();
   return name && name!==reference.trim() && !/^[a-f0-9]{32}(?:#text)?$/i.test(name) ? name : 'Original evidence';
 }
+
+/** Same displayed names remain separately actionable without exposing opaque IDs. */
+export function evidenceLibraryCaption(row: EvidenceLibraryRow, scope: readonly EvidenceLibraryRow[]) {
+  const caption=evidenceCaption(row.title,row.reference);
+  if(row.source!=='Kept from discovery') return caption;
+  const same=scope.filter(item=>item.source===row.source && evidenceCaption(item.title,item.reference)===caption);
+  const index=same.findIndex(item=>locatorKey(item)===locatorKey(row));
+  return same.length>1 && index>=0 ? caption+' · source '+(index+1)+' of '+same.length : caption;
+}
