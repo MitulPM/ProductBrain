@@ -9,12 +9,11 @@ import { PendingOutcomeComparison,type PendingOutcomeProjection,type PendingOutc
 import { ApprovedProductDiff } from './approved-product-diff';
 import { BaselineHistory } from './baseline-history';
 import { ReviewBuildExpectations } from './review-build-expectations';
-import { BaselineOwnerReview } from './baseline-owner-review';
-import { BaselineApprovalAction, type BaselineReceipt } from './baseline-approval-action';
+import { BaselineReviewContexts } from './baseline-review-contexts';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
 import './saved-case-review.css';
-import { compareSavedDraftText } from './saved-draft-comparison';
+import { compareSavedDraftText, recordedBehaviorChanges } from './saved-draft-comparison';
 
 type SavedCase = { id: string; name: string; condition: string; outcome: string | null };
 export type SavedCaseReviewBasis = {
@@ -123,6 +122,7 @@ function SavedRevision({basis, row, blocked, onStale}: {
         <h3 id={id} tabIndex={-1} ref={revisionHeading}>Saved draft revision {older.revision}</h3>
         <p>Unapproved draft · Save date not recorded</p>
         <p>Compare wording only. Customer impact and protections haven’t been checked.</p>
+        {rows&&<p>{recordedBehaviorChanges(rows)} recorded behavior wording {recordedBehaviorChanges(rows)===1?'change':'changes'} · Renames are not behavior changes.</p>}
         {rows?.map(({field,earlier,latest,status})=><div key={field}>
           <h4>{field==='name'?'Case name':field==='condition'?'Condition':'Expected outcome'}</h4>
           <div className="saved-case-review__comparison">
@@ -163,10 +163,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   const artifactButton=useRef<HTMLButtonElement>(null), artifactReturn=useRef(false);
   const [artifactOpen,setArtifactOpen]=useState(false);
   const baselineButton=useRef<HTMLButtonElement>(null), baselineReturn=useRef(false);
-  const baselineHeading=useRef<HTMLHeadingElement>(null);
   const [baselineOpen,setBaselineOpen]=useState(false),[baselineBusy,setBaselineBusy]=useState(false);
-  const [baselineReceipt,setBaselineReceipt]=useState<BaselineReceipt>();
-  const [baselineReceiptVisible,setBaselineReceiptVisible]=useState(false);
   const diffButton=useRef<HTMLButtonElement>(null),diffReturn=useRef(false);
   const [diffOpen,setDiffOpen]=useState(false);
   useLayoutEffect(()=>{if(!diffOpen&&diffReturn.current){diffReturn.current=false;diffButton.current?.focus();}},[diffOpen]);
@@ -203,7 +200,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     // Keep the user's explicit selection, not a previously disclosed passage.
     // Returning to this mounted review requires a new scoped case/citation read.
     setPreview(undefined);setPrevious(undefined);setPreviousNotice('');
-    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setBaselineReceipt(undefined); setBaselineReceiptVisible(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
+    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -225,14 +222,13 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   },[artifactOpen]);
 
   useLayoutEffect(()=>{
-    if(baselineReceipt)baselineHeading.current?.focus();
-    else if(!baselineOpen&&baselineReturn.current){baselineReturn.current=false;baselineButton.current?.focus();}
-  },[baselineOpen,baselineReceipt]);
+    if(!baselineOpen&&baselineReturn.current){baselineReturn.current=false;baselineButton.current?.focus();}
+  },[baselineOpen]);
   function closeBaseline() {
     if(baselineBusy)return;
-    baselineReturn.current=true;setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setBaselineOpen(false);
+    baselineReturn.current=true;setBaselineOpen(false);
   }
-  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setBaselineReceipt(undefined);setBaselineReceiptVisible(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -417,19 +413,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
           </div>}
         </article>
       </div>
-      {baselineOpen && preview.saved.outcome?.trim() && basis.receipt ? baselineReceipt ?
-        <section className="baseline-owner-review" aria-label="Approved baseline">
-          <h4 ref={baselineHeading} tabIndex={-1}>Baseline approved</h4>
-          <p>Recorded as baseline {baselineReceipt.version}. No build or customer outcome has been verified.</p>
-          <button className="quiet" type="button" aria-expanded={baselineReceiptVisible} aria-controls={id+'-receipt'}
-            onClick={()=>setBaselineReceiptVisible(value=>!value)}>{baselineReceiptVisible?'Hide approval receipt':'Show approval receipt'}</button>
-          <p id={id+'-receipt'} hidden={!baselineReceiptVisible}><code>{baselineReceipt.receipt}</code></p>
-          <button type="button" className="quiet" onClick={closeBaseline}>Back to comparison</button>
-        </section> : <BaselineOwnerReview basis={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
+      {baselineOpen && preview.saved.outcome?.trim() && basis.receipt ? <BaselineReviewContexts basis={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
           saved:preview.saved,evidence:{...preview.locator,sourceId:preview.sourceId,caption:preview.caption,quote:preview.quote}}}
-          onClose={closeBaseline} pendingApproval={baselineBusy}
-          renderApprovalAction={candidate=><BaselineApprovalAction preview={candidate} onBusy={setBaselineBusy}
-            onRecorded={receipt=>{setBaselineBusy(false);setBaselineReceipt(receipt);}}/>} />
+          onClose={closeBaseline} busy={baselineBusy} onBusy={setBaselineBusy} />
       : openedProposal ? (openMatch?.result.state==='draft-review-required'
         ? <PendingOutcomeComparison name={preview.saved.name} result={openMatch.result} saving={openMatch.saving} onClose={closeProposal}
           onUseInDraft={useProposal?choice=>useProposal(openMatch.scope,choice):undefined}/>
@@ -443,8 +429,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         onClose={()=>{buildReturn.current=true;setBuildOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
-       artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,
-          saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote}}
+       artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
+          saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote,sourceId:preview.sourceId}}
           recheck={signal=>recheckReviewed(signal,'brief')} onClose={()=>{artifactReturn.current=true;setArtifactOpen(false);}} /> :
         <div className="saved-case-review__actions">
           {matched&&<button type="button" className="quiet" ref={proposalButton} disabled={previousPending}
