@@ -176,7 +176,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
             : <p key={key}>{labels[key]}: {textOf(key) || 'Not recorded in this draft.'}</p>)}
         </fieldset> : editorFields.map(field)}
         {error && <p role="alert">{error}</p>}
-        <p role="status">{saving ? 'Saving draft…' : notice || (dirty ? 'Unsaved edits' : '')}</p>
+        <p role="status">{saving ? 'Saving draft…' : dirty ? 'Unsaved edits' : notice}</p>
         <div className="read-first__actions">
           <button type="button" disabled={saving || (!dirty && saved.revision > 0)}
             onClick={() => void commit()}>Save draft</button>

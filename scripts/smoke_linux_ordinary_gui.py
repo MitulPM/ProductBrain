@@ -614,6 +614,41 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         keyboard.key("BackSpace")
         ui.fill(process,window,keyboard,"When",row["condition"],authorized_values={"When":row["condition"]})
         print("PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS",flush=True)
+        ui.activate(process,window,keyboard,"Read-first view")
+        ui.activate(process,window,keyboard,"Open full editor")
+        def replace_canvas_field(label,value):
+            ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
+        replace_canvas_field("When",temporary_condition)
+        ui.activate(process,window,keyboard,"Read draft")
+        ui.activate(process,window,keyboard,"Edit expected outcome")
+        replace_canvas_field("Expected outcome","Discard this outcome edit.")
+        keyboard.key("Escape")
+        def continued_canvas_focus():
+            node=ui.button(window,"Edit expected outcome",enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,continued_canvas_focus,"Cancel did not restore the exact outcome editor control.")
+        ui.wait(process,lambda:ui.has_status(window,"Unsaved edits"),
+                "Cancelling one field hid the remaining unsaved draft edit.")
+        ui.activate(process,window,keyboard,"Open full editor")
+        kept_when=ui.wait(process,lambda:ui.field(window,"When"),"Full editor did not reopen.")
+        if ui.value(kept_when)!=temporary_condition:
+            raise Failed("Cancelling the outcome edit discarded the independent condition edit.")
+        kept_outcome=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Expected outcome did not reopen.")
+        if ui.value(kept_outcome)!=row["outcome"]:
+            raise Failed("Cancelling the outcome edit did not restore its saved wording.")
+        persisted=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if persisted.get("state")!="saved_case" or persisted["record"]["case"]!=row or persisted["record"]["receipt"]!=saved["receipt"]:
+            raise Failed("Cancelling one field changed the exact persisted case or receipt.")
+        replace_canvas_field("When",row["condition"])
+        ui.activate(process,window,keyboard,"Use standard editor")
+        print("PRODUCTBRAIN_ORDINARY_READ_FIRST_UNSAVED_PASS",flush=True)
         open_review()
         # Settings hides the actual mounted review. Verify it does not restore
         # its cached passage or silently let a fresh owner read stand in for it.
