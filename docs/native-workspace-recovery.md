@@ -15,7 +15,10 @@ python scripts/recover_native_workspace.py recover /absolute/private/new-backup 
 
 Only the explicitly inventoried current SQLite stores are supported. Unknown
 files, runtime identity or credentials, SQLite sidecars, unsafe permissions,
-unexpected active schema, or a competing writer cause refusal. Approval, check,
+unexpected active schema, or a competing writer cause refusal. Ordinary SQLite
+0644 source files are supported only inside the locked owner-only 0700 source root;
+backup and recovery output files remain private 0600/0400, and original modes are
+never changed. Approval, check,
 report, proposal and correction journals are sealed read-only in
 `historical-not-authority`, never placed at the active database names. The
 recovered draft/evidence bytes are independently checked, and the prior

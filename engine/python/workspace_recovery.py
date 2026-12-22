@@ -32,22 +32,31 @@ MANIFEST="recovery-manifest.json"
 LIMIT=128*1024*1024
 
 
-def _private(path,directory=False):
+def _private(path,directory=False,*,cold_source=False):
     path=Path(path)
     if not path.is_absolute() or path.resolve(strict=True)!=path:
         raise ValueError("Expected an exact absolute owner path without symlinks.")
     info=path.lstat()
     mode=stat.S_IMODE(info.st_mode)
+    # Ordinary SQLite creates 0644 with a normal umask, inside its
+    # owner-only 0700 workspace. Such a file is readable only after
+    # traversing that private, locked root. Do not chmod the original.
+    # This exception never applies to a sealed backup or recovered file.
+    allowed=(0o400,0o600,0o644) if cold_source else (0o400,0o600)
+    if cold_source:
+        if directory or path.name not in ACTIVE+HISTORICAL:
+            raise ValueError("Expected an inventoried cold source database.")
+        _private(path.parent,True)
     valid=(stat.S_ISDIR(info.st_mode) and mode==0o700) if directory else (
-        stat.S_ISREG(info.st_mode) and mode in (0o400,0o600)
+        stat.S_ISREG(info.st_mode) and mode in allowed
         and info.st_nlink==1 and 0<info.st_size<=LIMIT)
     if info.st_uid!=os.geteuid() or not valid:
         raise ValueError("Expected bounded private owner data.")
     return path
 
 
-def _hash(path):
-    _private(path)
+def _hash(path,*,cold_source=False):
+    _private(path,cold_source=cold_source)
     with path.open("rb") as source:
         return sha256(source.read(LIMIT+1)).hexdigest()
 
@@ -107,7 +116,7 @@ def _path(target):
 
 
 def _copy_sqlite(source,target):
-    _private(source)
+    _private(source,cold_source=True)
     # Cold workspace only; no copying stale or unknown SQLite sidecars.
     if any(os.path.lexists(str(source)+suffix) for suffix in ("-wal","-shm","-journal")):
         raise ValueError("Close the workspace and use a clean checkpoint before backup.")
@@ -131,10 +140,10 @@ def create_backup(source,target):
         try:
             files={}
             for name in sorted(entries):
-                original=source/name; before=_hash(original)
+                original=source/name; before=_hash(original,cold_source=True)
                 _copy_sqlite(original,stage/name)
                 _validate(stage/name,name)
-                if _hash(original)!=before: raise ValueError("Source changed during backup.")
+                if _hash(original,cold_source=True)!=before: raise ValueError("Source changed during backup.")
                 files[name]=_hash(stage/name)
             manifest=json.dumps({"format":1,"files":files},sort_keys=True,separators=(",",":")).encode()
             fd=os.open(stage/MANIFEST,os.O_EXCL|os.O_CREAT|os.O_WRONLY,0o600)

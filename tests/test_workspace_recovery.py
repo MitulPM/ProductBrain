@@ -66,6 +66,32 @@ class Recovery(unittest.TestCase):
             self.assertRaises(ValueError,r.create_backup,src,parent/"refused")
             self.assertFalse((parent/"refused").exists())
 
+    def test_ordinary_private_root_accepts_0644_database_without_chmod(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary).resolve()
+            source=parent/"live";source.mkdir(mode=0o700)
+            previous_umask=os.umask(0o022)
+            try:
+                with own_workspace(source):
+                    initial=action(source,"read_draft",None)["record"]
+                    with closing(sqlite3.connect(source/r.ACTIVE[1],isolation_level=None)) as db:
+                        EvidenceStore(db).ingest(initial["product"],"policy",b"exact\r\n")
+            finally:
+                os.umask(previous_umask)
+            self.assertEqual({(source/name).stat().st_mode&0o777 for name in r.ACTIVE},{0o644})
+            before={name:(source/name).read_bytes() for name in r.ACTIVE}
+            backup=parent/"backup"
+            r.create_backup(source,backup)
+            self.assertEqual({(source/name).stat().st_mode&0o777 for name in r.ACTIVE},{0o644})
+            self.assertEqual({name:(source/name).read_bytes() for name in r.ACTIVE},before)
+            self.assertEqual({(backup/name).stat().st_mode&0o777 for name in r.ACTIVE},{0o600})
+            (source/r.ACTIVE[0]).chmod(0o664)
+            self.assertRaises(ValueError,r.create_backup,source,parent/"unsafe")
+            self.assertFalse((parent/"unsafe").exists())
+            (backup/r.ACTIVE[0]).chmod(0o644)
+            self.assertRaises(ValueError,r.restore_backup,backup,parent/"refused",r._hash(backup/r.MANIFEST))
+            self.assertFalse((parent/"refused").exists())
+
     def test_restore_two_writers_never_mix_incarnations(self):
         with tempfile.TemporaryDirectory() as temporary:
             parent=Path(temporary).resolve()
