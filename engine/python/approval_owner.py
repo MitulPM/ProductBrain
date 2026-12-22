@@ -182,14 +182,33 @@ class ApprovalOwner:
                         continue
                     if result is not None or len(linked) != 1:
                         return None
-                    successor = linked[0][0] + "#text"
-                    if successors(successor):
-                        return None
-                    if any(not isinstance(size := reader.byte_length(product, item), int)
-                           or not 0 < size <= 4096 for item in (ref,successor)):
+                    # Resolve only a bounded, unbranched explicit chain. A later
+                    # exact revision is not an inference of materiality.
+                    size = reader.byte_length(product,ref)
+                    if type(size) is not int or not 0 < size <= 4096:
                         return None
                     old = reader.passage(product,ref,start,end)
-                    new = reader.passage(product,successor)
+                    seen = {ref}
+                    prior = ref
+                    for _ in range(8):
+                        if len(linked) != 1:
+                            return None
+                        successor = linked[0][0] + "#text"
+                        if successor in seen or reader.prior_of(product, successor) != prior:
+                            return None
+                        size = reader.byte_length(product, successor)
+                        if type(size) is not int or not 0 < size <= 4096:
+                            return None
+                        new = reader.passage(product,successor)
+                        if new["source_id"] != old["source_id"]:
+                            return None
+                        seen.add(successor)
+                        linked = successors(successor)
+                        if not linked:
+                            break
+                        prior = successor
+                    else:
+                        return None
                     if (old["source_id"] != pin["source_id"] or new["source_id"] != old["source_id"]
                             or sha256(old["raw"]).hexdigest() != pin["digest"]):
                         return None

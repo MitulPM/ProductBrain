@@ -1854,6 +1854,88 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    # Independent new same-approval correction chain after the history proof.
+    # Both additions enter through the packaged owner on disposable evidence.
+    # No scan, materiality classification, or approval is implied.
+    deferrals_path=workspace/"correction-attention-v1.sqlite3"
+    with owner(workspace,runtime) as send:
+        intermediate=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Intermediate linked review.\r\n").decode("ascii"),"replaces":reference})
+        if intermediate.get("state")!="added" or intermediate.get("reference") in (None,reference):
+            raise Failed("Intermediate correction was not retained by the packaged owner.")
+        event=send("read_current_correction_deferral",None)
+        if event.get("deferred") is not False or event.get("correction")!="linked_source_correction":
+            raise Failed("An earlier approval's deferral suppressed a new exact correction.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "The intermediate exact correction deferral did not appear.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after correction deferral returned an error.")
+    with owner(workspace,runtime) as send:
+        prior=send("read_current_correction_deferral",None)
+        if prior.get("deferred") is not True or prior.get("event")!=event["event"]:
+            raise Failed("The intermediate deferral did not survive restart.")
+        old_deferrals=deferrals_path.read_bytes()
+        final_correction=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Later linked review.\r\n").decode("ascii"),"replaces":intermediate["reference"]})
+        if final_correction.get("state")!="added":
+            raise Failed("The later linked correction was not retained.")
+        changed=send("read_current_correction_deferral",None)
+        change_preview=send("preview_diff_source_correction",diff_scope).get("source_correction",{})
+        if (change_preview.get("previous_receipt")!=second["receipt"]
+                or change_preview.get("original")!={"reference":reference,"start_line":None,"end_line":None,"text":corrected.decode("ascii")}
+                or change_preview.get("replacement")!={"reference":final_correction["reference"],"text":"Later linked review.\r\n"}):
+            raise Failed("The later correction was not anchored to the exact second approval and latest source.")
+        new_attention=send("read_attention",None)
+        if (new_attention.get("current_decision")!="review_needed"
+                or new_attention.get("current_reason")!="linked_source_correction"
+                or new_attention.get("view",{}).get("quiet") is not False
+                or new_attention.get("view",{}).get("coverage")!="not_checked"):
+            raise Failed("A distinct correction did not preserve the review and unknown scan coverage.")
+        if (changed.get("event")==prior["event"] or changed.get("deferred") is not False
+                or changed.get("earlier_deferral")!=prior["prior_deferral"]
+                or changed.get("change")!="different_linked_revision_or_approval"
+                or changed!=send("read_current_correction_deferral",None)):
+            raise Failed("A changed linked correction did not preserve the earlier deferral without inheriting it.")
+    new_evidence_bytes=(workspace/"evidence-v1.sqlite3").read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        notice=("The linked correction no longer matches the earlier deferral recorded at "+
+                prior["prior_deferral"]["recorded"]+". Review the latest revision; whether it materially changes the decision is unknown.")
+        def exact_visible_notice():
+            root=doc()
+            if root is not None:
+                for node in ui.nodes(root):
+                    if node.getRoleName() not in {"status bar","paragraph","static","text","label"} or not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    if ui.label(node)==notice:
+                        return True
+                    try:
+                        if ui.value(node).strip()==notice:
+                            return True
+                    except Unsupported:
+                        pass
+            return None
+        ui.wait(process,exact_visible_notice,"Home omitted earlier exact deferral or unknown materiality.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"The new correction was still deferred.")
+        ui.activate(process,window,keyboard,"Review in Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "The changed correction did not return to the exact Product review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after reawakened correction returned an error.")
+    if (deferrals_path.read_bytes()!=old_deferrals or approval_db.read_bytes()!=history_bytes[0]
+            or (workspace/"drafts-v1.sqlite3").read_bytes()!=history_bytes[1]
+            or (workspace/"evidence-v1.sqlite3").read_bytes()!=new_evidence_bytes):
+        raise Failed("A read of the later correction changed the earlier deferral or approval/draft.")
+    print("PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS",flush=True)
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
