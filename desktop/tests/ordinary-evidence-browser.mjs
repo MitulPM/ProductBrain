@@ -319,6 +319,35 @@ try{
     await conditionInput.fill(saved.body.cases[0].condition);
   }
 
+  if(process.argv.includes('--read-first-dirty-feedback')){
+    await button('Read-first view').press('Enter');
+    await button('Open full editor').press('Enter');
+    const working=page.getByRole('group',{name:'Full draft editor',exact:true});
+    const when=working.getByRole('textbox',{name:'When',exact:true});
+    const exactLabel=field=>field.evaluate(node=>node.labels.length===1&&
+      node.labels[0].htmlFor===node.id&&node.labels[0].id===node.getAttribute('aria-labelledby')&&
+      !node.labels[0].contains(node));
+    assert(await exactLabel(when),'full editor uses a standalone exact label');
+    const original=saved.body.cases[0].condition;
+    await when.fill(original+' This other edit stays unsaved.');
+    await button('Read draft').press('Enter');
+    const edit=button('Edit expected outcome');
+    await edit.press('Enter');
+    const outcomeEdit=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+    assert(await exactLabel(outcomeEdit),'inline editor uses a standalone exact label');
+    await outcomeEdit.fill('Discard only this outcome edit.');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Edit expected outcome');
+    await visible(page.getByText('Unsaved edits',{exact:true}));
+    assert.equal(await page.getByText('Discard only this outcome edit.',{exact:true}).count(),0);
+    assert.equal(await button('Use standard editor').isDisabled(),true);
+    await button('Open full editor').press('Enter');
+    assert.equal(await when.inputValue(),original+' This other edit stays unsaved.');
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    await when.fill(original);
+    await button('Use standard editor').press('Enter');
+  }
+
   if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){
     const retainedReference=engine('seed_retained_test_row',{product:saved.product});
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});

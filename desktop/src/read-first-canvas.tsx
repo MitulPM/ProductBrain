@@ -123,14 +123,16 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
     }
   }
 
+  const fieldId=(field:Field)=>heading+'-'+field;
+  const labelId=(field:Field)=>fieldId(field)+'-label';
   function field(field: Field) {
     return <div className="read-first__line" key={field}>
-      {edit?.field === field ? <label>
-        {labels[field]}
-        <textarea ref={fieldRef} value={edit.text} readOnly={saving}
+      {edit?.field === field ? <div className="read-first__input">
+        <label id={labelId(field)} htmlFor={fieldId(field)}>{labels[field]}</label>
+        <textarea id={fieldId(field)} aria-labelledby={labelId(field)} ref={fieldRef} value={edit.text} readOnly={saving}
           maxLength={limit(field)} rows={field === 'title' || field === 'name' ? 2 : 4}
           onChange={event => setEdit({...edit, text: event.currentTarget.value})} onKeyDown={inputKey} />
-      </label> : <>
+      </div> : <>
         <div>
           <p className="read-first__label">{labels[field]}</p>
           <p className={`read-first__text${textOf(field) ? '' : ' read-first__unknown'}`}>
@@ -170,13 +172,16 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
         {full ? <fieldset disabled={saving}>
           <legend>{saved.revision === 0 ? 'Write the first case' : 'Full draft editor'}</legend>
           {editorFields.map(key => editable(key)
-            ? <label key={key}>{labels[key]}<textarea rows={key === 'title' || key === 'name' ? 2 : 4}
-                value={textOf(key)} maxLength={limit(key)}
-                onChange={event => setWorking(change(working, key, selected, event.currentTarget.value))} /></label>
+            ? <div key={key} className="read-first__input">
+                <label id={labelId(key)} htmlFor={fieldId(key)}>{labels[key]}</label>
+                <textarea id={fieldId(key)} aria-labelledby={labelId(key)} rows={key === 'title' || key === 'name' ? 2 : 4}
+                  value={textOf(key)} maxLength={limit(key)}
+                  onChange={event => setWorking(change(working, key, selected, event.currentTarget.value))} />
+              </div>
             : <p key={key}>{labels[key]}: {textOf(key) || 'Not recorded in this draft.'}</p>)}
         </fieldset> : editorFields.map(field)}
         {error && <p role="alert">{error}</p>}
-        <p role="status">{saving ? 'Saving draft…' : notice || (dirty ? 'Unsaved edits' : '')}</p>
+        <p role="status">{saving ? 'Saving draft…' : dirty ? 'Unsaved edits' : notice}</p>
         <div className="read-first__actions">
           <button type="button" disabled={saving || (!dirty && saved.revision > 0)}
             onClick={() => void commit()}>Save draft</button>

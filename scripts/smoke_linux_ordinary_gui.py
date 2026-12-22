@@ -614,6 +614,75 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         keyboard.key("BackSpace")
         ui.fill(process,window,keyboard,"When",row["condition"],authorized_values={"When":row["condition"]})
         print("PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS",flush=True)
+        def activate_editor_mode(label):
+            # WebKit may expose aria-pressed buttons as AT-SPI toggle
+            # buttons. Require exact name, eligibility and real Tab focus
+            # in either representation rather than treating a missing role
+            # match as an optional keyboard probe.
+            def eligible():
+                root=doc()
+                node=ui.find(root,label,{"push button","toggle button"}) if root else None
+                if node is not None:
+                    node.clearCache()
+                    if all(ui.has(node,state) for state in
+                           (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)):
+                        return node
+                return None
+            ui.tab_to(process,window,keyboard,eligible,label,required=True)
+            keyboard.key("Return")
+        activate_editor_mode("Read-first view")
+        ui.activate(process,window,keyboard,"Open full editor")
+        ui.wait(process,lambda:ui.button(window,"Read draft",enabled=True),
+                "Read First did not enter the full editor.")
+        def replace_canvas_field(label,value):
+            try:
+                ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            except (Failed,Unsupported):
+                root=doc()
+                if root is not None:
+                    exact_roles={}
+                    text_roles={}
+                    for node in ui.nodes(root):
+                        role=node.getRoleName()
+                        if ui.label(node)==label:
+                            exact_roles[role]=exact_roles.get(role,0)+1
+                        if role in {"entry","text","paragraph"}:
+                            name="exact" if ui.label(node)==label else "empty" if not ui.label(node) else "other"
+                            token=role+":"+name
+                            text_roles[token]=text_roles.get(token,0)+1
+                    print(f"Known read-first field {label!r}: exact-name roles={exact_roles}; text role counts={text_roles}",flush=True)
+                raise
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
+        replace_canvas_field("When",temporary_condition)
+        ui.activate(process,window,keyboard,"Read draft")
+        ui.activate(process,window,keyboard,"Edit expected outcome")
+        replace_canvas_field("Expected outcome","Discard this outcome edit.")
+        keyboard.key("Escape")
+        def continued_canvas_focus():
+            node=ui.button(window,"Edit expected outcome",enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,continued_canvas_focus,"Cancel did not restore the exact outcome editor control.")
+        ui.wait(process,lambda:ui.has_status(window,"Unsaved edits"),
+                "Cancelling one field hid the remaining unsaved draft edit.")
+        ui.activate(process,window,keyboard,"Open full editor")
+        kept_when=ui.wait(process,lambda:ui.field(window,"When"),"Full editor did not reopen.")
+        if ui.value(kept_when)!=temporary_condition:
+            raise Failed("Cancelling the outcome edit discarded the independent condition edit.")
+        kept_outcome=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Expected outcome did not reopen.")
+        if ui.value(kept_outcome)!=row["outcome"]:
+            raise Failed("Cancelling the outcome edit did not restore its saved wording.")
+        persisted=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if persisted.get("state")!="saved_case" or persisted["record"]["case"]!=row or persisted["record"]["receipt"]!=saved["receipt"]:
+            raise Failed("Cancelling one field changed the exact persisted case or receipt.")
+        replace_canvas_field("When",row["condition"])
+        activate_editor_mode("Use standard editor")
+        print("PRODUCTBRAIN_ORDINARY_READ_FIRST_UNSAVED_PASS",flush=True)
         open_review()
         # Settings hides the actual mounted review. Verify it does not restore
         # its cached passage or silently let a fresh owner read stand in for it.
