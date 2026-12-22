@@ -29,21 +29,19 @@ rewrite_mirror() {
 }
 
 fallback_download() {
-  local log
+  local log status=0 index_count package_count
   log=$(mktemp)
-  if ! download_prerequisites 125s 175s | tee "$log"; then
-    rm -f "$log"
-    return 1
-  fi
-  # Require an actual signed-index retrieval and archive package download
-  # from the replacement host; cached-only success isn't fallback proof.
-  if ! grep -Eq '^Get:[0-9]+ https?://archive\.ubuntu\.com/ubuntu/? .*InRelease' "$log" ||
-     ! grep -Eq '^Get:[0-9]+ https?://archive\.ubuntu\.com/ubuntu/? [^ ]+ (amd64|all) [a-z0-9][a-z0-9.+-]* (amd64|all) [^ ]+ \[[^]]+\]' "$log"; then
-    printf 'APT canary: no observed official archive metadata and package download; fallback remains unverified.\n' >&2
-    rm -f "$log"
-    return 1
-  fi
+  # Keep arbitrary third-party URLs and source error text out of public CI
+  # logs. Only fixed categories and exact official-archive proof counts.
+  download_prerequisites 125s 175s >"$log" 2>&1 || status=$?
+  index_count=$(grep -Ec '^Get:[0-9]+ https?://archive\.ubuntu\.com/ubuntu/? .*InRelease' "$log" || true)
+  package_count=$(grep -Ec '^Get:[0-9]+ https?://archive\.ubuntu\.com/ubuntu/? [^ ]+ (amd64|all) [a-z0-9][a-z0-9.+-]* (amd64|all) [^ ]+ \[[^]]+\]' "$log" || true)
+  printf 'APT official acquisition: status=%s, signed-index downloads=%s, package downloads=%s\n' "$status" "$index_count" "$package_count"
   rm -f "$log"
+  if [[ "$status" != 0 || "$index_count" == 0 || "$package_count" == 0 ]]; then
+    printf 'APT canary: no complete observed official archive acquisition; remains unverified.\n' >&2
+    return 1
+  fi
 }
 
 install_prerequisites() {
@@ -56,7 +54,7 @@ install_prerequisites() {
 }
 
 run_acquisition() {
-  local status
+  local status acquisition_mode
   if primary_acquisition "$1"; then
     [[ "$1" != --controlled-primary-unavailable ]] || return 1
     install_prerequisites
@@ -69,11 +67,19 @@ run_acquisition() {
   else
     printf 'APT canary: primary acquisition returned %s; no package installation attempted.\n' "$status"
   fi
-  printf 'APT canary: retrying signed official Ubuntu archive at %s\n' "$(date -u +%FT%TZ)"
-  rewrite_mirror || return 1
+  acquisition_mode=$(rewrite_mirror) || return 1
+  case "$acquisition_mode" in
+    rewritten) printf 'APT canary: exact Azure-to-official archive rewrite complete.\n' ;;
+    configured) printf 'APT canary: official archive already configured; NO mirror rewrite or fallback demonstrated.\n' ;;
+    *) return 1 ;;
+  esac
   fallback_download || return 1
   install_prerequisites || return 1
-  printf 'PRODUCTBRAIN_APT_SIGNED_OFFICIAL_FALLBACK_INSTALL_PASS\n'
+  if [[ "$acquisition_mode" == rewritten ]]; then
+    printf 'PRODUCTBRAIN_APT_SIGNED_OFFICIAL_FALLBACK_INSTALL_PASS\n'
+  else
+    printf 'PRODUCTBRAIN_APT_SIGNED_CONFIGURED_ARCHIVE_INSTALL_PASS\n'
+  fi
 }
 
 main() {
