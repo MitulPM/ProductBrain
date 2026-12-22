@@ -614,7 +614,23 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         keyboard.key("BackSpace")
         ui.fill(process,window,keyboard,"When",row["condition"],authorized_values={"When":row["condition"]})
         print("PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS",flush=True)
-        ui.activate(process,window,keyboard,"Read-first view")
+        def activate_editor_mode(label):
+            # WebKit may expose aria-pressed buttons as AT-SPI toggle
+            # buttons. Require exact name, eligibility and real Tab focus
+            # in either representation rather than treating a missing role
+            # match as an optional keyboard probe.
+            def eligible():
+                root=doc()
+                node=ui.find(root,label,{"push button","toggle button"}) if root else None
+                if node is not None:
+                    node.clearCache()
+                    if all(ui.has(node,state) for state in
+                           (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)):
+                        return node
+                return None
+            ui.tab_to(process,window,keyboard,eligible,label,required=True)
+            keyboard.key("Return")
+        activate_editor_mode("Read-first view")
         ui.activate(process,window,keyboard,"Open full editor")
         def replace_canvas_field(label,value):
             ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
@@ -647,7 +663,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if persisted.get("state")!="saved_case" or persisted["record"]["case"]!=row or persisted["record"]["receipt"]!=saved["receipt"]:
             raise Failed("Cancelling one field changed the exact persisted case or receipt.")
         replace_canvas_field("When",row["condition"])
-        ui.activate(process,window,keyboard,"Use standard editor")
+        activate_editor_mode("Use standard editor")
         print("PRODUCTBRAIN_ORDINARY_READ_FIRST_UNSAVED_PASS",flush=True)
         open_review()
         # Settings hides the actual mounted review. Verify it does not restore
