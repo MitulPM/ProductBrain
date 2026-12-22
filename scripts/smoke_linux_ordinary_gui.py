@@ -1781,6 +1781,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 or current_archive.get("protections")!={"state":"recorded","items":[second_protection]}
                 or previous.get("protections")!={"state":"recorded","items":[protection]}):
             raise Failed("The two exact archived owner records were not distinguishable.")
+        journal=send("read_baseline_history",scope)
+        dates={item["receipt"]:item["recorded_at"] for item in journal["versions"]}
+        if set(dates)!={visible,second["receipt"]} or dates[visible]>=dates[second["receipt"]]:
+            raise Failed("Exact distinct recorded cutoffs are required.")
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -1794,6 +1798,56 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,f"Hide receipt for baseline {version}")
             ui.wait(process,lambda:ui.button(window,f"Show receipt for baseline {version}",enabled=True),
                     "The receipt disclosure did not collapse before the next history action.")
+        ui.activate(process,window,keyboard,"Select historical cutoffs")
+        def enter_cutoff(label,value):
+            node=ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
+            field=ui.wait(process,lambda:ui.field(window,label),"Exact cutoff input is unavailable.")
+            if ui.value(field)!=value:
+                raise Failed("The exact cutoff input did not retain its UTC value.")
+        def cutoff_contains(*expected, absent=()):
+            def matching():
+                root=doc()
+                if root is None:
+                    return None
+                region=next((node for node in ui.nodes(root)
+                    if ui.label(node)=="Historical cutoffs" and ui.has(node,api.STATE_VISIBLE)),None)
+                if region is None:
+                    return None
+                words=set()
+                for node in ui.nodes(region):
+                    if ui.has(node,api.STATE_VISIBLE):
+                        words.add(ui.label(node).strip())
+                        try:
+                            words.add(ui.value(node).strip())
+                        except Unsupported:
+                            pass
+                return region if set(expected)<=words and not set(absent)&words else None
+            ui.wait(process,matching,"The cutoff region did not show the exact expected historic selection.")
+        enter_cutoff("Recorded cutoff (UTC)",dates[visible])
+        enter_cutoff("Effective cutoff (UTC)",metadata["effective_from"])
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        require_text("Recorded interval includes the effective cutoff.")
+        cutoff_contains(visible,row["outcome"],absent=(second["receipt"],next_case["outcome"]))
+        enter_cutoff("Recorded cutoff (UTC)",dates[second["receipt"]])
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        cutoff_contains(second["receipt"],next_case["outcome"],absent=(visible,row["outcome"]))
+        enter_cutoff("Effective cutoff (UTC)","1900-01-01T00:00:00Z")
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        cutoff_contains("No matching recorded approval is available for these cutoffs.",
+                        absent=(visible,second["receipt"],row["outcome"],next_case["outcome"]))
+        ui.activate(process,window,keyboard,"Return to approval history")
+        def cutoff_return():
+            node=ui.button(window,"Select historical cutoffs",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,cutoff_return,"Returning from cutoffs did not restore the exact opener.")
+        ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"History list was not restored.")
         ui.activate(process,window,keyboard,"Read decision for baseline 2")
         compare_label="Compare with previous recorded baseline"
         # The disclosure can be below the fold; require visible semantics,
@@ -1854,6 +1908,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -2111,6 +2166,29 @@ class LegacyPicker(ManagedWindow):
             raise Failed("The exact legacy picker identity changed; no input sent.")
 
 
+
+def accept_legacy_location(native, exact_target, returned, wait):
+    """GTK can consume the first Return to finish inline path completion.
+
+    Give the dialog a bounded opportunity to close normally. If it remains,
+    a second Return is allowed *only* on the same exact focused entry and
+    same disposable immutable file; an unexpected window or field never
+    receives a second keystroke. The caller still requires exact return.
+    """
+    if not exact_target():
+        raise Failed("Native legacy picker selection changed before acceptance.")
+    native.key("Return")
+    try:
+        wait(returned, "Native backup picker has not yet closed.", seconds=3)
+    except Failed:
+        # A completed transition racing the timeout needs no more input.
+        if returned() is not None:
+            return
+        if not exact_target():
+            raise Failed("Native legacy picker did not retain the exact focused selection; no retry sent.")
+        native.key("Return")
+
+
 def qualify_legacy_picker(api,bus_error,binary,cwd):
     """Fresh ordinary settings, exact old-schema copy, no current authority."""
     from tempfile import TemporaryDirectory
@@ -2227,9 +2305,12 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     native.check()
                     ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
                             "Exact backup path not observed in focused location.")
-                    if not owns_field() or ui.value(field)!=str(selected) or not exact_archive():
-                        raise Failed("Native legacy picker selection changed before acceptance.")
-                    native.key("Return")
+                    def returned():
+                        return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
+                    def exact_target():
+                        return owns_field() and ui.value(field)==str(selected) and exact_archive()
+                    accept_legacy_location(native,exact_target,returned,
+                            lambda predicate,reason,**kwargs:ui.wait(process,predicate,reason,**kwargs))
                 # Keep the return gate exact: never activate the previous
                 # window to manufacture focus restoration. A failed phase
                 # reports only fixed labels and same-session booleans.
