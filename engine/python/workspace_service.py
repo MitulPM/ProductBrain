@@ -334,6 +334,12 @@ def run(stream=None, report=None):
                                 "principal": payload["principal"], "reference": payload["reference"],
                             }, fixture_expiry=True)
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
+                    if name in {"list_evidence_lineage", "read_evidence_lineage", "record_evidence_lineage"}:
+                        if __package__:
+                            from .ordinary_evidence_lineage import action as lineage_action
+                        else:
+                            from ordinary_evidence_lineage import action as lineage_action
+                        return lineage_action(workspace_root, name, payload, approval_owner=approvals)
                     action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments",
                                                          "list_retained_sources"} else draft_action
                     return action(workspace_root, name, payload)

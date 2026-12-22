@@ -5,6 +5,7 @@ import { locatorKey } from './evidence-library-model';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import { EvidenceAttachmentSearch, type SearchableAttachment } from './evidence-attachment-search';
 import { EvidenceReader, readExactEvidence, type OpenedEvidence } from './evidence';
+import {EvidenceLineage} from './evidence-lineage';
 
 type Props = {
   product: string; onReturn: () => void; callerLabel: string; citation?: EvidenceLocator; expectedSource?: string; visible?:boolean;
@@ -96,7 +97,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
     unique.set(reference,{reference,source_id,caption,prior});
   const sources=[...unique.values()].sort((a,b)=>a.reference.localeCompare(b.reference));
   const snapshot=useMemo(()=>toSnapshot(visit,retained?.rows??[],lastChecked),[visit,retained,lastChecked]);
-  return <EvidenceLibrary authorityKey={product} visible={visible} snapshot={snapshot}
+  return <><EvidenceLibrary authorityKey={product} visible={visible} snapshot={snapshot}
     scopeLabel={retainedUnavailable?'Kept sources couldn’t be checked.':!retained?'Checking kept sources…':retained.partial?
       'Showing part of the kept evidence, plus sources opened during this visit.':
       'Sources kept from discovery and sources opened during this visit.'}
@@ -108,7 +109,8 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
       expectedSource={expectedSource ?? boundSource ?? (target ?
         known.current.get(locatorKey(target))?.source_id??retained?.rows.find(row=>row.reference===target.reference)?.source_id : undefined)}
       onCompareSavedCase={refreshing ? undefined : onCompareSavedCase} compareUnavailable={compareUnavailable}
-      readOnly={Boolean(citation || boundSource)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />;
+      readOnly={Boolean(citation || boundSource)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />
+    {visible&&!citation&&<EvidenceLineage product={product}/>}</>;
 }
 
 function toSnapshot(sources: readonly OpenedEvidence[], retained:readonly OpenedEvidence[], lastChecked?: string): EvidenceSnapshot {

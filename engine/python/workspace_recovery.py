@@ -19,10 +19,14 @@ if __package__:
     from .workspace_lock import own_workspace, WorkspaceBusy
     from .draft_store import SCHEMA
     from .evidence_store import EvidenceStore
+    from .evidence_provenance import Provenance
+    from .ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
 else:
     from workspace_lock import own_workspace, WorkspaceBusy
     from draft_store import SCHEMA
     from evidence_store import EvidenceStore
+    from evidence_provenance import Provenance
+    from ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
 
 ACTIVE=("drafts-v1.sqlite3","evidence-v1.sqlite3")
 HISTORICAL=("local-approvals-v1.sqlite3","reviewed-checks-v1.sqlite3",
@@ -78,7 +82,7 @@ def _publish(stage,target):
     _sync(target.parent)
 
 
-def _expected(name):
+def _expected(name, *, lineage=False):
     with closing(sqlite3.connect(":memory:",isolation_level=None)) as db:
         if name==ACTIVE[0]:
             for sql in SCHEMA:db.execute(sql)
@@ -87,6 +91,13 @@ def _expected(name):
             db.execute("""CREATE TABLE IF NOT EXISTS retained_discovery_evidence (
                 product TEXT NOT NULL, origin TEXT NOT NULL, content_sha TEXT NOT NULL,
                 revision TEXT NOT NULL, PRIMARY KEY(product,origin,content_sha))""")
+            if lineage:
+                # Evidence-only metadata: no grant, decision approval, owner
+                # session or capability. Preserve the complete additive schema
+                # and exact bytes; partial/extra tables remain an error.
+                db.execute(LINEAGE_PINS)
+                db.execute(LINEAGE_ASSERTIONS)
+                Provenance(db,lambda product,passage:False)
         return dict(db.execute("select name,sql from sqlite_schema where sql is not null"))
 
 
@@ -99,7 +110,10 @@ def _validate(path,name):
             raise ValueError("Corrupt or incompatible recovery database.")
         if name in ACTIVE:
             schema=dict(db.execute("select name,sql from sqlite_schema where sql is not null"))
-            expected=_expected(name)
+            lineage = name==ACTIVE[1] and any(key in schema for key in
+                ("local_lineage_pins","local_lineage_assertions","evidence_origins",
+                 "evidence_assertion_links","provenance_assertion_lookup"))
+            expected=_expected(name,lineage=lineage)
             if name==ACTIVE[1] and "retained_discovery_evidence" not in schema:
                 expected.pop("retained_discovery_evidence")
             version=1 if name==ACTIVE[0] else 0

@@ -2525,6 +2525,148 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if observation_path.read_bytes()!=observation_bytes or tuple(path.read_bytes() for path in history_paths)!=witness_bytes:
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
+    # Explicit local lineage against exact saved case, no imported policy acceptance.
+    import sqlite3
+    from contextlib import closing
+    lineage_evidence_path=workspace/"evidence-v1.sqlite3"
+    with closing(sqlite3.connect(lineage_evidence_path.as_uri()+"?mode=ro",uri=True)) as old_lineage_db:
+        lineage_existing=old_lineage_db.execute("SELECT * FROM evidence_revisions ORDER BY revision").fetchall()
+    with owner(workspace,runtime) as send:
+        saved_lineage=send("read_draft",None)["record"]
+        body=saved_lineage["body"]
+        if len(body["cases"])<2:
+            raise Failed("Expected the earlier verified sibling case without changing the saved draft.")
+        selected=saved_lineage["body"]["active_case"]
+        sibling=next(r["id"] for r in saved_lineage["body"]["cases"] if r["id"]!=selected)
+        binding={k:saved_lineage[k] for k in ("product","draft","revision","receipt")}
+        binding["case_id"]=selected
+        def append_lineage(caption,raw,prior=None):
+            out=send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":prior})
+            if out.get("state")!="added":
+                raise Failed("Exact lineage source could not be retained.")
+            return out["reference"]
+        a=append_lineage("Lineage Plan.md",b"Original independent A: 14 customer requests.\r\n")
+        b=append_lineage("Lineage Plan.md",b"Independent B.\n")
+        c=append_lineage("Derived lineage.md",b"Derived A.\n")
+        d=append_lineage("Unknown lineage.md",b"Unknown D.\n")
+        e=append_lineage("Lineage correction.md",b"Corrected A: 12 customer requests.\n",a)
+        choices=send("list_evidence_lineage",{"product":binding["product"]})
+        if choices.get("state")!="lineage_choices":
+            raise Failed("Lineage choices were unavailable through the installed owner.")
+        sources={r["reference"]:{k:r[k] for k in ("reference","source_id","content_sha")} for r in choices["sources"]}
+        for ref,relation,parent in ((a,"independent",None),(b,"independent",None),(c,"derivation",a),(e,"correction",a)):
+            result=send("record_evidence_lineage",{"binding":binding,"source":sources[ref],"relation":relation,
+                                                   "parent":sources[parent] if parent else None})
+            if result.get("state")!="lineage":
+                raise Failed("Exact owner lineage classification failed.")
+        if (result["known_origins"],result["revision_count"],result["unknown_independence"])!=(2,4,0):
+            raise Failed("Derived/corrected passages inflated the origin count.")
+        if send("read_evidence_lineage",{"binding":{**binding,"case_id":sibling}})["quotes"]!=[]:
+            raise Failed("Lineage crossed the selected case.")
+        if send("read_evidence_lineage",{"binding":{**binding,"product":"f"*32}})!={"state":"unavailable"}:
+            raise Failed("Lineage crossed product authority.")
+    exact_lineage_draft=(workspace/"drafts-v1.sqlite3").read_bytes()
+    exact_lineage_approval=approval_db.read_bytes()
+    case_position=1+next(i for i,row_l in enumerate(choices["cases"]) if row_l["id"]==selected)
+    source_position=1+next(i for i,row_l in enumerate(choices["sources"]) if row_l["reference"]==d)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Evidence")
+        ui.activate(process,window,keyboard,"Evidence origins and coverage")
+        select_item("Saved case for evidence lineage",case_position)
+        select_item("Source revision",source_position)
+        ui.activate(process,window,keyboard,"Preview selected revision")
+        ui.wait(process,lambda:text_node("Unknown lineage.md",{"heading"}),"Selected exact unknown source was not previewed.")
+        ui.activate(process,window,keyboard,"Close exact passage")
+        def confirmation():
+            root=doc()
+            return ui.find(root,"I reviewed this exact relationship and the selected saved case.",{"check box"}) if root else None
+        ui.tab_to(process,window,keyboard,confirmation,"Exact lineage choice",required=True)
+        keyboard.key("Space")
+        ui.activate(process,window,keyboard,"Record evidence lineage")
+        ui.wait(process,lambda:ui.has_status(window,"Lineage recorded for this saved case. No product decision approved."),"Ordinary owner lineage record was not acknowledged.")
+        ui.activate(process,window,keyboard,"Read original passage for Derived lineage.md")
+        ui.wait(process,lambda:text_node("Original passage",{"heading"}),"Original citation was unavailable.")
+        def lineage_original():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                         and quote_words(node)=="Original independent A: 14 customer requests."),None) if root else None
+        ui.wait(process,lineage_original,"Exact original lineage quotation was missing.")
+        ui.activate(process,window,keyboard,"Close exact passage")
+        def original_return():
+            node=ui.button(window,"Read original passage for Derived lineage.md",enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+        ui.wait(process,original_return,"Closing original wording lost the exact keyboard opener.")
+        ui.activate(process,window,keyboard,"Compare original and revised report for Lineage correction.md")
+        ui.wait(process,lambda:text_node("Original report",{"heading"}),"Original report label unavailable.")
+        ui.wait(process,lambda:text_node("Revised report",{"heading"}),"Revised report label unavailable.")
+        ui.wait(process,lineage_original,"Original numeric report was not shown separately.")
+        def revised_report():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                         and quote_words(node)=="Corrected A: 12 customer requests."),None) if root else None
+        ui.wait(process,revised_report,"Revised numeric report was not shown separately.")
+        require_text("2 distinct owner-classified origins")
+        require_text("5 exact revisions")
+        require_text("1 with unknown independence")
+        ui.activate(process,window,keyboard,"Close report comparison")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after lineage review failed.")
+    with owner(workspace,runtime) as send:
+        result=send("read_evidence_lineage",{"binding":binding})
+        if (result.get("known_origins"),result.get("revision_count"),result.get("unknown_independence"))!=(2,5,1):
+            raise Failed("Cold lineage classification counts changed or were inflated.")
+        if any(q["reverse_cases"]!=[{"case_id":selected,"name":next(r["name"] for r in choices["cases"] if r["id"]==selected)}] for q in result["quotes"]):
+            raise Failed("Reverse lineage linked an unrelated saved case.")
+        if (len(result.get("coverage",{}).get("objects",[{}])[0].get("inputs",[]))!=4
+                or next(q for q in result["quotes"] if q["source"]["reference"]==a)["revision_state"]!="stale"):
+            raise Failed("Coverage counted one corrected source twice or hid its historical revision.")
+
+        if send("read_evidence_lineage",{"binding":{**binding,"case_id":sibling}})["quotes"]!=[]:
+            raise Failed("Cold lineage crossed case authority.")
+        old=send("read_evidence",{"reference":a,"start_line":1,"end_line":1})
+        if old["passage"]["bytes"]!=b64encode(b"Original independent A: 14 customer requests.\r\n").decode("ascii"):
+            raise Failed("Cold original bytes changed.")
+    # Deliberately corrupt only the disposable retained passage while the owner
+    # is closed. Ordinary UI must withhold counts instead of treating it empty.
+    import sqlite3
+    lineage_db=workspace/"evidence-v1.sqlite3"
+    with sqlite3.connect(lineage_db) as fault:
+        changed=fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?",
+                              (b"Damaged original.",binding["product"],a.removesuffix("#text")))
+        if changed.rowcount!=1:raise Failed("Exact lineage fault target missing.")
+    try:
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Evidence")
+            ui.activate(process,window,keyboard,"Evidence origins and coverage")
+            select_item("Saved case for evidence lineage",case_position)
+            ui.wait(process,lambda:text_node("Coverage is partial. Some exact inputs are unavailable; counts are unknown.",{"paragraph","static","text","label"}),
+                    "Ordinary lineage did not show unavailable input and unknown count.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after coverage fault failed.")
+        with owner(workspace,runtime) as send:
+            partial=send("read_evidence_lineage",{"binding":binding})
+            if (partial.get("known_origins") is not None or partial.get("coverage",{}).get("state")!="partial_unknown"
+                    or any(q["source"]["reference"]==a for q in partial.get("quotes",[]))):
+                raise Failed("Corrupt source yielded false complete coverage.")
+    finally:
+        with sqlite3.connect(lineage_db) as fault:
+            fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?",
+                          (b"Original independent A: 14 customer requests.\r\n",binding["product"],a.removesuffix("#text")))
+    with owner(workspace,runtime) as send:
+        recovered=send("read_evidence_lineage",{"binding":binding})
+        if recovered.get("known_origins")!=2 or recovered.get("revision_count")!=5:
+            raise Failed("Restoring original bytes did not recover exact lineage coverage.")
+    if (workspace/"drafts-v1.sqlite3").read_bytes()!=exact_lineage_draft or approval_db.read_bytes()!=exact_lineage_approval:
+        raise Failed("Recording lineage changed the saved decision or approval.")
+    with closing(sqlite3.connect(lineage_evidence_path.as_uri()+"?mode=ro",uri=True)) as final_lineage_db:
+        preserved=final_lineage_db.execute("SELECT * FROM evidence_revisions ORDER BY revision").fetchall()
+        if any(row not in preserved for row in lineage_existing):
+            raise Failed("Lineage changed or removed a previously retained evidence revision.")
+    print("PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS",flush=True)
 
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected

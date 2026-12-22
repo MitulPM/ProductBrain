@@ -23,7 +23,7 @@ const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
-const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
+const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources','list_evidence_lineage','read_evidence_lineage','record_evidence_lineage']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
@@ -90,6 +90,10 @@ elif operation == 'read_overview':
     result = overview(root, data, approval_owner=ApprovalOwner(root, workspace_identity='1:1',session='a'*32))
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
+elif operation in ('list_evidence_lineage','read_evidence_lineage','record_evidence_lineage'):
+    from pathlib import Path
+    from engine.python.ordinary_evidence_lineage import action as lineage
+    result = lineage(Path(root), operation, data, approval_owner=ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments', 'list_retained_sources'):
     result = evidence(root, operation, data)
 else:
@@ -2491,6 +2495,70 @@ for line in sys.stdin:
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     console.log('Ordinary Settings local connector: source retained, explicit scoped grant, real queued fetch positive control, revoke and old tick denied, exact evidence unchanged, unrelated local save.');
+  }
+  if(process.argv.includes('--evidence-lineage')){
+    const caseRecord=engine('read_draft',null).record;
+    const body=structuredClone(caseRecord.body);
+    const sibling='b'.repeat(32);
+    body.cases.push({id:sibling,name:'Lineage sibling',condition:'Unrelated',outcome:'Unchanged'});
+    const saved=engine('save_draft',{revision:caseRecord.revision,body});
+    const bind={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:body.active_case};
+    const add=(raw,prior=null)=>engine('add_evidence',{caption:'Lineage Plan.md',bytes:Buffer.from(raw).toString('base64'),replaces:prior}).reference;
+    const a=add('Original independent A: 14 customer requests.\r\n'),b=add('Independent B\n'),c=add('Derived A\n'),d=add('Unknown D\n'),e=add('Corrected A: 12 customer requests.\n',a);
+    const draftBytes=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    await page.getByRole('navigation',{name:'Workspace destinations',exact:true}).getByRole('button',{name:'Evidence',exact:true}).press('Enter');
+    await button('Evidence origins and coverage').press('Enter');
+    await visible(page.getByLabel('Saved case for evidence lineage',{exact:true}));
+    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(bind.case_id);
+    await visible(page.getByLabel('Source revision',{exact:true}));
+    const relation=page.getByLabel('Origin relationship',{exact:true});
+    for(const [ref,kind,parent] of [[a,'independent',null],[b,'independent',null],[c,'derivation',a],[d,'unknown',null],[e,'correction',a]]){
+      await page.getByLabel('Source revision',{exact:true}).selectOption(ref);
+      await relation.selectOption(kind);
+      if(parent)await page.getByLabel('Prior passage',{exact:true}).selectOption(parent);
+      await page.getByLabel('I reviewed this exact relationship and the selected saved case.').check();
+      await button('Record evidence lineage').press('Enter');
+      await visible(page.getByText('Lineage recorded for this saved case. No product decision approved.',{exact:true}));
+    }
+    const result=engine('read_evidence_lineage',{binding:bind});
+    assert.deepEqual([result.known_origins,result.revision_count,result.unknown_independence],[2,5,1]);
+    assert.equal(result.coverage.objects[0].inputs.length,4);
+    assert.equal(result.quotes.find(q=>q.source.reference===a).revision_state,'stale');
+
+    assert.ok(result.quotes.every(q=>q.reverse_cases.length===1&&q.reverse_cases[0].case_id===bind.case_id));
+    if(process.argv.includes('--parallel-owner-reviews')){
+      assert.deepEqual(result.open_questions,{state:'recorded',items:['Earlier invitation exceptions remain unresolved; review expired invitations separately.']});
+      await visible(page.getByRole('region',{name:'Evidence origins and coverage'}).getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+    }
+    await visible(page.getByText('Distinct owner-classified origins',{exact:true}));
+    const derived=page.getByRole('listitem').filter({hasText:'derivation'});
+    await derived.getByRole('button',{name:'Read original passage for Lineage Plan.md',exact:true}).press('Enter');
+    await visible(page.getByRole('heading',{name:'Original passage',exact:true}));
+    assert.equal(await page.locator('section[aria-label="Evidence origins and coverage"] pre').textContent(),'Original independent A: 14 customer requests.\r\n');
+    await button('Close exact passage').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Read original passage for Lineage Plan.md');
+    await page.getByRole('button',{name:'Compare original and revised report for Lineage Plan.md',exact:true}).press('Enter');
+    const pair=page.getByRole('region',{name:'Exact report comparison'});
+    await visible(pair);
+    assert.equal(await pair.getByLabel('Original report text',{exact:true}).textContent(),'Original independent A: 14 customer requests.\r\n');
+    assert.equal(await pair.getByLabel('Revised report text',{exact:true}).textContent(),'Corrected A: 12 customer requests.\n');
+    assert.equal(await page.getByLabel('2 distinct owner-classified origins',{exact:true}).textContent(),'2');
+    assert.equal(await page.getByLabel('5 exact revisions',{exact:true}).textContent(),'5');
+    assert.equal(await page.getByLabel('1 with unknown independence',{exact:true}).textContent(),'1');
+    await button('Close report comparison').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Compare original and revised report for Lineage Plan.md');
+    engine('change_retained_test_bytes',{product:bind.product,reference:a,bytes:'corrupt'});
+    await page.getByRole('button',{name:'Compare original and revised report for Lineage Plan.md',exact:true}).press('Enter');
+    await visible(page.getByText('The exact report comparison is unavailable. No substitute shown.',{exact:true}));
+    assert.equal(await pair.count(),0);
+
+    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(sibling);
+    await visible(page.getByText('No sources linked to this exact saved case yet.',{exact:true}));
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBytes);
+    assert.equal(engine('read_evidence_lineage',{binding:{...bind,product:'c'.repeat(32)}}).state,'unavailable');
+    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(bind.case_id);
+    await visible(page.getByText('Coverage is partial. Some exact inputs are unavailable; counts are unknown.',{exact:true}));
+    console.log('Ordinary Evidence lineage: five exact source revisions, two independent origins, unknown independence, exact CRLF parent, scoped sibling and partial corruption.');
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
