@@ -22,3 +22,5 @@
   border: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
+.baseline-history__cutoffs label {display:block;margin-block:var(--space-2);}
+.baseline-history__cutoffs input {display:block;max-inline-size:100%;inline-size:24rem;box-sizing:border-box;}

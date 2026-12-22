@@ -1,9 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './onboarding-flow.css';
 
 type SourceRow = { file: string; state: string; suggestions?: string[] };
-type Preview = { state: 'preview'; selection: string; folder: string; files: SourceRow[]; truncated: boolean };
+type Preview = { state: 'preview'; selection: string; folder: string; files: SourceRow[]; truncated: boolean; file_limit?: number; total_limit?: number };
 type Step = { state: 'staging'; files: SourceRow[]; done: boolean };
 type FolderReply = Preview | { state: 'cancelled' | 'unavailable' };
 type Ambiguity = { name: string; files: string[] };
@@ -83,12 +83,14 @@ export function OnboardingFlow({
   const pauseRequested = useRef(false);
   const reselectButton=useRef<HTMLButtonElement>(null);
   const recoveryMessageId=useId();
+  const recoveryHeading=useRef<HTMLHeadingElement>(null);
+  const singleBatchButton=useRef<HTMLButtonElement>(null);
   const stageButton=useRef<HTMLButtonElement>(null);
   const focusReselect=useRef(false);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(busy || !focusReselect.current) return;
     focusReselect.current=false;
-    if(view==='import' && !preview && (document.activeElement===document.body || document.activeElement===document.documentElement)) reselectButton.current?.focus();
+    if(view==='import' && !preview && (document.activeElement===document.body || document.activeElement===document.documentElement)) recoveryHeading.current?.focus();
   },[busy,preview,view]);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -151,10 +153,10 @@ export function OnboardingFlow({
     }
   }
 
-  async function stage() {
+  async function stage(oneBatch=false) {
     if (!preview) return;
     let files = results;
-    const startedWithStageFocus=document.activeElement===stageButton.current;
+    const startedWithStageFocus=document.activeElement===stageButton.current || document.activeElement===singleBatchButton.current;
     pauseRequested.current = false;
     setStaging(true);
     setNotice('Staging your reviewed files…');
@@ -168,7 +170,7 @@ export function OnboardingFlow({
       if (!reply || reply.state !== 'staging' || !Array.isArray(reply.files) || typeof reply.done !== 'boolean' || (!reply.done && reply.files.length === 0)) {
         // A failed selection cannot be retried from this preview. Staged bytes
         // stay in the owner store and can resume after an explicit reselection.
-        focusReselect.current = document.activeElement === stageButton.current || (startedWithStageFocus &&
+        focusReselect.current = document.activeElement === stageButton.current || document.activeElement === singleBatchButton.current || (startedWithStageFocus &&
           (document.activeElement===document.body || document.activeElement===document.documentElement));
         setPreview(null); setResults([]);
         setNotice('');
@@ -185,7 +187,7 @@ export function OnboardingFlow({
         }
         return;
       }
-      if (pauseRequested.current) { setNotice('Paused. Staged files are saved locally.'); return; }
+      if (oneBatch || pauseRequested.current) { setNotice('Paused. Staged files are saved locally.'); return; }
     } } finally { if (mounted.current) setStaging(false); }
   }
 
@@ -237,7 +239,7 @@ export function OnboardingFlow({
     {view === 'import' && <>
       <p>Choose a folder to preview text and Markdown for your local product. Files aren’t staged until you confirm the preview. ProductBrain won’t follow links, watch the folder, or send the files anywhere.</p>
       {!preview && <div role="group" aria-labelledby={error ? recoveryMessageId : undefined}>
-        {error && <p id={recoveryMessageId} role="alert">{error}</p>}
+        {error && <h2 id={recoveryMessageId} tabIndex={-1} ref={recoveryHeading} className="pb-recovery-heading">{error}</h2>}
         <button type="button" ref={reselectButton} aria-describedby={error ? recoveryMessageId : undefined}
           disabled={!localReady || busy} onClick={() => void run(choose)}>Choose a folder to preview</button>
       </div>}
@@ -247,11 +249,15 @@ export function OnboardingFlow({
         {preview.truncated && <p role="alert">This folder exceeds the preview limit. Choose a smaller folder to review every file.</p>}
         <details open>
           <summary>Files in this preview</summary>
-          <ul>{preview.files.map(file => <li key={file.file}>{file.file} <small>{exclusions[file.state] ?? 'Not available'}</small></li>)}</ul>
+          {typeof preview.file_limit === 'number' && typeof preview.total_limit === 'number' &&
+            <p>Text and Markdown only. Up to {preview.file_limit / 1024} KiB per file and {preview.total_limit / 1024} KiB per scan.</p>}
+          <ul>{preview.files.map(file => <li key={file.file}>{file.file}: <small>{exclusions[file.state] ?? 'Not available'}</small></li>)}</ul>
         </details>
         <div className="pb-onboarding-actions">
           <button type="button" ref={stageButton} aria-disabled={busy || undefined} disabled={!readyFiles || preview.truncated}
-            onClick={() => void run(stage)}>{results.length ? 'Resume staging' : 'Stage reviewed files'}</button>
+            onClick={() => void run(()=>stage())}>{results.length ? 'Resume staging' : 'Stage reviewed files'}</button>
+          <button type="button" className="quiet" ref={singleBatchButton} aria-disabled={busy || undefined}
+            disabled={!readyFiles || preview.truncated} onClick={() => void run(()=>stage(true))}>Stage one batch</button>
           {staging && <button type="button" className="quiet" onClick={() => { pauseRequested.current = true; }}>Pause after this batch</button>}
           <button type="button" className="quiet" disabled={busy} onClick={() => void run(choose)}>Choose another folder</button>
         </div>
@@ -266,6 +272,15 @@ export function OnboardingFlow({
         <ul>{ambiguity.files.map(file => <li key={file}>{file}</li>)}</ul>
       </div> : <p>No product knowledge was approved. Your notes are available for review as separate sources.</p>}
       {results.some(file => file.state === 'flagged') && <p>Some notes contain text that needs review. No suggestions were extracted from those notes.</p>}
+      <section aria-label="Staging results">
+        <h2>Staging results</h2>
+        <ul>{results.map(file => <li key={file.file}>{file.file}: {exclusions[file.state] ?? 'Not available'}</li>)}</ul>
+      </section>
+      {results.some(file => file.suggestions?.length) && <section aria-label="Suggested headings">
+        <h2>Suggested headings to review</h2>
+        <ul>{results.flatMap(file => (file.suggestions ?? []).map((name,i) =>
+          <li key={file.file+i}>{name} <small>{file.file}</small></li>))}</ul>
+      </section>}
       <button type="button" onClick={() => complete('import')}>{ambiguity ? 'Keep separate and open my product' : 'Open my product'}</button>
     </>}
     {error && !(view === 'import' && !preview) && <p role="alert">{error}</p>}

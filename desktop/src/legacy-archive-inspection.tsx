@@ -1,6 +1,6 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
-import {archiveSelection,readArchiveRecord,readArchiveSummary,type ArchiveKind,type ArchiveRecord,type ArchiveSummary} from './legacy-archive-model';
+import {archiveSelection,isArchiveRechecked,readArchiveRecord,readArchiveSummary,type ArchiveKind,type ArchiveRecord,type ArchiveSummary} from './legacy-archive-model';
 
 const close=(selection:string)=>invoke('edit_draft',{operation:'close_legacy_archive',value:{selection}}).catch(()=>undefined);
 type Reading={kind:ArchiveKind;index:number;record:ArchiveRecord|null};
@@ -49,6 +49,30 @@ export function LegacyArchiveInspection(){
     }catch{if(epoch.current===generation){setNotice('This record could not be read. Inspect the copy again.');focus.current='record';}}
     finally{if(epoch.current===generation){pending.current=false;setBusy(false);}}
   }
+  async function recheck(){
+    if(!archive||pending.current||current.current!==archive.selection)return;
+    pending.current=true;setBusy(true);setNotice('');setReading(undefined);
+    const generation=++epoch.current;
+    let passed=false;
+    try{
+      const reply=await invoke('edit_draft',{operation:'recheck_legacy_archive',value:{selection:archive.selection}});
+      if(epoch.current!==generation)return;
+      passed=isArchiveRechecked(reply,archive);
+    }catch{if(epoch.current!==generation)return;}
+    finally{
+      if(epoch.current===generation){
+        if(passed){
+          setNotice('The same selected historical copy passed its integrity recheck. No restore was performed.');
+          focus.current='archive';
+        }else{
+          void close(archive.selection);current.current=undefined;setArchive(undefined);
+          setNotice('Integrity recheck failed or the selection expired. Inspect the sealed copy again. Nothing was restored.');
+          focus.current='choose';
+        }
+        pending.current=false;setBusy(false);
+      }
+    }
+  }
   function finish(){
     ++epoch.current;pending.current=false;setBusy(false);
     if(current.current)void close(current.current);
@@ -68,6 +92,7 @@ export function LegacyArchiveInspection(){
       <div className="pb-legacy-archive__actions">
         <button className="quiet" type="button" disabled={busy||archive.source_count===0} onClick={()=>void open('source',0)}>Sources ({archive.source_count})</button>
         <button className="quiet" type="button" disabled={busy||archive.receipt_count===0} onClick={()=>void open('receipt',0)}>Receipts ({archive.receipt_count})</button>
+        <button className="quiet" type="button" disabled={busy} onClick={()=>void recheck()}>Recheck copy integrity</button>
         <button className="quiet" type="button" onClick={finish}>Close backup</button>
       </div>
       <details><summary>Backup fingerprint</summary><code>{archive.archive_sha256}</code></details>

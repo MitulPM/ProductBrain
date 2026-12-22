@@ -129,8 +129,8 @@ local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
-if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=140; fi
-if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; fi
+if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=200; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -152,12 +152,13 @@ if [[ "$mode" == ordinary && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   gui_timeout=$((gui_timeout + 108))
 fi
 [[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 100))
 if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   gui_timeout=$((gui_timeout + 150))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 65))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 195))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -216,6 +217,9 @@ chmod 700 "$work/run"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
+
+          grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS "$1/ordinary-baseline.log"
@@ -236,6 +240,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_READ_FIRST_UNSAVED_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PASTED_PROPOSAL_REVIEW_PASS "$1/ordinary-baseline.log"

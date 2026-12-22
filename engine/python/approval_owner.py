@@ -89,7 +89,7 @@ class ApprovalOwner:
             db.close()
             raise
 
-    def _history(self,path,product,case_id):
+    def _history(self,path,product,case_id,cutoffs=None):
         if _existing_product(_private_file(self.root,"drafts-v1.sqlite3"))!=product or not path.exists():
             return {"state":"unavailable"}
         info=path.lstat()
@@ -97,15 +97,26 @@ class ApprovalOwner:
                  and stat.S_IMODE(info.st_mode)==0o600,"Untrusted approval journal.")
         with closing(_readonly(path)) as db:
             _require(db.execute("PRAGMA user_version").fetchone()==(1,),"Unsupported approval store.")
-            rows=db.execute("""SELECT version,receipt,recorded,body FROM approvals
-              WHERE product=? AND case_id=? ORDER BY version DESC LIMIT 21""",(product,case_id)).fetchall()
+            if cutoffs is None:
+                rows=db.execute("""SELECT version,receipt,recorded,body,selection FROM approvals
+                  WHERE product=? AND case_id=? ORDER BY version DESC LIMIT 21""",(product,case_id)).fetchall()
+            else:
+                recorded_at,effective_at=cutoffs
+                rows=db.execute("""SELECT version,receipt,recorded,body,selection FROM approvals
+                  WHERE product=? AND case_id=? AND recorded<=? AND starts<=?
+                  ORDER BY version DESC LIMIT 1""",(product,case_id,
+                    recorded_at.isoformat(timespec="microseconds").replace("+00:00","Z"),
+                    effective_at.isoformat(timespec="microseconds"))).fetchall()
         if not rows:
             return {"state":"unavailable"}
         history=[]
-        for version,receipt,recorded,value in rows[:20]:
+        for version,receipt,recorded,value,selection in rows[:20]:
             stored=json.loads(value)
             basis,meta=stored["basis"],stored["metadata"]
-            if (stored["principal"]!="local-workspace-owner" or basis["incarnation"]!=self.workspace_binding
+            _observation(basis)
+            _metadata(meta)
+            if (stored["principal"]!="local-workspace-owner" or stored["choice"]!="approve_selected"
+                    or basis["incarnation"]!=self.workspace_binding or _digest(stored)!=selection
                     or (basis["product"],basis["case_id"])!=(product,case_id)):
                 return {"state":"unavailable"}
             # Historical decisions retain their original recorded/effective clocks.
@@ -113,8 +124,15 @@ class ApprovalOwner:
             history.append({"version":version,"receipt":receipt,"recorded_at":recorded,
                 "draft_revision":basis["draft_revision"],"effective_from":meta["effective_from"],
                 "effective_end":meta["effective_end"]})
-        return {"state":"approval_history","product":product,"case_id":case_id,
+        result={"state":"approval_history","product":product,"case_id":case_id,
                 "versions":history,"more":len(rows)>20}
+        if cutoffs is not None:
+            end=history[0]["effective_end"]
+            result["historical_applicability"]=("unknown" if end["state"]=="unknown" else
+                "not_applicable" if end["state"]=="at" and _utc(end["at"])<=cutoffs[1] else "recorded_interval")
+            result["cutoffs"]={"recorded_at":cutoffs[0].isoformat(timespec="microseconds").replace("+00:00","Z"),
+                "effective_at":cutoffs[1].isoformat(timespec="microseconds").replace("+00:00","Z")}
+        return result
 
     def _historical_decision(self,path,product,case_id,receipt):
         unavailable={"state":"unavailable"}
@@ -220,7 +238,8 @@ class ApprovalOwner:
                 fields|={"choice","attempt","review_digest"}
             elif operation=="recover_baseline_receipt":
                 fields.add("attempt")
-            elif operation=="read_baseline":
+            elif operation=="read_baseline" or (operation=="read_baseline_history" and
+                    isinstance(data,dict) and ("recorded_at" in data or "effective_at" in data)):
                 fields|={"recorded_at","effective_at"}
             elif operation=="read_historical_decision":
                 fields.add("receipt")
@@ -228,7 +247,8 @@ class ApprovalOwner:
             product,case_id=_hex(data["product"]),_hex(data["case_id"])
             path=_private_file(self.root,_FILE)
             if operation=="read_baseline_history":
-                return self._history(path,product,case_id)
+                return self._history(path,product,case_id,(_utc(data["recorded_at"]),_utc(data["effective_at"]))
+                    if "recorded_at" in data else None)
             if operation=="read_historical_decision":
                 return self._historical_decision(path,product,case_id,_hex(data["receipt"]))
             binding=None

@@ -1,6 +1,6 @@
 import React,{useId,useLayoutEffect,useRef,useState} from 'react';
 import {audienceLabel} from './artifact-studio-model';
-import {localArtifactAudiences,prepareSavedCaseArtifact,type LocalArtifactAudience} from './saved-case-artifact-model';
+import {localArtifactAudiences,localArtifactBlockedReason,prepareSavedCaseArtifact,type LocalArtifactAudience} from './saved-case-artifact-model';
 
 type Props={
   context:Parameters<typeof prepareSavedCaseArtifact>[0];
@@ -21,13 +21,15 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
   useLayoutEffect(()=>{select.current?.focus();return ()=>active.current?.abort();},[]);
   useLayoutEffect(()=>{if(preview)result.current?.focus();},[preview]);
 
+  const blockedReason=audience?localArtifactBlockedReason(audience):undefined;
+
   function reset() {
     active.current?.abort();active.current=null;
     setPending(false);setPreview(undefined);setError('');
   }
 
   async function prepare() {
-    if(!audience||active.current)return;
+    if(!audience||blockedReason||active.current)return;
     setPreview(undefined);setError('');
     const request=new AbortController();
     active.current=request;setPending(true);
@@ -57,16 +59,16 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
     onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();close();}}}>
     <h4 id={id}>Preview a brief</h4>
     <form onSubmit={event=>{event.preventDefault();void prepare();}}>
-      <label>Audience<select ref={select} value={audience} onChange={event=>{
-        reset();setAudience(localArtifactAudiences.find(value=>value===event.target.value)??'');
+      <label htmlFor={id+'-audience'}>Audience<select id={id+'-audience'} aria-label="Audience" ref={select} value={audience} onChange={event=>{
+        reset();setIncludeQuote(false);setAudience(localArtifactAudiences.find(value=>value===event.target.value)??'');
       }}>
         <option value="" disabled>Choose an audience</option>
         {localArtifactAudiences.map(value=><option key={value} value={value}>{audienceLabel[value]}</option>)}
       </select></label>
-      <label><input type="checkbox" checked={includeQuote} onChange={event=>{
+      {blockedReason ? <p role="status">{blockedReason}</p> : <label><input type="checkbox" aria-label="Include the exact source quotation" checked={includeQuote} onChange={event=>{
         reset();setIncludeQuote(event.target.checked);
-      }} /> Include the exact source quotation</label>
-      <button type="submit" disabled={!audience||pending}>Prepare brief</button>
+      }} /> Include the exact source quotation</label>}
+      <button type="submit" disabled={!audience||!!blockedReason||pending}>Prepare brief</button>
     </form>
     {error&&<p role="alert">{error}</p>}
     {pending&&<p role="status">Rechecking the saved case and citation…</p>}
@@ -74,7 +76,7 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
       <h5 id={id+'-result'} tabIndex={-1} ref={result}>{audienceLabel[preview.brief.audience]} brief · unapproved draft</h5>
       <p>Review what you share. Nothing has been sent or approved.</p>
       <label>Prepared brief
-        <textarea readOnly rows={8} value={preview.text} />
+        <textarea aria-label="Prepared brief" readOnly rows={8} value={preview.text} />
       </label>
     </article>}
     <button type="button" className="quiet" onClick={close}>Close brief preview</button>

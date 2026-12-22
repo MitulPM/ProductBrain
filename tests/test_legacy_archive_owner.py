@@ -41,6 +41,26 @@ class LegacyOwnerTests(unittest.TestCase):
         self.assertEqual(api("select_legacy_archive",None),{"state":"cancelled"})
         self.assertEqual(read(new),{"state":"unavailable"})
 
+    def test_recheck_is_read_only_same_identity_and_no_expiry_extension(self):
+        api=LegacyArchiveOwner()
+        raw=self.file.read_bytes()
+        with patch("engine.python.legacy_archive_owner.monotonic",return_value=100):
+            summary=api("select_legacy_archive",{"path":str(self.file)})
+        token=summary["selection"]
+        check=lambda:api("recheck_legacy_archive",{"selection":token})
+        with patch("engine.python.legacy_archive_owner.monotonic",return_value=699):
+            self.assertEqual(check(),{"state":"historical_archive_rechecked","selection":token,
+                                      "archive_sha256":summary["archive_sha256"],"current_authority":"none"})
+            self.assertEqual(api("recheck_legacy_archive",{"selection":token,"path":str(self.file)}),{"state":"unavailable"})
+        with patch("engine.python.legacy_archive_owner.monotonic",return_value=700):
+            self.assertEqual(check(),{"state":"unavailable"})
+        token=api("select_legacy_archive",{"path":str(self.file)})["selection"]
+        replacement=self.root/"replacement"
+        replacement.write_bytes(raw);replacement.chmod(0o600);replacement.replace(self.file)
+        self.assertEqual(check(),{"state":"unavailable"})
+        self.assertEqual(check(),{"state":"unavailable"})
+        self.assertEqual(self.file.read_bytes(),raw)
+
     def test_expiry_and_close(self):
         api=LegacyArchiveOwner()
         with patch("engine.python.legacy_archive_owner.monotonic",return_value=100):
@@ -71,9 +91,12 @@ class LegacyOwnerTests(unittest.TestCase):
             token=summary["selection"]
             packet={"selection":token,"kind":"source","index":0}
             self.assertEqual(send("read_legacy_archive_record",packet)["record"]["text"],self.text)
+            self.assertEqual(send("recheck_legacy_archive",{"selection":token})["state"],"historical_archive_rechecked")
             from engine.python.workspace_ipc import LocalPeerError
             with self.assertRaises((LocalPeerError, OSError)):
                 send("read_legacy_archive_record",packet,authenticated=False)
+            with self.assertRaises((LocalPeerError, OSError)):
+                send("recheck_legacy_archive",{"selection":token},authenticated=False)
             self.assertEqual(send("read_draft",None)["record"],before)
         with owner(workspace,runtime) as send:
             self.assertEqual(send("read_legacy_archive_record",packet),{"state":"unavailable"})
