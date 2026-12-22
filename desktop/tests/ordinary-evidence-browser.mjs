@@ -1455,6 +1455,72 @@ for line in sys.stdin:
     assert.equal(read.selection.basis.pins[0].reference,correction);
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     await button('Back to comparison').click();
+    if(process.argv.includes('--parallel-owner-reviews')){
+      // This scenario uses only the ordinary rendered owner actions. The engine
+      // receives independent prepare/approve requests from the two review forms.
+      await button('Return to draft').press('Enter');
+      await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Earlier invitations may permit guest reactions without a paid editor seat.');
+      await button('Save draft').press('Enter');
+      await visible(button('Review saved case'));
+      const next=engine('read_draft',null).record;
+      assert.equal(next.revision,2);
+      await button('Review saved case').press('Enter');
+      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
+      await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
+      await button('Read case and citation').press('Enter');
+      await button('Compare with approved baseline').press('Enter');
+      await visible(page.getByText('The proposed outcome changes. The draft keeps the recorded condition.',{exact:true}));
+      await page.keyboard.press('Escape');
+      const protect='Existing paid editors keep access. Guest reactions must not create a paid editor seat.';
+      async function setPolicy(question){
+        const current=page.getByRole('region',{name:'Prepare a baseline',exact:true});
+        await current.getByRole('group',{name:'What must stay true',exact:true}).getByRole('combobox').selectOption('recorded');
+        await current.getByRole('group',{name:'What must stay true',exact:true}).getByRole('textbox').fill(protect);
+        await current.getByRole('group',{name:'Who or what is excluded',exact:true}).getByRole('combobox').selectOption('none');
+        await current.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('combobox').selectOption('recorded');
+        await current.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('textbox').fill(question);
+        await current.getByLabel('Applies from (UTC)',{exact:true}).fill('2026-12-20T00:00:20');
+        await current.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('open');
+        await current.getByRole('button',{name:'Review approval',exact:true}).press('Enter');
+        await visible(button('Approve this baseline'));
+      }
+      await button('Prepare a baseline').press('Enter');
+      await setPolicy('Earlier invitation exceptions are unresolved.');
+      const first=actions.filter(row=>row.operation==='prepare_baseline').at(-1);
+      await button('Set aside and open another review').press('Enter');
+      await visible(page.getByRole('heading',{name:'Review 2 of 2',exact:true}));
+      await setPolicy('Earlier invitation exceptions remain unresolved; review expired invitations separately.');
+      const preparedSecond=actions.filter(row=>row.operation==='prepare_baseline').at(-1);
+      assert.notEqual(first.answer.review_digest,preparedSecond.answer.review_digest);
+      await button('Approve this baseline').press('Enter');
+      await visible(page.getByRole('heading',{name:'Baseline approved',exact:true}));
+      const second=actions.filter(row=>row.operation==='approve_baseline').at(-1);
+      assert.equal(second.answer.version,2);
+      const journal=join(workspace,'local-approvals-v1.sqlite3');
+      const beforeReject=await readFile(journal);
+      const scope={product:saved.product,case_id:saved.body.cases[0].id};
+      const old=engine('read_historical_decision',{...scope,receipt:result.answer.receipt});
+      await button('Return to earlier review').press('Enter');
+      await visible(page.getByRole('heading',{name:'Review 1 of 2',exact:true}));
+      await button('Approve this baseline').press('Enter');
+      await visible(page.getByText('This exact draft or citation could not be rechecked. Return to review before approving.',{exact:true}));
+      const reject=actions.filter(row=>row.operation==='approve_baseline').at(-1);
+      assert.equal(reject.value.review_digest,first.answer.review_digest);
+      assert.equal(reject.answer.state,'review_again');
+      assert.deepEqual(engine('recover_baseline_receipt',{...scope,attempt:reject.value.attempt}),{state:'unavailable'});
+      assert.deepEqual(await readFile(journal),beforeReject);
+      assert.deepEqual(engine('read_historical_decision',{...scope,receipt:result.answer.receipt}),old);
+      await button('Cancel baseline').press('Enter');
+      await button('Compare with approved baseline').press('Enter');
+      await visible(page.getByText(protect,{exact:true}));
+      await visible(page.getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
+      assert.equal(engine('read_baseline_history',scope).versions.length,2);
+      assert.equal(engine('read_baseline',{...scope,recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,second.answer.receipt);
+      assert.deepEqual(engine('read_draft',null).record,next);
+      assert.deepEqual(await readFile(journal),beforeReject);
+      console.log('Ordinary parallel reviews: genuine owner policy revision, earlier digest rejected, exact refreshed Product Diff protects paid editors and no-seat invariant, unresolved exceptions visible, original receipt immutable.');
+    }else{
     await button('Approval history').click();
     await visible(page.getByRole('heading',{name:'Approved baseline 1',exact:true}));
     await button('Show receipt for baseline 1').click();
@@ -1913,6 +1979,7 @@ for line in sys.stdin:
       assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
     }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
+    }
   }
   if(legacyInspection){
     const before=engine('read_draft',null).record,archiveBytes=await readFile(archivePath);

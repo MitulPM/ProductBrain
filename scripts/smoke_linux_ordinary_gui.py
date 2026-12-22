@@ -2120,6 +2120,81 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
 
+    # Final independent two-review contexts: one ordinary writer. Both prepare
+    # calls and both confirmation clicks are actual UI actions, never injected
+    # by the packaged owner helper. The owner helper only reads exact history.
+    new_outcome="Earlier invitations may permit guest reactions without a paid editor seat."
+    safeguard=second_protection+" Guest reactions must not create a paid editor seat."
+    question_a="Earlier invitation exceptions are unresolved."
+    question_b="Earlier invitation exceptions remain unresolved; review expired invitations separately."
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        node=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,"Expected outcome",new_outcome,authorized_values={"Expected outcome":new_outcome})
+        ui.activate(process,window,keyboard,"Save draft")
+        ui.wait(process,lambda:ui.button(window,"Review saved case",enabled=True),"The changed earlier-invitation proposal was not saved.")
+        open_review()
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        require_text("The proposed outcome changes. The draft keeps the recorded condition.")
+        keyboard.key("Escape")
+        ui.activate(process,window,keyboard,"Prepare a baseline")
+        def set_review_policy(question):
+            for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",1)):
+                select_item("What is recorded: "+label,steps)
+            ui.fill(process,window,keyboard,"What must stay true",safeguard,authorized_values={"What must stay true":safeguard})
+            ui.fill(process,window,keyboard,"Unresolved questions",question,authorized_values={"Unresolved questions":question})
+            ui.fill(process,window,keyboard,"Applies from (UTC)",date,authorized_values={"Applies from (UTC)":date})
+            select_item("Stops applying",2)
+            ui.activate(process,window,keyboard,"Review approval")
+            ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),"Independent review did not prepare an exact digest.")
+        set_review_policy(question_a)
+        before_second=approval_db.read_bytes()
+        ui.activate(process,window,keyboard,"Set aside and open another review")
+        ui.wait(process,lambda:text_node("Review 2 of 2",{"heading"}),"Independent second review did not open.")
+        set_review_policy(question_b)
+        if approval_db.read_bytes()!=before_second:
+            raise Failed("Preparing the independent policy review changed approval storage.")
+        ui.activate(process,window,keyboard,"Approve this baseline")
+        ui.wait(process,success,"Second explicit owner policy review did not record a receipt.")
+        ui.activate(process,window,keyboard,"Show approval receipt")
+        accepted_third=ui.wait(process,receipt_text,"Third exact receipt not visible.")
+        if accepted_third in (visible,second["receipt"]):
+            raise Failed("Independent policy review did not record a new exact receipt.")
+        ui.activate(process,window,keyboard,"Hide approval receipt")
+        after_second=approval_db.read_bytes()
+        ui.activate(process,window,keyboard,"Return to earlier review")
+        ui.wait(process,lambda:text_node("Review 1 of 2",{"heading"}),"Earlier exact review did not return.")
+        ui.activate(process,window,keyboard,"Approve this baseline")
+        ui.wait(process,lambda:ui.has_status(window,"This exact draft or citation could not be rechecked. Return to review before approving."),
+                "Stale earlier confirmation did not reject.")
+        if approval_db.read_bytes()!=after_second:
+            raise Failed("Stale confirmation changed the approval journal.")
+        ui.activate(process,window,keyboard,"Cancel baseline")
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        require_text(safeguard)
+        require_text(question_b)
+        require_text("The draft keeps the recorded condition and outcome wording.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after stale confirmation regression failed.")
+    with owner(workspace,runtime) as send:
+        refreshed=send("read_baseline_history",scope)
+        if [record["receipt"] for record in refreshed["versions"]] != [accepted_third,second["receipt"],visible]:
+            raise Failed("Stale confirmation created a receipt or changed historical order.")
+        if (send("read_historical_decision",{**scope,"receipt":visible})!=previous or
+                send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive):
+            raise Failed("A prior recorded policy was changed.")
+        accepted=send("read_historical_decision",{**scope,"receipt":accepted_third})
+        if (accepted.get("outcome")!=new_outcome or accepted.get("protections")!={"state":"recorded","items":[safeguard]} or
+                accepted.get("questions")!={"state":"recorded","items":[question_b]}):
+            raise Failed("Refreshed recorded policy lost safeguards or unresolved exceptions.")
+    if approval_db.read_bytes()!=after_second:
+        raise Failed("Refresh after stale confirmation changed the approval journal.")
+    print("PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS",flush=True)
+
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
