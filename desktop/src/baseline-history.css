@@ -9,3 +9,16 @@
 .baseline-history__decision dt {margin-block-start:var(--space-2);color:var(--muted);}
 .baseline-history__decision dd {margin-inline-start:0;}
 .baseline-history__decision ul {padding-inline-start:1.125rem;}
+
+.baseline-history__pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+}
+
+.baseline-history__pair > section {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}

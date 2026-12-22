@@ -1722,6 +1722,108 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_draft",None)["record"]!=latest:
             raise Failed("The same-name evidence comparison changed the saved draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS",flush=True)
+    # Separate final qualification stage. Earlier checks still observe exactly
+    # one approval. Only now does the disposable packaged owner record a new
+    # explicit choice for the corrected citation and saved wording.
+    second_protection="Existing paid editors keep editing."
+    next_case=next(case for case in latest["body"]["cases"] if case["id"]==scope["case_id"])
+    if next_case["outcome"]==row["outcome"] or second_protection==protection:
+        raise Failed("History qualification needs distinct recorded outcomes and protections.")
+    second_request={**scope,"draft":latest["draft"],"draft_revision":latest["revision"],
+                    "draft_receipt":latest["receipt"],
+                    "locators":[{"reference":reference,"start_line":None,"end_line":None}],
+                    "metadata":{**metadata,"outcome":next_case["outcome"],
+                                "protections":{"state":"recorded","items":[second_protection]}}}
+    history_paths=(approval_db,workspace/"drafts-v1.sqlite3",workspace/"evidence-v1.sqlite3")
+    with owner(workspace,runtime) as send:
+        previous=send("read_historical_decision",{**scope,"receipt":visible})
+        if previous.get("state")!="historical_decision" or previous.get("outcome")!=row["outcome"]:
+            raise Failed("The original recorded decision was unavailable before a separate approval.")
+        prepared=send("prepare_baseline",second_request)
+        if prepared.get("state")!="review_required" or not prepared.get("review_digest"):
+            raise Failed("The separate history candidate could not be reviewed.")
+        second=send("approve_baseline",{**second_request,"choice":"approve_selected",
+                    "review_digest":prepared["review_digest"],"attempt":"f"*32})
+        if second.get("state")!="recorded" or second.get("version")!=2 or second.get("receipt") in (None,visible):
+            raise Failed("The packaged owner did not record a distinct second approval.")
+        current_archive=send("read_historical_decision",{**scope,"receipt":second["receipt"]})
+        if (current_archive.get("state")!="historical_decision" or current_archive.get("outcome")!=next_case["outcome"]
+                or current_archive.get("protections")!={"state":"recorded","items":[second_protection]}
+                or previous.get("protections")!={"state":"recorded","items":[protection]}):
+            raise Failed("The two exact archived owner records were not distinguishable.")
+    history_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Approval history")
+        ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"The second archived baseline is not shown.")
+        for version,receipt in ((1,visible),(2,second["receipt"])):
+            ui.activate(process,window,keyboard,f"Show receipt for baseline {version}")
+            if ui.wait(process,receipt_text,"The history items did not expose the exact receipt.")!=receipt:
+                raise Failed("The visible history item carried the wrong receipt.")
+            ui.activate(process,window,keyboard,f"Hide receipt for baseline {version}")
+            ui.wait(process,lambda:ui.button(window,f"Show receipt for baseline {version}",enabled=True),
+                    "The receipt disclosure did not collapse before the next history action.")
+        ui.activate(process,window,keyboard,"Read decision for baseline 2")
+        compare_label="Compare with previous recorded baseline"
+        # The disclosure can be below the fold; require visible semantics,
+        # not STATE_SHOWING before Tab scrolls it into the viewport.
+        def pair_opener():
+            return ui.button(window,compare_label,enabled=True)
+        ui.tab_to(process,window,keyboard,pair_opener,compare_label,required=True)
+        keyboard.key("Return")
+        def focused_pair():
+            node=text_node("Compare recorded baselines",{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_pair,"Historical comparison did not focus its heading.")
+        require_text("Both decisions are historical. This comparison does not establish what applies now.")
+        def exact_archived_text(version,outcome,protected):
+            def matching():
+                root=doc()
+                if root is None:
+                    return None
+                region=next((node for node in ui.nodes(root) if ui.label(node)==f"Recorded baseline {version}"
+                              and ui.has(node,api.STATE_VISIBLE)),None)
+                if region is None:
+                    return None
+                words=set()
+                for node in ui.nodes(region):
+                    if ui.has(node,api.STATE_VISIBLE):
+                        words.add(ui.label(node).strip())
+                        try:
+                            words.add(ui.value(node).strip())
+                        except Unsupported:
+                            pass
+                return region if {outcome,protected}<=words else None
+            ui.wait(process,matching,f"Archived baseline {version} did not show its exact outcome and protection.")
+        exact_archived_text(1,row["outcome"],protection)
+        exact_archived_text(2,next_case["outcome"],second_protection)
+        keyboard.key("Escape")
+        def historical_focus_return():
+            node=pair_opener()
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,historical_focus_return,"Escape did not restore the exact history comparison opener.")
+        if text_node("Compare recorded baselines",{"heading"}) is not None:
+            raise Failed("Closing comparison left its historical pair visible.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Normal Quit after historical comparison returned an error.")
+    with owner(workspace,runtime) as send:
+        if (send("read_historical_decision",{**scope,"receipt":visible})!=previous or
+                send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive or
+                send("read_draft",None)["record"]!=latest):
+            raise Failed("The ordinary history comparison changed a persisted decision or draft.")
+    if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
+        raise Failed("The ordinary history comparison changed a persisted database.")
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -1733,6 +1835,169 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
 
 
+
+PICKER_TITLE = "Choose a folder with product notes"
+
+
+class DiscoveryPicker(ManagedWindow):
+    """Separate X11 identity for one known in-process GTK native picker."""
+    def __init__(self, process, window_id, root):
+        self.process=process
+        self.id=window_id
+        self.root=root
+        self.check()
+
+    def check(self, *, active=True):
+        if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
+                or x11("getwindowname",self.id)!=PICKER_TITLE
+                or (active and x11("getactivewindow")!=self.id)):
+            raise Failed("The exact native picker lost its verified X11 identity; no key was sent.")
+
+    def type_root(self, editable):
+        self.check()
+        if not editable() or not self.root.is_dir() or self.root.is_symlink() or self.root.resolve()!=self.root:
+            raise Failed("A verified focused picker destination and the exact disposable folder are required.")
+        for index,symbol in enumerate(str(self.root)):
+            self.check()
+            if index%8==0 and not editable():
+                raise Failed("Picker destination lost editable focus while typing.")
+            x11("type","--clearmodifiers","--delay","18","--",symbol)
+        self.check()
+
+
+def qualify_discovery_picker(api,bus_error,binary,cwd):
+    import stat
+    from tempfile import TemporaryDirectory
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"])
+    runtime=Path(os.environ["XDG_RUNTIME_DIR"])
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or runtime!=cwd/"run"
+            or profile.resolve(strict=True)!=profile or runtime.resolve(strict=True)!=runtime
+            or (profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Discovery picker witness requires a private unmarked hosted profile.")
+    for directory in (cwd,profile,runtime):
+        info=directory.stat()
+        if info.st_uid!=os.geteuid() or not stat.S_ISDIR(info.st_mode) or directory.is_symlink():
+            raise Failed("Discovery picker profile must be an owned directory.")
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    if workspace.exists() or workspace.is_symlink():
+        raise Failed("Discovery picker qualification requires a brand-new profile.")
+    ui=Desktop(api,bus_error)
+    removed=(
+        "discovery-staging-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3",
+        "reviewed-checks-v1.sqlite3",
+    )
+    def stores_absent():
+        if any(os.path.lexists(workspace/name) for name in removed):
+            raise Failed("A preview, cancel or rejected stage wrote a staging, retained, or approval store.")
+    with TemporaryDirectory(prefix="pb-discovery-picker-",dir=cwd) as temp:
+        fixture=Path(temp).resolve(strict=True)
+        selected=fixture/"Owner-selected notes"
+        detached=fixture/"Renamed notes"
+        selected.mkdir(mode=0o700)
+        (selected/"Owner note.md").write_text("Disposable product notes.\n",encoding="utf-8")
+        with launched(binary,cwd) as process:
+            window=ui.wait(process,lambda:ui.window(process),"Installed ProductBrain window not exposed",unsupported=True)
+            ui.wait(process,lambda:ui.document(window),"Installed onboarding accessibility tree not exposed",unsupported=True)
+            keyboard=ManagedWindow(process)
+            choose="Choose a folder to preview"
+            stage="Stage reviewed files"
+            ui.activate(process,window,keyboard,"Import product notes",prefix=True)
+            def native_dialog():
+                app=next((item for item in api.Registry.getDesktop(0) if item.get_process_id()==process.pid),None)
+                if app is None:
+                    return None
+                matches=[item for item in ui.nodes(app) if item.getRoleName() in {"file chooser","dialog","frame"}
+                         and ui.label(item)==PICKER_TITLE and ui.has(item,api.STATE_VISIBLE)]
+                return matches[0] if len(matches)==1 else None
+            def picker_instance():
+                try:
+                    active=x11("getactivewindow")
+                    if (not re.fullmatch(r"[1-9][0-9]*",active) or
+                        x11("getwindowpid",active)!=str(process.pid) or
+                        x11("getwindowname",active)!=PICKER_TITLE or native_dialog() is None):
+                        return None
+                    return DiscoveryPicker(process,active,selected)
+                except Unsupported:
+                    # The WM may be moving focus; do not send input while the
+                    # target's process/title/role is not simultaneously known.
+                    return None
+            def pick(trigger,cancel=False):
+                ui.activate(process,window,keyboard,trigger)
+                picker=ui.wait(process,picker_instance,"No same-PID, exact-title native GTK chooser exposed",unsupported=True)
+                if cancel:
+                    picker.key("Escape")
+                else:
+                    picker.key("ctrl+l")
+                    def destination():
+                        dialog=native_dialog()
+                        if dialog is None:
+                            return None
+                        matches=[item for item in ui.nodes(dialog) if item.getRoleName() in {"entry","text"}
+                            and ui.label(item).rstrip(":") in {"Location","Location field"}
+                            and all(ui.has(item,status) for status in (api.STATE_VISIBLE,api.STATE_SHOWING,
+                                                                      api.STATE_FOCUSED,api.STATE_EDITABLE))]
+                        return matches[0] if len(matches)==1 else None
+                    ui.wait(process,destination,"GTK picker did not expose a named focused editable location",unsupported=True)
+                    picker.key("ctrl+a")
+                    picker.type_root(destination)
+                    ui.wait(process,lambda:(target if (target:=destination()) is not None and ui.value(target)==str(selected) else None),
+                            "The native Location field did not contain the exact disposable path")
+                    picker.key("Return")
+                def returned():
+                    try:
+                        return True if native_dialog() is None and x11("getactivewindow")==keyboard.id else None
+                    except Unsupported:
+                        return None
+                ui.wait(process,returned,"The native chooser did not return to its original application")
+                keyboard.check()
+            def preview():
+                doc=ui.document(window)
+                if doc is None:
+                    return None
+                heading=ui.find(doc,selected.name,{"heading"})
+                return heading if heading and ui.button(window,stage,enabled=True) else None
+
+            pick(choose,cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"No folder selected."),"Cancel did not return to empty discovery.")
+            if ui.button(window,stage) is not None:
+                raise Failed("Cancel created a resumable selection.")
+            stores_absent()
+            pick(choose)
+            ui.wait(process,preview,"The exact disposable folder was not previewed.")
+            pick("Choose another folder",cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"Folder selection cancelled. The previous preview is unchanged."),
+                    "Cancel of a replacement did not preserve the current preview.")
+            ui.wait(process,preview,"The exact pre-existing preview was lost.")
+            stores_absent()
+            selected.rename(detached)
+            try:
+                ui.activate(process,window,keyboard,stage)
+                ui.wait(process,lambda:ui.has_status(window,"The folder is unavailable or changed. Choose it again to review what can be resumed."),
+                        "The removed folder was not rejected before staging.")
+                def focused_choose():
+                    target=ui.button(window,choose,enabled=True)
+                    if target is not None:
+                        target.clearCache()
+                        if ui.has(target,api.STATE_FOCUSED):
+                            return target
+                    return None
+                ui.wait(process,focused_choose,"Failed Stage did not visibly restore exact keyboard focus to Choose.")
+                if ui.button(window,stage) is not None or preview() is not None:
+                    raise Failed("The invalid preview remained available for stage or resume.")
+                stores_absent()
+            finally:
+                detached.rename(selected)
+            pick(choose)
+            ui.wait(process,preview,"Fresh selection did not preview the restored exact folder.")
+            stores_absent()
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Normal Quit after discovery returned an error.")
+        stores_absent()
+    print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -1741,7 +2006,12 @@ def main():
     parser.add_argument("--build-results",action="store_true",help="Hosted-only check approval and independent observed canaries.")
     parser.add_argument("--private-capture-dir",type=Path,
                         help="Optional owner-only existing empty directory for native disposable-app captures.")
+    parser.add_argument("--discovery-picker-only",action="store_true",
+                        help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
     args = parser.parse_args()
+    if args.discovery_picker_only and (args.baseline_engine or args.same_profile_codex or args.build_results or
+            args.private_capture_dir or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("The native discovery witness is a separate fresh hosted profile.")
     capture=None
     if args.private_capture_dir is not None:
         import stat
@@ -1777,6 +2047,9 @@ def main():
         print("Mode: managed native X11 input; AT-SPI observation only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
         binary=args.binary.resolve(strict=True)
+        if args.discovery_picker_only:
+            qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd())
+            return 0
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
             qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),

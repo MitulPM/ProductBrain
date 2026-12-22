@@ -1,7 +1,8 @@
 /** Ordinary production bundle paired with real local SQLite engine actions. No Tauri, AF_UNIX or provider. */
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, readdir, rm, mkdir} from 'node:fs/promises';
+import {spawn, spawnSync} from 'node:child_process';
+import {mkdtemp, readFile, rm, mkdir, rename, writeFile, readdir} from 'node:fs/promises';
+import {createInterface} from 'node:readline';
 import {tmpdir} from 'node:os';
 import {resolve, join, extname, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -19,7 +20,9 @@ const contentType={'.html':'text/html','.js':'application/javascript','.css':'te
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
 const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
-let loseApprovalReply=false;
+const historicalPair=process.argv.slice(2).includes('--historical-pair');
+if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
+let loseApprovalReply=false, historyReplyOverride;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
 const python=`
 import json, sys
@@ -106,9 +109,39 @@ function engine(operation,value) {
   return JSON.parse(child.stdout);
 }
 
-let browser;
+const discoveryRecovery=process.argv.includes('--discovery-reselect');
+const selectedFolder=join(temp,'Reviewed notes'), movedFolder=join(temp,'Moved notes');
+let browser, discoveryWorker, holdStage, cancelPicker=false;
+const discoveryPending=[];
+function discovery(operation,value) {
+  return new Promise((resolve,reject)=>{
+    discoveryPending.push({resolve,reject});
+    discoveryWorker.stdin.write(JSON.stringify({operation,value})+'\n');
+  });
+}
+function stagedFiles() {
+  const snapshot=spawnSync(process.env.PYTHON??'python',['-c',
+    'import json, sqlite3, sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute("SELECT path, hex(raw) FROM staged_source ORDER BY path").fetchall()))',
+    join(workspace,'discovery-staging-v1.sqlite3')],{encoding:'utf8',timeout:5000});
+  assert.equal(snapshot.status,0);
+  return JSON.parse(snapshot.stdout);
+}
 try{
   await mkdir(workspace,{mode:0o700});
+  if(discoveryRecovery){
+    await mkdir(selectedFolder,{mode:0o700});
+    for(let i=1;i<=4;i++)await writeFile(join(selectedFolder,`Note ${i}.md`),`Exact reviewed text ${i}\n`);
+    discoveryWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
+import json, sys
+from engine.python.discovery_api import Discovery
+owner = Discovery(sys.argv[1])
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps(owner(request['operation'], request['value'])))
+`,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+    discoveryWorker.on('exit',()=>{for(const request of discoveryPending.splice(0))request.reject(Error('Disposable Discovery owner exited'));});
+    createInterface({input:discoveryWorker.stdout}).on('line',line=>discoveryPending.shift()?.resolve(JSON.parse(line)));
+  }
   // Default Vite production entry only; no alternate fixture component or app source edit.
   await build({root:desktop,configFile:join(desktop,'vite.config.ts'),logLevel:'error',build:{outDir:dist}});
   browser=await chromium.launch({executablePath,args:['--no-sandbox','--disable-dev-shm-usage','--no-zygote']});
@@ -128,6 +161,16 @@ try{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
     if(command==='first_launch_rendered') return;
+    if(discoveryRecovery&&command==='choose_discovery_folder'){
+      if(cancelPicker){cancelPicker=false;return {state:'cancelled'};}
+      return discovery('discover_preview',{path:selectedFolder});
+    }
+    if(discoveryRecovery&&command==='edit_draft'&&args?.operation==='discover_step'){
+      const answer=await discovery(args.operation,args.value);
+      actions.push({operation:args.operation,value:args.value,answer});
+      if(holdStage){const hold=holdStage;holdStage=undefined;await hold;}
+      return answer;
+    }
     if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
@@ -155,6 +198,8 @@ try{
       overrideNextBuildHistory=undefined;
       return transform(answer);
     }
+    if(args.operation==='read_historical_decision'&&historyReplyOverride)
+      return historyReplyOverride(args.value,answer);
     return answer;
   });
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
@@ -242,7 +287,51 @@ try{
     assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
     assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
     assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
-  }else await openHome();
+  } else if(discoveryRecovery){
+    await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
+    const choose=button('Choose a folder to preview');
+    await choose.press('Enter');
+    const folder=page.getByRole('heading',{name:'Reviewed notes',exact:true});
+    await visible(folder);
+    cancelPicker=true;
+    await button('Choose another folder').press('Enter');
+    await visible(page.getByText('Folder selection cancelled. The previous preview is unchanged.',{exact:true}));
+    await visible(folder);
+    let release;
+    holdStage=new Promise(resolve=>{release=resolve;});
+    await button('Stage reviewed files').press('Enter');
+    await button('Pause after this batch').press('Enter');
+    release();
+    const resume=button('Resume staging');
+    await visible(resume);
+    const preserved=stagedFiles();
+    assert.equal(preserved.length,3);
+    assert(!(await readdir(workspace)).some(name=>/^(evidence-v1|local-approvals-v1)\.sqlite3/.test(name)));
+    await rename(selectedFolder,movedFolder);
+    await resume.press('Enter');
+    await visible(page.getByRole('alert').filter({hasText:'Choose it again'}));
+    assert.equal(await resume.count(),0,'rejected token must not leave a Resume action');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Choose a folder to preview');
+    assert.deepEqual(stagedFiles(),preserved);
+    const rejected=actions.filter(action=>action.operation==='discover_step');
+    assert.equal(rejected.length,2);
+    assert.equal(rejected[0].value.selection,rejected[1].value.selection);
+    assert.equal(rejected[1].answer.state,'unavailable');
+    await rename(movedFolder,selectedFolder);
+    await choose.press('Enter');
+    await button('Stage reviewed files').press('Enter');
+    await visible(page.getByRole('heading',{name:'Your notes are staged'}));
+    const final=actions.filter(action=>action.operation==='discover_step').at(-1);
+    assert.notEqual(final.value.selection,rejected[1].value.selection);
+    assert.equal(final.answer.done,true);
+    assert.equal(stagedFiles().length,4);
+    assert.deepEqual(stagedFiles().slice(0,3),preserved);
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(requests,[]);
+    await button('Open my product').press('Enter');
+    await visible(button('Open decision draft'));
+    console.log('Ordinary discovery: cancellation retained preview; paused exact bytes survived stale selection; explicit reselect resumed with fresh token.');
+  } else await openHome();
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -1588,10 +1677,12 @@ try{
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
     await button('Compare with approved baseline').press('Enter');
     await previewPacket.press('Enter');
+    let replacementLocator;
     const correctApprovedSource=()=>{
       const revisedSource=engine('add_evidence',{caption:'Invitations.md',
         bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
       assert.equal(revisedSource.state,'added');
+      replacementLocator=revisedSource.reference;
     };
     if(process.argv.includes('--diff-recheck-on-packet-return')){
       await visible(packet.getByText('Guest comments without a paid editor seat.',{exact:true}));
@@ -1647,6 +1738,74 @@ try{
     assert.equal(await archived.getByText('Guests can comment and react without a paid editor seat.',{exact:true}).count(),0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+    if(historicalPair){
+      assert.equal(await button('Compare with previous recorded baseline').count(),0);
+      // A separate explicit owner decision in real disposable SQLite; no browser
+      // mock authors either historical outcome, receipt or approval.
+      const laterDraft=engine('read_draft',null).record;
+      const second={...result.value,draft_revision:laterDraft.revision,draft_receipt:laterDraft.receipt,
+        locators:[{reference:replacementLocator,start_line:null,end_line:null}],
+        metadata:{...result.value.metadata,outcome:'Guests can comment and react without a paid editor seat.',
+          protections:{state:'recorded',items:['Existing paid editors keep editing.']}}};
+      delete second.choice;delete second.attempt;delete second.review_digest;
+      const review2=engine('prepare_baseline',second);
+      assert.equal(review2.state,'review_required');
+      const approval2=engine('approve_baseline',{...second,choice:'approve_selected',attempt:'b'.repeat(32),review_digest:review2.review_digest});
+      assert.equal(approval2.state,'recorded');
+      assert.equal(approval2.version,2);
+      assert.notEqual(approval2.receipt,result.answer.receipt);
+      const readOnlyPaths=['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>join(workspace,name));
+      const beforeHistoryCompare=await Promise.all(readOnlyPaths.map(path=>readFile(path)));
+      await page.keyboard.press('Escape');
+      await button('Approval history').press('Enter');
+      await button('Read decision for baseline 2').press('Enter');
+      const pairOpener=button('Compare with previous recorded baseline');
+      await visible(pairOpener);
+      await pairOpener.press('Enter');
+      const pair=page.getByRole('region',{name:'Compare recorded baselines',exact:true});
+      const previous=pair.getByRole('region',{name:'Recorded baseline 1',exact:true});
+      const selected=pair.getByRole('region',{name:'Recorded baseline 2',exact:true});
+      await visible(previous.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      await visible(selected.getByText('Guests can comment and react without a paid editor seat.',{exact:true}));
+      await visible(previous.getByText('Existing paid editors keep access.',{exact:true}));
+      await visible(selected.getByText('Existing paid editors keep editing.',{exact:true}));
+      assert.deepEqual(await pair.getByRole('heading',{name:'Compare recorded baselines',exact:true}).evaluate(el=>el===document.activeElement),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      assert.equal(await pair.locator('.baseline-history__pair').evaluate(el=>el.children[0].getBoundingClientRect().left===el.children[1].getBoundingClientRect().left),true);
+      await page.setViewportSize({width:1280,height:900});
+      const wideLayout=await pair.locator('.baseline-history__pair').evaluate(el=>({
+        width:el.getBoundingClientRect().width,
+        lefts:[...el.children].map(item=>item.getBoundingClientRect().left),
+      }));
+      assert.ok(wideLayout.lefts[0]<wideLayout.lefts[1],`Expected two columns: ${JSON.stringify(wideLayout)}`);
+      await page.setViewportSize({width:320,height:640});
+      assert.deepEqual(new Set(actions.filter(item=>item.operation==='read_historical_decision').slice(-2).map(item=>item.value.receipt)),
+        new Set([approval2.receipt,result.answer.receipt]));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Compare with previous recorded baseline');
+      historyReplyOverride=(input,answer)=>input.receipt===result.answer.receipt?{state:'unavailable'}:answer;
+      await pairOpener.press('Enter');
+      await visible(pair.getByText('Both exact recorded decisions are needed. No comparison is shown.',{exact:true}));
+      assert.equal(await pair.getByRole('region',{name:/Recorded baseline/}).count(),0);
+      await page.keyboard.press('Escape');
+      let releaseHistory,heldHistory;
+      const started=new Promise(resolve=>{heldHistory=resolve;});
+      historyReplyOverride=(input,answer)=>input.receipt===result.answer.receipt?new Promise(resolve=>{
+        const next=()=>resolve(answer);
+        if(releaseHistory){resolve(answer);return;}
+        releaseHistory=next;heldHistory();
+      }):answer;
+      await pairOpener.press('Enter');
+      await visible(pair.getByText('Reading both recorded decisions…',{exact:true}));
+      await started;
+      await button('Read decision for baseline 1').press('Enter');
+      await visible(archived.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      releaseHistory();historyReplyOverride=undefined;
+      assert.equal(await pair.count(),0);
+      assert.equal(await pairOpener.count(),0);
+      assert.deepEqual(await Promise.all(readOnlyPaths.map(path=>readFile(path))),beforeHistoryCompare);
+      console.log('Ordinary historical pair: two durable owner approvals by exact receipt, keyboard return, denied/late pair withheld and no writes.');
+    }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
   assert.deepEqual(unexpected,[]);
@@ -1658,6 +1817,7 @@ try{
       unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
+  discoveryWorker?.stdin.end();
   await browser?.close();
   await rm(temp,{recursive:true,force:true});
 }

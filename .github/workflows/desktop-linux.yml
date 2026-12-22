@@ -98,6 +98,9 @@ jobs:
           PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'test/installed-native-packet-chain' || (github.head_ref == 'feat/owner-pasted-proposal' || (github.head_ref == 'test/installed-draft-adoption' && github.event.pull_request.head.repo.full_name == github.repository))))) && '1' || '0' }}
+          PB_ORDINARY_DISCOVERY_PICKER_SMOKE: >-
+            ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
+            || (github.event_name == 'pull_request' && github.base_ref == 'develop')) && '1' || '0' }}
           PB_ORDINARY_GUI_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop')) && '1' || '0' }}

@@ -81,6 +81,15 @@ export function OnboardingFlow({
   const mounted = useRef(true);
   const pending = useRef(false);
   const pauseRequested = useRef(false);
+  const reselectButton=useRef<HTMLButtonElement>(null);
+  const stageButton=useRef<HTMLButtonElement>(null);
+  const focusReselect=useRef(false);
+  useEffect(()=>{
+    if(busy || !focusReselect.current) return;
+    focusReselect.current=false;
+    if(view==='import' && !preview && document.activeElement===document.body) reselectButton.current?.focus();
+  },[busy,preview,view]);
+
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (view === 'start' && returnFocus.current) {
@@ -134,7 +143,7 @@ export function OnboardingFlow({
     const reply = await operations.choose();
     if (!mounted.current) return;
     if (reply.state === 'preview') { setPreview(reply); setResults([]); }
-    else if (reply.state === 'cancelled') setNotice('No folder selected.');
+    else if (reply.state === 'cancelled') setNotice(preview ? 'Folder selection cancelled. The previous preview is unchanged.' : 'No folder selected.');
     else {
       setPreview(null); setResults([]);
       setError('This folder can’t be read. Try a folder you own. Your other settings are unchanged.');
@@ -151,6 +160,10 @@ export function OnboardingFlow({
       const reply = await operations.stage(preview.selection);
       if (!mounted.current) return;
       if (reply.state !== 'staging' || (!reply.done && reply.files.length === 0)) {
+        // A failed selection cannot be retried from this preview. Staged bytes
+        // stay in the owner store and can resume after an explicit reselection.
+        focusReselect.current = document.activeElement === stageButton.current;
+        setPreview(null); setResults([]);
         setNotice('');
         setError('The folder is unavailable or changed. Choose it again to review what can be resumed.');
         return;
@@ -216,7 +229,7 @@ export function OnboardingFlow({
 
     {view === 'import' && <>
       <p>Choose a folder to preview text and Markdown for your local product. Files aren’t staged until you confirm the preview. ProductBrain won’t follow links, watch the folder, or send the files anywhere.</p>
-      {!preview && <button type="button" disabled={!localReady || busy} onClick={() => void run(choose)}>Choose a folder to preview</button>}
+      {!preview && <button type="button" ref={reselectButton} disabled={!localReady || busy} onClick={() => void run(choose)}>Choose a folder to preview</button>}
       {preview && <div className="pb-onboarding-note">
         <h2>{preview.folder || 'Selected folder'}</h2>
         <p>{readyFiles} ready · {preview.files.length - readyFiles} excluded</p>
@@ -226,7 +239,7 @@ export function OnboardingFlow({
           <ul>{preview.files.map(file => <li key={file.file}>{file.file} <small>{exclusions[file.state] ?? 'Not available'}</small></li>)}</ul>
         </details>
         <div className="pb-onboarding-actions">
-          <button type="button" disabled={busy || !readyFiles || preview.truncated}
+          <button type="button" ref={stageButton} aria-disabled={busy || undefined} disabled={!readyFiles || preview.truncated}
             onClick={() => void run(stage)}>{results.length ? 'Resume staging' : 'Stage reviewed files'}</button>
           {staging && <button type="button" className="quiet" onClick={() => { pauseRequested.current = true; }}>Pause after this batch</button>}
           <button type="button" className="quiet" disabled={busy} onClick={() => void run(choose)}>Choose another folder</button>
