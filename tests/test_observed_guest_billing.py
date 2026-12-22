@@ -92,7 +92,7 @@ def pilot_measure(root,delta):
     return run,read
 
 
-def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False):
+def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False,include_missing=False):
     """Trusted qualification harness only; never expose as a product action."""
     self=TestCase()
     observed={}
@@ -107,14 +107,19 @@ def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False
     reviewed=ReviewedChecks(**{key:value for key,value in checked.items() if key!="state"})
     ledger_file=root/"measured-runs.sqlite3"
     saved_runs={}
-    for delta in (1,0):
-        run,read=(pilot_measure if frozen_pilot else canary_measure)(root,delta)
+    without_billing=set()
+    scenarios=[(1,False),(0,False)]+([(0,True)] if include_missing else [])
+    for delta,withhold in scenarios:
+        observation_root=root/"missing-billing-canary" if withhold else root
+        if withhold: observation_root.mkdir(mode=0o700)
+        run,read=(pilot_measure if frozen_pilot else canary_measure)(observation_root,delta)
         target,expected=bind(approved,reviewed,run)
         observations=read(target,run)
         self.assertEqual(read(replace(target,build="b"*64),run),())
         self.assertEqual(read(target,replace(run,environment="another-env")),())
         self.assertEqual(read(target,replace(run,run=uuid4().hex)),())
         saved_runs[target]=(run,read,observations,expected)
+        if withhold: without_billing.add(run.run)
 
     token=object()
     def authorize(_db,current,target):
@@ -173,6 +178,8 @@ def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False
             self.assertEqual(store.attach(token,record(comment))["state"],"attached")
             absent=check(reg,run,store)
             self.assertEqual({r["id"]:r["status"] for r in absent["checks"]}["billing"],"missing")
+            if run.run in without_billing:
+                continue
             # A caller-provided expected-looking count cannot become a measurement.
             fabricated=replace(record(seats),value=999)
             self.assertNotEqual(store.attach(token,fabricated)["state"],"attached")
@@ -187,6 +194,11 @@ def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False
             final={c["id"]:c for c in result["checks"]}
             measured=rows[1].value
             self.assertEqual(final["comment"]["status"],"pass")
+            if run.run in without_billing:
+                self.assertEqual(final["billing"]["status"],"missing")
+                self.assertEqual(final["billing"]["evidence"],[])
+                self.assertFalse(result["all_pass"])
+                continue
             self.assertEqual(final["billing"]["status"],"mismatch" if measured==11 else "pass")
             self.assertEqual(final["billing"]["evidence"][0]["value"],measured)
             self.assertEqual(result["all_pass"],measured==10)
@@ -218,16 +230,25 @@ def run_disposable_canaries(root,owner,fields,check_receipt,*,frozen_pilot=False
         for _,(run,_,rows,_) in saved_runs.items():
             result=journal.read_current(selected(run))
             self.assertEqual(result["receipt"],receipts[run.run]["receipt"])
-            self.assertEqual(result["report"]["all_pass"],rows[1].value==10)
+            self.assertEqual(result["report"]["all_pass"],rows[1].value==10 and run.run not in without_billing)
             self.assertFalse(result["freshly_verified"])
             self.assertEqual(journal.read_current((*selected(run)[:4],uuid4().hex)),{"state":"unavailable"})
 
     request={**fields,"baseline_receipt":recorded["receipt"],"check_receipt":checked["check_receipt"]}
     reports=read_build_reports(check_owner,request)
     self.assertEqual(reports["state"],"build_reports")
-    self.assertEqual(len(reports["runs"]),2)
+    self.assertEqual(len(reports["runs"]),2+len(without_billing))
+    for summary in reports["runs"]:
+        if summary["run"] in without_billing:
+            checks={item["id"]:item for item in summary["checks"]}
+            self.assertEqual(checks["billing"]["status"],"missing")
+            self.assertEqual(checks["billing"]["observations"],[])
+            self.assertFalse(checks["billing"]["more_observations"])
+            self.assertEqual(checks["comment"]["status"],"pass")
+            self.assertFalse(summary["all_pass"])
+            self.assertEqual(summary["receipt"],receipts[summary["run"]]["receipt"])
     by_count={next(item for item in summary["checks"] if item["id"]=="billing")["observations"][0]["value"]:
-              summary["all_pass"] for summary in reports["runs"]}
+              summary["all_pass"] for summary in reports["runs"] if summary["run"] not in without_billing}
     self.assertEqual(by_count,{11:False,10:True})
     self.assertEqual(read_build_reports(check_owner,{**request,"check_receipt":uuid4().hex}),{"state":"unavailable"})
     return reports
@@ -239,7 +260,10 @@ class ObservedGuestAndBilling(TestCase):
     def test_frozen_product_build_proof_cannot_hide_a_seat_increase(self):
         self._verify_builds(frozen_pilot=True)
 
-    def _verify_builds(self,*,frozen_pilot):
+    def test_missing_billing_proof_survives_journal_and_owner_restart(self):
+        self._verify_builds(frozen_pilot=True,include_missing=True)
+
+    def _verify_builds(self,*,frozen_pilot,include_missing=False):
         with TemporaryDirectory() as temp:
             root=Path(temp)
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
@@ -274,5 +298,10 @@ class ObservedGuestAndBilling(TestCase):
             self.assertEqual(checked["state"],"reviewed_checks")
             self.assertEqual(check_owner("read_build_checks",{**fields,"baseline_receipt":recorded["receipt"],
                                                               "check_receipt":checked["check_receipt"]}),checked)
-            result=run_disposable_canaries(root,owner,fields,checked["check_receipt"],frozen_pilot=frozen_pilot)
-            self.assertEqual(len(result["runs"]),2)
+            result=run_disposable_canaries(root,owner,fields,checked["check_receipt"],frozen_pilot=frozen_pilot,
+                                           include_missing=include_missing)
+            self.assertEqual(len(result["runs"]),3 if include_missing else 2)
+            if include_missing:
+                reopened=ApprovalOwner(root,workspace_identity="disposable-build:test-owned",session=uuid4().hex)
+                request={**fields,"baseline_receipt":recorded["receipt"],"check_receipt":checked["check_receipt"]}
+                self.assertEqual(read_build_reports(CheckReviewOwner(reopened),request),result)
