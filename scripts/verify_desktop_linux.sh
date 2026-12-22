@@ -155,7 +155,7 @@ fi
 [[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 100))
 if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
-  gui_timeout=$((gui_timeout + 150))
+  gui_timeout=$((gui_timeout + 180))
 fi
 # Allow the final, independent historical baseline comparison.
 [[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 440))
@@ -216,6 +216,8 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS "$1/ordinary-baseline.log"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"

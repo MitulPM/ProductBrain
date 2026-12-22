@@ -2793,6 +2793,45 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
             label="Title or exact citation"
             ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
             ui.activate(process,window,keyboard,"Apply filters")
+            # Staging a different exact revision then Cancel must retain the
+            # applied original filter and restore the exact filter control.
+            ui.activate(process,window,keyboard,"Filter sources")
+            field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            if ui.value(field)!=references[0]:
+                raise Failed("Reopened filter did not retain the original citation.")
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,references[1],authorized_values={label:references[1]},required=True)
+            ui.activate(process,window,keyboard,"Cancel")
+            def focused_filter():
+                n=ui.button(window,"Filter sources",enabled=True)
+                if n is not None: n.clearCache()
+                return n if n is not None and ui.has(n,api.STATE_FOCUSED) else None
+            ui.wait(process,focused_filter,"Cancel did not restore the exact filter button.")
+            ui.wait(process,lambda:None if ui.field(window,label) is not None else True,
+                    "Cancelled staged filter panel remained visible.")
+            def refresh_stamp():
+                # Read only visible bounded timestamp metadata beneath the
+                # Evidence heading. Never infer a completed refresh from a
+                # button click or a transient status announcement.
+                heading=text_node("Evidence",{"heading"})
+                listing=heading.parent.parent if heading is not None else None
+                if listing is None: return None
+                stamps=set()
+                for n in ui.nodes(listing):
+                    if not ui.has(n,api.STATE_VISIBLE): continue
+                    value=words(n)
+                    if len(value)>96: continue
+                    match=re.fullmatch(r"(?:Last refreshed:\s*)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.?",value)
+                    if match:
+                        stamps.add(datetime.fromisoformat(match.group(1).replace("Z","+00:00")))
+                return next(iter(stamps)) if len(stamps)==1 else None
+            before=refresh_stamp()
+            launched_at=datetime.now(timezone.utc)
+            ui.activate(process,window,keyboard,"Refresh sources")
+            ui.wait(process,lambda:stamp if (stamp:=refresh_stamp()) is not None and
+                    stamp>=launched_at and (before is None or stamp>before) else None,
+                    "Refresh did not publish a fresh checked source timestamp.")
             def row(): return unique(basename)
             ui.tab_to(process,window,keyboard,row,"the uniquely filtered first attachment",required=True)
             keyboard.key("Return")
@@ -2800,6 +2839,22 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 h=text_node(basename,{"heading"})
                 return exact_under(h.parent if h else None," ".join(texts[0].split()))
             ui.wait(process,first_wording,"Selected first attachment did not expose original wording.")
+            # Exercise the actual reader presentation, not the fixture route.
+            ui.activate(process,window,keyboard,"Full-page reader")
+            def reader_region(name):
+                root=doc()
+                if root is None: return None
+                hits=[n for n in ui.nodes(root) if ui.label(n)==name and ui.has(n,api.STATE_VISIBLE)]
+                return hits[0] if len(hits)==1 else None
+            def full_reader():
+                region=reader_region("Full-page evidence reader")
+                heading=text_node(basename,{"heading"})
+                return region if region is not None and heading is not None and any(n==heading for n in ui.nodes(region)) else None
+            ui.wait(process,full_reader,"Full-page mode did not expose the selected exact reader.")
+            ui.wait(process,first_wording,"Full-page mode changed the selected original wording.")
+            ui.tab_to(process,window,keyboard,lambda:unique("Exact citation"),"Exact citation",required=True)
+            keyboard.key("Return")
+            ui.wait(process,lambda:exact_under(full_reader(),references[0]),"Full-page reader did not preserve the original exact citation.")
             ui.activate(process,window,keyboard,"Compare with corrected revision")
             for title,label,ref,body in zip(("Earlier wording","Revised wording"),
                   ("Earlier exact citation","Revised exact citation"),references,texts):
@@ -2817,6 +2872,15 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 return h if h is not None and ui.has(h,api.STATE_FOCUSED) else None
             ui.wait(process,first_focus,"Comparison Escape did not restore the first source heading.")
             ui.wait(process,first_wording,"Comparison Escape did not restore the original wording.")
+            ui.wait(process,full_reader,"Comparison Escape unexpectedly left full-page mode.")
+            keyboard.key("Escape")
+            def narrow_reader():
+                region=reader_region("Evidence inspector")
+                button=ui.button(window,"Full-page reader",enabled=True)
+                if button is not None: button.clearCache()
+                return region if region is not None and button is not None and ui.has(button,api.STATE_FOCUSED) else None
+            ui.wait(process,narrow_reader,"Full-page Escape did not return to the same inspector and its toggle focus.")
+            ui.wait(process,first_wording,"Narrowing the reader changed its original wording.")
             keyboard.key("Escape")
             def row_focus():
                 n=row()
@@ -2843,6 +2907,8 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     if any((workspace/name).read_bytes()!=raw for name,raw in protected.items()):
         raise Failed("Native attachment unexpectedly changed the draft or approval database.")
     print("PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS",flush=True)
 
 
 LEGACY_PICKER_TITLE = "Choose a sealed ProductBrain backup"

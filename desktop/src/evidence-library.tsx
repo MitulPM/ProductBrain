@@ -45,6 +45,8 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
   const [refreshState, setRefreshState] = useState<'idle' | 'pending' | 'inaccessible' | 'unavailable'>('idle');
   const request = useRef<AbortController | null>(null);
   const inspector = useRef<HTMLElement>(null);
+  const expandButton = useRef<HTMLButtonElement>(null);
+  const restorePresentationFocus = useRef(false);
   const refocusHeading = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
@@ -69,6 +71,13 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
   useLayoutEffect(() => {
     if (refocusHeading.current) { refocusHeading.current = false; heading.current?.focus(); }
   }, [refreshState]);
+
+  useLayoutEffect(() => {
+    if (restorePresentationFocus.current) {
+      restorePresentationFocus.current = false;
+      expandButton.current?.focus();
+    }
+  }, [full]);
 
   const effective = locked ? undefined : updated?.base === snapshot ? updated?.value ?? snapshot : snapshot;
   const rows = effective?.rows ?? [];
@@ -190,9 +199,13 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
         </li>)}</ul> : effective ? <p>{rows.length ? 'No matching sources.' : 'No evidence in this view yet.'}</p> :
         refreshState !== 'unavailable' ? <p>No source list is connected to this view. Open an exact citation to read its wording.</p> : null)}
     </div>
-    {readerOpen && <aside ref={inspector} className="evidence-library__inspect" id={inspectorId} aria-label="Evidence inspector"
+    {readerOpen && <aside ref={inspector} className="evidence-library__inspect" id={inspectorId} aria-label={full ? "Full-page evidence reader" : "Evidence inspector"}
       onKeyDown={event => {
-        if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); closeReader(); }
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.preventDefault();
+          if (full) { restorePresentationFocus.current = true; setFull(false); }
+          else closeReader();
+        }
       }}>
       <div className="evidence-library__inspector-tools">
         {!full && <label className="evidence-library__resize">Inspector width
@@ -200,7 +213,7 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
             aria-controls={inspectorId} aria-valuetext={size + ' pixels'}
             onChange={event => setSize(Number(event.target.value))} />
         </label>}
-        <button type="button" className="quiet evidence-library__expand" onClick={() => setFull(!full)}>
+        <button type="button" className="quiet evidence-library__expand" ref={expandButton} aria-controls={inspectorId} onClick={() => setFull(value => !value)}>
           {full ? 'Narrow reader' : 'Full-page reader'}
         </button>
         {!initialCitation && !full && <button type="button" className="quiet evidence-library__pin" aria-pressed={pinned}

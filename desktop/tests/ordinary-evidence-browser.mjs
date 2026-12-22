@@ -930,7 +930,8 @@ for line in sys.stdin:
     await visible(page.getByLabel('Decision title'));
   }
 
-  const originalSelectedXreg=process.argv.includes('--same-name-evidence-original-return');
+  const fullPageXreg=process.argv.includes('--full-page-exact-reader');
+  const originalSelectedXreg=fullPageXreg||process.argv.includes('--same-name-evidence-original-return');
   const xregUnsaved=condition+' First citation review stays unsaved.';
   if(originalSelectedXreg){
     await conditionInput.press('End');
@@ -960,12 +961,56 @@ for line in sys.stdin:
     await button('Filter sources').press('Enter');
     await page.getByLabel('Title or exact citation',{exact:true}).fill(original);
     await button('Apply filters').press('Enter');
+    if(fullPageXreg){
+      await button('Filter sources').press('Enter');
+      const staged=page.getByLabel('Title or exact citation',{exact:true});
+      assert.equal(await staged.inputValue(),original);
+      await staged.fill(correction);
+      await button('Cancel').press('Enter');
+      assert.equal(await staged.count(),0);
+      assert(await button('Filter sources').evaluate(el=>el===document.activeElement));
+      const stamp=page.locator('.evidence-library__listing > p[role=status] time');
+      const before=await stamp.count()?await stamp.getAttribute('datetime'):null;
+      const started=Date.now();
+      await button('Refresh sources').press('Enter');
+      await page.waitForFunction(({before,started})=>{
+        const time=document.querySelector('.evidence-library__listing > p[role=status] time')?.getAttribute('datetime');
+        return time&&Date.parse(time)>=started&&(!before||Date.parse(time)>Date.parse(before));
+      },{before,started});
+      assert(!await page.locator('.evidence-library__listing > p[role=status]').textContent().then(text=>text.includes('Couldn’t')));
+    }
     const chosen=page.locator('.evidence-library__rows').getByRole('button',{name:'Invitations.md',exact:true});
     assert.equal(await chosen.count(),1);
     await chosen.press('Enter');
     const reader=page.locator('.evidence-reader');
     await visible(reader.locator('pre'));
     assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
+    const readerNode=fullPageXreg?await reader.elementHandle():null;
+    if(fullPageXreg){
+      await page.setViewportSize({width:1280,height:840});
+      const slider=page.getByRole('slider',{name:'Inspector width',exact:true});
+      await visible(slider);
+      const narrow=page.getByRole('complementary',{name:'Evidence inspector',exact:true});
+      const oldWidth=(await narrow.boundingBox()).width;
+      const oldValue=Number(await slider.inputValue());
+      await slider.press('ArrowRight');
+      assert.equal(Number(await slider.inputValue()),oldValue+20);
+      assert((await narrow.boundingBox()).width>oldWidth,'native range keyboard input must really resize the inspector');
+      await page.setViewportSize({width:390,height:700});
+      const beforeReads=actions.filter(row=>row.operation==='read_evidence').length;
+      await button('Full-page reader').press('Enter');
+      const full=page.getByRole('complementary',{name:'Full-page evidence reader',exact:true});
+      await visible(full);
+      assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
+      assert.equal(await reader.count(),1);
+      assert.equal(await reader.locator('pre').evaluate(el=>getComputedStyle(el).maxHeight),'none');
+      assert.equal(await page.locator('.evidence-library__listing').isVisible(),false);
+      assert.equal(actions.filter(row=>row.operation==='read_evidence').length,beforeReads);
+      assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
+      await page.setViewportSize({width:1280,height:840});
+      assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
+      assert.equal(await page.locator('.evidence-library__listing').isVisible(),false);
+    }
     await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
     await visible(reader.getByText(original,{exact:true}));
     const beforeCompare=actions.length;
@@ -988,6 +1033,23 @@ for line in sys.stdin:
     await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
     await visible(reader.getByText(original,{exact:true}));
     assert.equal(await reader.getByText(correction,{exact:true}).count(),0);
+    if(fullPageXreg){
+      await visible(page.getByRole('complementary',{name:'Full-page evidence reader',exact:true}));
+      await page.keyboard.press('Escape');
+      await visible(page.getByRole('complementary',{name:'Evidence inspector',exact:true}));
+      assert(await button('Full-page reader').evaluate(el=>el===document.activeElement));
+      assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
+      assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
+      const slider=page.getByRole('slider',{name:'Inspector width',exact:true});
+      assert.equal(await slider.inputValue(),'380','same width survives the full-page visit');
+      // Exercise the explicit toggle in both directions as well as Escape.
+      await button('Full-page reader').press('Enter');
+      await visible(page.getByRole('complementary',{name:'Full-page evidence reader',exact:true}));
+      await button('Narrow reader').press('Enter');
+      await visible(page.getByRole('complementary',{name:'Evidence inspector',exact:true}));
+      assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
+      await page.setViewportSize({width:1040,height:840});
+    }
     await page.keyboard.press('Escape');
     await reader.waitFor({state:'detached'});
     await page.waitForFunction(()=>document.activeElement?.textContent==='Invitations.md');
@@ -1000,6 +1062,7 @@ for line in sys.stdin:
     assert.deepEqual(await readFile(draftPath),unchanged);
     await conditionInput.fill(condition);
     console.log('Earlier selected original XREG: ordinary real same-name attachments, exact forward comparison, keyboard dirty-return, unchanged saved draft.');
+    if(fullPageXreg)console.log('Full-page exact reader: staged filter cancelled, fresh source timestamp, actual keyboard resize, same mounted reader on phone and desktop, original citation and comparison, both presentation returns and exact dirty draft focus.');
   }else await button('Return to draft').click();
   assert.equal(await conditionInput.inputValue(),condition);
   if(process.argv.includes('--same-name-evidence-dirty-return')){
