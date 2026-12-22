@@ -838,6 +838,7 @@ enum DraftOperation {
     SelectLegacyArchive,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
+    ReadLocalConnector, AuthorizeLocalConnector, QueueLocalConnector, RunLocalConnector, RevokeLocalConnector,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
     PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadOtherSavedCases, PreviewDiffSourceCorrection, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
@@ -1014,6 +1015,11 @@ fn draft_request(
         DraftOperation::InspectStagedSource => "inspect_staged_source",
         DraftOperation::RetainStagedSource => "retain_staged_source",
         DraftOperation::ListRetainedSources => "list_retained_sources",
+        DraftOperation::ReadLocalConnector => "read_local_connector",
+        DraftOperation::AuthorizeLocalConnector => "authorize_local_connector",
+        DraftOperation::QueueLocalConnector => "queue_local_connector",
+        DraftOperation::RunLocalConnector => "run_local_connector",
+        DraftOperation::RevokeLocalConnector => "revoke_local_connector",
     };
     let mut packet = serde_json::json!({"version":1, "workspace":peer.workspace, "incarnation":peer.incarnation,
         "operation":op, "nonce":nonce, "value":value});
