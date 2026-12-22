@@ -1500,8 +1500,12 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 ("Revised wording","Revised exact citation",reference)):
             def disclosure():
                 root=doc()
+                # The revised column may start below the viewport. Tab must
+                # reach a visible, enabled focusable control even before it
+                # is showing; tab_to still proves actual native focus.
                 matches=[node for node in ui.nodes(root) if ui.label(node)==label and
-                         all(ui.has(node,state) for state in (api.STATE_SHOWING,api.STATE_FOCUSABLE))] if root else []
+                         all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,
+                                                            api.STATE_SENSITIVE))] if root else []
                 return matches[0] if len(matches)==1 else None
             try:
                 ui.tab_to(process,window,keyboard,disclosure,label,required=True)
