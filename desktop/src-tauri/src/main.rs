@@ -825,7 +825,7 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
@@ -964,6 +964,8 @@ fn draft_request(
         DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
         DraftOperation::ReadAttention => "read_attention",
+        DraftOperation::ReadCurrentCorrectionDeferral => "read_current_correction_deferral",
+        DraftOperation::DeferCurrentCorrection => "defer_current_correction",
         DraftOperation::AttentionFixture => "attention_fixture",
         DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
         DraftOperation::ExplorerFixture => "explorer_fixture",

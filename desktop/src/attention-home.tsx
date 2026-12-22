@@ -3,9 +3,49 @@ import { invoke } from '@tauri-apps/api/core';
 import { AttentionQueue, type AttentionSource, type AttentionView, type AttentionWork } from './attention-queue';
 import { verifyAttentionHome } from './attention-home-smoke';
 
+type Correction = {state:'review_needed';correction:'linked_source_correction';event:string;pin:string;deferred:boolean}
+  | {state:'review_needed';correction:'unknown'} | {state:'unavailable'};
+type DeferralReply = {state:'recorded';receipt:string}|{state:'review_again'|'unavailable'};
+
+function CorrectionDeferral(){
+  const [view,setView]=useState<Correction|null>(null);
+  const [confirm,setConfirm]=useState(false);
+  const [pending,setPending]=useState(false);
+  const [notice,setNotice]=useState('');
+  const alive=useRef(false);
+  const group=useRef<HTMLDivElement>(null);
+  const busy=useRef(false);
+  async function refresh(){
+    try{const next=await invoke<Correction>('edit_draft',{operation:'read_current_correction_deferral'});
+      if(alive.current)setView(next);
+    }catch{if(alive.current)setView({state:'unavailable'});}
+  }
+  useEffect(()=>{alive.current=true;void refresh();return()=>{alive.current=false;};},[]);
+  async function defer(){
+    if(busy.current||!confirm||view?.state!=='review_needed'||view.correction!=='linked_source_correction'||view.deferred)return;
+    busy.current=true;setPending(true);setNotice('');
+    try{
+      const result=await invoke<DeferralReply>('edit_draft',{operation:'defer_current_correction',value:{
+        choice:'defer',event:view.event,pin:view.pin,attempt:crypto.randomUUID().replaceAll('-',''),until:null
+      }});
+      if(alive.current)setNotice(result.state==='recorded'?'Correction deferral recorded.':'Could not confirm this deferral. Review the current correction again.');
+    } catch{if(alive.current)setNotice('Deferral result unavailable. Reopen the current correction before retrying.');}
+    finally{busy.current=false;if(alive.current){setPending(false);setConfirm(false);group.current?.focus();await refresh();}}
+  }
+  return <div aria-label="Correction deferral" ref={group} tabIndex={-1}>
+    {view?.state==='review_needed'&&view.correction==='linked_source_correction'&&
+      (view.deferred?<p role="status">This exact correction is deferred until it changes. The approved decision still needs review.</p>:
+        confirm?<div><p>Defer only this linked correction until it changes? This does not approve any change or clear review.</p>
+          <button type="button" disabled={pending} onClick={()=>void defer()}>Confirm correction deferral</button>
+          <button type="button" disabled={pending} onClick={()=>{setConfirm(false);group.current?.focus();}}>Cancel</button></div>:
+          <button type="button" className="quiet" onClick={()=>setConfirm(true)}>Defer this correction</button>)}
+    {notice&&<p role="status">{notice}</p>}
+  </div>;
+}
+
 const fixtureHash = '#draft-attention-home-smoke';
 type Step = 'seed' | 'defer' | 'repeat' | 'change' | 'fail';
-type Reply = { state: 'attention' | 'attention_fixture'; view: AttentionView; current_decision?:'review_needed' } | { state: 'unavailable' };
+type Reply = { state: 'attention' | 'attention_fixture'; view: AttentionView; current_decision?:'review_needed'; current_reason?:'linked_source_correction' } | { state: 'unavailable' };
 
 function fixtureStep(action: Step) {
   return invoke<Reply>('edit_draft', { operation: 'attention_fixture', value: { action } });
@@ -87,6 +127,7 @@ export function AttentionHome({visible=true,onReviewDecision}:{
   return <div ref={parent} data-attention-step={fixture ? stage : undefined}>
     {!fixture&&result.current_decision==='review_needed'&&onReviewDecision&&<section aria-label="Selected decision">
       <h3>An approved decision needs review</h3>
+      {result.current_reason==='linked_source_correction'&&<><p>A cited source has a linked correction. Review whether it changes this decision.</p><CorrectionDeferral /></>}
       <button type="button" className="quiet" onClick={onReviewDecision}>Review in Product</button>
     </section>}
     <AttentionQueue value={result.view} preview={fixture}
