@@ -4408,8 +4408,8 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         tab_named(label,{"combo box","popup button"})
         for _ in range(steps): keyboard.key("Down")
         keyboard.key("Tab")
-    def visible_literal(label,roles=None):
-        document=ui.document(window)
+    def visible_literal(label,roles=None,*,within=None):
+        document=within() if within else ui.document(window)
         for node in ui.nodes(document) if document else ():
             node.clearCache()
             if not ui.has(node,api.STATE_VISIBLE) or (roles is not None and node.getRoleName() not in roles):
@@ -4420,23 +4420,37 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
                 if ui.value(node).strip()==label:return node
             except Unsupported:pass
         return None
-    def require_literal(label,roles=None):
-        return ui.wait(process,lambda:visible_literal(label,roles),"Expected exact ordinary alias witness text was absent.")
-    def review():
+    def require_literal(label,roles=None,*,step,within=None):
+        # The step is an explicitly selected nonsensitive constant, never
+        # case wording, a citation, a receipt or a query. Keep diagnostics
+        # meaningful while avoiding private identifiers in hosted logs.
+        try:
+            return ui.wait(process,lambda:visible_literal(label,roles,within=within),
+                           "Ordinary alias witness: "+step+" exact visible text absent.")
+        except Failed as error:
+            root=within() if within else ui.document(window)
+            counts={}
+            for node in ui.nodes(root) if root else ():
+                if ui.has(node,api.STATE_VISIBLE):
+                    role=node.getRoleName()
+                    if roles is None or role in roles:counts[role]=counts.get(role,0)+1
+            raise Failed(f"{error} Visible candidate role counts: {counts}.") from error
+    def review(phase):
         press("Review saved case")
         choose("Saved case",index+1)
         text_input("Exact citation",reference)
         press("Read case and citation")
-        require_literal("What the source says",{"heading"})
+        require_literal("What the source says",{"heading"},step=phase+": reviewed source heading")
     reason="Recognize the previous saved label"
     withdrawal="Withdraw the previous search label"
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
-        review()
+        print("Ordinary alias witness phase: retain",flush=True)
+        review("retain")
         press("Review previous case name")
         text_input("Alias review reason",reason)
         press("Review previous name")
-        require_literal("Review unavailable. A distinct previous saved name and an exact current approved citation are required.")
+        require_literal("Review unavailable. A distinct previous saved name and an exact current approved citation are required.",step="unapproved alias denied")
         if alias_path.exists():
             raise Failed("An unapproved alias review created a journal.")
         press("Close previous name")
@@ -4454,7 +4468,7 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         choose("Stops applying",2)
         press("Review approval")
         press("Approve this baseline")
-        require_literal("Baseline approved",{"heading"})
+        require_literal("Baseline approved",{"heading"},step="renamed baseline approved")
         press("Show approval receipt")
         def approved_receipt():
             document=ui.document(window)
@@ -4476,9 +4490,9 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         press("Review previous case name")
         text_input("Alias review reason",reason)
         press("Review previous name")
-        require_literal("Previous name: "+old["name"])
-        require_literal("Current saved case: "+title)
-        require_literal("Review reason: "+reason)
+        require_literal("Previous name: "+old["name"],step="review previous name")
+        require_literal("Current saved case: "+title,step="review current name")
+        require_literal("Review reason: "+reason,step="review exact reason")
         # An explicit named disclosure button works independently of WebKit's
         # varying native summary/disclosure mapping. Require real keyboard
         # focus and the complete exact visible reference region before retain.
@@ -4506,7 +4520,7 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         ui.wait(process,lambda:exact("Review exact references",reference_roles,focus=True),
                 "Opening exact alias references lost keyboard focus.")
         press("Retain reviewed alias")
-        require_literal("Search alias: "+old["name"])
+        require_literal("Search alias: "+old["name"],step="retained exact alias visible")
         press("Close previous name")
         press("Quit")
         if process.wait(timeout=9)!=0:
@@ -4529,9 +4543,14 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
     if any((workspace/name).read_bytes()!=raw for name,raw in protected_alias.items()):
         raise Failed("Recording the search-only association changed draft, evidence or approval bytes.")
     hit=title+" · Saved draft case · Former name"
-    def open_search():
+    def search_dialog():
+        document=ui.document(window)
+        dialogs=[node for node in ui.nodes(document) if node.getRoleName()=="dialog"
+                 and ui.label(node)=="Find in ProductBrain" and ui.has(node,api.STATE_VISIBLE)] if document else []
+        return dialogs[0] if len(dialogs)==1 else None
+    def open_search(phase):
         press("Search",{"push button","combo box"})
-        require_literal("Find in ProductBrain",{"dialog"})
+        require_literal("Find in ProductBrain",{"dialog"},step=phase+": search dialog")
         # Explicitly choose the accessible ordinary standard form to select by
         # keyboard and avoid platform-specific active-descendant behavior.
         if exact("Use standard search form",{"push button"}) is not None:
@@ -4540,24 +4559,25 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         keyboard.key("Return")
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
-        open_search()
+        print("Ordinary alias witness phase: search and withdraw",flush=True)
+        open_search("active alias")
         ui.wait(process,lambda:exact(hit,{"push button"}),"Named former-name result missing.")
         if visible_literal(title,{"heading"}) is not None or exact("Back to results",{"push button"}) is not None:
             raise Failed("Searching a prior label automatically opened a saved case.")
         press(hit)
-        require_literal(title,{"heading"})
+        require_literal(title,{"heading"},step="selected former-name result",within=search_dialog)
         press("Back to results")
         field=ui.wait(process,lambda:exact("Search by name or ID",{"entry","text"}),"Back lost the named search query.")
         if ui.value(field)!=old["name"]:
             raise Failed("Back changed the exact selected query.")
         ui.wait(process,lambda:exact(hit,{"push button"},focus=True),"Back did not return focus to the exact result.")
         keyboard.key("Escape")
-        review()
+        review("withdrawal")
         press("Review previous case name")
-        require_literal("Search alias: "+old["name"])
+        require_literal("Search alias: "+old["name"],step="withdrawal reopened exact alias")
         text_input("Alias review reason",withdrawal)
         press("Review withdrawal")
-        require_literal("Review reason: "+withdrawal)
+        require_literal("Review reason: "+withdrawal,step="review exact withdrawal reason")
         press("Withdraw reviewed alias")
         ui.wait(process,lambda:ui.button(window,"Review previous name"),"The confirmed withdrawal did not close the active association.")
         if visible_literal("Search alias: "+old["name"]) is not None:
@@ -4572,13 +4592,58 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
             raise Failed("Cold owner retained withdrawn search authority.")
         if send("read_historical_decision",historic_scope)!=historic:
             raise Failed("The explicitly approved rename or alias modified the earlier historical receipt.")
+        # Command search intentionally uses the bounded retained-source
+        # catalogue. This native profile already proved a real retained
+        # continuation earlier. Derive the exact expected status from the
+        # current packaged owner, not from a fixture or a blanket OR.
+        product=after["product"]
+        retained=send("list_retained_sources",{"product":product})
+        page=send("list_retained_sources",{"product":product,"cursor":None})
+        if (retained.get("state")!="retained_sources" or retained.get("product")!=product
+                or type(retained.get("partial")) is not bool
+                or page.get("state")!="retained_sources_page" or page.get("product")!=product
+                or retained.get("rows")!=page.get("rows") or len(page.get("rows",[]))!=20
+                or not page.get("next") or retained["partial"] is not True):
+            raise Failed("Cold alias profile lost its independently verified retained continuation.")
+        continuation=send("list_retained_sources",{"product":product,"cursor":page["next"]})
+        if (continuation.get("state")!="retained_sources_page" or continuation.get("product")!=product
+                or not continuation.get("rows") or
+                {row["reference"] for row in page["rows"]}&{row["reference"] for row in continuation["rows"]}):
+            raise Failed("Cold alias retained continuation was unavailable or overlapped.")
+        if send("read_draft",None)["record"]!=after:
+            raise Failed("Cold alias source coverage check changed the saved scope.")
+        # Match the product search's ASCII synthetic name/token semantics
+        # against the exact inspected catalogue and all current saved names.
+        # No result may be hidden merely to satisfy the empty status check.
+        if continuation.get("next") is not None:
+            raise Failed("Unexpected additional retained continuation in this disposable profile.")
+        candidates=[after["body"]["title"],*(row["name"] for row in after["body"]["cases"]),
+                    *(row["caption"] for row in (*page["rows"],*continuation["rows"]))]
+        if not old["name"].isascii() or not all(isinstance(value,str) and value.isascii() for value in candidates):
+            raise Failed("Cold search witness requires its original synthetic ASCII labels.")
+        terms=set(re.findall(r"[A-Za-z0-9]+",old["name"].lower()))
+        normalized=lambda value:" ".join(value.lower().split())
+        if (not terms or any(normalized(value)==normalized(old["name"]) or
+                terms<=set(re.findall(r"[A-Za-z0-9]+",value.lower())) for value in candidates)):
+            raise Failed("The withdrawn name also matches non-alias current search metadata.")
+        expected_status="No matches in available sources. Some kept sources couldn’t be checked."
+        print("Ordinary alias witness: exact empty alias index; retained continuation independently verified.",flush=True)
     alias_bytes=alias_path.read_bytes()
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
-        open_search()
-        require_literal("No matches in this scope.")
-        if visible_literal(hit) is not None or visible_literal(title,{"heading"}) is not None:
-            raise Failed("Cold ordinary search exposed a withdrawn association.")
+        print("Ordinary alias witness phase: cold withdrawn search",flush=True)
+        open_search("withdrawn alias")
+        require_literal(expected_status,{"status bar","paragraph","static","label","text"},step="cold bounded search status",within=search_dialog)
+        if visible_literal("No matches in this scope.",within=search_dialog) is not None:
+            raise Failed("Cold bounded search falsely claimed complete scope coverage.")
+        if (visible_literal(hit,within=search_dialog) is not None
+                or visible_literal(title,{"heading"},within=search_dialog) is not None
+                or exact(hit,{"push button"}) is not None
+                or exact("Back to results",{"push button"}) is not None):
+            raise Failed("Cold ordinary search exposed or opened a withdrawn association.")
+        cold_query=ui.wait(process,lambda:exact("Search by name or ID",{"entry","text"}),"Cold search lost the named query.")
+        if ui.value(cold_query)!=old["name"]:
+            raise Failed("Cold search changed the exact former-name query.")
         keyboard.key("Escape")
         press("Quit")
         if process.wait(timeout=9)!=0:
@@ -6909,13 +6974,69 @@ def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
             ui.wait(process,pair,"Both exact report passages did not appear.")
             for wording in ("Opposite claims about the same audience","These are distinct recorded origins. That does not settle which claim applies."):
                 ui.wait(process,lambda:text(wording),"Exact comparison wording unavailable.")
-            def disclosure():
-                d=ui.document(window)
-                return next((n for n in ui.nodes(d) if ui.label(n)=="Recorded comparison scope" and ui.has(n,api.STATE_VISIBLE) and ui.has(n,api.STATE_FOCUSABLE)),None) if d else None
-            ui.tab_to(process,window,keyboard,disclosure,"Recorded comparison scope",required=True)
+            def comparison_article():
+                document=ui.document(window)
+                matches=[]
+                for node in ui.nodes(document) if document else ():
+                    node.clearCache()
+                    if (node.getRoleName() in {"article","landmark","section","panel","region","grouping"}
+                            and ui.label(node)=="Competing evidence" and ui.has(node,api.STATE_VISIBLE)):
+                        matches.append(node)
+                return matches[0] if len(matches)==1 else None
+            def disclosure(*,focus=False):
+                article=comparison_article();matches=[]
+                for node in ui.nodes(article) if article else ():
+                    node.clearCache()
+                    if (ui.label(node)=="Recorded comparison scope" and node.getRoleName() in {"push button","toggle button"}
+                            and all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))):
+                        matches.append(node)
+                if len(matches)!=1:return None
+                node=matches[0]
+                if focus and not all(ui.has(node,state) for state in (api.STATE_FOCUSED,api.STATE_SHOWING)):return None
+                return node
+            def scope_regions():
+                article=comparison_article();matches=[]
+                for node in ui.nodes(article) if article else ():
+                    node.clearCache()
+                    if (ui.label(node)=="Exact recorded comparison scope" and node.getRoleName() in
+                            {"landmark","panel","section","region","grouping","article"} and ui.has(node,api.STATE_VISIBLE)):
+                        matches.append(node)
+                return matches
+            qualifiers=("Observed predicate","comment-persisted","Customer cohort","pilot-guests","Window (UTC)",
+                        "2020-01-01T00:00:00Z – 2020-01-02T00:00:00Z","Measurement unit","boolean")
+            def exact_qualifiers():
+                matches=scope_regions()
+                if len(matches)!=1:return None
+                region=matches[0]
+                def values(node):
+                    words=[" ".join(ui.label(node).split())]
+                    try:words.append(" ".join(ui.value(node).split()))
+                    except Unsupported:pass
+                    return tuple(word for word in words if word)
+                all_words=" ".join(qualifiers)
+                if all_words in values(region):return region
+                leaves=[]
+                for node in ui.nodes(region):
+                    node.clearCache()
+                    if node.getChildCount()!=0 or not ui.has(node,api.STATE_VISIBLE):continue
+                    words=values(node)
+                    if words:leaves.append(words[-1])
+                # Different native trees may expose four term/definition pairs
+                # or eight visible leaves; the complete ordered text must match.
+                return region if " ".join(leaves)==all_words else None
+            if scope_regions():raise Failed("Recorded comparison scope exposed qualifiers before disclosure.")
+            control=ui.tab_to(process,window,keyboard,disclosure,"Recorded comparison scope",required=True)
+            ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Comparison scope opener did not receive exact keyboard focus.")
             keyboard.key("Return")
-            for wording in ("comment-persisted","pilot-guests","boolean","2020-01-01T00:00:00Z – 2020-01-02T00:00:00Z"):
-                ui.wait(process,lambda:text(wording),"Recorded scope qualifier unavailable.")
+            ui.wait(process,exact_qualifiers,"Recorded comparison scope omitted exact ordered visible qualifiers.")
+            ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Opening comparison scope lost exact keyboard focus.")
+            ui.wait(process,pair,"Opening recorded scope changed the exact original pair.")
+            keyboard.key("space")
+            ui.wait(process,lambda:True if not scope_regions() and disclosure(focus=True)==control else None,
+                    "Closing comparison scope did not hide qualifiers and preserve keyboard focus.")
+            keyboard.key("Return")
+            ui.wait(process,exact_qualifiers,"Reopening comparison scope lost the exact ordered qualifiers.")
+            ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Reopening comparison scope lost exact keyboard focus.")
             ui.activate(process,window,keyboard,"Preview investigation")
             ui.wait(process,lambda:text("Two exact originals · No agent launched or billed · No policy changed"),"Unsent-only boundary unavailable.")
             ui.activate(process,window,keyboard,"Select Markdown")

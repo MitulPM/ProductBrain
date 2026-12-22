@@ -1,4 +1,4 @@
-import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {InvestigationPreview} from './investigation-preview';
 import {handleKey,investigationPacket,visiblePair,type ConflictHandle,type ConflictOriginal,type ConflictResult}
   from './claim-conflict-model';
@@ -31,6 +31,7 @@ function ScopedConflict({comparison,readExact,fixture,context,beforePreview}:Pro
   const identity=JSON.stringify(sides.map(handleKey));
   const [read,setRead]=useState<{identity:string; originals:ConflictOriginal[]|null}>();
   const [preview,setPreview]=useState(false),[checking,setChecking]=useState(false);
+  const [scopeOpen,setScopeOpen]=useState(false),scopeId=useId();
   const launch=useRef<HTMLButtonElement>(null), title=useRef<HTMLHeadingElement>(null);
   const restore=useRef(false);
   useLayoutEffect(()=>{
@@ -69,10 +70,16 @@ function ScopedConflict({comparison,readExact,fixture,context,beforePreview}:Pro
       <div><dt>Time</dt><dd>{display[dimensions.time]}</dd></div>
       <div><dt>Unit</dt><dd>{display[dimensions.unit]}</dd></div>
     </dl>}
-    {context&&<details><summary>Recorded comparison scope</summary><dl className="claim-conflict__dimensions">
-      <div><dt>Observed predicate</dt><dd>{context.predicate}</dd></div><div><dt>Customer cohort</dt><dd>{context.cohort.join(' · ')}</dd></div>
-      <div><dt>Window (UTC)</dt><dd>{context.start} – {context.end}</dd></div><div><dt>Measurement unit</dt><dd>{context.unit}</dd></div>
-    </dl></details>}
+    {context&&<div className="claim-conflict__scope">
+      <button type="button" className="quiet" aria-expanded={scopeOpen} aria-controls={scopeId}
+        onClick={()=>setScopeOpen(open=>!open)}>Recorded comparison scope</button>
+      <section id={scopeId} role="region" aria-label="Exact recorded comparison scope" hidden={!scopeOpen}>
+        <dl className="claim-conflict__dimensions">
+          <div><dt>Observed predicate</dt><dd>{context.predicate}</dd></div><div><dt>Customer cohort</dt><dd>{context.cohort.join(' · ')}</dd></div>
+          <div><dt>Window (UTC)</dt><dd>{context.start} – {context.end}</dd></div><div><dt>Measurement unit</dt><dd>{context.unit}</dd></div>
+        </dl>
+      </section>
+    </div>}
     <p>{comparison.source_independence==='shared' ? 'These passages share a recorded origin. Repetition does not settle the disagreement.' :
       comparison.source_independence==='unknown' ? 'We don’t know whether these sources are independent.' :
       'These are distinct recorded origins. That does not settle which claim applies.'}</p>

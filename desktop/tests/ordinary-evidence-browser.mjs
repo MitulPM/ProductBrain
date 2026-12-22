@@ -801,8 +801,31 @@ for line in sys.stdin:
     await visible(comparison.getByText('These are distinct recorded origins. That does not settle which claim applies.',{exact:true}));
     const originals=comparison.locator('pre');
     assert.deepEqual((await originals.allTextContents()).sort(),texts.slice(2).sort());
-    await comparison.getByText('Recorded comparison scope',{exact:true}).press('Enter');
-    for(const value of ['comment-persisted','pilot-guests','boolean','2025-01-01T00:00:00Z – 2025-01-02T00:00:00Z'])await visible(comparison.getByText(value,{exact:true}));
+    const scopeToggle=comparison.getByRole('button',{name:'Recorded comparison scope',exact:true});
+    const scopeRegion=comparison.getByRole('region',{name:'Exact recorded comparison scope',exact:true});
+    assert.equal(await scopeToggle.count(),1,'exact native button is exposed');
+    const scopeActions=actions.length;
+    assert.equal(await scopeToggle.getAttribute('aria-expanded'),'false');
+    assert.ok(await scopeToggle.getAttribute('aria-controls'));
+    assert.equal(await scopeRegion.count(),0,'closed scope must not expose qualifiers');
+    const scopePairs=[['Observed predicate','comment-persisted'],['Customer cohort','pilot-guests'],['Window (UTC)','2025-01-01T00:00:00Z – 2025-01-02T00:00:00Z'],['Measurement unit','boolean']];
+    // Tab from the preceding real keyboard control reaches the disclosure.
+    const reportToggle=page.getByRole('button',{name:'Show original passages without comparison',exact:true});
+    await reportToggle.focus();await page.keyboard.press('Tab');
+    assert.equal(await scopeToggle.evaluate(node=>node===document.activeElement),true);
+    await page.keyboard.press('Enter');await visible(scopeRegion);
+    assert.equal(await scopeToggle.getAttribute('aria-expanded'),'true');
+    assert.equal(await scopeToggle.evaluate(node=>node===document.activeElement),true);
+    assert.deepEqual(await scopeRegion.locator('dl > div').evaluateAll(rows=>rows.map(r=>[r.querySelector('dt').textContent,r.querySelector('dd').textContent])),scopePairs);
+    for(const [label,value] of scopePairs){await visible(scopeRegion.getByText(label,{exact:true}));await visible(scopeRegion.getByText(value,{exact:true}));}
+    assert.equal(await scopeRegion.getAttribute('id'),await scopeToggle.getAttribute('aria-controls'));
+    assert.deepEqual((await originals.allTextContents()).sort(),texts.slice(2).sort());
+    await page.keyboard.press('Space');assert.equal(await scopeToggle.getAttribute('aria-expanded'),'false');
+    assert.equal(await scopeRegion.count(),0);assert.equal(await scopeToggle.evaluate(node=>node===document.activeElement),true);
+    await page.keyboard.press('Enter');await visible(scopeRegion);
+    assert.equal(await scopeToggle.evaluate(node=>node===document.activeElement),true);
+    assert.equal(actions.length,scopeActions,'scope disclosure performs no engine operation');
+    console.log('Ordinary exact recorded comparison scope: named button and region, ordered metric/cohort/time/unit, Enter/Space and focus, no operation.');
     const claimCapture=process.env.PB_BROWSER_CLAIM_CAPTURE_DIR;
     if(claimCapture){await mkdir(claimCapture,{recursive:true});await comparison.screenshot({path:join(claimCapture,'claim-wide.png'),animations:'disabled'});}
     await button('Preview investigation').press('Enter');
@@ -2708,6 +2731,73 @@ for line in sys.stdin:
       assert.equal(await hit.count(),0);await page.keyboard.press('Escape');
       assert.deepEqual(await Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3'].map(name=>readFile(join(workspace,name)))),before);
       console.log('Ordinary exact previous name review, no automatic alias, lookup/Back and explicit withdrawal; saved knowledge and evidence unchanged.');
+      // The long native qualification has already kept 21 sources before
+      // this flow. Reproduce that ordinary owner-created inventory through
+      // the real discovery review/retain operations, not a mocked result
+      // or raw table insertion. Keep the prior full-coverage empty proof.
+      const retainedFolder=join(temp,'Alias search context');
+      await mkdir(retainedFolder,{mode:0o700});
+      for(let i=1;i<=21;i++) await writeFile(join(retainedFolder,'Kept reference '+String(i).padStart(2,'0')+'.txt'),
+        'Reviewed unrelated reference '+i+'.',{mode:0o600});
+      const retainedCreation=spawnSync(process.env.PYTHON??'python',['-c',`
+import json,sys
+from engine.python.discovery_api import Discovery
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.workspace_lock import own_workspace
+with own_workspace(sys.argv[1]) as fd:
+    root=f'/proc/self/fd/{fd}'
+    discovery=Discovery(root,approval_owner=ApprovalOwner(root,workspace_identity='1:1',session='a'*32))
+    preview=discovery('discover_preview',{'path':sys.argv[2]})
+    selected={'selection':preview['selection']}
+    refs=[]
+    for _ in range(8):
+        staged=discovery('discover_step',selected)
+        for item in staged['files']:
+            payload={**selected,'staged':item['staged']}
+            assert discovery('inspect_staged_source',{**payload,'start_line':None,'end_line':None})['can_retain']
+            result=discovery('retain_staged_source',{**payload,'choice':'keep_as_evidence'})
+            assert result['state']=='retained_evidence'
+            refs.append(result['reference'])
+        if staged['done']:break
+    assert staged['done'] and len(set(refs))==21
+    assert discovery('discover_discard',selected)=={'state':'discarded'}
+    print(json.dumps(refs))
+`,workspace,retainedFolder],{cwd:project,encoding:'utf8',timeout:15000,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+      assert.equal(retainedCreation.status,0,retainedCreation.stderr);
+      const referencesKept=JSON.parse(retainedCreation.stdout);
+      const retainedScope={product:next.product};
+      const bounded=engine('list_retained_sources',retainedScope);
+      const firstRetained=engine('list_retained_sources',{...retainedScope,cursor:null});
+      assert.deepEqual(bounded,{state:'retained_sources',product:next.product,rows:firstRetained.rows,partial:true});
+      assert.equal(firstRetained.rows.length,20);assert.ok(firstRetained.next);
+      const remainder=engine('list_retained_sources',{...retainedScope,cursor:firstRetained.next});
+      assert.equal(remainder.rows.length,1);assert.equal(remainder.next,null);
+      assert.deepEqual(new Set([...firstRetained.rows,...remainder.rows].map(row=>row.reference)),new Set(referencesKept));
+      const exactAliasScope={product:next.product,draft:next.draft,revision:next.revision,receipt:next.receipt,query:earlier};
+      assert.deepEqual(engine('read_case_aliases',exactAliasScope),{state:'case_alias_matches',rows:[],ambiguous:false});
+      const files=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3','case-search-aliases-v1.sqlite3'];
+      const afterKept=await Promise.all(files.map(name=>readFile(join(workspace,name))));
+      assert.deepEqual(afterKept[0],before[0]);assert.deepEqual(afterKept[2],before[2]);
+      await page.reload();await page.locator('[data-pb-onboarding="open"]').click();await visible(launcher);
+      await launcher.press('Enter');await visible(modal);
+      await modal.getByRole('button',{name:'Use standard search form',exact:true}).press('Enter');
+      const standard=modal.getByRole('textbox',{name:'Search by name or ID',exact:true});
+      await visible(standard);
+      await standard.fill(earlier);await standard.press('Enter');
+      const partialMessage='No matches in available sources. Some kept sources couldn’t be checked.';
+      await visible(modal.getByText(partialMessage,{exact:true}));
+      assert.equal(await modal.getByRole('status').textContent(),partialMessage);
+      assert.equal(await modal.getByText('No matches in this scope.',{exact:true}).count(),0,'never imply complete coverage with a retained continuation');
+      assert.equal(await standard.inputValue(),earlier);
+      assert.equal(await modal.getByRole('button',{name:renamed+' · Saved draft case · Former name',exact:true}).count(),0);
+      assert.equal(await modal.getByRole('heading',{name:renamed,exact:true}).count(),0);
+      assert.equal(await modal.getByRole('button',{name:'Back to results',exact:true}).count(),0);
+      const latestAliasSearch=actions.findLast(row=>row.operation==='read_case_aliases');
+      assert.deepEqual(latestAliasSearch.value,exactAliasScope);
+      assert.deepEqual(latestAliasSearch.answer,{state:'case_alias_matches',rows:[],ambiguous:false});
+      await page.keyboard.press('Escape');
+      assert.deepEqual(await Promise.all(files.map(name=>readFile(join(workspace,name)))),afterKept);
+      console.log('Ordinary cold standard-form withdrawn alias: exact index empty, 21 owner-kept sources with continuation, truthful partial status, no automatic open and unchanged bytes.');
     } else if(watchReview){
       await button('Return to draft').press('Enter');
       await openEvidence();
