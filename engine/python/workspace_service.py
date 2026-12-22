@@ -43,6 +43,7 @@ if __package__:
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .historical_memos import action as historical_memo_action
+    from .local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
     from .name_fixture import action as explorer_fixture
@@ -83,6 +84,7 @@ else:
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from historical_memos import action as historical_memo_action
+    from local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from grant_api import LocalAuthority
     from overview_api import action as overview
     from name_fixture import action as explorer_fixture
@@ -244,6 +246,8 @@ def run(stream=None, report=None):
                 check_reviews=CheckReviewOwner(approvals)
 
                 def desktop_action(name, payload):
+                    if name in measurement_operations:
+                        return measurement_action(approvals,name,payload)
                     if name in {"record_historical_memo","read_historical_memos"}:
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:

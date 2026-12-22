@@ -2526,6 +2526,133 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
 
+    # Independent disposable retained measurement export, via the authenticated
+    # ordinary owner. Only the source is supplied by setup; every observation
+    # is entered, reviewed, retained and compared via the normal desktop UI.
+    measurement_raw=(b"Pilot earlier: 20 of 100 eligible guests.\r\n"
+                     b"Pilot later: 24 of 100 eligible guests.\r\n"
+                     b"Pilot missing denominator: 24; denominator unavailable.\r\n"
+                     b"Enterprise later: 24 of 100 eligible guests.\r\n")
+    with owner(workspace,runtime) as send:
+        measurement_scope={**{k:extended[k] for k in ("product","draft","revision","receipt")},"case_id":scope["case_id"]}
+        measurement_ref=send("add_evidence",{"caption":"Reviewed measurement export.md",
+            "bytes":b64encode(measurement_raw).decode("ascii"),"replaces":None})["reference"]
+        if send("read_local_measurements",measurement_scope)!={"state":"local_measurements","rows":[]}:
+            raise Failed("The independent ordinary measurement journal was not empty.")
+    measurement_before=tuple(path.read_bytes() for path in history_paths)
+    def open_measurements_from_evidence():
+        ui.activate(process,window,keyboard,"Inspect evidence")
+        ui.activate(process,window,keyboard,"Open a citation or attach a file")
+        ui.fill(process,window,keyboard,"Citation",measurement_ref,authorized_values={"Citation":measurement_ref},required=True)
+        ui.activate(process,window,keyboard,"Open citation")
+        ui.activate(process,window,keyboard,"Compare with a saved case")
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),"Measurement source did not reach the saved-case review.")
+        select_item("Saved case",1)
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact measurement source did not reopen.")
+        ui.activate(process,window,keyboard,"Measurements")
+        ui.wait(process,lambda:text_node("Measurements",{"heading"}),"The ordinary measurement context did not open.")
+    def enter_measurement(label,cohort,numerator,denominator,start,end):
+        ui.activate(process,window,keyboard,"Record observation")
+        values={"Observation label":label,"Metric":"Guest comment rate","Metric definition":"Commenting guests / eligible invitees",
+                "Cohort and eligibility":cohort,"Window start (UTC)":start,"Window end (UTC)":end,
+                "Reporting time zone":"UTC","Reporting cadence":"7 days","Numerator":numerator}
+        if denominator is not None: values["Denominator"]=denominator
+        for name,value in values.items():
+            ui.fill(process,window,keyboard,name,value,authorized_values={name:value},required=True)
+        ui.activate(process,window,keyboard,"Review observation")
+        ui.wait(process,lambda:text_node("Review observation",{"heading"}),"The exact local measurement review did not open.")
+        check_correction_text("Reviewed measurement passage",measurement_raw)
+        ui.activate(process,window,keyboard,"Retain reviewed observation")
+        ui.wait(process,lambda:ui.button(window,"Open source for "+label,enabled=True),"The reviewed observation was not retained by the ordinary UI.")
+    def measurement_status(status):
+        ui.wait(process,lambda:ui.has_status(window,status),"The actual comparison omitted its exact status.")
+    def focused_button(label):
+        node=ui.button(window,label,enabled=True)
+        if node is not None:
+            node.clearCache()
+            if ui.has(node,api.STATE_FOCUSED):return node
+        return None
+    earlier_start="2026-12-01T00:00:00.000Z";later_start="2026-12-08T00:00:00.000Z";later_end="2026-12-15T00:00:00.000Z"
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_measurements_from_evidence()
+        enter_measurement("Earlier pilot","Pilot guests","20","100",earlier_start,later_start)
+        enter_measurement("Later pilot","Pilot guests","24","100",later_start,later_end)
+        measurement_status("Observed change: +4 percentage points.")
+        def table_value(expected):
+            root=doc()
+            tables=[node for node in ui.nodes(root) if node.getRoleName()=="table" and ui.has(node,api.STATE_VISIBLE)] if root else []
+            for table in tables:
+                for node in ui.nodes(table):
+                    if ui.has(node,api.STATE_VISIBLE) and (ui.label(node)==expected or quote_words(node)==expected):
+                        return node
+            return None
+        for expected in ("20%","24%","100","Denominator"):
+            ui.wait(process,lambda expected=expected:table_value(expected),"Accessible measurement table omitted "+expected+".")
+        private_capture(capture_dir,keyboard,"ordinary-measurement-comparison")
+        enter_measurement("Missing denominator","Pilot guests","24",None,later_start,later_end)
+        measurement_status("Comparison unavailable. A denominator is missing.")
+        if ui.has_status(window,"Observed change: +4 percentage points."):
+            raise Failed("Missing denominator retained the prior delta.")
+        enter_measurement("Enterprise later","Enterprise guests","24","100",later_start,later_end)
+        measurement_status("Comparison unavailable. The eligible populations differ or are not recorded.")
+        if ui.has_status(window,"Observed change: +4 percentage points."):
+            raise Failed("Changed eligible population retained the prior delta.")
+        ui.activate(process,window,keyboard,"Open source for Earlier pilot")
+        check_correction_text("Original measurement wording",measurement_raw)
+        keyboard.key("Escape")
+        ui.wait(process,lambda:focused_button("Open source for Earlier pilot"),"Closing the exact measurement source lost its keyboard opener.")
+        ui.activate(process,window,keyboard,"Close measurements")
+        ui.wait(process,lambda:focused_button("Measurements"),"Closing measurements lost its keyboard opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after ordinary measurements failed.")
+    with owner(workspace,runtime) as send:
+        recorded=send("read_local_measurements",measurement_scope)
+        if (recorded.get("state")!="local_measurements" or len(recorded.get("rows",[]))!=4 or
+                [r["measurement"]["label"] for r in recorded["rows"]]!=["Enterprise later","Missing denominator","Later pilot","Earlier pilot"] or
+                [r["measurement"]["denominator"] for r in recorded["rows"]]!=[100,None,100,100] or
+                [r["measurement"]["cohort"] for r in recorded["rows"]]!=["Enterprise guests","Pilot guests","Pilot guests","Pilot guests"] or
+                not all(r["comparison_allowed"] and r["citation"]["reference"]==measurement_ref for r in recorded["rows"])):
+            raise Failed("Cold packaged owner lost the exact four independently reviewed observations.")
+        exact=send("read_measurement_citation",{**measurement_scope,"observation_id":recorded["rows"][3]["id"]})
+        if exact.get("quote")!=measurement_raw.decode("ascii"):
+            raise Failed("Cold exact measurement citation did not preserve original CRLF bytes.")
+        if send("read_local_measurements",{**measurement_scope,"case_id":"0"*32})!={"state":"unavailable"}:
+            raise Failed("Measurement read crossed case scope.")
+        from engine.python.workspace_ipc import LocalPeerError
+        try:send("read_local_measurements",measurement_scope,authenticated=False)
+        except (LocalPeerError,ConnectionError):pass
+        else:raise Failed("Unauthenticated caller received the measurement inventory.")
+    measurement_path=workspace/"local-measurements-v1.sqlite3"
+    retained_measurement_bytes=measurement_path.read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_measurements_from_evidence()
+        def earlier_control():
+            hits=combos("Earlier observation")
+            return hits[0] if len(hits)==1 else None
+        def later_control():
+            hits=combos("Later observation")
+            return hits[0] if len(hits)==1 else None
+        # Four rows are independently recovered by the packaged owner above.
+        # Choose the oldest pilot and the second-newest valid pilot through
+        # the actual named native selectors.
+        ui.tab_to(process,window,keyboard,earlier_control,"Earlier observation",required=True)
+        keyboard.key("End");keyboard.key("Tab")
+        ui.tab_to(process,window,keyboard,later_control,"Later observation",required=True)
+        keyboard.key("Down");keyboard.key("Down");keyboard.key("Tab")
+        measurement_status("Observed change: +4 percentage points.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after cold ordinary measurement comparison failed.")
+    if measurement_path.read_bytes()!=retained_measurement_bytes:
+        raise Failed("Cold measurement comparison altered retained reviews.")
+    if tuple(path.read_bytes() for path in history_paths)!=measurement_before:
+        raise Failed("Recording observations altered draft, approval or evidence bytes.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS",flush=True)
+
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
     # by the packaged owner helper. The owner helper only reads exact history.
@@ -2543,7 +2670,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     # owner, which creates its own workspace-bound approval receipts.
     from tempfile import TemporaryDirectory
     from uuid import uuid4
-    parent_paths=(*history_paths,observation_path,deferrals_path)
+    parent_paths=(*history_paths,observation_path,deferrals_path,measurement_path)
     parent_state=tuple(path.read_bytes() for path in parent_paths)
     parent_product=scope["product"]
     stale_profile=TemporaryDirectory(prefix="pbs-",dir=cwd.resolve().parent)

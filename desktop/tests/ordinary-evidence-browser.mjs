@@ -20,6 +20,8 @@ const contentType={'.html':'text/html','.js':'application/javascript','.css':'te
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
 const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
+const measurementReview=process.argv.includes('--local-measurements');
+const measurementOps=new Set(['read_local_measurements','prepare_local_measurement','retain_local_measurement','read_measurement_citation']);
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
@@ -67,6 +69,9 @@ elif operation == 'read_attention' and data is None:
     result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation in ('read_local_measurements','prepare_local_measurement','retain_local_measurement','read_measurement_citation'):
+    from engine.python.local_measurements import action as measurements
+    result=measurements(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation=='read_other_saved_cases':
@@ -111,7 +116,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok((measurementReview&&measurementOps.has(operation))||draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -274,7 +279,7 @@ for line in sys.stdin:
       if(args.operation==='discover_step'&&loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
       return answer;
     }
-    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
+    if(command!=='edit_draft'||!args||(!(measurementReview&&measurementOps.has(args.operation))&&!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
     const answer=engine(args.operation,args.value??null);
@@ -1106,6 +1111,57 @@ for line in sys.stdin:
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  if(measurementReview){
+    await openEvidence();
+    const line='Pilot guests: earlier 20/100, later 24/100, follow-up 24/unknown; enterprise guests 24/100.\r\n';
+    const reference=await attach(Buffer.from('Reviewed observation export\r\n'+line));
+    await read(reference,2);await visible(passage);assert.equal(await passage.textContent(),line);
+    await button('Compare with a saved case').click();
+    await button('Read case and citation').click();
+    await button('Measurements').click();
+    const sourceBefore=await readFile(join(workspace,'evidence-v1.sqlite3'));
+    const draftBefore=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    const record=async(label,numerator,denominator,cohort,start,end)=>{
+      await button('Record observation').click();
+      for(const [field,value] of Object.entries({'Observation label':label,'Metric':'Guest comment rate','Metric definition':'Commenting guests / eligible invitees','Cohort and eligibility':cohort,'Window start (UTC)':start,'Window end (UTC)':end,'Reporting time zone':'UTC','Reporting cadence':'7 days','Numerator':String(numerator),'Denominator':denominator===null?'':String(denominator)})){
+        await page.getByLabel(field,{exact:true}).fill(value);
+      }
+      await button('Review observation').click();
+      await visible(page.getByRole('heading',{name:'Review observation',exact:true}));
+      assert.equal(await page.getByRole('region',{name:'Reviewed measurement passage'}).textContent(),line);
+      await button('Retain reviewed observation').click();
+      await visible(button('Open source for '+label));
+    };
+    await record('Earlier pilot',20,100,'Pilot guests','2026-12-01T00:00:00.000Z','2026-12-08T00:00:00.000Z');
+    await record('Later pilot',24,100,'Pilot guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await visible(page.getByRole('status').filter({hasText:'Observed change: +4 percentage points.'}));
+    await visible(page.getByRole('table',{name:'Observations and measurement context'}));
+    assert.equal(await page.locator('.recharts-wrapper').count(),1);
+    await record('Missing denominator',24,null,'Pilot guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await visible(page.getByRole('status').filter({hasText:'A denominator is missing.'}));
+    assert.equal(await page.locator('.recharts-wrapper').count(),0);
+    await record('Enterprise later',24,100,'Enterprise guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await visible(page.getByRole('status').filter({hasText:'The eligible populations differ'}));
+    assert.equal(await page.locator('.recharts-wrapper').count(),0);
+    const opener=button('Open source for Earlier pilot');
+    await opener.press('Enter');await visible(page.getByRole('heading',{name:'Original measurement source'}));
+    assert.equal(await page.getByRole('region',{name:'Original measurement wording'}).textContent(),line);
+    await page.keyboard.press('Escape');await visible(opener);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open source for Earlier pilot');
+    await button('Close measurements').click();await visible(button('Measurements'));
+    await button('Measurements').click();await visible(button('Open source for Enterprise later'));
+    await page.getByLabel('Earlier observation',{exact:true}).selectOption({label:'Earlier pilot'});
+    await page.getByLabel('Later observation',{exact:true}).selectOption({label:'Later pilot'});
+    await visible(page.getByRole('status').filter({hasText:'Observed change: +4 percentage points.'}));
+    const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:saved.body.cases[0].id};
+    assert.equal(engine('read_local_measurements',scope).rows.length,4);
+    assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),sourceBefore);
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBefore);
+    assert.equal((await readdir(workspace)).includes('local-approvals-v1.sqlite3'),false);
+    await button('Close measurements').click();
+    await button('Return to draft').click();
+    console.log('Ordinary local measurements: retained four source-reviewed observations, +4pp and both negative comparisons, exact source and focus return, reopened unchanged case.');
+  }
   if(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
