@@ -15,6 +15,7 @@ from engine.python.approval_owner import ApprovalOwner
 from engine.python.draft_api import action
 from engine.python.evidence_store import EvidenceStore
 from engine.python.workspace_lock import own_workspace, WorkspaceBusy
+from engine.python.workspace_ipc import LocalPeerError
 from engine.python.workspace_service import _workspace_id
 
 
@@ -232,7 +233,14 @@ class InstalledRecovery(unittest.TestCase):
                 scope={"product":saved["product"],"case_id":body["active_case"]}
                 lineage_binding={**scope,**{k:saved[k] for k in ("draft","revision","receipt")}}
                 lineage_options=send("list_evidence_lineage",{"product":scope["product"]})
-                selected=next(row for row in lineage_options["sources"] if row["reference"]==ref)
+                state=lineage_options.get("state")
+                self.assertEqual(state if state in ("lineage_choices","unavailable","no_saved_case") else "unexpected",
+                                 "lineage_choices","Installed descriptor-scoped lineage choices failed.")
+                self.assertIsInstance(lineage_options.get("sources"),list,"Installed lineage source list was absent.")
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("list_evidence_lineage",{"product":scope["product"]},authenticated=False)
+                selected=next((row for row in lineage_options["sources"] if row["reference"]==ref),None)
+                self.assertIsNotNone(selected,"Installed lineage did not include the exact retained source.")
                 recorded_lineage=send("record_evidence_lineage",{"binding":lineage_binding,
                     "source":{k:selected[k] for k in ("reference","source_id","content_sha")},
                     "relation":"independent","parent":None})

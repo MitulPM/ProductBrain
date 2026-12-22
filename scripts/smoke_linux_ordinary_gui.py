@@ -2551,8 +2551,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         d=append_lineage("Unknown lineage.md",b"Unknown D.\n")
         e=append_lineage("Lineage correction.md",b"Corrected A: 12 customer requests.\n",a)
         choices=send("list_evidence_lineage",{"product":binding["product"]})
-        if choices.get("state")!="lineage_choices":
-            raise Failed("Lineage choices were unavailable through the installed owner.")
+        state=choices.get("state")
+        if state!="lineage_choices" or not isinstance(choices.get("sources"),list):
+            safe_state=state if state in ("lineage_choices","unavailable","no_saved_case") else "unexpected"
+            raise Failed("Descriptor-scoped lineage choices unavailable through installed owner (state: "+safe_state+").")
         sources={r["reference"]:{k:r[k] for k in ("reference","source_id","content_sha")} for r in choices["sources"]}
         for ref,relation,parent in ((a,"independent",None),(b,"independent",None),(c,"derivation",a),(e,"correction",a)):
             result=send("record_evidence_lineage",{"binding":binding,"source":sources[ref],"relation":relation,

@@ -2,6 +2,7 @@
 from contextlib import closing
 from dataclasses import asdict
 from hashlib import sha256
+from pathlib import Path
 import json
 import sqlite3
 import time
@@ -195,6 +196,10 @@ def _questions(root, binding, record, approval_owner):
 
 def action(root, name, value, *, approval_owner=None):
     try:
+        # The authenticated owner passes /proc/self/fd/<dirfd> as a string.
+        # Normalize the type, not the path: retaining the descriptor alias is
+        # essential when the original directory name changes or is replaced.
+        root = Path(root)
         if not isinstance(value, dict):
             return _UNAVAILABLE
         if name == "list_evidence_lineage":

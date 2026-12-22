@@ -91,9 +91,17 @@ elif operation == 'read_overview':
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
 elif operation in ('list_evidence_lineage','read_evidence_lineage','record_evidence_lineage'):
-    from pathlib import Path
+    import os
     from engine.python.ordinary_evidence_lineage import action as lineage
-    result = lineage(Path(root), operation, data, approval_owner=ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
+    # Match the actual native owner boundary, not a pre-normalized Path.
+    # The browser still simulates transport; SQLite receives the same
+    # descriptor-bound string passed by workspace_service.
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        owner_root=f"/proc/self/fd/{fd}"
+        result=lineage(owner_root,operation,data,approval_owner=ApprovalOwner(owner_root,workspace_identity="1:1",session="a"*32))
+    finally:
+        os.close(fd)
 elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments', 'list_retained_sources'):
     result = evidence(root, operation, data)
 else:

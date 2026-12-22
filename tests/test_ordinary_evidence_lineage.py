@@ -1,7 +1,10 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import base64
+import sys
 import sqlite3
+import socket
+from uuid import uuid4
 import unittest
 
 from engine.python.draft_api import action as draft
@@ -10,6 +13,74 @@ from engine.python.ordinary_evidence_lineage import action
 
 
 class OrdinaryEvidenceLineage(unittest.TestCase):
+    @unittest.skipUnless(sys.platform=="linux","Linux authenticated descriptor transport")
+    def test_owner_descriptor_string_path_is_preserved_and_usable(self):
+        # workspace_service deliberately passes a string /proc/self/fd path,
+        # not a pathlib.Path. Exercise that exact argument with the real
+        # authenticated frame parser; socketpair avoids a pathname bind.
+        from engine.python.approval_owner import ApprovalOwner
+        from engine.python.workspace_ipc import (MAX_DESKTOP_FRAME,LocalPeerError,
+             _base,_read_frame,_send_frame,owner_identity,serve_hello)
+        from engine.python.workspace_lock import own_workspace
+        with TemporaryDirectory() as temp:
+            root=Path(temp)/"workspace";root.mkdir(mode=0o700)
+            initial=draft(root,"read_draft",None)["record"]
+            body=initial["body"];body["cases"][0].update(name="Guest",condition="Next invitation",outcome="No extra seat")
+            saved=draft(root,"save_draft",{"revision":0,"body":body})
+            ref=evidence(root,"add_evidence",{"caption":"Policy.md","bytes":base64.b64encode(b"No extra seat.\r\n").decode(),"replaces":None})["reference"]
+            binding={**{k:saved[k] for k in ("product","draft","revision","receipt")},"case_id":body["active_case"]}
+            with own_workspace(root) as fd:
+                owner_root=f"/proc/self/fd/{fd}"
+                identity=owner_identity(fd)
+                key=uuid4().hex
+                owner=ApprovalOwner(owner_root,workspace_identity=identity.workspace,session=identity.incarnation)
+                called=[]
+                def dispatch(operation,value):
+                    called.append(operation)
+                    return action(owner_root,operation,value,approval_owner=owner)
+                def send(operation,value,*,authenticated=True):
+                    nonce=uuid4().hex
+                    request={**_base(identity),"operation":operation,"nonce":nonce,"value":value}
+                    if authenticated:request["key"]=key
+                    client,server=socket.socketpair(socket.AF_UNIX,socket.SOCK_STREAM)
+                    class SingleAcceptedPeer:
+                        def accept(self):return server,None
+                    try:
+                        with client,server:
+                            _send_frame(client,request,MAX_DESKTOP_FRAME)
+                            serve_hello(SingleAcceptedPeer(),identity,key,dispatch)
+                            reply=_read_frame(client,MAX_DESKTOP_FRAME)
+                            self.assertEqual({k:reply[k] for k in ("version","workspace","incarnation","operation","nonce")},
+                                             {**_base(identity),"operation":operation+"_result","nonce":nonce})
+                            return reply["value"]
+                    finally:
+                        # serve_hello owns and closes the accepted server.
+                        client.close();server.close()
+                with self.assertRaises(LocalPeerError):
+                    send("list_evidence_lineage",{"product":saved["product"]},authenticated=False)
+                self.assertEqual(called,[])
+                result=send("list_evidence_lineage",{"product":saved["product"]})
+                self.assertEqual(result["state"],"lineage_choices")
+                source=next(row for row in result["sources"] if row["reference"]==ref)
+                selected={k:source[k] for k in ("reference","source_id","content_sha")}
+                with self.assertRaises(LocalPeerError):
+                    send("record_evidence_lineage",{"binding":binding,"source":selected,"relation":"independent","parent":None},authenticated=False)
+                with sqlite3.connect(root/"evidence-v1.sqlite3") as db:
+                    self.assertEqual(db.execute("SELECT 1 FROM sqlite_schema WHERE name='local_lineage_pins'").fetchone(),None)
+                # Move the owned directory and put a different product at
+                # its former pathname. The descriptor must still select A.
+                moved=Path(temp)/"original";root.rename(moved);root.mkdir(mode=0o700)
+                replacement=draft(root,"read_draft",None)["record"]
+                self.assertNotEqual(replacement["product"],saved["product"])
+                self.assertEqual(send("list_evidence_lineage",{"product":replacement["product"]}),{"state":"unavailable"})
+                linked=send("record_evidence_lineage",{"binding":binding,"source":selected,"relation":"independent","parent":None})
+                self.assertEqual(linked["state"],"lineage")
+                self.assertEqual(linked["known_origins"],1)
+                self.assertEqual(send("read_evidence_lineage",{"binding":binding})["quotes"],linked["quotes"])
+                self.assertEqual(send("list_evidence_lineage",{"product":"f"*32}),{"state":"unavailable"})
+                self.assertFalse((root/"evidence-v1.sqlite3").exists())
+                self.assertFalse((moved/"local-approvals-v1.sqlite3").exists())
+
     def test_owner_classification_exact_origins_and_cold_scope(self):
         with TemporaryDirectory() as temp:
             root=Path(temp)
