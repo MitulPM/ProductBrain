@@ -224,8 +224,9 @@ class Desktop:
                     lambda: self.button(window, label, prefix=prefix, enabled=True), label)
         keyboard.key("Return")
 
-    def fill(self, process, window, keyboard, label, content, *, authorized_values=None):
-        field = self.tab_to(process, window, keyboard, lambda: self.field(window, label), label)
+    def fill(self, process, window, keyboard, label, content, *, authorized_values=None, locate=None, required=False):
+        locate = locate or (lambda: self.field(window, label))
+        field = self.tab_to(process, window, keyboard, locate, label, required=required)
         if self.value(field):
             raise Failed(f"Fresh editor unexpectedly had a value: {label}")
         role = field.getRoleName()
@@ -237,7 +238,7 @@ class Desktop:
             current = self.focused_same_field(window, field, role)
             if current is None or self.value(current) != content:
                 return None
-            named = self.field(window, label)
+            named = locate()
             if named != current:
                 print(f"ACCESSIBILITY GAP: {label} no longer resolves by name during native edit; "
                       "exact text read only from the original still-focused control.", flush=True)
@@ -247,7 +248,7 @@ class Desktop:
             self.wait(process, complete, f"Managed native keyboard did not establish exact content: {label}", seconds=5)
         except Failed:
             current = self.focused_same_field(window, field, role)
-            named = self.field(window, label)
+            named = locate()
             count = len(self.value(current)) if current is not None else None
             dirty = self.has_status(window, "Unsaved changes") is True
             print(f"Native input diagnostic for {label}: exact same focused editable={current is not None}; "
@@ -1448,7 +1449,29 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.fill(process,window,keyboard,"When",temporary,authorized_values={"When":temporary})
         ui.activate(process,window,keyboard,"Inspect evidence")
         ui.activate(process,window,keyboard,"Open a citation or attach a file")
-        ui.fill(process,window,keyboard,"Citation",reference,authorized_values={"Citation":reference})
+        ui.wait(process,lambda:text_node("Read the original evidence",{"heading"}),
+                "Manual evidence reader did not open.")
+        def citation_control():
+            node=ui.field(window,"Citation")
+            return node if node is not None and all(ui.has(node,state) for state in
+                    (api.STATE_SHOWING,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)) else None
+        try:
+            ui.fill(process,window,keyboard,"Citation",reference,
+                    authorized_values={"Citation":reference},locate=citation_control,required=True)
+        except Failed:
+            root=doc()
+            roles={"entry","text","spin button","input"}
+            counts={role:0 for role in sorted(roles)}
+            exact=[]
+            for node in ui.nodes(root) if root is not None else ():
+                role=node.getRoleName()
+                if role in roles:
+                    counts[role]+=1
+                if ui.label(node)=="Citation" and len(exact)<8:
+                    exact.append((role if role in roles|{"label","static","paragraph"} else "other",
+                                  *(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))))
+            print(f"Native Citation diagnostics (role, visible, focusable, sensitive): {exact}; role counts: {counts}",flush=True)
+            raise
         ui.activate(process,window,keyboard,"Open citation")
         selected_text=" ".join(corrected.decode("ascii").split())
         def corrected_passage():

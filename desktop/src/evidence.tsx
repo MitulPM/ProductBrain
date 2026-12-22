@@ -68,7 +68,7 @@ type ReaderProps = {
 
 export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citation: initial, correction, expectedSource,
   onOpened, confirmExact, readOnly = false, onPin, onCompareSavedCase, compareUnavailable }: ReaderProps) {
-  const headingId = useId(), comparisonId = useId();
+  const headingId = useId(), comparisonId = useId(), fieldId = useId();
   const citationInput = useRef<HTMLInputElement>(null);
   const readerHeading = useRef<HTMLHeadingElement>(null);
   const passageHeading = useRef<HTMLHeadingElement>(null);
@@ -178,10 +178,22 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
     <h2 id={headingId} ref={readerHeading} tabIndex={-1}>Read the original evidence</h2>
     {!readOnly && <fieldset disabled={pending}>
       <legend>Open an exact citation</legend>
-      <label>Citation<input ref={citationInput} value={citation} onChange={ev => setCitation(ev.target.value)} placeholder="version#text" /></label>
+      <div className="evidence-field">
+        <label id={fieldId+'-citation-label'} htmlFor={fieldId+'-citation'}>Citation</label>
+        <input id={fieldId+'-citation'} aria-labelledby={fieldId+'-citation-label'} ref={citationInput}
+          value={citation} onChange={ev => setCitation(ev.target.value)} placeholder="version#text" />
+      </div>
       <div className="evidence-range">
-        <label>First line<input type="number" min={1} max={20000} value={lineStart} onChange={ev => setLineStart(ev.target.value)} /></label>
-        <label>Last line<input type="number" min={1} max={20000} value={lineEnd} onChange={ev => setLineEnd(ev.target.value)} /></label>
+        <div className="evidence-field">
+          <label id={fieldId+'-start-label'} htmlFor={fieldId+'-start'}>First line</label>
+          <input id={fieldId+'-start'} aria-labelledby={fieldId+'-start-label'} type="number" min={1} max={20000}
+            value={lineStart} onChange={ev => setLineStart(ev.target.value)} />
+        </div>
+        <div className="evidence-field">
+          <label id={fieldId+'-end-label'} htmlFor={fieldId+'-end'}>Last line</label>
+          <input id={fieldId+'-end'} aria-labelledby={fieldId+'-end-label'} type="number" min={1} max={20000}
+            value={lineEnd} onChange={ev => setLineEnd(ev.target.value)} />
+        </div>
       </div>
       <p>Leave both line fields blank to open the whole source.</p>
       <button disabled={!citation.trim()} onClick={() => void openCitation({ reference: citation.trim(),

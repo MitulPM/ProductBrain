@@ -532,6 +532,15 @@ try{
     const unsaved=condition+' This change remains unsaved.';
     await conditionInput.fill(unsaved);
     await openEvidence();
+    for (const [role,name] of [['textbox','Citation'],['spinbutton','First line'],['spinbutton','Last line']]) {
+      const field=page.getByRole(role,{name,exact:true});
+      await visible(field);
+      assert(await field.evaluate((el,label)=>{
+        const namedBy=document.getElementById(el.getAttribute('aria-labelledby'));
+        return namedBy instanceof HTMLLabelElement && namedBy.control===el &&
+          namedBy.textContent.trim()===label && !namedBy.contains(el);
+      },name),`manual evidence field has one explicit accessible label: ${name}`);
+    }
     await read(correction,2);
     const reader=page.locator('.evidence-reader');
     await visible(reader.getByText('Lines 2–2',{exact:true}));
