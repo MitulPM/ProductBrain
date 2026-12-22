@@ -38,7 +38,8 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None):
     scope = value["scope"]
     if is_fixture and scope in ("fixture-a", "fixture-b"):
         return {"state":"overview", "scope":scope, "focus":None, **project(_fixture(), scope, value["request"])}
-    if scope != "current":
+    include_citations = scope == "current-citation-coverage"
+    if scope != "current" and not include_citations:
         return {"state":"unavailable"}
     try:
         path = _private_file(Path(workspace), "drafts-v1.sqlite3")
@@ -49,16 +50,19 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None):
         # The draft selects the case. Its wording is not product knowledge.
         draft = (active["body"]["title"] or None) if active["revision"] else None
         decision = None
+        citations = {"state":"not_checked"}
         if active["revision"] and approval_owner is not None:
             binding = {key:active[key] for key in ("product","draft","revision","receipt")}
             case_id = active["body"]["active_case"]
             comparison = read_local_product_diff(workspace, approval_owner,
-                                                 {**binding,"case_id":case_id})
+                                                 {**binding,"case_id":case_id},include_citation_count=include_citations)
             if comparison["state"] == "draft_comparison":
                 accepted = comparison["outcomes"][0]["accepted"]
                 decision = {"state":"approved","version":comparison["accepted"]["version"],
                             "outcome":accepted["outcome"],"conditions":accepted["conditions"],
                             **{key:comparison[key] for key in ("protected","excluded","open_questions")}}
+                if include_citations and comparison.get("verified_cited_passages"):
+                    citations = {"state":"verified","passages":comparison["verified_cited_passages"]}
             elif comparison["state"] == "baseline_needs_review":
                 # The baseline resolver also uses this state for invalid
                 # authority. Confirm the case has owner-visible history
@@ -67,11 +71,13 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None):
                                          {"product":active["product"],"case_id":case_id})
                 if history.get("state") == "approval_history":
                     decision = {"state":"needs_review"}
+                    citations = {"state":"needs_review"}
             live = draft_action(workspace, "read_draft",
                                 {"mode":"latest_saved","product":active["product"],"draft":active["draft"]})
             if live.get("state") != "draft" or live["record"] != active:
                 return {"state":"unavailable"}
         return {"state":"overview", "scope":scope, "focus":draft, "decision":decision,
+                **({"citation_coverage":citations} if include_citations else {}),
                 **project((), active["product"], value["request"])}
     except (OSError, sqlite3.Error, ValueError):
         return {"state":"unavailable"}
