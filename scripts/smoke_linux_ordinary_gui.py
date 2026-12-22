@@ -2607,8 +2607,25 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         keyboard.key("ctrl+k")
         ui.wait(process,lambda:ui.find(doc(),"Find in ProductBrain",{"dialog"}),"Keyboard Search did not open.")
         ui.activate(process,window,keyboard,"Use standard search form")
-        ui.fill(process,window,keyboard,"Search by name or ID","Guest route case",
-                authorized_values={"Search by name or ID":"Guest route case"},required=True)
+        def named_search():
+            root=doc()
+            dialog=ui.find(root,"Find in ProductBrain",{"dialog"}) if root else None
+            if dialog is None:return None
+            fields=[node for node in ui.nodes(dialog) if ui.label(node)=="Search by name or ID"
+                    and node.getRoleName() in {"entry","text"} and all(ui.has(node,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_EDITABLE,api.STATE_FOCUSABLE))]
+            return fields[0] if len(fields)==1 else None
+        def focused_search(value):
+            node=named_search()
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING) and ui.value(node)==value:return node
+            return None
+        ui.tab_to(process,window,keyboard,named_search,"Search by name or ID",required=True)
+        ui.wait(process,lambda:focused_search(""),"Named standard Search did not retain genuine keyboard focus.")
+        keyboard.type("Search by name or ID","Guest route case",
+                      authorized_values={"Search by name or ID":"Guest route case"})
+        ui.wait(process,lambda:focused_search("Guest route case"),"Named standard Search lost its accessible label or exact input.")
         # Submit within the guarded native standard search form by Return.
         keyboard.key("Return")
         ui.activate(process,window,keyboard,palette_name)
@@ -2628,8 +2645,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 "Explicit saved head did not become visible.")
         keyboard.key("ctrl+k")
         ui.wait(process,lambda:ui.find(doc(),"Find in ProductBrain",{"dialog"}),"Search did not reopen.")
-        field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Search by name or ID"),"Search by name or ID",required=True)
-        keyboard.key("ctrl+a");keyboard.key("BackSpace");keyboard.key("Return")
+        ui.tab_to(process,window,keyboard,named_search,"Search by name or ID",required=True)
+        ui.wait(process,lambda:focused_search("Guest route case"),"Reopened named Search lost its exact query or keyboard focus.")
+        keyboard.key("ctrl+a");keyboard.key("BackSpace")
+        ui.wait(process,lambda:focused_search(""),"Named Search did not retain exact cleared query before submission.")
+        keyboard.key("Return")
         ui.activate(process,window,keyboard,palette_name)
         ui.activate(process,window,keyboard,"Open saved case")
         stale_message="This exact saved case or revision is unavailable. No other case was opened."

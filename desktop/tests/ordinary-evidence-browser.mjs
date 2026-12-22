@@ -466,7 +466,11 @@ for line in sys.stdin:
     await visible(dialog);
     await dialog.getByRole('button',{name:'Use standard search form',exact:true}).press('Enter');
     const query=dialog.getByRole('textbox',{name:'Search by name or ID',exact:true});
-    await query.fill('Guest access');await dialog.getByRole('button',{name:'Search',exact:true}).press('Enter');
+    await visible(query);
+    assert.equal(await query.evaluate(node=>node.labels.length===1&&node.labels[0].control===node&&node.labels[0].id===node.getAttribute('aria-labelledby')&&!node.labels[0].contains(node)),true);
+    await query.fill('Guest access');
+    assert.equal(await query.evaluate(node=>node===document.activeElement&&node.value==='Guest access'),true);
+await dialog.getByRole('button',{name:'Search',exact:true}).press('Enter');
     const pick=dialog.getByRole('button',{name:'Guest access · Saved draft case · Case 2',exact:true});
     await pick.press('Enter');await dialog.getByRole('button',{name:'Open saved case',exact:true}).press('Enter');
     await visible(exact.getByText('Later invitations',{exact:true}));
