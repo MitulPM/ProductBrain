@@ -1,6 +1,7 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './baseline-history.css';
+import {HistoricalMemos} from './historical-memos';
 
 type HistoryRow={version:number;receipt:string;recorded_at:string;draft_revision:number;effective_from:string;
   effective_end:{state:'open'|'unknown'}|{state:'at';at:string}};
@@ -213,6 +214,7 @@ function ScopedHistory({product,caseId,onClose}:{product:string;caseId:string;on
       {state.more&&<p>Only the 20 most recent approvals are shown.</p>}
       </>}
     </>}
+    <HistoricalMemos product={product} caseId={caseId}/>
     <button className="quiet" type="button" onClick={onClose}>Close approval history</button>
   </section>;
 }

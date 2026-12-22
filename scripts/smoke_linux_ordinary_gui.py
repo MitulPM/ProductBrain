@@ -1920,6 +1920,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_baseline_history",{**scope,"recorded_at":dates[second["receipt"]],
                     "effective_at":"1900-01-01T00:00:00Z"})!={"state":"unavailable"}:
             raise Failed("The packaged owner substituted a historical selection before the first effective date.")
+        # Actual ordinary packaged owner import; the browser scenario separately
+        # selects the local file through the normal visible input.
+        memo_prior=send("read_historical_memos",scope)
+        if memo_prior.get("state")!="historical_memos" or memo_prior.get("memos")!=[]:
+            raise Failed("The fresh ordinary memo history was not empty.")
+        memo_raw=b"Late memo: new context, not approved.\r\n"
+        memo_reply=send("record_historical_memo",{**scope,"caption":"Backdated memo.md",
+            "bytes":b64encode(memo_raw).decode("ascii"),"asserted_effective_from":"2020-01-01T00:00:00Z"})
+        if memo_reply.get("state")!="memo_recorded":
+            raise Failed("The ordinary packaged owner could not retain the memo.")
+        memo_pin=memo_reply["memo"]
+        memo_cutoffs={"effective_at":memo_prior["effective_at"],"recorded_at":memo_prior["recorded_at"]}
+        past=send("read_historical_memos",{**scope,**memo_cutoffs})
+        if (memo_pin.get("authority")!="unreviewed_evidence" or memo_pin["recorded_at"]<=memo_prior["recorded_at"]
+                or memo_pin["digest"]!=sha256(memo_raw).hexdigest() or past.get("memos")!=[]):
+            raise Failed("The owner did not exclude the later backdated memo at the earlier recorded cutoff.")
+        if send("read_historical_memos",scope).get("memos")!=[memo_pin] or send("read_baseline_history",scope)!=journal:
+            raise Failed("Memo recording changed the approval journal or lost the exact memo.")
+        memo_source=send("read_evidence",{"reference":memo_pin["reference"],"start_line":None,"end_line":None})
+        if memo_source.get("passage",{}).get("bytes")!=b64encode(memo_raw).decode("ascii"):
+            raise Failed("The original scoped memo could not be read independently of the cutoff.")
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -2003,6 +2024,52 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return None
         ui.wait(process,cutoff_return,"Returning from cutoffs did not restore the exact opener.")
         ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"History list was not restored.")
+        def current_memo_button():
+            root=doc()
+            if root is None:
+                return None
+            matches=[node for node in ui.nodes(root) if ui.label(node)=="Backdated memo.md" and
+                node.getRoleName() in {"push button","toggle button"} and
+                all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))]
+            return matches[0] if len(matches)==1 else None
+        ui.tab_to(process,window,keyboard,current_memo_button,"Backdated memo.md",required=True)
+        keyboard.key("Return")
+        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
+        check_correction_text("Exact memo text",memo_raw)
+        enter_cutoff("Memo effective cutoff (UTC)",memo_cutoffs["effective_at"])
+        enter_cutoff("Memo recorded cutoff (UTC)",memo_cutoffs["recorded_at"])
+        ui.activate(process,window,keyboard,"View earlier memo history")
+        def memo_view(text,selected=False):
+            root=doc()
+            if root is None:
+                return None
+            region=next((node for node in ui.nodes(root) if ui.label(node)=="Memo cutoff view" and
+                         node.getRoleName() in {"landmark","panel","section","region"} and ui.has(node,api.STATE_VISIBLE)),None)
+            if region is None:
+                return None
+            words=set()
+            for node in ui.nodes(region):
+                node.clearCache()
+                if ui.has(node,api.STATE_VISIBLE):
+                    words.add(ui.label(node).strip())
+                    try:
+                        words.add(ui.value(node).strip())
+                    except Unsupported:
+                        pass
+            button=current_memo_button()
+            if text not in words:
+                return None
+            if selected:
+                return region if button is not None else None
+            return region if "No matching memos at these cutoffs." in words and button is None else None
+        ui.wait(process,lambda:memo_view("Earlier recorded view"),"Earlier recorded memo view did not exclude the later memo.")
+        ui.activate(process,window,keyboard,"Read selected exact memo")
+        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
+        check_correction_text("Exact memo text",memo_raw)
+        ui.activate(process,window,keyboard,"Return to now")
+        ui.wait(process,lambda:memo_view("Current recorded view",True),"Return to now omitted the selected memo.")
+        check_correction_text("Memo citation reference",memo_pin["reference"].encode("ascii"))
+        check_correction_text("Exact memo text",memo_raw)
         ui.activate(process,window,keyboard,"Read decision for baseline 2")
         compare_label="Compare with previous recorded baseline"
         # The disclosure can be below the fold; require visible semantics,
@@ -2064,6 +2131,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS",flush=True)
 
     # A distinct late-stage saved-case scenario does not change the prior
     # single-case tests. Create a second ordinary saved case through the

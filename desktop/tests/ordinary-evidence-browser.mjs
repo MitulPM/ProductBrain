@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -28,6 +28,7 @@ const python=`
 import json, sys
 from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
+from engine.python.historical_memos import action as memos
 from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.approval_owner import ApprovalOwner
@@ -57,6 +58,8 @@ elif operation == 'change_retained_test_bytes':
         ).rowcount
 elif operation in ('read_current_correction_deferral','defer_current_correction'):
     result = correction_deferral(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
+elif operation in ('record_historical_memo','read_historical_memos'):
+    result = memos(root, operation, data)
 elif operation == 'read_attention' and data is None:
     result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
@@ -1794,6 +1797,35 @@ for line in sys.stdin:
     await button('Approval history').press('Enter');
     await button('Show receipt for baseline 1').press('Enter');
     await visible(page.getByText(result.answer.receipt,{exact:true}));
+    const memoHistory=page.getByRole('region',{name:'Memo history',exact:true});
+    const memoView=memoHistory.getByRole('region',{name:'Memo cutoff view',exact:true});
+    await visible(memoView.getByText('No matching memos at these cutoffs.',{exact:true}));
+    const earlierMemo=actions.findLast(row=>row.operation==='read_historical_memos').answer;
+    const memoRaw='Backdated memo\r\nNew information, not an approved fact.\r\n';
+    const noApprovalChanges=await Promise.all(stateFiles.map(path=>readFile(path)));
+    await memoHistory.getByLabel('Memo file',{exact:true}).setInputFiles({name:'Backdated memo.md',mimeType:'text/markdown',buffer:Buffer.from(memoRaw)});
+    await memoHistory.getByLabel('Memo stated effective from (UTC)',{exact:true}).fill('2020-01-01T00:00:00Z');
+    await memoHistory.getByRole('button',{name:'Retain memo as evidence',exact:true}).click();
+    const selectedMemo=memoHistory.getByRole('region',{name:'Selected exact memo',exact:true});
+    await visible(selectedMemo.getByText('Backdated memo.md',{exact:true}));
+    await visible(selectedMemo.getByLabel('Exact memo text',{exact:true}));
+    assert.equal(await selectedMemo.getByLabel('Exact memo text',{exact:true}).textContent(),memoRaw);
+    const lateMemo=actions.findLast(row=>row.operation==='record_historical_memo').answer.memo;
+    assert.ok(lateMemo.recorded_at>earlierMemo.recorded_at);
+    await memoHistory.getByLabel('Memo effective cutoff (UTC)',{exact:true}).fill(earlierMemo.effective_at);
+    await memoHistory.getByLabel('Memo recorded cutoff (UTC)',{exact:true}).fill(earlierMemo.recorded_at);
+    await memoHistory.getByRole('button',{name:'View earlier memo history',exact:true}).click();
+    await visible(memoView.getByText('No matching memos at these cutoffs.',{exact:true}));
+    await selectedMemo.getByRole('button',{name:'Read selected exact memo',exact:true}).click();
+    await visible(selectedMemo.getByLabel('Exact memo text',{exact:true}));
+    assert.equal(await selectedMemo.getByLabel('Exact memo text',{exact:true}).textContent(),memoRaw);
+    assert.equal(await selectedMemo.getByLabel('Memo citation reference',{exact:true}).textContent(),lateMemo.reference);
+    await memoHistory.getByRole('button',{name:'Return to now',exact:true}).click();
+    await visible(memoView.getByRole('button',{name:'Backdated memo.md',exact:true}));
+    assert.equal(await memoView.getByRole('button',{name:'Backdated memo.md',exact:true}).getAttribute('aria-pressed'),'true');
+    assert.equal(await selectedMemo.getByLabel('Exact memo text',{exact:true}).textContent(),memoRaw);
+    assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),noApprovalChanges);
+    console.log('Ordinary memo history: later explicit backdated file retained as unreviewed evidence, excludes at earlier recorded cutoff, independent exact citation preserved on return to now.');
     await button('Read decision for baseline 1').press('Enter');
     const archived=page.locator('.baseline-history__decision');
     await visible(archived.getByText('Historical decision. It does not establish what applies now.',{exact:true}));
