@@ -58,6 +58,7 @@ jobs:
         working-directory: desktop
         run: |
           npm ci --prefer-offline
+          npm test
           npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
       - name: Prepare pinned Codex for the synthetic host qualification

@@ -11,11 +11,13 @@ test('the desktop package has one app entry and both layouts use the same editor
   assert.deepEqual(tauri.app.windows.map(row => row.label), ['main']);
   assert.match(source('../index.html'), /type="module" src="\/src\/main\.tsx"/);
   const main = source('../src/main.tsx');
-  assert.match(main, /opened && <NativeWorkspaceShell enabled=\{!new URLSearchParams\(location.search\).has\("classic"\)\}/);
+  assert.match(main, /if \(opened\) return <main className="productbrain-app" aria-label="ProductBrain">\s*<NativeWorkspaceShell enabled=\{!new URLSearchParams\(location.search\).has\("classic"\)\} quit=\{quit\} \/>\s*<\/main>/);
   const shell = source('../src/native-workspace-shell.tsx');
   assert.match(shell, /import \{ DraftEditor \} from '\.\/draft'/);
-  assert.match(shell, /if \(shouldUseCompatibilityWorkspace\(window.location.hash, enabled\)\) return <DraftEditor \/>/);
-  assert.match(shell, /<AttentionHome \/><DraftEditor evidenceLibrary \/>/);
+  assert.match(shell, /if \(shouldUseCompatibilityWorkspace\(window.location.hash, enabled\)\) return <div className="welcome-shell">\s*<DraftEditor \/>\{quit&&<button[^>]+onClick=\{quit\}>Quit<\/button>\}\s*<\/div>/);
+  assert.match(shell, /if \(surface.route.destination === 'home'\) return <LocalHome surface=\{surface\} \/>/);
+  assert.match(shell, /<AttentionHome visible=\{surface.visible&&!inDraft\}/);
+  assert.match(shell, /<DraftEditor evidenceLibrary visible=\{surface.visible&&inDraft\} enableAdoptionCandidate \/>/);
 });
 
 test('the exact classic and native probe fallback is retained, not mapped to a second editor', () => {

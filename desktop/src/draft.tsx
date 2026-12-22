@@ -247,7 +247,8 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     return () => { investigationEpoch.current = null; };
   }, [investigationScope]);
   useLayoutEffect(() => {
-    if (investigation && investigation.scopeKey === investigationScope) packetTitle.current?.focus();
+    if (investigation && investigation.scopeKey === investigationScope && document.activeElement===prepareButton.current)
+      packetTitle.current?.focus();
   }, [investigation,investigationScope]);
 
   async function prepareInvestigation() {
@@ -415,7 +416,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
         setReviewOpen(true);
       }}>Review saved case</button>}
     <button className="quiet" ref={prepareButton} onClick={() => void prepareInvestigation()}
-      disabled={saving || preparing || dirty || canvasBusy || draft.revision < 1}>
+      disabled={saving || dirty || canvasBusy || draft.revision < 1} aria-disabled={preparing||undefined}>
       {preparing ? 'Preparing…' : 'Prepare investigation'}
     </button>
     {investigationStatus && <p role="alert">{investigationStatus}</p>}
