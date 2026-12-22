@@ -133,6 +133,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
             return
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
+                "select_legacy_archive", "read_legacy_archive_record", "close_legacy_archive",
                 "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
                 "retain_staged_source", "list_retained_sources",
                 "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "preview_diff_source_correction", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
