@@ -30,7 +30,7 @@ function BoundaryText({title,value,unknown,none}:{title:string;value:Boundary;un
     value.state==='none'?none:unknown}</dd></div>;
 }
 
-export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:ImplementationPacketSelection;onClose:(refresh?:boolean)=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
+export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome,readOnlyRoute=false}:{readOnlyRoute?:boolean;name:string;selection:ImplementationPacketSelection;onClose:(refresh?:boolean)=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<{reply:Reply;key:string}|'pending'|'unavailable'>('pending');
   const [paste,setPaste]=useState<string>();
@@ -78,7 +78,7 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
       }} /></div>;
   }
   const exitPacket=()=>onClose(citationFailed!==undefined);
-  if(paste&&packet&&reply&&paste===reply.packet_digest)return <PastedOutcomeReview onUsePastedOutcome={onUsePastedOutcome} key={selectionKey} name={name}
+  if(!readOnlyRoute&&paste&&packet&&reply&&paste===reply.packet_digest)return <PastedOutcomeReview onUsePastedOutcome={onUsePastedOutcome} key={selectionKey} name={name}
     selection={{packet:selection,packet_digest:reply.packet_digest}} onClose={()=>{returnFromPaste.current=true;setPaste(undefined);}}/>;
   return <section aria-labelledby={id} className="implementation-packet" onKeyDown={event=>{
     if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();exitPacket();}
@@ -113,8 +113,8 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
         <div><dt>Approval receipt</dt><dd><code>{packet.decision.receipt}</code></dd></div>
         {packet.checks.state==='reviewed'&&<div><dt>Check receipt</dt><dd><code>{packet.checks.receipt}</code></dd></div>}
       </dl>
-      <button className="quiet" type="button" ref={pasteButton}
-        onClick={()=>setPaste(reply.packet_digest)}>Review pasted wording</button>
+      {!readOnlyRoute&&<button className="quiet" type="button" ref={pasteButton}
+        onClick={()=>setPaste(reply.packet_digest)}>Review pasted wording</button>}
     </>}
     <button className="quiet" type="button" onClick={exitPacket}>Close implementation packet</button>
   </section>;

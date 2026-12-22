@@ -10,11 +10,13 @@ import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
 import { matchScoped, type Lookup } from './command-search';
-import { exactEvidenceRequest, keptEvidenceRoute } from './workspace-navigation';
+import { RequestedDecision,readScopedSavedDraft } from './saved-decision-route';
+import { exactEvidenceRequest, keptEvidenceRoute,savedDecisionRoute } from './workspace-navigation';
 
 type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
 type LocalDraft = {
   product: string;
+  draft:string;
   revision: number;
   body: { title: string; active_case: string; cases: LocalCase[] };
 };
@@ -33,7 +35,7 @@ export function shouldUseCompatibilityWorkspace(hash: string, enabled: boolean):
 
 async function readLocalDraft(): Promise<LocalDraft> {
   const result = await invoke<DraftReply>('edit_draft', { operation: 'read_draft', value: null });
-  if (result.state !== 'draft' || !/^[a-f0-9]{32}$/.test(result.record.product)) {
+  if (result.state !== 'draft' || !/^[a-f0-9]{32}$/.test(result.record.product)||!/^[a-f0-9]{32}$/.test(result.record.draft)) {
     throw new Error('No verified local product');
   }
   return result.record;
@@ -59,7 +61,9 @@ function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
   </section>;
 }
 
-function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
+function LocalProduct({ surface,draft }: { surface: WorkspaceSurface;draft:string }) {
+  const review=surface.route.kind==='decision'&&Boolean(surface.route.object);
+  const loadSavedCases=useMemo(()=>()=>readScopedSavedDraft(surface.product.product,draft),[surface.product.product,draft]);
   const [exploring, setExploring] = useState(false);
   const [visited, setVisited] = useState(false);
   const browseButton = useRef<HTMLButtonElement>(null);
@@ -73,22 +77,25 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
     browseButton.current?.focus();
   }, [exploring, surface.visible]);
   return <>
-    <div hidden={exploring}>
-      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={<React.Fragment>
+    <div hidden={exploring||review}>
+      <ProductOverview visible={surface.visible&&!exploring&&!review} expectedProduct={surface.product.product} actions={<React.Fragment>
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
           returnBrowse.current = false;
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
         <ProductKeptContext key={surface.product.product} product={surface.product.product}
-          visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+          visible={surface.visible&&!exploring&&!review} returning={Boolean(surface.restored)} navigate={surface.navigate} />
       </React.Fragment>} />
     </div>
-    {visited && <div hidden={!exploring}>
-      <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
+    {visited && <div hidden={!exploring||review}>
+      <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring&&!review}
+        returning={Boolean(surface.restored)} loadSavedCases={loadSavedCases} openSavedCase={surface.navigate} onClose={() => {
         returnBrowse.current = true;
         setExploring(false);
       }} />
     </div>}
+    {review&&<RequestedDecision key={JSON.stringify([surface.route.object,surface.route.revision])}
+      route={surface.route} draft={draft} visible={surface.visible} onClose={surface.goBack}/>}
   </>;
 }
 
@@ -113,14 +120,14 @@ function LocalHome({surface}: {surface:WorkspaceSurface}) {
   </>;
 }
 
-function renderLocalSurface(surface: WorkspaceSurface) {
+function renderLocalSurface(surface: WorkspaceSurface,draft:string) {
   if (surface.route.destination === 'home') return <LocalHome surface={surface} />;
   if (surface.route.destination === 'product') {
     if (surface.route.object && surface.route.kind === 'feature') {
       return <ProductExplorer expectedProduct={surface.product.product}
         initialFeature={{id:surface.route.object,revision:surface.route.revision}} onClose={surface.goBack} />;
     }
-    return surface.route.object ? <RequestedProduct surface={surface} /> : <LocalProduct key={surface.product.product} surface={surface} />;
+    return surface.route.object&&surface.route.kind!=='decision' ? <RequestedProduct surface={surface} /> : <LocalProduct key={surface.product.product} surface={surface} draft={draft} />;
   }
   return surface.route.object
     ? <RequestedEvidence surface={surface} />
@@ -135,7 +142,7 @@ export function NativeWorkspaceShell({ enabled = false, quit }: { enabled?: bool
 }
 
 function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
-  const [identity, setIdentity] = useState<{ product: string; revision: number }>();
+  const [identity, setIdentity] = useState<{ product: string;draft:string; revision: number }>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [prepared, setPrepared] = useState('');
@@ -143,7 +150,7 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
     let current = true;
     setFailed(false);
     void readLocalDraft().then(record => {
-      if (current) setIdentity({ product: record.product, revision: record.revision });
+      if (current) setIdentity({ product: record.product,draft:record.draft, revision: record.revision });
     }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [attempt]);
@@ -154,22 +161,25 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
   }, [identity]);
 
   const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
-    const saved = await readLocalDraft();
-    if (signal.aborted || saved.product !== scope.product) return [];
+    if(!identity||identity.product!==scope.product)return [];
+    const saved=await readScopedSavedDraft(scope.product,identity.draft);
+    if(signal.aborted)return [];
     const retained=await listRetained(scope.product);
     if(signal.aborted)return [];
-    const title = saved.body.title.trim();
+    const title = saved?.body.title.trim();
     return {rows:matchScoped(scope, [
-      ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
-      ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
-        ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
+      ...(title ? [{...scope,id:scope.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
+      ...(saved?.body.cases??[]).map((row,index)=>({
+        ...scope,id:row.id,kind:'decision' as const,label:row.name.trim()?row.name:'Unnamed case',
+        context:'Saved draft case'+((!row.name.trim()||saved!.body.cases.some(other=>other.id!==row.id&&other.name===row.name))?' · Case '+(index+1):''),
+        savedRevision:saved!.revision,
       })),
       ...(retained?.rows??[]).map(row=>({
         ...scope,id:row.reference,kind:'evidence' as const,label:row.caption,
         exactSource:row.source_id,context:'Kept from discovery',
       })),
-    ], query),partial:!retained||retained.partial};
-  }, []);
+    ], query),partial:!saved||!retained||retained.partial};
+  }, [identity]);
   if (failed) return <div className="welcome-shell">
     <p role="status">Couldn’t open the local workspace.</p>
     <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
@@ -184,13 +194,15 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
     readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Product' }]} quit={quit}
     search={navigate=><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
       scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} prepare={setPrepared}
-      inspect={(row,close) => {
+      inspect={(row,close,launcher) => {
+        const caseRoute=savedDecisionRoute(identity.product,row);
+        if(caseRoute)return <button type="button" onClick={()=>close(navigate(caseRoute,launcher))}>Open saved case</button>;
         const target=keptEvidenceRoute(identity.product,row);
         return target ? <button type="button" onClick={()=>close(navigate(target))}>Open exact source</button>
           : <p>{row.context}. Open the saved draft in Home to continue.</p>;
       }} />}
     notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
-    render={renderLocalSurface} settings={openEvidence=>
+    render={surface=>renderLocalSurface(surface,identity.draft)} settings={openEvidence=>
       <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} inspectLegacyArchive />} />;
 }

@@ -19,7 +19,9 @@ const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
 const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
-const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
+const decisionRoute=process.argv.includes('--saved-decision-route');
+const baselineApproval=process.argv.slice(2).includes('--baseline-approval')||decisionRoute;
+let holdExactDecision,denySavedSearch=false;
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
@@ -302,6 +304,10 @@ for line in sys.stdin:
       overrideNextBuildHistory=undefined;
       return transform(answer);
     }
+    if(args.operation==='read_draft'&&args.value?.mode==='latest_saved'&&denySavedSearch)return {state:'unavailable'};
+    if(args.operation==='read_draft'&&args.value?.case_id&&holdExactDecision){
+      const hold=holdExactDecision;holdExactDecision=undefined;await hold(answer);
+    }
     if(args.operation==='read_historical_decision'&&historyReplyOverride)
       return historyReplyOverride(args.value,answer);
     return answer;
@@ -396,6 +402,118 @@ for line in sys.stdin:
     assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
     assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
     assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
+  } else if(decisionRoute){
+    await openHome();
+    const initial=engine('read_draft',null).record;
+    const cases=[{id:initial.body.cases[0].id,name:'Guest access',condition:'Earlier invitations',outcome:'Keep read access'},
+      {id:'d'.repeat(32),name:'Guest access',condition:'Later invitations',outcome:'Allow commenting'}];
+    const saved=engine('save_draft',{revision:initial.revision,body:{...initial.body,title:'Guest invitation rules',cases,active_case:cases[0].id}});
+    assert.equal(saved.state,'saved');
+    const current=engine('read_draft',null).record;
+    const originalBytes=Buffer.from('Later guests may comment.\r\nEarlier invitations stay unchanged.\r\n');
+    const source=engine('add_evidence',{caption:'Guest policies.md',bytes:originalBytes.toString('base64'),replaces:null}).reference;
+    const baseline={product:current.product,case_id:cases[1].id,draft:current.draft,draft_revision:current.revision,draft_receipt:current.receipt,
+      locators:[{reference:source,start_line:1,end_line:1}],metadata:{conditions:[{condition:cases[1].condition}],outcome:cases[1].outcome,
+      protections:{state:'recorded',items:['Earlier invitations stay unchanged.']},exclusions:{state:'none',items:[]},questions:{state:'unknown',items:[]},
+      effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}}};
+    const reviewed=engine('prepare_baseline',baseline);assert.equal(reviewed.state,'review_required');
+    assert.equal(engine('approve_baseline',{...baseline,choice:'approve_selected',review_digest:reviewed.review_digest,attempt:'1'.repeat(32)}).state,'recorded');
+    const before=await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
+    await button('Open decision draft').press('Enter');
+    const outcome=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+    await outcome.fill('Unsaved wording must survive');
+    await visible(page.getByText('Unsaved changes',{exact:true}));
+    await button('Product').press('Enter');await button('Browse product items').press('Enter');
+    await button('Browse all records').press('Enter');
+    const index=page.locator('.pb-product-explorer');
+    await index.getByRole('textbox',{name:'Search',exact:true}).fill('Guest access');
+    await button('Apply filters').press('Enter');
+    const caseTwo=button('Guest access · Case 2');
+    await visible(button('Guest access · Case 1'));await visible(caseTwo);
+    await caseTwo.press('Enter');
+    const review=page.locator('.saved-case-review');
+    await visible(review.getByRole('heading',{name:'Review saved case',exact:true}));
+    assert.equal(page.url().split('#')[1],'/p/'+current.product+'/product/decision/'+cases[1].id+'?revision='+current.revision);
+    assert(!page.url().includes(current.receipt));
+    const exact=review.getByRole('region',{name:'Exact saved wording',exact:true});
+    await visible(exact.getByText('Later invitations',{exact:true}));
+    await visible(exact.getByText('Allow commenting',{exact:true}));
+    assert.equal(await exact.getByText('Earlier invitations',{exact:true}).count(),0);
+    assert.equal(await review.getByRole('combobox',{name:'Saved case',exact:true}).count(),0);
+    await review.getByRole('textbox',{name:'Exact citation',exact:true}).fill(source);
+    await review.getByLabel('First line (optional)').fill('1');await review.getByLabel('Last line (optional)').fill('1');
+    await button('Read case and citation').press('Enter');
+    const passage=review.getByRole('region',{name:'Current cited source text',exact:true});
+    await visible(passage);assert.equal(await passage.textContent(),'Later guests may comment.\r\n');
+    assert.equal(await button('Prepare a baseline').count(),0);
+    assert.equal(await button('Review build expectations').count(),0);
+    assert.equal(await button('Approval history').count(),0);
+    await button('Compare with approved baseline').press('Enter');
+    await visible(page.getByText('Earlier invitations stay unchanged.',{exact:true}));
+    await button('Preview approved implementation packet').press('Enter');
+    await visible(button('Close implementation packet'));
+    await visible(page.getByText('Earlier invitations stay unchanged.',{exact:true}));
+    assert.equal(await button('Review pasted wording').count(),0);
+    await button('Close implementation packet').press('Enter');
+    await button('Close Product Diff').press('Enter');
+    await button('Return to previous view').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Guest access · Case 2');
+    assert.equal(await index.getByRole('textbox',{name:'Search',exact:true}).inputValue(),'Guest access');
+    await button('Home').press('Enter');await button('Open decision draft').press('Enter');
+    assert.equal(await outcome.inputValue(),'Unsaved wording must survive');
+    await page.keyboard.press('Control+k');
+    const dialog=page.getByRole('dialog',{name:'Find in ProductBrain',exact:true});
+    await visible(dialog);
+    await dialog.getByRole('button',{name:'Use standard search form',exact:true}).press('Enter');
+    const query=dialog.getByRole('textbox',{name:'Search by name or ID',exact:true});
+    await visible(query);
+    assert.equal(await query.evaluate(node=>node.labels.length===1&&node.labels[0].control===node&&node.labels[0].id===node.getAttribute('aria-labelledby')&&!node.labels[0].contains(node)),true);
+    await query.fill('Guest access');
+    assert.equal(await query.evaluate(node=>node===document.activeElement&&node.value==='Guest access'),true);
+await dialog.getByRole('button',{name:'Search',exact:true}).press('Enter');
+    const pick=dialog.getByRole('button',{name:'Guest access · Saved draft case · Case 2',exact:true});
+    await pick.press('Enter');await dialog.getByRole('button',{name:'Open saved case',exact:true}).press('Enter');
+    await visible(exact.getByText('Later invitations',{exact:true}));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Search');
+    assert.equal(await outcome.inputValue(),'Unsaved wording must survive');
+    assert.deepEqual(await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name)))),before);
+    // A denied saved-record read is partial coverage, not a complete zero
+    // match result even when the kept-source library is healthy.
+    denySavedSearch=true;
+    await page.keyboard.press('Control+k');await visible(dialog);
+    await query.fill('Guest access unavailable');await dialog.getByRole('button',{name:'Search',exact:true}).press('Enter');
+    await visible(dialog.getByText('No matches in available sources. Some saved records or kept sources couldn’t be checked.',{exact:true}));
+    assert.equal(await pick.count(),0);
+    denySavedSearch=false;
+    await query.fill('Guest access');await dialog.getByRole('button',{name:'Search',exact:true}).press('Enter');
+    await visible(pick);
+    await dialog.getByRole('button',{name:'Close search',exact:true}).press('Enter');
+    // The same result can arrive after a new head. The route must not
+    // substitute current wording, nor make any renderer write.
+    let release,entered;
+    const waiting=new Promise(resolve=>{entered=resolve;});
+    holdExactDecision=async()=>{entered();await new Promise(resolve=>{release=resolve;});};
+    await page.keyboard.press('Control+k');
+    await visible(dialog);await pick.press('Enter');await dialog.getByRole('button',{name:'Open saved case',exact:true}).press('Enter');
+    await waiting;
+    const otherBody={...current.body,cases:current.body.cases.map(row=>row.id===cases[1].id?{...row,outcome:'Newer exact wording'}:row)};
+    assert.equal(engine('save_draft',{revision:current.revision,body:otherBody}).state,'saved');
+    release();
+    await visible(page.getByText('This exact saved case or revision is unavailable. No other case was opened.',{exact:true}));
+    assert.equal(await page.locator('.saved-case-review').count(),0);
+    assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),before[1]);
+    await button('Return to previous view').press('Enter');
+    assert.equal(await outcome.inputValue(),'Unsaved wording must survive');
+    await page.evaluate(({product,caseId})=>{location.hash='/p/'+product+'/decisions/'+caseId;},{product:current.product,caseId:cases[1].id});
+    await visible(exact.getByText('Newer exact wording',{exact:true}));
+    const foreign=await context.newPage();
+    await foreign.goto(origin+'/index.html#/p/'+'f'.repeat(32)+'/decisions/'+cases[1].id);
+    await foreign.locator('[data-pb-onboarding="open"]').click();
+    await visible(foreign.getByRole('status').filter({hasText:'Product unavailable.'}));
+    assert.equal(await foreign.locator('.saved-case-review').count(),0);await foreign.close();
+    assert.equal(actions.filter(row=>row.operation==='save_draft').length,0);
+    console.log('Ordinary exact saved decision route: Browse and CmdK preserve same-name case identities, chosen exact evidence, approved Diff, dirty draft, focus, stale denial and legacy exact route.');
   } else if(discoveryRecovery){
     await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
     const choose=button('Choose a folder to preview');
@@ -559,6 +677,7 @@ for line in sys.stdin:
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
     console.log('Ordinary discovery: exact distinct retained source receipts and bytes survived same-root retry; no approved product knowledge.');
   } else await openHome();
+  if(!decisionRoute){
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -2492,9 +2611,10 @@ for line in sys.stdin:
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     console.log('Ordinary Settings local connector: source retained, explicit scoped grant, real queued fetch positive control, revoke and old tick denied, exact evidence unchanged, unrelated local save.');
   }
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!decisionRoute)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,

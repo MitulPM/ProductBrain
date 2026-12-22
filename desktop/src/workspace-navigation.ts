@@ -69,6 +69,8 @@ export function parseWorkspacePath(input: string, defaultProduct?: string): Work
   } else if (first === 'evidence' && parts.length <= 2) route = { product, destination: 'evidence', object: second };
   else if (first === 'reader' && parts.length === 2) route = { product, destination: 'evidence', object: second };
   else return null;
+  if(route.destination==='product'&&route.kind==='decision'&&route.object&&params.has('revision')&&
+      (!values.revision||params.getAll('revision').length!==1))return null;
   return { ...values, ...route };
 }
 
@@ -108,4 +110,19 @@ export function keptEvidenceRoute(product:string,item:{kind:string;id:string;exa
   if(item.kind!=='evidence'||!version||!item.exactSource||!/^[a-f0-9]{32}$/.test(product))return null;
   const route:WorkspaceRoute={product,destination:'evidence',object:item.exactSource,revision:version,locator:'text'};
   return exactEvidenceRequest(route)?route:null;
+}
+
+/** A saved-case link is a locator, never the case body, receipt or authority. */
+export function exactSavedDecisionRequest(route:WorkspaceRoute){
+  const id=/^[a-f0-9]{32}$/;
+  if(route.destination!=='product'||route.kind!=='decision'||!route.object||!id.test(route.product)||!id.test(route.object)||
+    route.locator||route.caseId&&route.caseId!==route.object)return null;
+  const revision=route.revision===undefined?undefined:Number(route.revision);
+  if(route.revision!==undefined&&(!/^[1-9][0-9]{0,15}$/.test(route.revision)||!Number.isSafeInteger(revision)))return null;
+  return {product:route.product,case_id:route.object,revision};
+}
+export function savedDecisionRoute(product:string,item:{kind:string;id:string;savedRevision?:number}):WorkspaceRoute|null{
+  if(item.kind!=='decision'||!Number.isSafeInteger(item.savedRevision)||item.savedRevision!<1)return null;
+  const route:WorkspaceRoute={product,destination:'product',kind:'decision',object:item.id,revision:String(item.savedRevision)};
+  return exactSavedDecisionRequest(route)?route:null;
 }

@@ -6,7 +6,7 @@ const row=(id,label,aliases=[],other={})=>({...scope,id,label,aliases,kind:'evid
 const records=[row('a','Guest Evidence',['Earlier invitations']),row('b','Guest Policy',['Earlier invitations']),
   row('c','Private scope',['Earlier invitations'],{authority:'epoch-1'})];
 test('missing or incomplete evidence does not claim a complete negative search',()=>{
-  assert.equal(searchMatchStatus(0,true),'No matches in available sources. Some kept sources couldn’t be checked.');
+  assert.equal(searchMatchStatus(0,true),'No matches in available sources. Some saved records or kept sources couldn’t be checked.');
   assert.match(searchMatchStatus(1,true),/^1 match in available/);
   assert.equal(searchMatchStatus(0,false),'No matches in this scope.');
 });

@@ -2526,6 +2526,157 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
 
+    # Actual same-name saved decision locators through Product Browse and
+    # keyboard Search, while the sole ordinary editor keeps unsaved wording.
+    route_cases=[{"id":uuid4().hex,"name":"Guest route case","condition":"Earlier guest scope","outcome":"Keep existing access"},
+                 {"id":uuid4().hex,"name":"Guest route case","condition":"Later guest scope","outcome":"Allow later comments"}]
+    route_raw=b"Later guest comments are permitted.\r\n"
+    with owner(workspace,runtime) as send:
+        original=send("read_draft",None)["record"]
+        body=deepcopy(original["body"])
+        first_ordinal=len(body["cases"])+1
+        body["cases"].extend(route_cases);body["active_case"]=route_cases[0]["id"]
+        if send("save_draft",{"revision":original["revision"],"body":body}).get("state")!="saved":
+            raise Failed("Could not store distinct exact same-name route cases.")
+        route_draft=send("read_draft",None)["record"]
+        route_ref=send("add_evidence",{"caption":"Later guest route policy.md","bytes":b64encode(route_raw).decode("ascii"),"replaces":None})["reference"]
+        req={"product":route_draft["product"],"case_id":route_cases[1]["id"],"draft":route_draft["draft"],
+             "draft_revision":route_draft["revision"],"draft_receipt":route_draft["receipt"],
+             "locators":[{"reference":route_ref,"start_line":None,"end_line":None}],
+             "metadata":{"conditions":[{"condition":route_cases[1]["condition"]}],"outcome":route_cases[1]["outcome"],
+             "protections":{"state":"recorded","items":["Protected earlier guests keep access."]},
+             "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+             "effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}}
+        review=send("prepare_baseline",req)
+        if review.get("state")!="review_required":raise Failed("Exact route case baseline could not be prepared.")
+        approval=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+        if approval.get("state")!="recorded":raise Failed("Exact route case owner approval was not recorded.")
+    route_before=tuple(path.read_bytes() for path in history_paths)
+    dirty_wording="Unsaved route draft wording"
+    browse_name=f"Guest route case · Case {first_ordinal+1}"
+    palette_name=f"Guest route case · Saved draft case · Case {first_ordinal+1}"
+    def exact_focus(label,locate=None):
+        def focused():
+            node=locate() if locate else ui.button(window,label,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):return node
+            return None
+        ui.wait(process,focused,"Exact saved case route did not restore its keyboard opener.")
+    def require_route_case():
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),"Exact ordinary saved case review did not open.")
+        require_text("Later guest scope");require_text("Allow later comments")
+        if ui.button(window,"Prepare a baseline",enabled=True):
+            raise Failed("Read-only saved route exposed an unrelated approval action.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"Expected outcome"),"Expected outcome",required=True)
+        if ui.value(field)!="Keep existing access":raise Failed("Wrong active case in sole editor.")
+        keyboard.key("ctrl+a");keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,"Expected outcome",dirty_wording,authorized_values={"Expected outcome":dirty_wording},required=True)
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Browse product items")
+        ui.activate(process,window,keyboard,"Browse all records")
+        ui.fill(process,window,keyboard,"Search","Guest route case",authorized_values={"Search":"Guest route case"},required=True)
+        ui.activate(process,window,keyboard,"Apply filters")
+        ui.wait(process,lambda:ui.button(window,f"Guest route case · Case {first_ordinal}",enabled=True),"First same-name case missing.")
+        ui.activate(process,window,keyboard,browse_name)
+        require_route_case()
+        ui.fill(process,window,keyboard,"Exact citation",route_ref,authorized_values={"Exact citation":route_ref},required=True)
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("Guest route case",{"heading"}),"Exact selected same-name case citation did not open.")
+        def exact_route_quote():
+            root=doc()
+            regions=[node for node in ui.nodes(root) if ui.label(node)=="Current cited source text"
+                     and ui.has(node,api.STATE_VISIBLE)] if root else []
+            if len(regions)!=1:return None
+            region=regions[0]
+            leaves=(quote_words(node) for node in ui.nodes(region) if node!=region and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            return region if route_raw.decode().strip() in (quote_words(region)," ".join(" ".join(leaves).split())) else None
+        ui.wait(process,exact_route_quote,"Exact selected source wording was unavailable.")
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        require_text("Protected earlier guests keep access.")
+        ui.activate(process,window,keyboard,"Close Product Diff")
+        ui.activate(process,window,keyboard,"Return to previous view")
+        exact_focus(browse_name)
+        if ui.value(ui.field(window,"Search"))!="Guest route case":raise Failed("Product Browse query was lost on return.")
+        ui.activate(process,window,keyboard,"Home");ui.activate(process,window,keyboard,"Open decision draft")
+        restored=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Ordinary draft did not reopen.")
+        if ui.value(restored)!=dirty_wording:raise Failed("Product Browse replaced unsaved draft wording.")
+        keyboard.key("ctrl+k")
+        ui.wait(process,lambda:ui.find(doc(),"Find in ProductBrain",{"dialog"}),"Keyboard Search did not open.")
+        ui.activate(process,window,keyboard,"Use standard search form")
+        def named_search():
+            root=doc()
+            dialog=ui.find(root,"Find in ProductBrain",{"dialog"}) if root else None
+            if dialog is None:return None
+            fields=[node for node in ui.nodes(dialog) if ui.label(node)=="Search by name or ID"
+                    and node.getRoleName() in {"entry","text"} and all(ui.has(node,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_EDITABLE,api.STATE_FOCUSABLE))]
+            return fields[0] if len(fields)==1 else None
+        def focused_search(value):
+            node=named_search()
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING) and ui.value(node)==value:return node
+            return None
+        ui.tab_to(process,window,keyboard,named_search,"Search by name or ID",required=True)
+        ui.wait(process,lambda:focused_search(""),"Named standard Search did not retain genuine keyboard focus.")
+        keyboard.type("Search by name or ID","Guest route case",
+                      authorized_values={"Search by name or ID":"Guest route case"})
+        ui.wait(process,lambda:focused_search("Guest route case"),"Named standard Search lost its accessible label or exact input.")
+        # Submit within the guarded native standard search form by Return.
+        keyboard.key("Return")
+        ui.activate(process,window,keyboard,palette_name)
+        ui.activate(process,window,keyboard,"Open saved case")
+        require_route_case()
+        keyboard.key("Escape")
+        exact_focus("Search",lambda:ui.search_launcher(window))
+        restored=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Draft missing after Search return.")
+        if ui.value(restored)!=dirty_wording:raise Failed("Keyboard Search replaced unsaved draft wording.")
+        if tuple(path.read_bytes() for path in history_paths)!=route_before:
+            raise Failed("Saved case review altered the underlying saved draft or evidence.")
+        # Explicit ordinary save creates a new head. The selected Search
+        # recent must stay a revision-bound locator rather than opening a
+        # different, newer row behind the owner's back.
+        ui.activate(process,window,keyboard,"Save draft")
+        ui.wait(process,lambda:True if ui.has_status(window,"Saved locally · revision "+str(route_draft["revision"]+1)) else None,
+                "Explicit saved head did not become visible.")
+        keyboard.key("ctrl+k")
+        ui.wait(process,lambda:ui.find(doc(),"Find in ProductBrain",{"dialog"}),"Search did not reopen.")
+        ui.tab_to(process,window,keyboard,named_search,"Search by name or ID",required=True)
+        ui.wait(process,lambda:focused_search("Guest route case"),"Reopened named Search lost its exact query or keyboard focus.")
+        keyboard.key("ctrl+a");keyboard.key("BackSpace")
+        ui.wait(process,lambda:focused_search(""),"Named Search did not retain exact cleared query before submission.")
+        keyboard.key("Return")
+        ui.activate(process,window,keyboard,palette_name)
+        ui.activate(process,window,keyboard,"Open saved case")
+        stale_message="This exact saved case or revision is unavailable. No other case was opened."
+        def stale_route_message():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                         and (ui.label(node)==stale_message or quote_words(node)==stale_message)),None) if root else None
+        ui.wait(process,stale_route_message,"Old exact Search locator silently opened a newer draft.")
+        if text_node("Review saved case",{"heading"}):raise Failed("Stale exact saved case was rendered.")
+        ui.activate(process,window,keyboard,"Return to previous view")
+        exact_focus("Search",lambda:ui.search_launcher(window))
+        restored=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Draft unavailable after stale locator.")
+        if ui.value(restored)!=dirty_wording:raise Failed("Stale route altered the current editor.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after exact saved case routing failed.")
+    with owner(workspace,runtime) as send:
+        cold=send("read_draft",None)["record"]
+        intended=deepcopy(route_draft["body"])
+        next(row for row in intended["cases"] if row["id"]==route_cases[0]["id"])["outcome"]=dirty_wording
+        if (cold["revision"]!=route_draft["revision"]+1 or cold["body"]!=intended or
+             send("read_draft",{"product":cold["product"],"draft":cold["draft"],"revision":route_draft["revision"],
+                  "receipt":route_draft["receipt"],"case_id":route_cases[1]["id"]})!={"state":"stale"}):
+            raise Failed("Cold workspace did not preserve exactly one explicit draft save and deny old case receipt.")
+    if (history_paths[0].read_bytes()!=route_before[0] or history_paths[2].read_bytes()!=route_before[2]):
+        raise Failed("Exact saved case navigation altered approval or evidence.")
+    print("PRODUCTBRAIN_ORDINARY_SAVED_DECISION_ROUTE_PASS",flush=True)
+
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
     # by the packaged owner helper. The owner helper only reads exact history.

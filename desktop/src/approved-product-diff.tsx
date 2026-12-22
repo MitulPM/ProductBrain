@@ -28,7 +28,7 @@ function DisclosedBoundary({value,heading,unknown,note,none}:{value:Boundary;hea
 }
 
 type Citation={reference:string;start_line:number|null;end_line:number|null};
-type Props={scope:Scope;name:string;citation:Citation;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void};
+type Props={readOnlyRoute?:boolean;scope:Scope;name:string;citation:Citation;onClose:()=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void};
 
 export function ApprovedProductDiff(props:Props){
   const {scope,citation}=props;
@@ -69,7 +69,7 @@ function OtherSavedCases({scope,baselineReceipt}:{scope:Scope;baselineReceipt:st
   </section>;
 }
 
-function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Props){
+function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome,readOnlyRoute}:Props){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
@@ -106,7 +106,7 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
     return ()=>{active=false;};
   },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh,scopeKey]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
-  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
+  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview readOnlyRoute={readOnlyRoute} onUsePastedOutcome={onUsePastedOutcome} name={name}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
       baseline_version:state.accepted.version,citation,check_receipt:null}}
     onClose={()=>{

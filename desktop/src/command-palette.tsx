@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Command } from 'cmdk';
 import { formerName, sameScope, searchKey, searchMatchStatus, type Lookup, type SearchItem, type SearchScope, type ScopedSearchItem } from './command-search';
 import { WorkspaceIcon } from './workspace-icons';
@@ -12,7 +12,7 @@ type Props = {
   enhanced?: boolean;
   pinned?: readonly ScopedSearchItem[];
   links?: readonly { label: string; href: string }[];
-  inspect: (item: SearchItem, close: (navigated: boolean) => void) => React.ReactNode;
+  inspect: (item: SearchItem, close: (navigated: boolean) => void, launcher?:HTMLButtonElement|null) => React.ReactNode;
   prepare: (text: string) => void;
 };
 
@@ -22,6 +22,7 @@ export function CommandPalette(props: Props) {
 }
 
 function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = [], links = [], inspect, prepare }: Props) {
+  const nativeSearchId=useId();
   const [open, setOpen] = useState(false);
   const [native, setNative] = useState(!enhanced);
   const [query, setQuery] = useState('');
@@ -108,7 +109,8 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
       <button type="button" className="quiet" onClick={close}>Close search</button>
       <div hidden={!!selected}>
         {native ? <><form role="search" onSubmit={event => { event.preventDefault(); if (!composing) setSubmitted(query); }}>
-          <label>Search by name or ID<input ref={input} value={query} maxLength={160} onChange={e => update(e.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} /></label>
+          <label id={nativeSearchId+'-label'} htmlFor={nativeSearchId}>Search by name or ID</label>
+          <input id={nativeSearchId} aria-labelledby={nativeSearchId+'-label'} ref={input} value={query} maxLength={160} onChange={e => update(e.target.value)} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
           <button type="submit">Search</button>
         </form><ul ref={nativeRows}>{rows.map(row => <li key={searchKey(row)}><button type="button" data-key={searchKey(row)} onClick={() => choose(row)}>{itemText(row)}</button></li>)}</ul></>
           : <div onKeyDownCapture={event => {
@@ -139,7 +141,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
       </div>
       {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected,(moved)=>{
         closedForRoute.current=moved;close();
-      })}
+      },launcher.current)}
         <button type="button" onClick={back}>Back to results</button></section>}
     </FixedDialog>
   </FixedDialogRoot>;
