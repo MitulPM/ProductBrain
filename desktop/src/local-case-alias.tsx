@@ -12,6 +12,7 @@ export function LocalCaseAlias({scope,citation,onClose}:{scope:Scope;citation:Lo
   const [active,setActive]=useState<Row>();
   const [reason,setReason]=useState('');
   const [review,setReview]=useState<Review>();
+  const [referencesOpen,setReferencesOpen]=useState(false);
   const [waiting,setWaiting]=useState(true),[message,setMessage]=useState('');
   const {case_id,...searchScope}=scope;
   async function reload(){
@@ -29,7 +30,7 @@ export function LocalCaseAlias({scope,citation,onClose}:{scope:Scope;citation:Lo
   useEffect(()=>{heading.current?.focus();void reload();return()=>{ticket.current++;};},[]);
   async function prepare(event:React.FormEvent){
     event.preventDefault();if(waiting||busy.current)return;
-    busy.current=true;setWaiting(true);setReview(undefined);
+    busy.current=true;setWaiting(true);setReview(undefined);setReferencesOpen(false);
     const token=++ticket.current;
     try{
       const reply=await op<Review>(active?'review_case_alias_withdrawal':'review_case_alias',
@@ -50,8 +51,8 @@ export function LocalCaseAlias({scope,citation,onClose}:{scope:Scope;citation:Lo
           attempt:crypto.randomUUID().replaceAll('-',''),review_digest:review.review_digest});
       if(token!==ticket.current)return;
       if(reply.state!=='alias_recorded')throw Error();
-      setReview(undefined);setReason('');busy.current=false;await reload();
-    }catch{if(token===ticket.current){setWaiting(false);busy.current=false;setReview(undefined);setMessage('The reviewed alias changed or was unavailable. Review again.');}}
+      setReview(undefined);setReferencesOpen(false);setReason('');busy.current=false;await reload();
+    }catch{if(token===ticket.current){setWaiting(false);busy.current=false;setReview(undefined);setReferencesOpen(false);setMessage('The reviewed alias changed or was unavailable. Review again.');}}
   }
   return <section aria-labelledby={id} onKeyDown={event=>{if(event.key==='Escape'&&!waiting){event.stopPropagation();onClose();}}}>
     <h4 id={id} tabIndex={-1} ref={heading}>Previous case name</h4>
@@ -60,17 +61,19 @@ export function LocalCaseAlias({scope,citation,onClose}:{scope:Scope;citation:Lo
     {message&&<p role="status">{message}</p>}
     <form onSubmit={prepare}><label id={id+'-reason-label'} htmlFor={id+'-reason'}>Alias review reason</label>
       <input id={id+'-reason'} aria-labelledby={id+'-reason-label'} disabled={waiting} required maxLength={300} value={reason}
-        onChange={event=>{setReason(event.target.value);setReview(undefined);}}/>
+        onChange={event=>{setReason(event.target.value);setReview(undefined);setReferencesOpen(false);}}/>
       <button disabled={waiting||!reason.trim()} type="submit">{active?'Review withdrawal':'Review previous name'}</button>
     </form>
     {review&&<div><p>Previous name: {review.review.alias}</p><p>Current saved case: {review.review.current_name}</p>
       <p>Earlier saved revision: {review.review.previous_revision}. Search only; no policy change.</p>
       <p>Review reason: {review.review.reason}</p>
-      <details><summary>Review exact references</summary>
+      <button type="button" className="quiet" aria-expanded={referencesOpen} aria-controls={id+'-references'}
+        onClick={()=>setReferencesOpen(open=>!open)}>Review exact references</button>
+      <section id={id+'-references'} role="region" aria-label="Exact alias references" hidden={!referencesOpen}>
         <p>Earlier saved receipt: {review.review.previous_receipt}</p>
         <p>Current approved receipt: {review.review.baseline_receipt}</p>
         <p>Exact citation: {citation.reference}{citation.start_line!==null?' · Lines '+citation.start_line+'–'+citation.end_line:' · Whole source'}</p>
-      </details>
+      </section>
       <button type="button" disabled={waiting} onClick={()=>void commit()}>{active?'Withdraw reviewed alias':'Retain reviewed alias'}</button></div>}
     <button type="button" className="quiet" disabled={waiting} onClick={onClose}>Close previous name</button>
   </section>;

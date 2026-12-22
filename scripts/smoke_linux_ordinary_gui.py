@@ -4479,10 +4479,32 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         require_literal("Previous name: "+old["name"])
         require_literal("Current saved case: "+title)
         require_literal("Review reason: "+reason)
-        press("Review exact references",{"push button","toggle button","summary"})
-        require_literal("Earlier saved receipt: "+before["receipt"])
-        require_literal("Current approved receipt: "+displayed_approval)
-        require_literal("Exact citation: "+reference+" · Whole source")
+        # An explicit named disclosure button works independently of WebKit's
+        # varying native summary/disclosure mapping. Require real keyboard
+        # focus and the complete exact visible reference region before retain.
+        def exact_alias_references():
+            document=ui.document(window)
+            regions=[node for node in ui.nodes(document) if ui.label(node)=="Exact alias references"
+                     and node.getRoleName() in {"landmark","panel","section","region"}
+                     and ui.has(node,api.STATE_VISIBLE)] if document else []
+            if len(regions)!=1:return None
+            words=set()
+            for node in ui.nodes(regions[0]):
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                words.add(ui.label(node).strip())
+                try:words.add(ui.value(node).strip())
+                except Unsupported:pass
+            required={"Earlier saved receipt: "+before["receipt"],
+                      "Current approved receipt: "+displayed_approval,
+                      "Exact citation: "+reference+" · Whole source"}
+            return regions[0] if required<=words else None
+        if exact_alias_references() is not None or visible_literal("Earlier saved receipt: "+before["receipt"]) is not None:
+            raise Failed("Exact alias references appeared before keyboard disclosure.")
+        reference_roles={"push button","toggle button"}
+        press("Review exact references",reference_roles)
+        ui.wait(process,exact_alias_references,"Exact alias reference region did not show all reviewed receipts and citation.")
+        ui.wait(process,lambda:exact("Review exact references",reference_roles,focus=True),
+                "Opening exact alias references lost keyboard focus.")
         press("Retain reviewed alias")
         require_literal("Search alias: "+old["name"])
         press("Close previous name")
@@ -6343,6 +6365,21 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                 leaves=[words(node) for node in ui.nodes(region) if node!=region and node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE)]
                 if " ".join(" ".join(leaves).split())==" ".join(expected.split()):return region
                 return None
+            def focus_exact_statement(expected,phase):
+                def target():
+                    region=exact_citation("Exact product statement text",expected)
+                    if region is not None:
+                        region.clearCache()
+                        if all(ui.has(region,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):return region
+                    return None
+                region=ui.tab_to(process,window,keyboard,target,"Exact product statement text",required=True)
+                def focused():
+                    current=target()
+                    if current is not None and current==region:
+                        current.clearCache()
+                        if ui.has(current,api.STATE_FOCUSED) and ui.has(current,api.STATE_SHOWING):return current
+                    return None
+                ui.wait(process,focused,"Exact retained statement quote was not focused and showing: "+phase)
             for expected in ("Product understanding","Team overview case","Keep editing access",
                              "Applies when: Team owner invitation","Earlier invitation eligibility unresolved",
                              "Historical overview case","This recorded decision needs review. Current approval wording is withheld.",
@@ -6488,17 +6525,7 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
             ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Goal was not explicitly unmeasured.")
             ui.activate(process,window,keyboard,"Read goal source")
             ui.wait(process,lambda:text("Goal source",{"heading"}),"Exact goal source was not opened.")
-            def exact_goal():
-                document=ui.document(window)
-                expected=intent_values[1].decode("ascii").strip()
-                for node in ui.nodes(document) if document else ():
-                    if not ui.has(node,api.STATE_VISIBLE):continue
-                    if ui.label(node)==expected:return node
-                    try:
-                        if ui.value(node).strip()==expected:return node
-                    except Unsupported:pass
-                return None
-            ui.wait(process,exact_goal,"Native goal source did not expose exact retained wording.")
+            focus_exact_statement(intent_values[1].decode("ascii").strip(),"approved goal")
             keyboard.key("Escape")
             def goal_return():
                 node=ui.button(window,"Read goal source",enabled=True)
@@ -6511,12 +6538,42 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
             # after reviewed purpose/goal, not just in separate profile tests.
             for expected in ("Purpose: retain trusted decisions.","Goal: shorten time to a reviewed decision.",
                              "Owner-recorded goal · no observed result established","General guest commenting","Enterprise guest exception",
-                             "Pilot comment results remain unresolved.",*expected_scopes,
+                             "Pilot comment results remain unresolved.",
                              "Two reviewed cases · Conflicting reports; policy unchanged."):
-                ui.wait(process,lambda:text(expected),"Joined Product summary omitted approved wording, exact user scope, or uncertainty: "+expected)
+                ui.wait(process,lambda:text(expected),"Joined Product summary omitted approved wording or uncertainty: "+expected)
+            def exact_reviewed_feature_scopes():
+                document=ui.document(window)
+                areas=[]
+                for node in ui.nodes(document) if document else ():
+                    if node.getRoleName() not in {"section","panel","landmark","grouping","region","article","filler"}:continue
+                    node.clearCache()
+                    if ui.label(node)=="Reviewed features" and ui.has(node,api.STATE_VISIBLE):areas.append(node)
+                if len(areas)!=1:return None
+                expected=[" ".join(scope.split()) for scope in expected_scopes]
+                joined=" ".join(expected)
+                def words(node):
+                    try:return " ".join(ui.value(node).split())
+                    except Unsupported:return ui.label(node)
+                matched=[]
+                for node in ui.nodes(areas[0]):
+                    if node.getRoleName() not in {"paragraph","text","static","label","list item"}:continue
+                    node.clearCache()
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    values=[ui.label(node),words(node)]
+                    leaves=[words(item) for item in ui.nodes(node) if item!=node and item.getChildCount()==0 and ui.has(item,api.STATE_VISIBLE)]
+                    if leaves:values.append(" ".join(" ".join(leaves).split()))
+                    # Chromium exposes both visible source scopes as a single
+                    # exact paragraph; native hosts may expose distinct leaves.
+                    # Either representation must retain both exact owner
+                    # strings, in order, in this uniquely named region.
+                    if joined in values:return node
+                    for value in expected:
+                        if value in values and (not matched or matched[-1]!=value):matched.append(value)
+                return areas[0] if matched==expected else None
+            ui.wait(process,exact_reviewed_feature_scopes,"Joined Reviewed features omitted the exact ordered owner case scopes.")
             ui.activate(process,window,keyboard,"Read purpose source")
             ui.wait(process,lambda:text("Purpose source",{"heading"}),"Joined purpose citation did not open.")
-            ui.wait(process,lambda:exact_citation("Exact product statement text","Purpose: retain trusted decisions."),"Joined exact purpose source missing.")
+            focus_exact_statement("Purpose: retain trusted decisions.","approved purpose")
             keyboard.key("Escape")
             def focused_button(label):
                 node=ui.button(window,label,enabled=True)
@@ -6636,7 +6693,7 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
             reason,effective=review_goal_change(False)
             ui.activate(process,window,keyboard,"Read goal source")
             ui.wait(process,lambda:text("Goal source",{"heading"}),"Confirmed corrected goal source did not open.")
-            ui.wait(process,lambda:exact_citation("Exact product statement text",revised_raw.decode("ascii").strip()),"New goal exact retained citation unavailable.")
+            focus_exact_statement(revised_raw.decode("ascii").strip(),"approved superseding goal")
             keyboard.key("Escape")
             ui.wait(process,lambda:focused_button("Read goal source"),"Confirmed correction source lost keyboard return.")
             ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Confirmed correction claimed a measured outcome.")
@@ -6817,6 +6874,30 @@ def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
                     node.clearCache()
                     if ui.has(node,api.STATE_FOCUSED):return node
                 return None
+            def comparison_toggle(label):
+                allowed={"Show original passages without comparison","Compare reports"}
+                if label not in allowed:raise Failed("Unexpected claim comparison toggle.")
+                document=ui.document(window)
+                hits=[]
+                for node in ui.nodes(document) if document else ():
+                    if node.getRoleName() not in {"push button","toggle button"}:continue
+                    node.clearCache()
+                    if ui.label(node)==label and all(ui.has(node,state) for state in
+                            (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):hits.append(node)
+                return hits[0] if len(hits)==1 else None
+            def toggle_focused(label):
+                target=comparison_toggle(label)
+                if target is not None:
+                    target.clearCache()
+                    if ui.has(target,api.STATE_FOCUSED) and ui.has(target,api.STATE_SHOWING):return target
+                return None
+            def inspect_toggle(label,next_label):
+                target=ui.tab_to(process,window,keyboard,lambda:comparison_toggle(label),label,required=True)
+                ui.wait(process,lambda:target if toggle_focused(label)==target else None,
+                    "Exact claim comparison toggle did not receive showing keyboard focus.")
+                keyboard.key("Return")
+                ui.wait(process,lambda:toggle_focused(next_label),
+                    "Claim comparison toggle did not retain the exact new accessible control and focus.")
             def pair():
                 for content in raw[2:]:
                     if text(content.decode("ascii").strip()) is None:return None
@@ -6844,12 +6925,14 @@ def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
                 raise Failed("Unsent scoped investigation omitted exact receipt, case or source.")
             keyboard.key("Escape")
             ui.wait(process,lambda:focused("Preview investigation"),"Closing preview lost exact keyboard opener.")
-            ui.activate(process,window,keyboard,"Show original passages without comparison")
+            inspect_toggle("Show original passages without comparison","Compare reports")
             ui.wait(process,lambda:text("Original passages · not compared"),"Unranked fallback unavailable.")
             ui.wait(process,pair,"Unranked fallback changed or dropped original passage.")
             if ui.button(window,"Preview investigation",enabled=True) is not None:raise Failed("Unranked pair exposed an investigation action.")
-            ui.activate(process,window,keyboard,"Compare reports")
+            inspect_toggle("Compare reports","Show original passages without comparison")
             ui.wait(process,pair,"Reopening comparison dropped original passage.")
+            ui.wait(process,lambda:text("Opposite claims about the same audience"),"Reopened comparison omitted its exact scoped heading.")
+            ui.wait(process,lambda:ui.button(window,"Preview investigation",enabled=True),"Reopened scoped investigation unavailable.")
             ui.activate(process,window,keyboard,"Back to feature reports")
             ui.wait(process,lambda:focused("Inspect competing reports"),"Feature report keyboard return lost opener.")
             ui.activate(process,window,keyboard,"Quit")

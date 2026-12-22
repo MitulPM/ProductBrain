@@ -123,7 +123,7 @@ export function ProductStatements({product}:{product:string}){
     {exact.failed?<p role="status">The current source or owner receipt changed. No replacement wording was opened.</p>:
       !exact.ready?<p role="status">Checking source and approval…</p>:<>
        <p>{exact.citation.caption} · lines {exact.citation.start_line}–{exact.citation.end_line}</p>
-       <pre aria-label="Exact product statement text">{exact.citation.quote}</pre>
+       <pre role="region" tabIndex={0} aria-label="Exact product statement text">{exact.citation.quote}</pre>
        <details className="product-statements__receipt"><summary>Owner approval</summary>
         <dl><dt>Reason</dt><dd>{exact.reason}</dd><dt>Effective from</dt><dd><time dateTime={exact.effective}>{displayUtc(exact.effective)}</time></dd>
          <dt>Recorded at</dt><dd><time dateTime={exact.recorded}>{displayUtc(exact.recorded)}</time></dd><dt>Receipt</dt><dd><code>{exact.receipt}</code></dd></dl>
