@@ -134,13 +134,15 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "select_legacy_archive", "read_legacy_archive_record", "recheck_legacy_archive", "close_legacy_archive",
-                "record_historical_memo", "read_historical_memos", "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
+                "record_historical_memo", "read_historical_memos", "read_local_measurements", "prepare_local_measurement", "retain_local_measurement", "read_measurement_citation", "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
                 "retain_staged_source", "list_retained_sources",
+                "list_evidence_lineage", "read_evidence_lineage", "record_evidence_lineage",
                 "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector",
                 "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "read_other_saved_cases", "preview_diff_source_correction", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
+                "list_features", "prepare_feature", "approve_feature", "read_current_feature", "read_feature", "recover_feature_receipt",
                 "prepare_build_checks", "approve_build_checks", "read_build_checks", "read_current_build_checks", "read_build_verification_history", "preview_implementation_packet",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
-                "attention_observations", "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture",
+                "attention_observations", "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture", "local_what_if",
                 "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
                 "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",
             }

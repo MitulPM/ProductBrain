@@ -2,8 +2,8 @@ import React,{useId} from 'react';
 import {compareMeasurements,formatDelta,formatFigure,type Measurement,type Observed} from './measurement-comparison';
 export type ChartPoint={name:string;value:number};
 type Props={question:string;before:Measurement;after:Measurement;showDelta?:boolean;fixture?:boolean;
-  onOpenSource?:(exactRef:string)=>void;renderChart?:(points:readonly ChartPoint[],unit:Measurement['unit'])=>React.ReactNode};
-export function MeasurementContext({question,before,after,showDelta=true,fixture=false,onOpenSource,renderChart}:Props){
+  onOpenSource?:(exactRef:string)=>void;sourceButtonId?:(exactRef:string)=>string;renderChart?:(points:readonly ChartPoint[],unit:Measurement['unit'])=>React.ReactNode};
+export function MeasurementContext({question,before,after,showDelta=true,fixture=false,onOpenSource,sourceButtonId,renderChart}:Props){
   const title=useId(),{prior,current,delta,reason}=compareMeasurements(before,after,showDelta);
   const pairs:readonly (readonly [Measurement,Observed])[]=[[before,prior],[after,current]];
   const chart=delta!==null&&prior.figure!==null&&current.figure!==null
@@ -24,9 +24,9 @@ export function MeasurementContext({question,before,after,showDelta=true,fixture
         <td>{value.figure!==null?formatFigure(value.figure,record.unit):value.state==='suppressed'?'Suppressed':value.state==='denominator'?'Unavailable without denominator':'Unknown'}</td>
         <td>{value.numerator??(value.state==='suppressed'?'Suppressed':'Not recorded')}</td>
         <td>{value.denominator??(value.state==='suppressed'?'Suppressed':'Not recorded')}</td>
-        <td>{record.definition||'Not recorded'} · {record.unit==='percent'?'Percent':'Count'}
+        <td>{record.metric||'Metric not recorded'}<br/> {record.definition||'Not recorded'} · {record.unit==='percent'?'Percent':'Count'}
           {record.limitation&&<p>{record.limitation}</p>}
-          {record.source&&onOpenSource&&<button type="button" aria-label={`Open exact source for ${record.label}`} onClick={()=>onOpenSource(record.source!)}>Open exact source</button>}</td>
+          {record.source&&onOpenSource&&<button id={sourceButtonId?.(record.source)} type="button" aria-label={`Open exact source for ${record.label}`} onClick={()=>onOpenSource(record.source!)}>Open exact source</button>}</td>
       </tr>)}</tbody></table>
     </div>
   </section>;

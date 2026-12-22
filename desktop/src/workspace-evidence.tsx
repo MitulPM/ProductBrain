@@ -5,6 +5,7 @@ import { locatorKey } from './evidence-library-model';
 import type { PinnedEvidence } from './read-first-canvas-model';
 import { EvidenceAttachmentSearch, type SearchableAttachment } from './evidence-attachment-search';
 import { EvidenceReader, readExactEvidence, type OpenedEvidence } from './evidence';
+import {EvidenceLineage} from './evidence-lineage';
 
 type Props = {
   product: string; onReturn: () => void; callerLabel: string; citation?: EvidenceLocator; expectedSource?: string; visible?:boolean;
@@ -154,6 +155,7 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
         {pageStatus==='unavailable'&&<p role="status">The next kept source page could not be checked. Previous results retain their original check times; no new results were verified.</p>}
       </>}
     </section>}
+    librarySupplement={visible&&!citation?<EvidenceLineage product={product}/>:undefined}
     refresh={!citation ? refresh : undefined} initialCitation={citation} callerLabel={callerLabel} onReturn={onReturn}
     renderAttachmentSearch={visible&&!citation&&sources.length>0?props=><EvidenceAttachmentSearch
       key={JSON.stringify([product,sources])} product={product} sources={sources} {...props} />:undefined}
@@ -162,7 +164,8 @@ function OwnerEvidence({ product, onReturn, callerLabel, citation, expectedSourc
       expectedSource={expectedSource ?? boundSource ?? (target ?
         known.current.get(locatorKey(target))?.source_id??retained?.rows.find(row=>row.reference===target.reference)?.source_id : undefined)}
       onCompareSavedCase={refreshing ? undefined : onCompareSavedCase} compareUnavailable={compareUnavailable}
-      readOnly={Boolean(citation || boundSource)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />;
+      readOnly={Boolean(citation || boundSource)} onOpened={register} onClose={onClose} returnLabel={returnLabel} />} />
+
 }
 
 function toSnapshot(sources: readonly OpenedEvidence[], retained:readonly OpenedEvidence[], lastChecked?: string, checkedByReference:Record<string,string>={}): EvidenceSnapshot {

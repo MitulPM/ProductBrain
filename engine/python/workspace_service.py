@@ -25,6 +25,7 @@ if __package__:
     from .investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from .material_review_fixture import action as material_review_fixture
     from .attention_fixture import replay as attention_fixture
+    from .local_what_if import action as local_what_if
     from .private_alternatives_fixture import action as private_alternatives_fixture
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -40,9 +41,11 @@ if __package__:
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
+    from .feature_owner import FeatureOwner, OPERATIONS as feature_operations
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .historical_memos import action as historical_memo_action
+    from .local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
     from .name_fixture import action as explorer_fixture
@@ -65,6 +68,7 @@ else:
     from investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from material_review_fixture import action as material_review_fixture
     from attention_fixture import replay as attention_fixture
+    from local_what_if import action as local_what_if
     from private_alternatives_fixture import action as private_alternatives_fixture
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -80,9 +84,11 @@ else:
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
+    from feature_owner import FeatureOwner, OPERATIONS as feature_operations
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from historical_memos import action as historical_memo_action
+    from local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from grant_api import LocalAuthority
     from overview_api import action as overview
     from name_fixture import action as explorer_fixture
@@ -242,8 +248,11 @@ def run(stream=None, report=None):
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
 
                 check_reviews=CheckReviewOwner(approvals)
+                features=FeatureOwner(approvals)
 
                 def desktop_action(name, payload):
+                    if name in measurement_operations:
+                        return measurement_action(approvals,name,payload)
                     if name in {"record_historical_memo","read_historical_memos"}:
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:
@@ -261,6 +270,8 @@ def run(stream=None, report=None):
                         return read_build_reports(check_reviews,payload)
                     if name in check_review_operations:
                         return check_reviews(name,payload)
+                    if name in feature_operations:
+                        return features(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
                     if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source", "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector"}:
@@ -284,6 +295,8 @@ def run(stream=None, report=None):
                         return attention_observations(approvals,payload)
                     if name == "read_attention":
                         return read_local_attention(workspace_root,approvals) if payload is None else {"state":"unavailable"}
+                    if name == "local_what_if":
+                        return local_what_if(approvals, payload)
                     if name == "private_alternatives_fixture":
                         return private_alternatives_fixture(workspace_root, payload) if is_fixture else {"state":"unavailable"}
                     if name == "attention_fixture":
@@ -334,6 +347,12 @@ def run(stream=None, report=None):
                                 "principal": payload["principal"], "reference": payload["reference"],
                             }, fixture_expiry=True)
                         return authority.owner_action(name, payload) if authority else {"state": "unavailable"}
+                    if name in {"list_evidence_lineage", "read_evidence_lineage", "record_evidence_lineage"}:
+                        if __package__:
+                            from .ordinary_evidence_lineage import action as lineage_action
+                        else:
+                            from ordinary_evidence_lineage import action as lineage_action
+                        return lineage_action(workspace_root, name, payload, approval_owner=approvals)
                     action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments",
                                                          "list_retained_sources"} else draft_action
                     return action(workspace_root, name, payload)

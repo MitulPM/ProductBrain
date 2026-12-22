@@ -2,7 +2,7 @@ import React,{useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import { EvidenceCitationDetails } from './evidence-citation-details';
 import { evidenceCaption } from './evidence-library-model';
 import {
-  emptyBaselineForm, prepareOwnerBaseline, validOwnerBaselineBasis,
+  emptyBaselineForm, prepareOwnerBaseline, conditionDimensions, validOwnerBaselineBasis,
   type OwnerBaselineBasis,type OwnerBaselineForm,type OwnerBaselinePreview,type DeclaredValue,
 } from './baseline-owner-review-model';
 import './baseline-owner-review.css';
@@ -68,6 +68,7 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
         <h4 ref={previewHeading} id={panelId+'-summary'} tabIndex={-1}>Review before approving</h4>
         <p>This would become the reference for comparing later changes. It does not run a check or publish anything.</p>
         <dl>
+          {preview.structuredConditions&&<><dt>Original condition wording</dt><dd>{basis.saved.condition}</dd><dt>Exact customer scope</dt><dd>{Object.entries(preview.structuredConditions).map(([k,v])=>k+': '+v).join(' · ')}</dd></>}
           {fields.map(([key,label])=><React.Fragment key={key}><dt>{label}</dt><dd>{display(preview[key])}</dd></React.Fragment>)}
           <dt>Applies from (UTC)</dt><dd>{preview.effectiveFrom}</dd>
           <dt>Stops applying</dt><dd>{preview.effectiveUntil.kind==='date'?preview.effectiveUntil.utc:
@@ -84,35 +85,51 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
       }}>
         <h4 ref={formHeading} tabIndex={-1}>Set the boundaries</h4>
         {problem&&<p role="alert" ref={error} tabIndex={-1} id={panelId+'-error'}>{problem.message}</p>}
+        <details><summary>Specify comparable customer conditions (optional)</summary>
+          <p>Use exact customer labels only when known. This replaces the free-text scope for comparisons, but keeps the original draft wording in the approval. Nothing is inferred.</p>
+          {conditionDimensions.map(dimension=><div className="draft-field" key={dimension}>
+            <label id={panelId+'-condition-'+dimension+'-label'} htmlFor={panelId+'-condition-'+dimension}>{dimension[0].toUpperCase()+dimension.slice(1)}</label>
+            <input id={panelId+'-condition-'+dimension} aria-labelledby={panelId+'-condition-'+dimension+'-label'} maxLength={256}
+              value={form.structuredConditions?.[dimension]??''} onChange={event=>update({structuredConditions:{...form.structuredConditions,[dimension]:event.target.value}})} /></div>)}
+        </details>
         {fields.map(([key,label])=><fieldset key={key}>
           <legend>{label}</legend>
-          <label>What is recorded<select aria-label={'What is recorded: '+label} aria-invalid={problem?.field===key||undefined}
+          <div className="draft-field"><label htmlFor={panelId+'-'+key+'-kind'}>What is recorded</label>
+          <select id={panelId+'-'+key+'-kind'} aria-label={'What is recorded: '+label} aria-invalid={problem?.field===key||undefined}
             aria-describedby={problem?.field===key?panelId+'-error':undefined}
             value={form[key].kind} onChange={event=>update({[key]:{...form[key],kind:event.target.value as OwnerBaselineForm[typeof key]['kind']}})}>
             <option value="">Choose what you know</option>
             <option value="recorded">Write it down</option>
             <option value="none">None identified</option>
             <option value="unknown">Unknown</option>
-          </select></label>
-          {form[key].kind==='recorded'&&<label>{label}<textarea maxLength={2048}
-            value={form[key].text} onChange={event=>update({[key]:{...form[key],text:event.target.value}})} /></label>}
+          </select></div>
+          {form[key].kind==='recorded'&&<div className="draft-field">
+            <label id={panelId+'-'+key+'-text-label'} htmlFor={panelId+'-'+key+'-text'}>{label}</label>
+            <textarea id={panelId+'-'+key+'-text'} aria-labelledby={panelId+'-'+key+'-text-label'} maxLength={2048}
+              value={form[key].text} onChange={event=>update({[key]:{...form[key],text:event.target.value}})} /></div>}
         </fieldset>)}
         <fieldset>
           <legend>When this baseline applies</legend>
-          <label>Applies from (UTC)<input aria-label="Applies from (UTC)" type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.startDate}
+          <div className="draft-field">
+          <label id={panelId+'-starts-label'} htmlFor={panelId+'-starts'}>Applies from (UTC)</label>
+          <input id={panelId+'-starts'} aria-labelledby={panelId+'-starts-label'} type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.startDate}
             aria-invalid={problem?.field==='starts'||undefined}
             aria-describedby={problem?.field==='starts'?panelId+'-error':undefined}
-            onChange={event=>update({startDate:event.target.value})} /></label>
-          <label>Stops applying<select aria-label="Stops applying" value={form.ends} aria-invalid={problem?.field==='ends'||undefined}
+            onChange={event=>update({startDate:event.target.value})} /></div>
+          <div className="draft-field">
+          <label id={panelId+'-ends-label'} htmlFor={panelId+'-ends'}>Stops applying</label>
+          <select id={panelId+'-ends'} aria-labelledby={panelId+'-ends-label'} value={form.ends} aria-invalid={problem?.field==='ends'||undefined}
             aria-describedby={problem?.field==='ends'?panelId+'-error':undefined}
             onChange={event=>update({ends:event.target.value as OwnerBaselineForm['ends']})}>
             <option value="">Choose an end</option>
             <option value="date">At a known date and time</option>
             <option value="open">No planned end</option>
             <option value="unknown">Unknown</option>
-          </select></label>
-          {form.ends==='date'&&<label>Stops applying from (UTC)<input type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.endDate}
-            onChange={event=>update({endDate:event.target.value})} /></label>}
+          </select></div>
+          {form.ends==='date'&&<div className="draft-field">
+            <label id={panelId+'-end-date-label'} htmlFor={panelId+'-end-date'}>Stops applying from (UTC)</label>
+            <input id={panelId+'-end-date'} aria-labelledby={panelId+'-end-date-label'} type="text" placeholder="YYYY-MM-DD HH:MM" autoComplete="off" value={form.endDate}
+              onChange={event=>update({endDate:event.target.value})} /></div>}
         </fieldset>
         <button type="submit">Review approval</button>
       </form>}

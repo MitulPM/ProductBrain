@@ -1,13 +1,13 @@
 import React,{useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {baselineKey,type Baseline,type FeatureRow,type FeatureView,type Kind} from './feature-detail-model';
 
-type Props={view:FeatureView|null; readExact:(ref:string)=>ReactNode; prepareWhatIf:(basis:Baseline)=>void; onBack:()=>void; objectReader?:ReactNode};
+type Props={view:FeatureView|null; readExact:(ref:string)=>ReactNode; prepareWhatIf:(basis:Baseline)=>void; onBack:()=>void; objectReader?:ReactNode; sourceLabel?:(row:FeatureRow,index:number)=>string;backLabel?:string};
 export function FeatureDetail({view,objectReader,onBack,...props}:Props) {
   if(!view)return <section aria-label="Feature unavailable"><p>This feature is unavailable in the current scope.</p>
     <button type="button" onClick={onBack}>Back</button>{objectReader}</section>;
   return <FeatureViewBody key={baselineKey(view.baseline)} view={view} onBack={onBack} {...props}/>;
 }
-function FeatureViewBody({view,readExact,prepareWhatIf,onBack}:Omit<Props,'view'|'objectReader'>&{view:FeatureView}) {
+function FeatureViewBody({view,readExact,prepareWhatIf,onBack,sourceLabel,backLabel}:Omit<Props,'view'|'objectReader'>&{view:FeatureView}) {
   const id=useId(), title=useRef<HTMLHeadingElement>(null), sourceTitle=useRef<HTMLHeadingElement>(null);
   const trigger=useRef<HTMLButtonElement|null>(null), [source,setSource]=useState<string|null>(null);
   const visibleSource=source&&view.rows.some(row=>row.evidence?.includes(source))?source:null;
@@ -20,7 +20,7 @@ function FeatureViewBody({view,readExact,prepareWhatIf,onBack}:Omit<Props,'view'
       <h4>{row.cohort}</h4><p>{row.statement}</p>
       {row.window?<p>{row.window}</p>:kind==='report'&&<p>Observation window not recorded.</p>}
       {row.evidence?.length?<ul aria-label="Exact sources">{row.evidence.map((ref,index)=><li key={ref}><button type="button"
-        aria-label={`Open original source ${index+1} for ${row.cohort} ${row.revision}`}
+        aria-label={sourceLabel?.(row,index)??`Open original source ${index+1} for ${row.cohort} ${row.revision}`}
         onClick={event=>{trigger.current=event.currentTarget;setSource(ref);}}>Open original source {index+1}</button></li>)}</ul>
         :<p>No accessible source for this record.</p>}
     </li>)}</ul>:<p>{empty}</p>;
@@ -35,7 +35,7 @@ function FeatureViewBody({view,readExact,prepareWhatIf,onBack}:Omit<Props,'view'
     ['version','Versions','No earlier version is available in this scope.'],
   ];
   return <section aria-labelledby={id} className="feature-detail">
-    <button className="quiet" type="button" onClick={onBack}>Back</button>
+    <button className="quiet" type="button" onClick={onBack}>{backLabel??'Back'}</button>
     {view.fixture&&<p>Example feature · fictional records</p>}
     <h2 id={id} ref={title} tabIndex={-1}>{view.title}</h2>
     <p>{view.promise??'The feature promise is not recorded in this view.'}</p>

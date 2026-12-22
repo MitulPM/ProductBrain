@@ -15,3 +15,8 @@
 .approved-diff__condition p {margin:0;}
 
 .approved-diff__limit {color:var(--muted);font-size:.875rem;}
+
+/* What-if rows retain independently readable labels in both layouts. */
+.approved-diff__section [data-model-row] h5 {margin:var(--space-2) 0 0;font:inherit;font-weight:600;}
+.approved-diff__section [data-model-row] p {margin-block:var(--space-1);overflow-wrap:anywhere;}
+.approved-diff__section [data-model-row] th {vertical-align:top;text-align:start;}

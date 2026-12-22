@@ -15,6 +15,7 @@ from engine.python.approval_owner import ApprovalOwner
 from engine.python.draft_api import action
 from engine.python.evidence_store import EvidenceStore
 from engine.python.workspace_lock import own_workspace, WorkspaceBusy
+from engine.python.workspace_ipc import LocalPeerError
 from engine.python.workspace_service import _workspace_id
 
 
@@ -65,6 +66,56 @@ class Recovery(unittest.TestCase):
             (src/"credentials.json").write_bytes(b"synthetic")
             self.assertRaises(ValueError,r.create_backup,src,parent/"refused")
             self.assertFalse((parent/"refused").exists())
+
+    def test_lineage_is_preserved_as_evidence_not_current_approval_authority(self):
+        from engine.python.ordinary_evidence_lineage import action as lineage
+        from engine.python.evidence_api import action as evidence
+        from base64 import b64encode
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary).resolve()
+            source=parent/"live";source.mkdir(mode=0o700)
+            with own_workspace(source) as fd:
+                initial=action(source,"read_draft",None)["record"]
+                body=initial["body"];body["title"]="Guest policy"
+                body["cases"][0].update(name="Guest comment",condition="Next invitation",outcome="No extra seat")
+                saved=action(source,"save_draft",{"revision":0,"body":body})
+                scope={"product":saved["product"],"case_id":body["active_case"]}
+                binding={**scope,**{k:saved[k] for k in ("draft","revision","receipt")}}
+                raw=b"Guest can comment.\r\nNo extra seat.\r\n"
+                reference=evidence(source,"add_evidence",{"caption":"Policy.md","bytes":b64encode(raw).decode(),"replaces":None})["reference"]
+                choice=lineage(source,"list_evidence_lineage",{"product":scope["product"]})["sources"][0]
+                pinned={k:choice[k] for k in ("reference","source_id","content_sha")}
+                accepted=lineage(source,"record_evidence_lineage",{"binding":binding,"source":pinned,"relation":"independent","parent":None})
+                self.assertEqual((accepted["known_origins"],accepted["revision_count"]),(1,1))
+                clock=lambda:datetime(2026,12,20,17,tzinfo=timezone.utc)
+                owner=ApprovalOwner(source,workspace_identity=_workspace_id(fd),session="9"*32,clock=clock)
+                request={**scope,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                         "locators":[{"reference":reference,"start_line":2,"end_line":2}],"metadata":{
+                         "conditions":[{"condition":"Next invitation"}],"outcome":"No extra seat",
+                         "protections":{"state":"recorded","items":["Existing editors retain access"]},
+                         "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                         "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+                prepared=owner("prepare_baseline",request)
+                intent={**request,"choice":"approve_selected","review_digest":prepared["review_digest"],"attempt":"1"*32}
+                recorded=owner("approve_baseline",intent)
+                self.assertEqual(recorded["state"],"recorded")
+            before={name:(source/name).read_bytes() for name in (*r.ACTIVE,r.HISTORICAL[0])}
+            backup=parent/"backup";r.create_backup(source,backup)
+            target=parent/"restored";r.restore_backup(backup,target,r._hash(backup/r.MANIFEST))
+            self.assertEqual((target/r.ACTIVE[1]).read_bytes(),(backup/r.ACTIVE[1]).read_bytes())
+            with own_workspace(target) as fd:
+                after=lineage(target,"read_evidence_lineage",{"binding":binding})
+                self.assertEqual((after["known_origins"],after["revision_count"],after["quotes"]),
+                                 (accepted["known_origins"],accepted["revision_count"],accepted["quotes"]))
+                self.assertFalse((target/r.HISTORICAL[0]).exists())
+                fresh=ApprovalOwner(target,workspace_identity=_workspace_id(fd),session="a"*32,clock=clock)
+                self.assertEqual(fresh("approve_baseline",intent),{"state":"review_again"})
+                with closing(sqlite3.connect(target/r.ACTIVE[1])) as db:
+                    self.assertEqual(EvidenceStore(db).passage(scope["product"],reference)["raw"],raw)
+            self.assertEqual(before,{name:(source/name).read_bytes() for name in before})
+            with sqlite3.connect(source/r.ACTIVE[1]) as db:db.execute("DROP TABLE local_lineage_assertions")
+            with self.assertRaises(ValueError):r.create_backup(source,parent/"partial")
+            self.assertFalse((parent/"partial").exists())
 
     def test_ordinary_private_root_accepts_0644_database_without_chmod(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -180,6 +231,20 @@ class InstalledRecovery(unittest.TestCase):
                 saved=send("save_draft",{"revision":initial["revision"],"body":body})
                 ref=send("add_evidence",{"caption":"Policy.md","bytes":b64encode(b"Guest can comment.\r\nNo extra seat.\r\n").decode(),"replaces":None})["reference"]
                 scope={"product":saved["product"],"case_id":body["active_case"]}
+                lineage_binding={**scope,**{k:saved[k] for k in ("draft","revision","receipt")}}
+                lineage_options=send("list_evidence_lineage",{"product":scope["product"]})
+                state=lineage_options.get("state")
+                self.assertEqual(state if state in ("lineage_choices","unavailable","no_saved_case") else "unexpected",
+                                 "lineage_choices","Installed descriptor-scoped lineage choices failed.")
+                self.assertIsInstance(lineage_options.get("sources"),list,"Installed lineage source list was absent.")
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("list_evidence_lineage",{"product":scope["product"]},authenticated=False)
+                selected=next((row for row in lineage_options["sources"] if row["reference"]==ref),None)
+                self.assertIsNotNone(selected,"Installed lineage did not include the exact retained source.")
+                recorded_lineage=send("record_evidence_lineage",{"binding":lineage_binding,
+                    "source":{k:selected[k] for k in ("reference","source_id","content_sha")},
+                    "relation":"independent","parent":None})
+                self.assertEqual((recorded_lineage["known_origins"],recorded_lineage["revision_count"]),(1,1))
                 request={**scope,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
                     "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
                     "conditions":[{"condition":"Next invitation"}],"outcome":"No extra seat",
@@ -214,6 +279,10 @@ class InstalledRecovery(unittest.TestCase):
             self.assertEqual(source_bytes,{p.name:p.read_bytes() for p in src.iterdir()})
             with owner(target,runtime) as send:
                 self.assertEqual(send("read_draft",None),original)
+                recovered_lineage=send("read_evidence_lineage",{"binding":lineage_binding})
+                self.assertEqual((recovered_lineage["known_origins"],recovered_lineage["revision_count"],recovered_lineage["quotes"]),
+                                 (recorded_lineage["known_origins"],recorded_lineage["revision_count"],recorded_lineage["quotes"]))
+                self.assertEqual((target/r.ACTIVE[1]).read_bytes(),(backup/r.ACTIVE[1]).read_bytes())
                 self.assertEqual(send("approve_baseline",intent),{"state":"review_again"})
                 self.assertFalse((target/r.HISTORICAL[0]).exists())
                 with own_workspace(src) as a:

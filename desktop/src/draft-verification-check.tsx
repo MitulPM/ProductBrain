@@ -50,18 +50,22 @@ export function DraftVerificationCheck({savedCase,revision,locator,recheck,onClo
     {prepared===undefined?<form onSubmit={event=>{event.preventDefault();void prepare();}}>
       <fieldset disabled={pending}>
         <legend>Expected billing outcome</legend>
-        <label>Verification check<select ref={select} value={preset}
+        <div className="draft-field">
+        <label id={id+'-preset-label'} htmlFor={id+'-preset'}>Verification check</label>
+        <select id={id+'-preset'} aria-labelledby={id+'-preset-label'} ref={select} value={preset}
           onChange={event=>{setPreset(event.target.value);setError('');}}>
           <option value="" disabled>Choose a check</option>
           <option value="paid-seat-equality">Paid-seat count equals</option>
-        </select></label>
+        </select></div>
         {preset==='paid-seat-equality'&&<>
-          <label>Expected paid seats<input type="text" inputMode="numeric" maxLength={16} value={seats}
-            onChange={event=>{setSeats(event.target.value);setError('');}} /></label>
-          <label className="draft-verification__choice">
-            <input type="checkbox" checked={independent} onChange={event=>{setIndependent(event.target.checked);setError('');}} />
-            Require an independent billing-seat record
-          </label>
+          <div className="draft-field">
+            <label id={id+'-seats-label'} htmlFor={id+'-seats'}>Expected paid seats</label>
+            <input id={id+'-seats'} aria-labelledby={id+'-seats-label'} type="text" inputMode="numeric" maxLength={16} value={seats}
+              onChange={event=>{setSeats(event.target.value);setError('');}} /></div>
+          <div className="draft-verification__choice">
+            <input id={id+'-independent'} aria-labelledby={id+'-independent-label'} type="checkbox" checked={independent} onChange={event=>{setIndependent(event.target.checked);setError('');}} />
+            <label id={id+'-independent-label'} htmlFor={id+'-independent'}>Require an independent billing-seat record</label>
+          </div>
         </>}
         <button type="submit">Prepare checklist</button>
       </fieldset>
