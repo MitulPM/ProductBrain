@@ -70,7 +70,11 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
     setExploring(false);
     requestAnimationFrame(() => browse.current?.focus());
   }} />;
-  return <section className="product-overview" aria-labelledby="overview-heading">
+  return <section className="product-overview" aria-labelledby="overview-heading" onKeyDown={onClose?event=>{
+    if(event.key==='Escape'&&!event.defaultPrevented){
+      event.preventDefault();event.stopPropagation();onClose();
+    }
+  }:undefined}>
     <h2 id="overview-heading" ref={heading} tabIndex={-1}>Product overview</h2>
     {preview && <label>Switch fictional product
       <select aria-label="Switch fictional product" value={scope} onChange={event => {
