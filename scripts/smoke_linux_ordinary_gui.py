@@ -271,6 +271,31 @@ class Desktop:
             except Unsupported:
                 continue
         return None
+    def recovery_description(self, window, label, expected):
+        """The exact focused reselect control must carry its reason in the AX tree."""
+        target=self.button(window,label,enabled=True)
+        if target is None:
+            return None
+        target.clearCache()
+        if not all(self.has(target,state) for state in (
+                self.api.STATE_FOCUSED,self.api.STATE_VISIBLE,self.api.STATE_SHOWING)):
+            return None
+        # aria-describedby may be flattened as the AT-SPI description or
+        # represented through the explicitly named group containing the
+        # very same button. Never infer a reject from an unrelated notice.
+        if (target.description or "").strip()==expected:
+            return True
+        document=self.document(window)
+        if document is None:
+            return None
+        for group in self.nodes(document):
+            if (group.getRoleName() in {"grouping","panel","section"}
+                    and self.label(group)==expected and self.has(group,self.api.STATE_VISIBLE)
+                    and self.has(group,self.api.STATE_SHOWING)
+                    and any(node==target for node in self.nodes(group))):
+                return True
+        return None
+
     def has_alert(self, window, expected):
         """An ARIA alert is not AT-SPI status bar; prove exact visible text."""
         document=self.document(window)
@@ -2641,7 +2666,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             try:
                 ui.activate(process,window,keyboard,stage)
                 try:
-                    ui.wait(process,lambda:ui.has_alert(window,"The folder is unavailable or changed. Choose it again to review what can be resumed."),
+                    ui.wait(process,lambda:ui.recovery_description(window,choose,"The folder is unavailable or changed. Choose it again to review what can be resumed."),
                             "The removed folder was not rejected before staging.")
                 except Failed:
                     print("Discovery stale-folder diagnostic:"

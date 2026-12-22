@@ -342,6 +342,29 @@ for line in sys.stdin:
   } else if(discoveryRecovery){
     await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
     const choose=button('Choose a folder to preview');
+    const recoveryReason='The folder is unavailable or changed. Choose it again to review what can be resumed.';
+    async function assertAccessibleRecovery(){
+      const alert=page.getByRole('alert').filter({hasText:recoveryReason});
+      await visible(alert);
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Choose a folder to preview');
+      assert.equal(await alert.innerText(),recoveryReason);
+      const id=await alert.getAttribute('id');
+      assert.ok(id);
+      assert.equal(await choose.getAttribute('aria-describedby'),id);
+      const group=page.getByRole('group',{name:recoveryReason,exact:true});
+      assert.equal(await group.getByRole('button',{name:'Choose a folder to preview',exact:true}).count(),1);
+      // Verify Chromium computed accessibility properties, not just attributes.
+      const session=await context.newCDPSession(page);
+      try {
+        const {root}=await session.send('DOM.getDocument');
+        const {nodeId}=await session.send('DOM.querySelector',{nodeId:root.nodeId,selector:'button[aria-describedby="'+id+'"]'});
+        assert.ok(nodeId);
+        const {nodes}=await session.send('Accessibility.getPartialAXTree',{nodeId,fetchRelatives:false});
+        const ax=nodes.find(node=>node.role?.value==='button'&&node.name?.value==='Choose a folder to preview');
+        assert.equal(ax?.description?.value,recoveryReason);
+      } finally {await session.detach();}
+    }
+
     await choose.press('Enter');
     const folder=page.getByRole('heading',{name:'Reviewed notes',exact:true});
     await visible(folder);
@@ -361,7 +384,7 @@ for line in sys.stdin:
     assert(!(await readdir(workspace)).some(name=>/^(evidence-v1|local-approvals-v1)\.sqlite3/.test(name)));
     await rename(selectedFolder,movedFolder);
     await resume.press('Enter');
-    await visible(page.getByRole('alert').filter({hasText:'Choose it again'}));
+    await assertAccessibleRecovery();
     assert.equal(await resume.count(),0,'rejected token must not leave a Resume action');
     await page.waitForFunction(()=>document.activeElement?.textContent==='Choose a folder to preview');
     assert.deepEqual(stagedFiles(),preserved);
@@ -373,7 +396,7 @@ for line in sys.stdin:
     await choose.press('Enter');
     loseStageReply=true;
     await button('Stage reviewed files').press('Enter');
-    await visible(page.getByRole('alert').filter({hasText:'Choose it again'}));
+    await assertAccessibleRecovery();
     await page.waitForFunction(()=>document.activeElement?.textContent==='Choose a folder to preview');
     assert.equal(await button('Stage reviewed files').count(),0,'lost reply must not leave stale Stage');
     const committed=stagedFiles();

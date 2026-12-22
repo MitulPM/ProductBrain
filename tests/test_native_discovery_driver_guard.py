@@ -204,3 +204,26 @@ class NativePickerGuards(TestCase):
         self.assertIsNone(Desktop.has_alert(ui,None,expected))
         doc.children=(node("alert",children=(leaf,),visible=False),)
         self.assertIsNone(Desktop.has_alert(ui,None,expected))
+
+    def test_recovery_explanation_belongs_to_same_focused_action(self):
+        from smoke_linux_ordinary_gui import Desktop
+        expected="The folder is unavailable or changed. Choose it again to review what can be resumed."
+        api=SimpleNamespace(STATE_VISIBLE=1,STATE_SHOWING=2,STATE_FOCUSED=3)
+        button=SimpleNamespace(description=expected,states={1,2,3},clearCache=lambda:None)
+        unrelated=SimpleNamespace(description="",states={1,2,3})
+        group=SimpleNamespace(getRoleName=lambda:"grouping",label=expected,states={1,2},children=(button,))
+        document=SimpleNamespace(children=(group,))
+        ui=SimpleNamespace(button=lambda *a,**kw:button,api=api,
+                           has=lambda node,state:state in node.states,document=lambda _:document,
+                           nodes=lambda node:node.children,label=lambda node:node.label)
+        self.assertTrue(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))
+        button.description=""
+        self.assertTrue(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))
+        group.children=(unrelated,)
+        self.assertIsNone(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))
+        group.children=(button,)
+        button.states={1,2}
+        self.assertIsNone(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))
+        button.states={1,2,3}
+        group.label=expected+" extra"
+        self.assertIsNone(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))

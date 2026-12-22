@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import './onboarding-flow.css';
 
@@ -82,12 +82,13 @@ export function OnboardingFlow({
   const pending = useRef(false);
   const pauseRequested = useRef(false);
   const reselectButton=useRef<HTMLButtonElement>(null);
+  const recoveryMessageId=useId();
   const stageButton=useRef<HTMLButtonElement>(null);
   const focusReselect=useRef(false);
   useEffect(()=>{
     if(busy || !focusReselect.current) return;
     focusReselect.current=false;
-    if(view==='import' && !preview && document.activeElement===document.body) reselectButton.current?.focus();
+    if(view==='import' && !preview && (document.activeElement===document.body || document.activeElement===document.documentElement)) reselectButton.current?.focus();
   },[busy,preview,view]);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -153,6 +154,7 @@ export function OnboardingFlow({
   async function stage() {
     if (!preview) return;
     let files = results;
+    const startedWithStageFocus=document.activeElement===stageButton.current;
     pauseRequested.current = false;
     setStaging(true);
     setNotice('Staging your reviewed files…');
@@ -166,7 +168,8 @@ export function OnboardingFlow({
       if (!reply || reply.state !== 'staging' || !Array.isArray(reply.files) || typeof reply.done !== 'boolean' || (!reply.done && reply.files.length === 0)) {
         // A failed selection cannot be retried from this preview. Staged bytes
         // stay in the owner store and can resume after an explicit reselection.
-        focusReselect.current = document.activeElement === stageButton.current;
+        focusReselect.current = document.activeElement === stageButton.current || (startedWithStageFocus &&
+          (document.activeElement===document.body || document.activeElement===document.documentElement));
         setPreview(null); setResults([]);
         setNotice('');
         setError('The folder is unavailable or changed. Choose it again to review what can be resumed.');
@@ -233,7 +236,11 @@ export function OnboardingFlow({
 
     {view === 'import' && <>
       <p>Choose a folder to preview text and Markdown for your local product. Files aren’t staged until you confirm the preview. ProductBrain won’t follow links, watch the folder, or send the files anywhere.</p>
-      {!preview && <button type="button" ref={reselectButton} disabled={!localReady || busy} onClick={() => void run(choose)}>Choose a folder to preview</button>}
+      {!preview && <div role="group" aria-labelledby={error ? recoveryMessageId : undefined}>
+        {error && <p id={recoveryMessageId} role="alert">{error}</p>}
+        <button type="button" ref={reselectButton} aria-describedby={error ? recoveryMessageId : undefined}
+          disabled={!localReady || busy} onClick={() => void run(choose)}>Choose a folder to preview</button>
+      </div>}
       {preview && <div className="pb-onboarding-note">
         <h2>{preview.folder || 'Selected folder'}</h2>
         <p>{readyFiles} ready · {preview.files.length - readyFiles} excluded</p>
@@ -261,7 +268,7 @@ export function OnboardingFlow({
       {results.some(file => file.state === 'flagged') && <p>Some notes contain text that needs review. No suggestions were extracted from those notes.</p>}
       <button type="button" onClick={() => complete('import')}>{ambiguity ? 'Keep separate and open my product' : 'Open my product'}</button>
     </>}
-    {error && <p role="alert">{error}</p>}
+    {error && !(view === 'import' && !preview) && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     {busy && !notice && <p role="status">Working locally…</p>}
   </div>;
