@@ -67,7 +67,7 @@ def compare_local_product_diff(accepted, proposal):
                     {"kind":"other_customer_outcomes","status":"unknown"}]}
 
 
-def read_local_product_diff(workspace, approval_owner, request, *, correction_preview=False):
+def read_local_product_diff(workspace, approval_owner, request, *, correction_preview=False, include_citation_count=False):
     """Authenticate in the ordinary owner dispatcher before invoking."""
     unavailable={"state":"unavailable"}
     if type(request) is not dict or set(request)!={"product","draft","case_id","revision","receipt"}:
@@ -104,4 +104,12 @@ def read_local_product_diff(workspace, approval_owner, request, *, correction_pr
         return result
     if refreshed!=accepted:
         return unavailable
-    return compare_local_product_diff(refreshed,current)
+    result = compare_local_product_diff(refreshed,current)
+    if include_citation_count and result.get("state") == "draft_comparison":
+        # Accepted resolution has reopened every exact pin. Count distinct
+        # locators, not files, references in prose or attached source rows.
+        pins = refreshed["selection"]["basis"]["pins"]
+        result["verified_cited_passages"] = len({
+            (pin["reference"],pin["start_line"],pin["end_line"]) for pin in pins
+        })
+    return result

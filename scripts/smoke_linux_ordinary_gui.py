@@ -965,6 +965,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
                 "Product Overview reused the empty result from before approval.")
         require_text(row["outcome"])
+        require_text("1 cited source passage verified for this approval.")
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
         # Product Overview hid the same mounted review, just like Settings.
@@ -1256,6 +1257,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                         statement=f"Observed {label} · {stamp} · Source {observation['source']}"
                         ui.wait(process,lambda:row_label(statement),
                                 "An observed value, UTC time, and exact source were not presented together.")
+                require_text("Not reported")
                 if seats is None:
                     ui.wait(process,lambda:row_label("No qualifying proof"),
                             "The missing billing run displayed a proof source.")
@@ -1382,6 +1384,34 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
                 "Closing the exact evidence search result did not return to Product.")
         print("PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS",flush=True)
+        # Exact same kept source, reached from the disclosure on Product
+        # rather than the Search result or Evidence destination.
+        disclosure_label="Sources kept for this product"
+        def kept_product_disclosure():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)==disclosure_label and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        ui.tab_to(process,window,keyboard,kept_product_disclosure,disclosure_label,required=True)
+        keyboard.key("Return")
+        require_text("Kept as evidence, not approved product knowledge.")
+        ui.activate(process,window,keyboard,term)
+        ui.wait(process,lambda:text_node(term,{"heading"}),
+                "Product disclosure did not open the kept source.")
+        reopened_quote=ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
+        reopened_leaves=(quote_words(node) for node in ui.nodes(reopened_quote) if node!=reopened_quote and
+                        node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if quote_words(reopened_quote)!=expected and " ".join(" ".join(reopened_leaves).split())!=expected:
+            raise Failed("Product opened text other than the exact retained source.")
+        keyboard.key("Escape")
+        def returned_product_source():
+            node=ui.button(window,term,enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,returned_product_source,"Rechecked Product source did not restore its exact launcher focus.")
+        require_text("Kept as evidence, not approved product knowledge.")
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS",flush=True)
         ui.activate(process,window,keyboard,"Evidence")
         label="Discovery exercise.txt"
         ui.activate(process,window,keyboard,label)

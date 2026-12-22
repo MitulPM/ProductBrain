@@ -5,6 +5,7 @@ import { DraftEditor } from './draft';
 import { listRetained, WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
+import { ProductKeptContext } from './product-kept-context';
 import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
@@ -69,6 +70,8 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
       } />
+      <ProductKeptContext key={surface.product.product} product={surface.product.product}
+        visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
     </div>
     {visited && <div hidden={!exploring}>
       <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {

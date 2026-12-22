@@ -20,6 +20,7 @@ type Record = { id: string; label: string; perspectives: {
   [key in typeof perspectives[number][0]]: { state: string; evidence: Proof[] }
 } };
 type Result = { state: 'overview'; scope: string; request: string; product: string; focus: string | null;
+  citation_coverage?: {state:'verified';passages:number}|{state:'not_checked'|'needs_review'};
   decision?: {state:'approved'; version:number; outcome:string; conditions:Conditions[];
     protected:Disclosure; excluded:Disclosure; open_questions:Disclosure}
     | {state:'needs_review'} | null;
@@ -51,13 +52,21 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
     let active = true;
     const epoch=requestEpoch.current;
     const request = crypto.randomUUID().replaceAll('-', '');
-    void invoke<Result>('edit_draft', { operation: 'read_overview', value: { scope, request } }).then(async reply => {
+    const enhancedScope = preview ? scope : 'current-citation-coverage';
+    const read=(requestedScope:string)=>invoke<Result>('edit_draft', {
+      operation:'read_overview',value:{scope:requestedScope,request},
+    });
+    void read(enhancedScope).catch(error=>{
+      if(preview) throw error;
+      return {state:'unavailable'} as const;
+    }).then(async reply => {
+      if(active&&epoch===requestEpoch.current&&!preview&&reply.state==='unavailable')reply=await read(scope);
       // Disposable fixture simulates a response already in flight when the
       // user switches product. No delay applies in an ordinary workspace.
       if (preview && scope === 'fixture-a') await new Promise(done => setTimeout(done, 400));
       if (!active||epoch!==requestEpoch.current) return;
-      if (reply.state === 'overview' && reply.request === request && reply.scope === scope
-          && (preview ? reply.product===scope : !expectedProduct || reply.product===expectedProduct)) setView(reply);
+      if (reply.state === 'overview' && reply.request === request && (reply.scope === enhancedScope || reply.scope === scope)
+          && (preview ? reply.product===scope : !expectedProduct || reply.product===expectedProduct)) setView({...reply,scope});
       else setError(true);
     }).catch(() => { if (active&&epoch===requestEpoch.current) setError(true); });
     return () => { active = false; };
@@ -107,6 +116,10 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
               : group.coverage === 'none' ? 'None recorded for this case.' : 'Not specified.'}
           </dd></div>)}</dl>
           <small>Baseline {current.decision.version} · Selected case only</small>
+          {current.citation_coverage?.state==='verified'&&Number.isInteger(current.citation_coverage.passages)&&
+            current.citation_coverage.passages>0
+            ? <p>{current.citation_coverage.passages} cited source {current.citation_coverage.passages===1?'passage':'passages'} verified for this approval.</p>
+            : <p>Citations not checked for this approval.</p>}
         </section>}
         {current.decision?.state === 'needs_review' && <p role="status">The selected case’s approved decision needs review.</p>}
         {!current.decision && visibleDimensions.length===0 && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}

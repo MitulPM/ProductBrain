@@ -41,7 +41,7 @@ if operation == 'seed_retained_test_row':
     from contextlib import closing
     from engine.python.evidence_store import EvidenceStore
     with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection:
-        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],'9'*64,'Retained review note',b'Exact retained evidence.')
+        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],data.get('selection_digest','9'*64),'Retained review note',data.get('text','Exact retained evidence.').encode('utf-8'))
 elif operation == 'change_retained_test_bytes':
     import sqlite3
     from pathlib import Path
@@ -73,7 +73,7 @@ elif operation == 'qualification_canary_runs':
 elif operation == 'prepare_investigation':
     result = prepare_investigation(root, data)
 elif operation == 'read_overview':
-    result = overview(root, data)
+    result = overview(root, data, approval_owner=ApprovalOwner(root, workspace_identity='1:1',session='a'*32))
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
 elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments', 'list_retained_sources'):
@@ -373,6 +373,43 @@ try{
     assert.deepEqual(engine('read_draft',null).record,saved);
     await when.fill(original);
     await button('Use standard editor').press('Enter');
+  }
+
+  if(process.argv.includes('--product-kept-context')){
+    const kept=engine('seed_retained_test_row',{product:saved.product});
+    const other=engine('seed_retained_test_row',{product:saved.product,selection_digest:'8'.repeat(64),text:'Other exact retained evidence.'});
+    assert.notEqual(kept,other);
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    const product=nav.getByRole('button',{name:'Product',exact:true});
+    const sources=page.getByRole('region',{name:'Sources kept for this product',exact:true});
+    const home=nav.getByRole('button',{name:'Home',exact:true});
+    const item=sources.getByRole('button',{name:'Retained review note · source 2 of 2',exact:true});
+    await product.press('Enter');
+    await page.getByText('Sources kept for this product',{exact:true}).click();
+    await visible(item);
+    await visible(sources.getByRole('button',{name:'Retained review note · source 1 of 2',exact:true}));
+    await visible(sources.getByText('Kept as evidence, not approved product knowledge.',{exact:true}));
+    assert.equal(await page.getByRole('heading',{name:'Approved decision',exact:true}).count(),0);
+    await item.press('Enter');
+    const quote=page.getByText('Exact retained evidence.',{exact:true});
+    await visible(quote);
+    const request=actions.filter(row=>row.operation==='read_evidence').findLast(row=>row.value.reference===kept);
+    assert.ok(request,'exact selected retained revision was not read');
+    await page.keyboard.press('Escape');
+    await visible(item);
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Retained review note · source 2 of 2');
+    await home.press('Enter');
+    assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:kept,bytes:'Damaged retained evidence.'}),1);
+    await product.press('Enter');
+    await visible(sources.getByText('Not all kept sources could be checked.',{exact:true}));
+    assert.equal(await item.count(),0,'a no-longer-verified source is not an actionable Product link');
+    await sources.getByRole('button',{name:'Retained review note',exact:true}).press('Enter');
+    await visible(page.getByText('Other exact retained evidence.',{exact:true}));
+    await page.keyboard.press('Escape');
+    await visible(sources.getByRole('button',{name:'Retained review note',exact:true}));
+    assert.equal(await sources.getByText('No sources kept from discovery.',{exact:true}).count(),0);
+    await home.press('Enter');
+    await button('Open decision draft').click();
   }
 
   if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){
@@ -1282,6 +1319,20 @@ try{
     await page.waitForFunction(()=>document.activeElement?.textContent==='Approval history');
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
 
+    const coverageNav=page.getByRole('navigation',{name:'Workspace destinations'});
+    await coverageNav.getByRole('button',{name:'Product',exact:true}).click();
+    await visible(page.getByText('1 cited source passage verified for this approval.',{exact:true}));
+    const checkedCoverage=actions.findLast(item=>item.operation==='read_overview'&&item.value?.scope==='current-citation-coverage');
+    assert.deepEqual(checkedCoverage.answer.citation_coverage,{state:'verified',passages:1});
+    assert.equal(engine('read_overview',{scope:'current',request:'a'.repeat(32)}).citation_coverage,undefined);
+    await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
+    await button('Open decision draft').click();
+    await page.getByRole('heading',{name:'Review saved case',exact:true}).waitFor();
+    if(!await button('Review build expectations').isVisible()){
+      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:'Earlier invitations'});
+      await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
+      await button('Read case and citation').click();
+    }
     console.log('Ordinary browser approval: no journal before explicit approval, exact evidence/protection, lost reply reused one receipt, durable read.');
     await button('Review build expectations').click();
     const checks=page.getByRole('region',{name:'Build expectations',exact:true});
@@ -1327,8 +1378,11 @@ try{
     assert.equal(await observed.getByRole('heading',{level:5}).first().textContent(),'Mismatch');
     await mismatch.getByRole('button',{name:/Show build details for run/}).click();
     await visible(mismatch.getByText('Exact build digest',{exact:true}));
+    await visible(mismatch.getByText('Not reported',{exact:true}));
+    const reportTime=mismatch.getByText(/^.+ · Report recorded /).locator('time');
     const measuredMismatch=measured.runs.find(run=>run.checks.some(check=>check.status==='mismatch'));
     assert.ok(measuredMismatch);
+    assert.equal(await reportTime.getAttribute('datetime'),new Date(measuredMismatch.recorded_at).toISOString());
     for(const check of measuredMismatch.checks){
       for(const observation of check.observations){
         const label=typeof observation.value==='boolean'?(observation.value?'Persisted':'Did not persist'):String(observation.value);
@@ -1376,6 +1430,11 @@ try{
       await page.waitForFunction(()=>document.activeElement?.textContent==='Compare selected build');
       finish();
       await visible(inquiry.getByRole('heading',{name:'Selected comparison · not a confirmed replacement',exact:true}));
+      const provenance=inquiry.locator('dd').filter({hasText:/^Report recorded .+ UTC · Build time not reported$/});
+      assert.equal(await provenance.count(),2);
+      const stamps=await provenance.locator('time').evaluateAll(items=>items.map(item=>item.dateTime));
+      assert.equal(new Set(stamps).size,2,'each exact report has its own recorded timestamp');
+
     }
 
     await page.keyboard.press('Escape');
