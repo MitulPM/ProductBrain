@@ -809,9 +809,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return text_node("Include the exact source quotation",{"check box"})
         def brief_payload():
             return ui.field(window,"Prepared brief")
-        def prepare_artifact(audience,required):
+        def prepare_artifact(audience,required,*,approved_basis=False):
             ui.activate(process,window,keyboard,"Prepare brief")
-            heading=audience+" brief · unapproved draft"
+            heading=audience+(" brief · local artifact" if approved_basis else " brief · unapproved draft")
             def focused_heading():
                 node=text_node(heading,{"heading"})
                 if node is not None:
@@ -823,7 +823,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             field=ui.wait(process,brief_payload,"Exact prepared brief text is unavailable.")
             body=ui.value(field)
             if any(value not in body for value in (
-                    "Unapproved · context only","Protected outcomes have not been checked.",
+                    *(("Recorded approved intent · private QA context only","Fulfillment of protections") if approved_basis else
+                      ("Unapproved · context only","Protected outcomes have not been checked.")),
                     row["condition"],reference,*required)):
                 raise Failed("The ordinary private artifact lost exact context or a limitation.")
             return body
@@ -863,9 +864,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                   f"encoded_length={len(encoded)}; expected_length={len(exact_encoded)}; "
                   f"decoded_exact={isinstance(decoded,str) and decoded.encode('utf-8')==raw}",flush=True)
             raise Failed("The private QA artifact did not preserve exact quoted source bytes.")
+        local_approval="Local preview approved · not product approval or release"
+        ui.activate(process,window,keyboard,"Approve this local preview")
+        ui.wait(process,lambda:ui.has_status(window,local_approval),"QA local approval did not appear.")
         switch_audience(1) # QA → Investor
         public_reason="No separately reviewed public wording is available for this revision. Material caveats, protections and unknowns must be reviewed for this audience; private draft text and source citations cannot be used as public copy. Nothing has been prepared or authorized for this audience."
         expect_blocked_artifact(public_reason)
+        if ui.has_status(window,local_approval):
+            raise Failed("QA preview approval survived the audience change.")
         switch_audience(-2) # Investor → Design
         checkbox=ui.wait(process,quote_checkbox,"Design quotation choice did not return.")
         if ui.has(checkbox,api.STATE_CHECKED) or brief_payload() is not None:
@@ -1081,6 +1087,58 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Close Product Diff")
 
         ui.activate(process,window,keyboard,"Back to comparison")
+        audience_paths=artifact_paths+[approval_db]
+        audience_before=[path.read_bytes() for path in audience_paths]
+        ui.activate(process,window,keyboard,"Preview a brief")
+        switch_audience(4) # blank → QA
+        ui.activate(process,window,keyboard,"Load exact approved decision")
+        ui.wait(process,lambda:ui.button(window,"Load exact approved decision") is None,"Approved decision did not load.")
+        checkbox=ui.tab_to(process,window,keyboard,quote_checkbox,"Include the exact source quotation",required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:ui.has(quote_checkbox(),api.STATE_CHECKED),"QA quote not selected.")
+        bound_qa=prepare_artifact("QA",[visible,protection,row["outcome"],"Exclusion · none: Coverage: none","Open question · unknown: Coverage: unknown"],approved_basis=True)
+        if exact_encoded not in bound_qa:
+            raise Failed("Approved QA preview lost the exact CRLF quotation.")
+        ui.activate(process,window,keyboard,"Approve this local preview")
+        ui.wait(process,lambda:ui.has_status(window,local_approval),"Approved decision QA local approval did not appear.")
+        switch_audience(1)
+        if ui.has_status(window,local_approval) or brief_payload() is not None or quote_checkbox() is not None:
+            raise Failed("Unreviewed investor wording inherited a private artifact.")
+        literals=(("Investor title","Invitation policy review"),
+                  ("Investor outcome","Invitees may comment without adding a paid seat"),
+                  ("Investor condition","Guests with a newly issued invitation"),
+                  ("Investor protection0","Existing users on paid editing plans retain their editing access"),
+                  ("Investor exclusion","Owner identifies no exclusions for this selected decision; effects outside described cohort remain unverified"),
+                  ("Investor unknown","Unresolved questions have not been recorded; eligibility for earlier invitations remains unknown"))
+        for label,value in literals:
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value},required=True)
+        def mapping():
+            return text_node("All material wording preserves this exact decision",{"check box"})
+        ui.tab_to(process,window,keyboard,mapping,"All material wording preserves this exact decision",required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:ui.has(mapping(),api.STATE_CHECKED),"Material mapping not confirmed.")
+        ui.activate(process,window,keyboard,"Prepare brief")
+        ui.wait(process,lambda:text_node("Investor brief · local artifact",{"heading"}),"Investor local preview missing.")
+        public_text=ui.value(ui.wait(process,brief_payload,"Investor prepared brief inaccessible."))
+        for private in (reference,saved["draft"],saved["product"],saved["receipt"],row["id"],visible,*raw.decode("ascii").splitlines()):
+            if private and private in public_text:
+                raise Failed("Private identifiers or quoted bytes escaped into the investor projection.")
+        for literal in (*[value for _,value in literals],"Local inspection only. No release is authorized.",
+                        "other customer outcomes remain unknown","fulfillment of recorded protections remain unverified"):
+            if literal not in public_text:
+                raise Failed("Investor projection lost a material reviewed wording or mandatory caveat.")
+        if ui.has_status(window,local_approval) or ui.field(window,"Investor title") is not None:
+            raise Failed("Investor preview inherited approval or private mapping.")
+        ui.activate(process,window,keyboard,"Approve this local preview")
+        ui.wait(process,lambda:ui.has_status(window,local_approval),"Investor preview approval did not appear.")
+        switch_audience(-1)
+        if ui.has_status(window,local_approval) or brief_payload() is not None:
+            raise Failed("Investor approval or output survived return to QA.")
+        keyboard.key("Escape")
+        ui.wait(process,focused_brief_opener,"Investor role Escape did not restore opener.")
+        if audience_before!=[path.read_bytes() for path in audience_paths]:
+            raise Failed("Audience review changed the exact product approval or stored content.")
+        print("PRODUCTBRAIN_ORDINARY_INVESTOR_PREVIEW_BOUNDARY_PASS",flush=True)
         check_history()
         compare("The draft keeps the recorded condition and outcome wording.",1,row["outcome"])
         ui.activate(process,window,keyboard,"Product")

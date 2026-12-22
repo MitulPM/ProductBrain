@@ -1102,7 +1102,7 @@ for line in sys.stdin:
         assert.match(rendered,/There is no approved change/);
         assert.match(rendered,/Protected outcomes have not been checked/);
         assert.ok(rendered.includes(condition));
-        assert.equal(await section.getByRole('button').count(),2,'preview cannot save, run or send');
+        assert.equal(await section.getByRole('button').count(),3,'preview cannot save, run or send');
         assert.equal(await section.locator('a').count(),0);
         assert.ok(rendered.includes(original+' · Lines 2–2'));
         if (quote) {
@@ -1148,6 +1148,10 @@ for line in sys.stdin:
         assert.equal(actions.length,before);
         await doPreview('qa','QA brief · unapproved draft',true);
       }
+      const localApprove=section.getByRole('button',{name:'Approve this local preview',exact:true});
+      const localApproval=section.getByText('Local preview approved · not product approval or release',{exact:true});
+      await localApprove.click();
+      await localApproval.waitFor();
       const investorStart=actions.length;
       await role.selectOption('investor');
       assert.equal(await packet.count(),0,'switching to investor removes the previous private payload');
@@ -1162,7 +1166,9 @@ for line in sys.stdin:
       assert.ok(!publicSurface.includes(priorLine.trim()));
       assert.ok(!publicSurface.includes(condition));
       assert.equal(actions.length,investorStart,'unavailable public wording must not trigger another data read or write');
+      assert.equal(await localApproval.count(),0,'QA preview approval invalidated');
       await role.selectOption('qa');
+      assert.equal(await localApproval.count(),0,'investor approval invalidated');
       assert.equal(await inclusion.isChecked(),false,'returning to QA requires a new explicit quotation choice');
       assert.equal(await packet.count(),0,'previous QA payload must not resurrect');
       await doPreview('qa','QA brief · unapproved draft',true);
@@ -1455,6 +1461,66 @@ for line in sys.stdin:
     assert.equal(read.selection.basis.pins[0].reference,correction);
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     await button('Back to comparison').click();
+    const audienceFiles=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3'];
+    const beforeAudience=await Promise.all(audienceFiles.map(name=>readFile(join(workspace,name))));
+    await button('Preview a brief').click();
+    const artifact=page.getByRole('region',{name:'Preview a brief',exact:true});
+    const audience=artifact.getByRole('combobox',{name:'Audience',exact:true});
+    const localApproval=artifact.getByText('Local preview approved · not product approval or release',{exact:true});
+    const payload=artifact.getByRole('textbox',{name:'Prepared brief',exact:true});
+    await audience.selectOption('qa');
+    await artifact.getByRole('button',{name:'Load exact approved decision'}).click();
+    await artifact.getByRole('button',{name:'Load exact approved decision'}).waitFor({state:'hidden'});
+    await artifact.getByRole('checkbox',{name:'Include the exact source quotation'}).check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('heading',{name:'QA brief · local artifact'}));
+    const privateQA=await payload.inputValue();
+    assert.ok(privateQA.includes(result.answer.receipt));
+    assert.match(privateQA,/Existing paid editors keep access/);
+    assert.ok(privateQA.includes('Guest comments without a paid editor seat.'));
+    assert.match(privateQA,/Recorded approved intent · private QA context only/);
+    assert.match(privateQA,/Fulfillment of protections.*remain unverified/);
+    assert.match(privateQA,/Exclusion · none: Coverage: none/);
+    assert.match(privateQA,/Open question · unknown: Coverage: unknown/);
+    assert.ok(privateQA.includes(condition));
+    assert.equal(JSON.parse(privateQA.split('Source quotation (JSON string; line endings preserved): ').at(-1)),'Corrected rules\n'+changed);
+    await artifact.getByRole('button',{name:'Approve this local preview'}).click();await visible(localApproval);
+    await audience.selectOption('investor');
+    assert.equal(await localApproval.count(),0);
+    assert.equal(await payload.count(),0);
+    const literals={title:'Invitation policy review',outcome:'Invitees may comment without adding a paid seat',
+      condition:'Guests admitted under an earlier invitation',protection0:'Existing users on paid editing plans retain their editing access',
+      exclusion:'Owner identifies no exclusions for this selected decision; effects outside described cohort remain unverified',unknown:'Unresolved questions have not been recorded; other eligibility remains unknown'};
+    for(const [field,value] of Object.entries(literals)){
+      const input=artifact.getByRole('textbox',{name:'Investor '+field,exact:true});
+      assert.equal(await input.inputValue(),'');await input.fill(value);
+    }
+    const mapping=artifact.getByRole('checkbox',{name:'All material wording preserves this exact decision'});
+    assert.equal(await artifact.getByRole('button',{name:'Prepare brief'}).isDisabled(),true);
+    await mapping.check();
+    // The normalized identifier and verbatim private source may not be used.
+    const title=artifact.getByRole('textbox',{name:'Investor title',exact:true});
+    await title.fill(result.answer.receipt.toUpperCase());await mapping.check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('alert'));assert.equal(await payload.count(),0);
+    await title.fill(literals.title);await mapping.check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('heading',{name:'Investor brief · local artifact'}));
+    const investor=await payload.inputValue();
+    for(const value of Object.values(literals))assert.ok(investor.includes(value));
+    const publicMetadata=await artifact.textContent();
+    for(const value of [result.answer.receipt,saved.receipt,saved.product,saved.draft,correction,condition,'Existing paid editors keep access.'])
+      assert.ok(!investor.includes(value)&&!publicMetadata.includes(value));
+    assert.match(investor,/other customer outcomes remain unknown/);
+    assert.match(investor,/fulfillment of recorded protections remain unverified/);
+    assert.equal(await localApproval.count(),0);
+    assert.equal(await artifact.getByRole('textbox',{name:'Investor title'}).count(),0,'private mapping hidden from public output');
+    await artifact.getByRole('button',{name:'Approve this local preview'}).click();await visible(localApproval);
+    await audience.selectOption('qa');
+    assert.equal(await localApproval.count(),0);assert.equal(await payload.count(),0);
+    await audience.focus();await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Preview a brief');
+    assert.deepEqual(await Promise.all(audienceFiles.map(name=>readFile(join(workspace,name)))),beforeAudience);
     await button('Approval history').click();
     await visible(page.getByRole('heading',{name:'Approved baseline 1',exact:true}));
     await button('Show receipt for baseline 1').click();

@@ -443,8 +443,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         onClose={()=>{buildReturn.current=true;setBuildOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
-       artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,
-          saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote}}
+       artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
+          saved:preview.saved,locator:preview.locator,caption:preview.caption,quote:preview.quote,sourceId:preview.sourceId}}
           recheck={signal=>recheckReviewed(signal,'brief')} onClose={()=>{artifactReturn.current=true;setArtifactOpen(false);}} /> :
         <div className="saved-case-review__actions">
           {matched&&<button type="button" className="quiet" ref={proposalButton} disabled={previousPending}
