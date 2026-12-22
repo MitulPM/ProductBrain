@@ -9,7 +9,10 @@ export type DeclaredValue =
   | {kind:'none'}
   | {kind:'unknown'};
 type DraftValue = {kind:''|'recorded'|'none'|'unknown';text:string};
+export const conditionDimensions=['role','plan','region','enrollment','entitlement','timing'] as const;
+export type ConditionDimension=typeof conditionDimensions[number];
 export type OwnerBaselineForm = {
+  structuredConditions?:Partial<Record<ConditionDimension,string>>;
   protections:DraftValue; exclusions:DraftValue; questions:DraftValue;
   startDate:string;
   ends:''|'date'|'open'|'unknown'; endDate:string;
@@ -20,6 +23,7 @@ export const emptyBaselineForm:OwnerBaselineForm={
 };
 export type OwnerBaselinePreview = {
   basis:OwnerBaselineBasis;
+  structuredConditions?:Partial<Record<ConditionDimension,string>>;
   protections:DeclaredValue; exclusions:DeclaredValue; questions:DeclaredValue;
   effectiveFrom:string;
   effectiveUntil:{kind:'date';utc:string}|{kind:'open'}|{kind:'unknown'};
@@ -61,7 +65,12 @@ export function prepareOwnerBaseline(basis:OwnerBaselineBasis,form:OwnerBaseline
   if(!from)return fail('starts','Enter the UTC date and time this baseline starts to apply.');
   if(form.ends!=='unknown'&&form.ends!=='open'&&!until)return fail('ends','Choose an end date and time, no planned end, or unknown.');
   if(from&&until&&until<=from)return fail('ends','The date and time it stops applying must follow the start.');
-  return {ok:true,preview:{basis,protections,exclusions,questions,
+  const dimensions=Object.entries(form.structuredConditions??{});
+  if(dimensions.some(([key,value])=>!conditionDimensions.includes(key as ConditionDimension)||typeof value!=='string'||value!==value.trim()||value.length>256))
+    return fail('conditions','Enter exact scope labels, without leading or trailing spaces.');
+  const entered=dimensions.filter(([,value])=>value!=='');
+  const structuredConditions=entered.length?Object.fromEntries(entered):undefined;
+  return {ok:true,preview:{basis,protections,exclusions,questions,...(structuredConditions?{structuredConditions}:{}),
     effectiveFrom:from,
     effectiveUntil:until?{kind:'date',utc:until}:form.ends==='open'?{kind:'open'}:{kind:'unknown'},
   }};

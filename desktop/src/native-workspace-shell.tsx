@@ -6,6 +6,7 @@ import { listRetained, WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { ProductKeptContext } from './product-kept-context';
+import { LocalFeatureMembership } from './local-feature-membership';
 import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
@@ -62,6 +63,11 @@ function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
 function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
   const [exploring, setExploring] = useState(false);
   const [visited, setVisited] = useState(false);
+  const [features,setFeatures]=useState(false);
+  const featureOpener=useRef<HTMLButtonElement>(null);
+  const featureBack=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{if(features&&surface.visible)featureBack.current?.focus();},[features,surface.visible]);
+  const closeFeatures=()=>{setFeatures(false);requestAnimationFrame(()=>featureOpener.current?.focus());};
   const browseButton = useRef<HTMLButtonElement>(null);
   const returnBrowse = useRef(false);
   // The two views remain mounted. Wait until React has committed the visible
@@ -73,16 +79,20 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
     browseButton.current?.focus();
   }, [exploring, surface.visible]);
   return <>
-    <div hidden={exploring}>
-      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={<React.Fragment>
+    <div hidden={exploring||features}>
+      <ProductOverview visible={surface.visible&&!exploring&&!features} expectedProduct={surface.product.product} actions={<React.Fragment>
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
           returnBrowse.current = false;
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
         <ProductKeptContext key={surface.product.product} product={surface.product.product}
-          visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+          visible={surface.visible&&!exploring&&!features} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+        <button type="button" className="quiet pb-workspace__text-action" ref={featureOpener}
+          onClick={()=>setFeatures(true)}>Open product features</button>
       </React.Fragment>} />
     </div>
+    {features&&<div><button type="button" className="quiet" ref={featureBack} onClick={closeFeatures}>Return to Product overview</button>
+      <LocalFeatureMembership product={surface.product.product} visible={surface.visible}/></div>}
     {visited && <div hidden={!exploring}>
       <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
         returnBrowse.current = true;

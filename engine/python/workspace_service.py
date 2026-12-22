@@ -40,6 +40,7 @@ if __package__:
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
+    from .feature_owner import FeatureOwner, OPERATIONS as feature_operations
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .historical_memos import action as historical_memo_action
@@ -80,6 +81,7 @@ else:
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
+    from feature_owner import FeatureOwner, OPERATIONS as feature_operations
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from historical_memos import action as historical_memo_action
@@ -242,6 +244,7 @@ def run(stream=None, report=None):
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
 
                 check_reviews=CheckReviewOwner(approvals)
+                features=FeatureOwner(approvals)
 
                 def desktop_action(name, payload):
                     if name in {"record_historical_memo","read_historical_memos"}:
@@ -261,6 +264,8 @@ def run(stream=None, report=None):
                         return read_build_reports(check_reviews,payload)
                     if name in check_review_operations:
                         return check_reviews(name,payload)
+                    if name in feature_operations:
+                        return features(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
                     if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source", "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector"}:
