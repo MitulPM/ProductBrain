@@ -251,8 +251,30 @@ try{
       await page.setViewportSize({width,height:800});
       await browse.press('Enter');
       await page.waitForFunction(()=>document.activeElement===document.querySelector('.pb-product-explorer h2'));
-      await explorer.getByRole('button',{name:'Return to workspace',exact:true}).press('Enter');
-      await page.waitForFunction(()=>document.activeElement?.textContent==='Browse product items');
+      // Simulate a throttled renderer: return must not depend on a frame
+      // callback scheduled before React commits the visible overview.
+      await page.evaluate(()=>{
+        const original=window.requestAnimationFrame.bind(window);
+        const pending=[];
+        window.requestAnimationFrame=callback=>{pending.push(callback);return -pending.length;};
+        window.__resumeBrowseFrames=()=>{
+          window.requestAnimationFrame=original;
+          pending.forEach(callback=>original(callback));
+        };
+      });
+      try{
+        await explorer.getByRole('button',{name:'Return to workspace',exact:true}).press('Enter');
+        // Playwright waitForFunction normally polls in rAF: use ordinary
+        // interval polling while actual app paint callbacks are delayed.
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Browse product items',null,{polling:25});
+        await page.keyboard.press('Tab');
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Sources kept for this product',null,{polling:25});
+      }finally{
+        await page.evaluate(()=>window.__resumeBrowseFrames());
+      }
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Sources kept for this product');
+      await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Sources kept for this product','delayed frame must not steal focus from next keyboard action');
     }
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
   }
