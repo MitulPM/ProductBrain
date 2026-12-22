@@ -75,8 +75,14 @@ function ScopedConflict({comparison,readExact,fixture,context,beforePreview}:Pro
         onClick={()=>setScopeOpen(open=>!open)}>Recorded comparison scope</button>
       <section id={scopeId} role="region" aria-label="Exact recorded comparison scope" hidden={!scopeOpen}>
         <dl className="claim-conflict__dimensions">
-          <div><dt>Observed predicate</dt><dd>{context.predicate}</dd></div><div><dt>Customer cohort</dt><dd>{context.cohort.join(' · ')}</dd></div>
-          <div><dt>Window (UTC)</dt><dd>{context.start} – {context.end}</dd></div><div><dt>Measurement unit</dt><dd>{context.unit}</dd></div>
+          {[
+            ['Observed predicate',context.predicate],
+            ['Customer cohort',context.cohort.join(' · ')],
+            ['Window (UTC)',context.start+' – '+context.end],
+            ['Measurement unit',context.unit],
+          ].map(([label,value],index)=><div key={label} role="group" aria-labelledby={scopeId+'-label-'+index}>
+            <dt id={scopeId+'-label-'+index}>{label}</dt><dd>{value}</dd>
+          </div>)}
         </dl>
       </section>
     </div>}

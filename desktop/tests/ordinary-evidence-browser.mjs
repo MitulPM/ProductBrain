@@ -817,7 +817,14 @@ for line in sys.stdin:
     assert.equal(await scopeToggle.getAttribute('aria-expanded'),'true');
     assert.equal(await scopeToggle.evaluate(node=>node===document.activeElement),true);
     assert.deepEqual(await scopeRegion.locator('dl > div').evaluateAll(rows=>rows.map(r=>[r.querySelector('dt').textContent,r.querySelector('dd').textContent])),scopePairs);
-    for(const [label,value] of scopePairs){await visible(scopeRegion.getByText(label,{exact:true}));await visible(scopeRegion.getByText(value,{exact:true}));}
+    const scopeGroups=scopeRegion.getByRole('group');
+    assert.equal(await scopeGroups.count(),4,'four independent named qualifier rows must be exposed');
+    for(const [index,[label,value]] of scopePairs.entries()){
+      const row=scopeGroups.nth(index);
+      assert.equal(await row.getAttribute('aria-labelledby'),await row.locator('dt').getAttribute('id'));
+      await visible(scopeRegion.getByRole('group',{name:label,exact:true}));
+      await visible(row.getByText(label,{exact:true}));await visible(row.getByText(value,{exact:true}));
+    }
     assert.equal(await scopeRegion.getAttribute('id'),await scopeToggle.getAttribute('aria-controls'));
     assert.deepEqual((await originals.allTextContents()).sort(),texts.slice(2).sort());
     await page.keyboard.press('Space');assert.equal(await scopeToggle.getAttribute('aria-expanded'),'false');

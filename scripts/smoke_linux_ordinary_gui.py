@@ -7070,40 +7070,75 @@ def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
                             {"landmark","panel","section","region","grouping","article"} and ui.has(node,api.STATE_VISIBLE)):
                         matches.append(node)
                 return matches
-            qualifiers=("Observed predicate","comment-persisted","Customer cohort","pilot-guests","Window (UTC)",
-                        "2020-01-01T00:00:00Z – 2020-01-02T00:00:00Z","Measurement unit","boolean")
+            qualifiers=(("Observed predicate","comment-persisted"),("Customer cohort","pilot-guests"),
+                        ("Window (UTC)","2020-01-01T00:00:00Z – 2020-01-02T00:00:00Z"),("Measurement unit","boolean"))
+            # The owner-created record, not the DOM, establishes the expected scope.
+            for report in view.get("report_contexts",[]):
+                if (report.get("predicate")!=qualifiers[0][1] or report.get("cohort")!=[qualifiers[1][1]]
+                        or report.get("start")!="2020-01-01T00:00:00Z" or report.get("end")!="2020-01-02T00:00:00Z"
+                        or report.get("unit")!=qualifiers[3][1]):
+                    raise Failed("Owner-recorded comparison scope differs from the qualified scenario.")
+            if len(view.get("report_contexts",[]))!=2:
+                raise Failed("Owner-recorded comparison scope requires two reports.")
+            scope_diagnostic="scope region absent"
             def exact_qualifiers():
+                nonlocal scope_diagnostic
                 matches=scope_regions()
-                if len(matches)!=1:return None
+                if len(matches)!=1:
+                    scope_diagnostic=f"visible scope regions: {len(matches)}"
+                    return None
                 region=matches[0]
-                def values(node):
-                    words=[" ".join(ui.label(node).split())]
-                    try:words.append(" ".join(ui.value(node).split()))
-                    except Unsupported:pass
-                    return tuple(word for word in words if word)
-                all_words=" ".join(qualifiers)
-                if all_words in values(region):return region
-                leaves=[]
+                labels=tuple(label for label,_ in qualifiers)
+                rows=[]
                 for node in ui.nodes(region):
                     node.clearCache()
-                    if node.getChildCount()!=0 or not ui.has(node,api.STATE_VISIBLE):continue
-                    words=values(node)
-                    if words:leaves.append(words[-1])
-                # Different native trees may expose four term/definition pairs
-                # or eight visible leaves; the complete ordered text must match.
-                return region if " ".join(leaves)==all_words else None
+                    if (node.getRoleName() in {"grouping","panel","section","region","landmark","article"}
+                            and ui.label(node) in labels and ui.has(node,api.STATE_VISIBLE)):
+                        rows.append(node)
+                if tuple(ui.label(row) for row in rows)!=labels:
+                    scope_diagnostic=f"named rows: {len(rows)}; exact row order: false"
+                    return None
+                for index,(row,(label,value)) in enumerate(zip(rows,qualifiers,strict=True)):
+                    # WebKit can expose a row's exact rendered text directly
+                    # or expose its definition as a separate visible object.
+                    # The group's accessible name is only the static label;
+                    # independently read its content, never its name as value.
+                    try:row_text=" ".join(ui.value(row).split())
+                    except Unsupported:row_text=""
+                    if row_text in {value,label+" "+value}:continue
+                    # Each exact value must be inside its own unique named row;
+                    # no whole-region concatenation or substring.
+                    found=False
+                    for node in ui.nodes(row):
+                        node.clearCache()
+                        if node==row or not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==value:
+                            found=True;break
+                        try:
+                            if " ".join(ui.value(node).split())==value:
+                                found=True;break
+                        except Unsupported:pass
+                    if not found:
+                        scope_diagnostic=f"exact visible value absent in row {index+1}"
+                        return None
+                scope_diagnostic="complete"
+                return region
+            def wait_exact_qualifiers(message):
+                try:return ui.wait(process,exact_qualifiers,message)
+                except Failed as error:
+                    raise Failed(f"{error} ({scope_diagnostic})") from error
             if scope_regions():raise Failed("Recorded comparison scope exposed qualifiers before disclosure.")
             control=ui.tab_to(process,window,keyboard,disclosure,"Recorded comparison scope",required=True)
             ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Comparison scope opener did not receive exact keyboard focus.")
             keyboard.key("Return")
-            ui.wait(process,exact_qualifiers,"Recorded comparison scope omitted exact ordered visible qualifiers.")
+            wait_exact_qualifiers("Recorded comparison scope omitted exact ordered visible qualifiers.")
             ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Opening comparison scope lost exact keyboard focus.")
             ui.wait(process,pair,"Opening recorded scope changed the exact original pair.")
             keyboard.key("space")
             ui.wait(process,lambda:True if not scope_regions() and disclosure(focus=True)==control else None,
                     "Closing comparison scope did not hide qualifiers and preserve keyboard focus.")
             keyboard.key("Return")
-            ui.wait(process,exact_qualifiers,"Reopening comparison scope lost the exact ordered qualifiers.")
+            wait_exact_qualifiers("Reopening comparison scope lost the exact ordered qualifiers.")
             ui.wait(process,lambda:control if disclosure(focus=True)==control else None,"Reopening comparison scope lost exact keyboard focus.")
             ui.activate(process,window,keyboard,"Preview investigation")
             ui.wait(process,lambda:text("Two exact originals · No agent launched or billed · No policy changed"),"Unsent-only boundary unavailable.")
