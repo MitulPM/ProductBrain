@@ -2111,6 +2111,29 @@ class LegacyPicker(ManagedWindow):
             raise Failed("The exact legacy picker identity changed; no input sent.")
 
 
+
+def accept_legacy_location(native, exact_target, returned, wait):
+    """GTK can consume the first Return to finish inline path completion.
+
+    Give the dialog a bounded opportunity to close normally. If it remains,
+    a second Return is allowed *only* on the same exact focused entry and
+    same disposable immutable file; an unexpected window or field never
+    receives a second keystroke. The caller still requires exact return.
+    """
+    if not exact_target():
+        raise Failed("Native legacy picker selection changed before acceptance.")
+    native.key("Return")
+    try:
+        wait(returned, "Native backup picker has not yet closed.", seconds=3)
+    except Failed:
+        # A completed transition racing the timeout needs no more input.
+        if returned() is not None:
+            return
+        if not exact_target():
+            raise Failed("Native legacy picker did not retain the exact focused selection; no retry sent.")
+        native.key("Return")
+
+
 def qualify_legacy_picker(api,bus_error,binary,cwd):
     """Fresh ordinary settings, exact old-schema copy, no current authority."""
     from tempfile import TemporaryDirectory
@@ -2227,9 +2250,12 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     native.check()
                     ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
                             "Exact backup path not observed in focused location.")
-                    if not owns_field() or ui.value(field)!=str(selected) or not exact_archive():
-                        raise Failed("Native legacy picker selection changed before acceptance.")
-                    native.key("Return")
+                    def returned():
+                        return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
+                    def exact_target():
+                        return owns_field() and ui.value(field)==str(selected) and exact_archive()
+                    accept_legacy_location(native,exact_target,returned,
+                            lambda predicate,reason,**kwargs:ui.wait(process,predicate,reason,**kwargs))
                 # Keep the return gate exact: never activate the previous
                 # window to manufacture focus restoration. A failed phase
                 # reports only fixed labels and same-session booleans.
