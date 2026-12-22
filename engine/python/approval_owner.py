@@ -138,10 +138,13 @@ class ApprovalOwner:
                 type(version) is not int or not 0<version<2**53):
             return unavailable
         # A record of a past choice, not authorization or current proof. No
-        # draft, source bytes, revision tokens or private metadata escape.
+        # draft or source bytes escape. Only the owner-approved exact citation
+        # locators and passage digests allow later read-only inspection.
         return {"state":"historical_decision","product":product,"case_id":case_id,"receipt":receipt,"version":version,
                 "conditions":meta["conditions"],"outcome":meta["outcome"],"protections":meta["protections"],
-                "exclusions":meta["exclusions"],"questions":meta["questions"]}
+                "exclusions":meta["exclusions"],"questions":meta["questions"],
+                "citations":[{k:pin[k] for k in ("reference","source_id","start_line","end_line","digest")}
+                             for pin in basis["pins"]]}
 
     def correction_context(self, product, case_id, draft, utc):
         """Owner-local context for one exact correction; never a current approval."""

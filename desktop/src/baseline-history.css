@@ -22,3 +22,5 @@
   border: 1px solid var(--rule);
   overflow-wrap: anywhere;
 }
+
+.historical-citation__quote {white-space:pre-wrap;overflow-wrap:anywhere;max-block-size:16rem;overflow:auto;}

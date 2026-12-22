@@ -1726,6 +1726,44 @@ for line in sys.stdin:
     await visible(archived.getByText('Guest comments without a paid editor seat.',{exact:true}));
     await visible(archived.getByText('Existing paid editors keep access.',{exact:true}));
     assert.equal(await archived.getByText('Guests can comment and react without a paid editor seat.',{exact:true}).count(),0);
+    const citationOpener=button('Inspect original citation 1 for baseline 1');
+    await visible(citationOpener);
+    const beforeHistoricalCitation=await Promise.all([...stateFiles,join(workspace,'evidence-v1.sqlite3')].map(path=>readFile(path)));
+    await citationOpener.press('Enter');
+    const historicalCitation=page.getByRole('region',{name:'Recorded evidence for baseline 1',exact:true});
+    await visible(historicalCitation);
+    await visible(historicalCitation.getByText(result.value.locators[0].reference,{exact:true}));
+    const exactHistorical=historicalCitation.getByLabel('Original cited text',{exact:true});
+    await visible(exactHistorical);
+    assert.equal(await exactHistorical.textContent(),'Corrected rules\n'+changed);
+    assert.deepEqual(await Promise.all([...stateFiles,join(workspace,'evidence-v1.sqlite3')].map(path=>readFile(path))),beforeHistoricalCitation);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Inspect original citation 1 for baseline 1');
+    assert.equal(await historicalCitation.count(),0);
+    // A valid-shaped but wrong receipt digest must withhold even readable
+    // original bytes. This injects a reply fault only; the real owner/SQLite
+    // still supplies the authoritative historical record and evidence.
+    await button('Hide decision for baseline 1').press('Enter');
+    historyReplyOverride=(input,answer)=>({...answer,citations:answer.citations.map(pin=>({...pin,
+      digest:pin.digest==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64)}))});
+    await button('Read decision for baseline 1').press('Enter');
+    await visible(citationOpener);
+    const beforeMismatch=actions.length;
+    await citationOpener.press('Enter');
+    await visible(historicalCitation.getByRole('status').filter({hasText:'The original cited bytes could not be verified. No replacement was opened.'}));
+    assert.equal(await exactHistorical.count(),0);
+    const mismatchReads=actions.slice(beforeMismatch).filter(row=>row.operation==='read_evidence');
+    assert.equal(mismatchReads.length,1);
+    assert.equal(mismatchReads[0].value.reference,result.value.locators[0].reference);
+    assert.deepEqual(await Promise.all([...stateFiles,join(workspace,'evidence-v1.sqlite3')].map(path=>readFile(path))),beforeHistoricalCitation);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Inspect original citation 1 for baseline 1');
+    await button('Hide decision for baseline 1').press('Enter');
+    historyReplyOverride=undefined;
+    await button('Read decision for baseline 1').press('Enter');
+    await visible(citationOpener);
+    console.log('Ordinary history citation: exact approved revision despite linked correction, wrong digest withheld, read-only, Escape restores citation opener.');
+
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
     if(historicalPair){

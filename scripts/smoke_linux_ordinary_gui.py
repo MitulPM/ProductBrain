@@ -1769,6 +1769,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         previous=send("read_historical_decision",{**scope,"receipt":visible})
         if previous.get("state")!="historical_decision" or previous.get("outcome")!=row["outcome"]:
             raise Failed("The original recorded decision was unavailable before a separate approval.")
+        # The historical locator must match the earlier authoritative receipt,
+        # not just today's current source or a renderer-supplied reference.
+        old_claim=data["basis"]["pins"][0]
+        expected_pin={key:old_claim[key] for key in ("reference","source_id","start_line","end_line","digest")}
+        if (previous.get("citations")!=[expected_pin] or expected_pin["reference"]==reference
+                or expected_pin["digest"]!=sha256(raw).hexdigest()
+                or expected_pin["start_line"] is not None or expected_pin["end_line"] is not None):
+            raise Failed("The historical citation did not match the earlier approved exact pin.")
+        locator={k:expected_pin[k] for k in ("reference","start_line","end_line")}
+        old_source=send("read_evidence",{**locator,"include_prior":True})
+        if (old_source.get("state")!="passage"
+                or old_source["passage"].get("source_id")!=expected_pin["source_id"]
+                or old_source["passage"].get("reference")!=expected_pin["reference"]
+                or old_source["passage"].get("bytes")!=b64encode(raw).decode("ascii")):
+            raise Failed("Cold owner could not read the original exact historical source.")
+        try:
+            send("read_historical_decision",{**scope,"receipt":visible},authenticated=False)
+        except (LocalPeerError,ConnectionError):
+            pass
+        else:
+            raise Failed("Unauthenticated owner IPC returned a historical citation.")
         prepared=send("prepare_baseline",second_request)
         if prepared.get("state")!="review_required" or not prepared.get("review_digest"):
             raise Failed("The separate history candidate could not be reviewed.")
@@ -1832,6 +1853,33 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,matching,f"Archived baseline {version} did not show its exact outcome and protection.")
         exact_archived_text(1,row["outcome"],protection)
         exact_archived_text(2,next_case["outcome"],second_protection)
+        # Inspect the original approved source, not the linked replacement.
+        cite_label="Inspect original citation 1 for baseline 1"
+        if text_node("Recorded evidence for baseline 1",{"heading"}) is not None:
+            raise Failed("The historical source was shown before explicit disclosure.")
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,cite_label,enabled=True),cite_label,required=True)
+        keyboard.key("Return")
+        def focused_historical_citation():
+            node=text_node("Recorded evidence for baseline 1",{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_historical_citation,"The historical citation did not focus its exact heading.")
+        check_correction_text("Original citation reference",expected_pin["reference"].encode("ascii"))
+        check_correction_text("Original cited text",raw)
+        keyboard.key("Escape")
+        def cite_focus_return():
+            node=ui.button(window,cite_label,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,cite_focus_return,"Escape did not restore the original historical citation opener.")
+        exact_archived_text(1,row["outcome"],protection)
+        exact_archived_text(2,next_case["outcome"],second_protection)
         keyboard.key("Escape")
         def historical_focus_return():
             node=pair_opener()
@@ -1854,6 +1902,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
