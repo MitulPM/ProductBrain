@@ -142,3 +142,42 @@ class NativePickerGuards(TestCase):
                             picker.accept_root(location,target,bounds)
                     clicks=[c.args for c in x.call_args_list if c.args[0]=="click"]
                     self.assertEqual(clicks,[("click","1")] if accepted else [])
+
+
+    def test_folder_row_requires_exact_parent_and_selection(self):
+        from smoke_linux_ordinary_gui import gtk_discovery_folder_row
+        api=SimpleNamespace(STATE_VISIBLE=1,STATE_SHOWING=2,STATE_SELECTED=3)
+        def node(label,role,states=(1,2)):
+            return SimpleNamespace(label=label,getRoleName=lambda:role,
+                                   clearCache=lambda:None,states=states)
+        crumb=node("Owned parent","toggle button")
+        folder=node("Selected notes","table cell")
+        chosen=node("Selected notes","table cell",(1,2,3))
+        ui=SimpleNamespace(api=api,nodes=lambda d:d,label=lambda n:n.label,
+                           has=lambda n,state:state in n.states)
+        locate=gtk_discovery_folder_row
+        self.assertIs(locate(ui,[crumb,folder],"Owned parent","Selected notes"),folder)
+        self.assertIsNone(locate(ui,[crumb,folder],"Owned parent","Selected notes",selected=True))
+        self.assertIs(locate(ui,[crumb,chosen],"Owned parent","Selected notes",selected=True),chosen)
+        self.assertIsNone(locate(ui,[folder],"Owned parent","Selected notes"))
+        self.assertIsNone(locate(ui,[crumb,folder,chosen],"Owned parent","Selected notes"))
+        self.assertIsNone(locate(ui,[crumb,node("Selected notes","label")],"Owned parent","Selected notes"))
+
+    def test_guarded_selection_click_refuses_changed_proof(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp).resolve()/"Owned folder"
+            path.mkdir()
+            process=SimpleNamespace(pid=30,poll=lambda:None)
+            button=object()
+            def seat(*args):
+                return {"getwindowpid":"30","getwindowname":PICKER_TITLE,
+                        "getactivewindow":"9","getwindowgeometry":"WINDOW=9\nX=10\nY=20\nWIDTH=200\nHEIGHT=100",
+                        "mousemove":"","getmouselocation":"X=40\nY=45","click":""}[args[0]]
+            with mock.patch("smoke_linux_ordinary_gui.x11",side_effect=seat) as x:
+                picker=DiscoveryPicker(process,"9",path)
+                self.assertTrue(picker.parent_matches(str(path.parent)+"/"))
+                self.assertFalse(picker.parent_matches(str(path)))
+                with self.assertRaises(Failed):
+                    picker.click_verified(lambda:button,mock.Mock(side_effect=[True,True,False]),
+                                          lambda n:(20,30,40,30))
+                self.assertFalse(any(c.args[0]=="click" for c in x.call_args_list))

@@ -1,8 +1,8 @@
 /** Ordinary production bundle paired with real local SQLite engine actions. No Tauri, AF_UNIX or provider. */
 import assert from 'node:assert/strict';
-import {spawn, spawnSync} from 'node:child_process';
-import {mkdtemp, readFile, rm, mkdir, rename, writeFile, readdir} from 'node:fs/promises';
+import {spawnSync,spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
+import {mkdtemp, readFile, readdir, rm, mkdir, writeFile, rename} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve, join, extname, sep} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -112,9 +112,20 @@ function engine(operation,value) {
   return JSON.parse(child.stdout);
 }
 
+let browser;
+const legacyInspection=process.argv.includes('--legacy-archive-inspection');
+const archivePath=join(temp,'selected-backup.sqlite3');
+let archiveWorker,cancelArchive=false;
+const archivePending=[];
+function archiveCall(operation,value){
+  return new Promise((resolve,reject)=>{
+    archivePending.push({resolve,reject});
+    archiveWorker.stdin.write(JSON.stringify({operation,value})+'\n');
+  });
+}
 const discoveryRecovery=process.argv.includes('--discovery-reselect');
 const selectedFolder=join(temp,'Reviewed notes'), movedFolder=join(temp,'Moved notes');
-let browser, discoveryWorker, holdStage, cancelPicker=false;
+let discoveryWorker, holdStage, cancelPicker=false;
 const discoveryPending=[];
 function discovery(operation,value) {
   return new Promise((resolve,reject)=>{
@@ -131,6 +142,27 @@ function stagedFiles() {
 }
 try{
   await mkdir(workspace,{mode:0o700});
+  if(legacyInspection){
+    archiveWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
+import json, sys, shutil, os
+sys.path.insert(0, 'tests')
+from test_legacy_archive import LegacyArchiveTests
+from engine.python.legacy_archive_owner import LegacyArchiveOwner
+fixture = LegacyArchiveTests()
+fixture.setUp()
+try:
+    shutil.copyfile(fixture.file, sys.argv[1])
+    os.chmod(sys.argv[1], 0o600)
+finally:
+    fixture.doCleanups()
+owner=LegacyArchiveOwner()
+for line in sys.stdin:
+    request=json.loads(line)
+    print(json.dumps(owner(request['operation'],request['value'])))
+`,archivePath],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+    archiveWorker.on('exit',()=>{for(const request of archivePending.splice(0))request.reject(Error('Disposable legacy owner exited'));});
+    createInterface({input:archiveWorker.stdout}).on('line',line=>archivePending.shift()?.resolve(JSON.parse(line)));
+  }
   if(discoveryRecovery){
     await mkdir(selectedFolder,{mode:0o700});
     for(let i=1;i<=4;i++)await writeFile(join(selectedFolder,`Note ${i}.md`),`Exact reviewed text ${i}\n`);
@@ -164,6 +196,17 @@ for line in sys.stdin:
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
     if(command==='first_launch_rendered') return;
+    if(legacyInspection&&command==='choose_legacy_archive'){
+      assert.ok(!args||Object.keys(args).length===0,'renderer must not supply a path');
+      const selection=cancelArchive?null:{path:archivePath};
+      cancelArchive=false;
+      return archiveCall('select_legacy_archive',selection);
+    }
+    if(legacyInspection&&command==='edit_draft'&&['read_legacy_archive_record','close_legacy_archive'].includes(args?.operation)){
+      assert.ok(!Object.hasOwn(args.value,'path'),'record operations must not allow a path');
+      return archiveCall(args.operation,args.value);
+    }
+
     if(discoveryRecovery&&command==='choose_discovery_folder'){
       if(cancelPicker){cancelPicker=false;return {state:'cancelled'};}
       return discovery('discover_preview',{path:selectedFolder});
@@ -1863,6 +1906,53 @@ for line in sys.stdin:
     }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
+  if(legacyInspection){
+    const before=engine('read_draft',null).record,archiveBytes=await readFile(archivePath);
+    const priorStores=await readdir(workspace);
+    const priorApproval=priorStores.includes('local-approvals-v1.sqlite3')?await readFile(join(workspace,'local-approvals-v1.sqlite3')):null;
+    await button('Settings').press('Enter');
+    await visible(page.getByRole('heading',{name:'Workspace settings'}));
+    const choose=button('Inspect an older backup');
+    await choose.press('Enter');
+    const heading=page.getByRole('heading',{name:'Historical backup · v0.0.1',exact:true});
+    await visible(heading);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Historical backup · v0.0.1');
+    await button('Sources (1)').press('Enter');
+    const quote=page.getByLabel('Original archived source text',{exact:true});
+    await visible(quote);
+    assert.equal(await quote.textContent(),'Exact legacy source.\r\nλ\r\n');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Source 1 of 1');
+    await page.getByText('Exact historical citation',{exact:true}).press('Enter');
+    assert.match(await page.locator('.pb-legacy-archive section code').textContent(),/^[a-f0-9]{64}#text$/);
+    await button('Receipts (1)').press('Enter');
+    const receipt=page.getByLabel('Original archived receipt',{exact:true});
+    await visible(receipt);
+    assert.equal(await receipt.textContent(),'{"historical": true}');
+    await visible(page.getByText('Historical proposal receipt · not a current approval',{exact:true}));
+    await page.setViewportSize({width:320,height:640});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
+    await button('Close backup').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Inspect an older backup');
+    assert.equal(await receipt.count(),0);
+    cancelArchive=true;
+    await choose.press('Enter');
+    await visible(page.getByText('No backup selected.',{exact:true}));
+    await choose.press('Enter');
+    await visible(heading);
+    const replacement=archivePath+'.new';
+    await writeFile(replacement,archiveBytes,{mode:0o600});
+    await rename(replacement,archivePath);
+    await button('Sources (1)').press('Enter');
+    await visible(page.getByText('This record could not be read. The backup may have changed or the selection may have expired. Inspect the copy again.',{exact:true}));
+    assert.equal(await quote.count(),0);
+    await button('Close backup').press('Enter');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(engine('read_draft',null).record,before);
+    assert.deepEqual(await readFile(archivePath),archiveBytes);
+    assert.deepEqual(await readdir(workspace),priorStores);
+    if(priorApproval)assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),priorApproval);
+    console.log('Ordinary Settings archive inspection: exact historical source and receipt, separate authority, stale selection refused, cancellation and keyboard return, 320px, no writes.');
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
   console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
@@ -1872,6 +1962,7 @@ for line in sys.stdin:
       unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
+  archiveWorker?.stdin.end();
   discoveryWorker?.stdin.end();
   await browser?.close();
   await rm(temp,{recursive:true,force:true});

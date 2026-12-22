@@ -2096,6 +2096,208 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS",flush=True)
 
 
+LEGACY_PICKER_TITLE = "Choose a sealed ProductBrain backup"
+
+
+class LegacyPicker(ManagedWindow):
+    def __init__(self, process, window_id):
+        self.process, self.id = process, window_id
+        self.check()
+
+    def check(self, *, active=True):
+        if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
+                or x11("getwindowname",self.id)!=LEGACY_PICKER_TITLE
+                or (active and x11("getactivewindow")!=self.id)):
+            raise Failed("The exact legacy picker identity changed; no input sent.")
+
+
+def qualify_legacy_picker(api,bus_error,binary,cwd):
+    """Fresh ordinary settings, exact old-schema copy, no current authority."""
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from contextlib import closing
+    import stat, json, sqlite3
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"])
+    runtime=Path(os.environ["XDG_RUNTIME_DIR"])
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or runtime!=cwd/"run"
+            or (profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Legacy picker requires an isolated ordinary hosted profile.")
+    for directory in (cwd,profile,runtime):
+        if (directory.resolve(strict=True)!=directory or directory.stat().st_uid!=os.geteuid()
+                or not stat.S_ISDIR(directory.stat().st_mode)):
+            raise Failed("Legacy picker profile must be an owned non-symlink directory.")
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    if os.path.lexists(workspace):
+        raise Failed("Legacy picker requires a previously unused profile.")
+    root=Path(__file__).resolve().parents[1]
+    sys.path.insert(0,str(root))
+    sys.path.insert(0,str(root/"tests"))
+    from test_legacy_archive import SCHEMA
+    from engine.python.legacy_archive import _MIGRATION, inspect_backup
+    ui=Desktop(api,bus_error)
+    text="Historical guest policy retains paid editors."
+    receipt='{"historical": true}'
+    payload=json.dumps({"id":"historical-source","text":text},sort_keys=True)
+    version=sha256(payload.encode()).hexdigest()
+    with TemporaryDirectory(prefix="pb-legacy-picker-",dir=cwd) as folder:
+        fixture=Path(folder).resolve(strict=True)
+        selected=fixture/"Sealed v1 archive.sqlite3"
+        with closing(sqlite3.connect(selected)) as db,db:
+            db.executescript(SCHEMA)
+            db.execute("INSERT INTO schema_migrations VALUES (1,?,?)",("2026-01-02",_MIGRATION[0]))
+            db.execute("INSERT INTO versions VALUES (?,?,?,?)",(version,"historical-source","2026-01-02",payload))
+            db.execute("INSERT INTO graph_proposal_jobs VALUES (?,?,?)",("historical-proposal","a"*64,receipt))
+        selected.chmod(0o600)
+        raw=selected.read_bytes()
+        assert inspect_backup(selected)["sources"][0]["text"]==text
+        def stores():
+            return {p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
+        # First persist ordinary draft, then capture cold store bytes. The
+        # current approval store must stay absent throughout this path.
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            for label,value in FIELDS.items():
+                ui.fill(process,window,keyboard,label,value)
+            ui.activate(process,window,keyboard,"Save draft")
+            ui.wait(process,lambda:ui.button(window,"Review saved case",enabled=True),"Ordinary draft did not save.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Quit before legacy inspection failed.")
+        before=stores()
+        if "drafts-v1.sqlite3" not in before or "local-approvals-v1.sqlite3" in before:
+            raise Failed("Unexpected pre-inspection workspace store state.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Settings")
+            ui.wait(process,lambda:ui.find(ui.document(window),"Workspace settings",{"heading"}),"Settings did not open.")
+            def focused(label,roles):
+                doc=ui.document(window)
+                node=ui.find(doc,label,roles) if doc else None
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            def dialog():
+                apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                matches=[n for app in apps for n in ui.nodes(app) if ui.label(n)==LEGACY_PICKER_TITLE
+                         and n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+                return matches[0] if len(matches)==1 else None
+            def picker():
+                try:
+                    active=x11("getactivewindow")
+                    if (active!=keyboard.id and re.fullmatch(r"[1-9][0-9]*",active)
+                            and x11("getwindowpid",active)==str(process.pid)
+                            and x11("getwindowname",active)==LEGACY_PICKER_TITLE and dialog() is not None):
+                        return LegacyPicker(process,active)
+                except Unsupported:
+                    return None
+                return None
+            def location():
+                return gtk_location_field(ui,dialog())
+            def pick(trigger,cancel=False):
+                ui.activate(process,window,keyboard,trigger)
+                native=ui.wait(process,picker,"No exact same-PID native legacy picker.",unsupported=True)
+                if cancel:
+                    native.key("Escape")
+                else:
+                    info=selected.lstat()
+                    identity=(info.st_dev,info.st_ino,info.st_uid)
+                    def exact_archive():
+                        current=selected.lstat()
+                        return (selected.resolve(strict=True)==selected and selected.parent==fixture
+                                and (current.st_dev,current.st_ino,current.st_uid)==identity
+                                and current.st_uid==os.geteuid() and stat.S_ISREG(current.st_mode)
+                                and selected.read_bytes()==raw)
+                    if not exact_archive():
+                        raise Failed("Not the exact disposable archive path.")
+                    if location() is None:
+                        native.key("ctrl+l")
+                    field=ui.wait(process,location,"No unique visible focused Location entry.",unsupported=True)
+                    def owns_field():
+                        native.check()
+                        return location()==field
+                    if not owns_field():
+                        raise Failed("Native legacy picker lost exact Location field.")
+                    native.key("ctrl+a")
+                    if not owns_field():
+                        raise Failed("Native legacy picker lost exact Location field.")
+                    x11("type","--clearmodifiers","--delay","18","--",str(selected))
+                    native.check()
+                    ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
+                            "Exact backup path not observed in focused location.")
+                    if not owns_field() or ui.value(field)!=str(selected) or not exact_archive():
+                        raise Failed("Native legacy picker selection changed before acceptance.")
+                    native.key("Return")
+                # Keep the return gate exact: never activate the previous
+                # window to manufacture focus restoration. A failed phase
+                # reports only fixed labels and same-session booleans.
+                phase = "cancel" if cancel else "accept"
+                try:
+                    ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
+                            f"Native legacy picker {phase} did not restore original app window.")
+                except Failed:
+                    try:
+                        active = x11("getactivewindow")
+                        print("Legacy picker return diagnostic:"
+                              f" phase={phase} dialog_visible={dialog() is not None}"
+                              f" picker_active={active==native.id} app_active={active==keyboard.id}",flush=True)
+                    except Unsupported:
+                        pass
+                    raise
+                keyboard.check()
+            choose="Inspect an older backup"
+            archive="Historical backup · v0.0.1"
+            def visible_content(label,expected):
+                doc=ui.document(window)
+                if doc is None: return None
+                for node in ui.nodes(doc):
+                    if ui.label(node)!=label or not ui.has(node,api.STATE_VISIBLE): continue
+                    for child in (node,*ui.nodes(node)):
+                        try:
+                            if ui.value(child)==expected or ui.label(child)==expected:return child
+                        except Unsupported:
+                            if ui.label(child)==expected:return child
+                return None
+            def summary():
+                return ui.find(ui.document(window),archive,{"heading"})
+            pick(choose,cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"No backup selected."),"Cancel did not clear selection.")
+            ui.wait(process,lambda:focused(choose,{"push button"}),"Cancel did not restore keyboard focus.")
+            pick(choose)
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Historical heading did not receive keyboard focus.")
+            ui.activate(process,window,keyboard,"Sources (1)")
+            ui.wait(process,lambda:focused("Source 1 of 1",{"heading"}),"Source heading did not receive keyboard focus.")
+            ui.wait(process,lambda:visible_content("Original archived source text",text),"Exact archived source was not displayed.")
+            ui.activate(process,window,keyboard,"Receipts (1)")
+            ui.wait(process,lambda:focused("Receipt 1 of 1",{"heading"}),"Receipt heading did not receive keyboard focus.")
+            ui.wait(process,lambda:visible_content("Original archived receipt",receipt),"Exact archived receipt was not displayed.")
+            ui.wait(process,lambda:ui.has_status(window,"Historical proposal receipt · not a current approval"),
+                    "Historical receipt was not distinguished from current approval.")
+            # Replace the selected file with identical bytes but a new inode.
+            replacement=fixture/"replacement"
+            replacement.write_bytes(raw);replacement.chmod(0o600);replacement.replace(selected)
+            ui.activate(process,window,keyboard,"Sources (1)")
+            ui.wait(process,lambda:ui.has_status(window,"This record could not be read. The backup may have changed or the selection may have expired. Inspect the copy again."),
+                    "Replaced selected archive did not invalidate its token.")
+            if visible_content("Original archived source text",text) is not None:
+                raise Failed("Replaced archive retained stale content.")
+            pick("Inspect another backup",cancel=True)
+            ui.wait(process,lambda:focused(choose,{"push button"}),"Replacement cancel did not restore exact launcher.")
+            if summary() is not None: raise Failed("Cancel retained the prior archive.")
+            pick(choose)
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Fresh selection did not reopen historical heading.")
+            ui.activate(process,window,keyboard,"Close backup")
+            ui.wait(process,lambda:focused(choose,{"push button"}),"Close did not restore keyboard focus.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Ordinary Quit after legacy inspection failed.")
+        if selected.read_bytes()!=raw or list(fixture.iterdir())!=[selected] or stores()!=before:
+            raise Failed("Legacy inspection wrote archive bytes, sidecars or current durable stores.")
+    print("PRODUCTBRAIN_ORDINARY_LEGACY_ARCHIVE_PICKER_PASS",flush=True)
+
+
 PICKER_TITLE = "Choose a folder with product notes"
 
 
@@ -2115,6 +2317,30 @@ def gtk_discovery_accept_button(ui, dialog):
     return hits[0] if len(hits)==1 else None
 
 
+def gtk_discovery_folder_row(ui, dialog, parent_name, folder_name, *, selected=False):
+    """Verify the exact disposable parent breadcrumb and unique folder cell."""
+    if dialog is None:
+        return None
+    api=ui.api
+    crumbs=[]
+    rows=[]
+    for node in ui.nodes(dialog):
+        role=node.getRoleName()
+        label=ui.label(node)
+        if role not in {"push button","toggle button","table cell","table row"}:
+            continue
+        node.clearCache()
+        if not all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING)):
+            continue
+        if role in {"push button","toggle button"} and label==parent_name:
+            crumbs.append(node)
+        if role in {"table cell","table row"} and label==folder_name:
+            rows.append(node)
+    if len(crumbs)!=1 or len(rows)!=1:
+        return None
+    return rows[0] if not selected or ui.has(rows[0],api.STATE_SELECTED) else None
+
+
 class DiscoveryPicker(ManagedWindow):
     """Separate X11 identity for one known in-process GTK native picker."""
     def __init__(self, process, window_id, root):
@@ -2123,6 +2349,7 @@ class DiscoveryPicker(ManagedWindow):
         self.root=root
         self.check()
         self.root_identity=self.directory_identity()
+        self.parent_identity=self.directory_identity(self.root.parent)
 
     def check(self, *, active=True):
         if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
@@ -2130,12 +2357,13 @@ class DiscoveryPicker(ManagedWindow):
                 or (active and x11("getactivewindow")!=self.id)):
             raise Failed("The exact native picker lost its verified X11 identity; no key was sent.")
 
-    def directory_identity(self):
+    def directory_identity(self, path=None):
         import stat
+        path=self.root if path is None else path
         try:
-            info=self.root.lstat()
+            info=path.lstat()
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid()
-                    or self.root.resolve(strict=True)!=self.root):
+                    or path.resolve(strict=True)!=path):
                 raise Failed("The disposable folder is not an owned non-symlink directory.")
             return (info.st_dev,info.st_ino,info.st_uid)
         except OSError as error:
@@ -2148,6 +2376,41 @@ class DiscoveryPicker(ManagedWindow):
             return False
         self.check()
         return self.directory_identity()==self.root_identity
+
+    def parent_matches(self, observed):
+        self.check()
+        return (observed in (str(self.root.parent),str(self.root.parent)+os.sep)
+                and self.directory_identity(self.root.parent)==self.parent_identity
+                and self.directory_identity()==self.root_identity)
+
+    def click_verified(self, locate, guard, bounds):
+        """A bounded single pointer action; exact controller/selection proof is repeated."""
+        self.check()
+        target=locate()
+        if target is None or not guard():
+            raise Failed("Verified chooser target unavailable; no click sent.")
+        def point():
+            self.check()
+            if locate()!=target or not guard():
+                raise Failed("Verified chooser target changed; no click sent.")
+            x,y,w,h=bounds(target)
+            geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
+            try:
+                gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+            except (KeyError,ValueError) as error:
+                raise Failed("Native chooser geometry unavailable; no click sent.") from error
+            if (geometry.get("WINDOW")!=self.id or w<=0 or h<=0 or gw<=0 or gh<=0
+                    or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
+                raise Failed("Verified chooser target outside window; no click sent.")
+            return (x+w//2,y+h//2)
+        px,py=point()
+        self.check()
+        x11("mousemove",str(px),str(py))
+        pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
+        if point()!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+            raise Failed("Verified chooser target or pointer moved; no click sent.")
+        self.check()
+        x11("click","1")
 
     def accept_root(self, read_location, locate_button, bounds):
         """Explicit native action on the exact button; AT-SPI is observation only.
@@ -2283,60 +2546,43 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                         return destination()==field
                     if not owns_field():
                         raise Failed("Native chooser lost the exact focused location.")
+                    # Navigate into the owned parent, not the folder to be
+                    # selected. A typed folder path alone does not select a
+                    # file-list row and GTK correctly keeps Accept disabled.
                     picker.key("ctrl+a")
-                    picker.type_root(owns_field)
-                    # Require the exact owned path or GTK's exact directory
-                    # completion (a single separator). Recheck identity and
-                    # the focused Location field before Return.
-                    try:
-                        ui.wait(process,lambda:True if owns_field() and picker.location_matches(ui.value(field)) else None,
-                                "The native Location field did not contain the exact disposable path")
-                    except Failed:
-                        if owns_field():
-                            observed=ui.value(field)
-                            expected=str(selected)
-                            print("Discovery location diagnostic:"
-                                  f" empty={not observed} length={min(len(observed),4096)}"
-                                  f" expected_length={min(len(expected),4096)}"
-                                  f" prefix={bool(observed) and expected.startswith(observed)}"
-                                  f" trailing_separator={observed==expected+os.sep}",flush=True)
-                        raise
-                    if not owns_field() or not picker.location_matches(ui.value(field)):
-                        raise Failed("Native chooser location changed before acceptance.")
-                    # GTK's native folder dialog can interpret Return in the
-                    # location entry as navigation or completion. Act on the
-                    # explicit custom accept button while the exact location
-                    # entry still owns focus; no guessed coordinate or key.
+                    if not owns_field() or picker.directory_identity(selected.parent)!=picker.parent_identity:
+                        raise Failed("Exact disposable parent destination unavailable.")
+                    x11("type","--clearmodifiers","--delay","18","--",str(selected.parent)+os.sep)
+                    ui.wait(process,lambda:True if owns_field() and picker.parent_matches(ui.value(field)) else None,
+                            "Exact disposable parent path was not entered")
+                    if not owns_field() or not picker.parent_matches(ui.value(field)):
+                        raise Failed("Native chooser parent path changed before navigation.")
+                    picker.key("Return")
+                    def row(*, selected_only=False):
+                        picker.check()
+                        return gtk_discovery_folder_row(ui,native_dialog(),fixture.name,selected.name,
+                                                        selected=selected_only)
+                    def parent_verified():
+                        return (row() is not None and picker.directory_identity(selected.parent)==picker.parent_identity
+                                and picker.directory_identity()==picker.root_identity)
+                    def bounds(node):
+                        return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
+                    # Ctrl+L is only necessary when GTK kept the location
+                    # entry visible after navigation. Do not toggle an
+                    # unidentified control or guess any file-list position.
+                    if row() is None:
+                        current_field=destination()
+                        if current_field is not None and picker.parent_matches(ui.value(current_field)):
+                            picker.key("ctrl+l")
+                    ui.wait(process,row,"No exact owned parent breadcrumb and target folder row",unsupported=True)
+                    picker.click_verified(row,parent_verified,bounds)
+                    ui.wait(process,lambda:row(selected_only=True),"Exact folder row was not selected")
                     def accept_button():
                         picker.check()
                         return gtk_discovery_accept_button(ui,native_dialog())
-                    try:
-                        ui.wait(process,accept_button,"No exact visible Preview folder button",unsupported=True)
-                    except Unsupported:
-                        # Only categories, never arbitrary names or values,
-                        # from the verified same app's one chooser.
-                        picker.check()
-                        exact_dialog=native_dialog()
-                        buttons = ([n for n in ui.nodes(exact_dialog)
-                                    if n.getRoleName() in {"push button","button","toggle button"}]
-                                   if exact_dialog is not None else [])
-                        counts = {"exact":0,"cancel":0,"other":0,"exact_visible":0,
-                                  "exact_showing":0,"exact_sensitive":0}
-                        for node in buttons[:128]:
-                            name=ui.label(node)
-                            key="exact" if name=="Preview folder" else "cancel" if name=="Cancel" else "other"
-                            counts[key]+=1
-                            if key=="exact":
-                                node.clearCache()
-                                for suffix,state in (("visible",api.STATE_VISIBLE),("showing",api.STATE_SHOWING),
-                                                     ("sensitive",api.STATE_SENSITIVE)):
-                                    counts["exact_"+suffix]+=int(ui.has(node,state))
-                        print("Discovery accept diagnostic: "+",".join(f"{key}={value}" for key,value in counts.items()),
-                              flush=True)
-                        raise
-                    picker.accept_root(lambda:ui.value(field) if owns_field() else None,
-                                       accept_button,
-                                       lambda button: tuple(button.queryComponent().getExtents(api.DESKTOP_COORDS)))
+                    ui.wait(process,accept_button,"No enabled exact Preview folder button",unsupported=True)
+                    picker.click_verified(accept_button,lambda:parent_verified() and row(selected_only=True) is not None,
+                                          bounds)
                 def returned():
                     try:
                         return True if native_dialog() is None and x11("getactivewindow")==keyboard.id else None
@@ -2400,9 +2646,12 @@ def main():
     parser.add_argument("--private-capture-dir",type=Path,
                         help="Optional owner-only existing empty directory for native disposable-app captures.")
     parser.add_argument("--native-first-attachment",action="store_true",help="Hosted exact native file picker and first-citation regression.")
+    parser.add_argument("--legacy-picker-only",action="store_true",help="Hosted GTK sealed archive witness in a fresh profile.")
     parser.add_argument("--discovery-picker-only",action="store_true",
                         help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
     args = parser.parse_args()
+    if args.legacy_picker_only and (args.discovery_picker_only or args.baseline_engine or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("Legacy witness requires a separate fresh hosted profile.")
     if args.native_first_attachment and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Native attachment qualification requires hosted installed baseline.")
     if args.discovery_picker_only and (args.native_first_attachment or args.baseline_engine or args.same_profile_codex or args.build_results or
@@ -2443,6 +2692,9 @@ def main():
         print("Mode: managed native X11 input; AT-SPI observation only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
         binary=args.binary.resolve(strict=True)
+        if args.legacy_picker_only:
+            qualify_legacy_picker(pyatspi,GLib.Error,binary,Path.cwd())
+            return 0
         if args.discovery_picker_only:
             qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd())
             return 0

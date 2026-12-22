@@ -7,3 +7,8 @@
 .pb-settings dd { margin-inline-start: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pb-settings dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(9rem,100%),1fr)); gap: var(--space-2,.5rem); }
 .pb-settings__note { color: var(--muted); font-size: .875rem; }
+
+.pb-legacy-archive { margin-block-start: var(--space-4,1rem); padding-block-start: var(--space-3,.75rem); border-block-start: 1px solid var(--rule); }
+.pb-legacy-archive__result { margin-block-start: var(--space-3,.75rem); overflow-wrap: anywhere; }
+.pb-legacy-archive__actions { display: flex; gap: var(--space-2,.5rem); flex-wrap: wrap; }
+.pb-legacy-archive pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 28rem; overflow: auto; padding: var(--space-3,.75rem); border: 1px solid var(--rule); border-radius: .5rem; line-height: 1.5; }
