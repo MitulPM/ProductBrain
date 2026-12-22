@@ -10,3 +10,9 @@ export function compareSavedDraftText(previous:CaseText, current:CaseText) {
       earlier===latest?'same_text':'changed_text'} as const;
   });
 }
+
+/** Count changed recorded behavior wording, not display-only renames or
+ * missing text. This is never an assertion of approved or observed behavior. */
+export function recordedBehaviorChanges(rows:ReturnType<typeof compareSavedDraftText>) {
+  return rows?.filter(row=>row.field!=='name'&&row.status==='changed_text').length;
+}
