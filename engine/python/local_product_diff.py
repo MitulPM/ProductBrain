@@ -113,3 +113,53 @@ def read_local_product_diff(workspace, approval_owner, request, *, correction_pr
             (pin["reference"],pin["start_line"],pin["end_line"]) for pin in pins
         })
     return result
+
+
+def read_other_saved_cases(workspace, approval_owner, request):
+    """Read a bounded group of exact saved cases; no inferred applicability."""
+    unavailable = {"state": "unavailable"}
+    if type(request) is not dict or set(request) != {"product","draft","case_id","revision","receipt","baseline_receipt"}:
+        return unavailable
+    expected = request["baseline_receipt"]
+    request = {k:v for k,v in request.items() if k!="baseline_receipt"}
+    selected = draft_action(workspace, "read_draft", request)
+    if selected.get("state") != "saved_case":
+        return unavailable
+    scope = {"product":request["product"],"draft":request["draft"],"mode":"latest_saved"}
+    snapshot = draft_action(workspace, "read_draft", scope)
+    if snapshot.get("state") != "draft":
+        return unavailable
+    record = snapshot["record"]
+    if any(record[key] != request[key] for key in ("product","draft","revision","receipt")):
+        return unavailable
+    now = approval_owner.clock() if approval_owner.clock is not None else datetime.now(timezone.utc)
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        return unavailable
+    utc = now.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+    def baseline(case_id):
+        return approval_owner("read_baseline", {"product":request["product"],"case_id":case_id,
+                                                  "recorded_at":utc,"effective_at":utc})
+    anchor = baseline(request["case_id"])
+    if anchor.get("receipt")!=expected or compare_local_product_diff(anchor, selected).get("state") != "draft_comparison":
+        return unavailable
+    others = [case for case in record["body"]["cases"] if case["id"] != request["case_id"]]
+    observed = []
+    rows = []
+    for case in others[:10]:
+        case_id=case["id"]
+        accepted = baseline(case_id)
+        observed.append((case_id, accepted))
+        row={"case_id":case_id,"name":case["name"],"state":"unknown"}
+        projection=compare_local_product_diff(accepted,{"state":"saved_case","record":{
+            **{key:record[key] for key in ("product","draft","revision","receipt")},
+            "case":case}})
+        if projection.get("state")=="draft_comparison":
+            row.update(state="compared",outcome=projection["outcomes"][0],protected=projection["protected"])
+        elif accepted.get("state")=="needs_review":
+            row["state"]="needs_review"
+        rows.append(row)
+    if any(baseline(case_id)!=accepted for case_id,accepted in observed) or baseline(request["case_id"])!=anchor or draft_action(workspace,"read_draft",scope)!=snapshot:
+        return unavailable
+    return {"state":"other_saved_cases","product":request["product"],"draft":request["draft"],
+            "case_id":request["case_id"],"revision":request["revision"],"receipt":request["receipt"],
+            "rows":rows,"total":len(others)}

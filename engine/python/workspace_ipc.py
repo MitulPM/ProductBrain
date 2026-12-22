@@ -136,7 +136,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
                 "select_legacy_archive", "read_legacy_archive_record", "close_legacy_archive",
                 "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
                 "retain_staged_source", "list_retained_sources",
-                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "preview_diff_source_correction", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
+                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "read_other_saved_cases", "preview_diff_source_correction", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
                 "prepare_build_checks", "approve_build_checks", "read_build_checks", "read_current_build_checks", "read_build_verification_history", "preview_implementation_packet",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
                 "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture",

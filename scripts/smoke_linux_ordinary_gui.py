@@ -774,6 +774,128 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
             raise Failed("Returning to the saved-case review changed the saved case or receipt.")
         print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS",flush=True)
+        # Ordinary Artifact Studio: exact selected saved case + private source,
+        # no new recipient or policy authority. Closed native select uses the
+        # already-qualified keyboard sequence; headings/status verify effects.
+        import json
+        artifact_paths=[workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3")]
+        artifact_before=[path.read_bytes() for path in artifact_paths]
+        ui.activate(process,window,keyboard,"Preview a brief")
+        def artifact_audience():
+            candidates=combos("Audience")
+            return candidates[0] if len(candidates)==1 else None
+        def switch_audience(steps):
+            try:
+                ui.tab_to(process,window,keyboard,artifact_audience,"Audience",required=True)
+            except (Failed,Unsupported):
+                # Fixed-name, role/state only diagnostic; never emit any
+                # private prepared text or other control labels.
+                root=doc()
+                if root is not None:
+                    named={}
+                    summary={"empty":0,"exact":0,"other":0}
+                    for node in ui.nodes(root):
+                        role,caption=node.getRoleName(),ui.label(node)
+                        if caption=="Audience":
+                            named[role]=named.get(role,0)+1
+                        if role in combo_roles:
+                            summary["empty" if not caption else "exact" if caption=="Audience" else "other"]+=1
+                    print(f"Artifact Audience diagnostic: exact-name roles={named}; combo-name counts={summary}",flush=True)
+                raise
+            for _ in range(abs(steps)):
+                keyboard.key("Down" if steps>0 else "Up")
+            keyboard.key("Tab")
+        def quote_checkbox():
+            return text_node("Include the exact source quotation",{"check box"})
+        def brief_payload():
+            return ui.field(window,"Prepared brief")
+        def prepare_artifact(audience,required):
+            ui.activate(process,window,keyboard,"Prepare brief")
+            heading=audience+" brief · unapproved draft"
+            def focused_heading():
+                node=text_node(heading,{"heading"})
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,focused_heading,"Prepared brief heading did not receive native focus.")
+            field=ui.wait(process,brief_payload,"Exact prepared brief text is unavailable.")
+            body=ui.value(field)
+            if any(value not in body for value in (
+                    "Unapproved · context only","Protected outcomes have not been checked.",
+                    row["condition"],reference,*required)):
+                raise Failed("The ordinary private artifact lost exact context or a limitation.")
+            return body
+        def expect_blocked_artifact(reason):
+            ui.wait(process,lambda:ui.has_status(window,reason),"Blocked audience reason was not exposed.")
+            if brief_payload() is not None or quote_checkbox() is not None or ui.button(window,"Prepare brief",enabled=True) is not None:
+                raise Failed("An unavailable audience retained a private payload or preparation action.")
+        switch_audience(4) # blank → Coding agent → Engineering → Design → QA
+        checkbox=ui.tab_to(process,window,keyboard,quote_checkbox,"Include the exact source quotation",required=True)
+        if ui.has(checkbox,api.STATE_CHECKED):
+            raise Failed("An exact quotation was included without explicit selection.")
+        # X11's case-sensitive keysym is "space" (0x20), not "Space"
+        # (NoSymbol). Prove the deliberate opt-in on the same live control
+        # before proceeding; do not infer it from a successful key command.
+        keyboard.key("space")
+        def opted_in():
+            current=quote_checkbox()
+            if current is None or current!=checkbox:
+                return None
+            current.clearCache()
+            return current if ui.has(current,api.STATE_CHECKED) and ui.has(current,api.STATE_FOCUSED) else None
+        ui.wait(process,opted_in,"Exact native quotation selection did not become checked and focused.")
+        private_qa=prepare_artifact("QA",["Build and proof: No build or proof was selected."])
+        prefix="Source quotation (JSON string; line endings preserved): "
+        exact_encoded=json.dumps(raw.decode("ascii"))
+        encoded=private_qa.rpartition(prefix)[2] if private_qa.count(prefix)==1 else ""
+        try:
+            decoded=json.loads(encoded)
+        except ValueError:
+            decoded=None
+        if (exact_encoded not in private_qa or not isinstance(decoded,str)
+                or decoded.encode("utf-8")!=raw):
+            # Shape only, never emit private payload/quote. No whitespace
+            # or CRLF normalization is allowed to satisfy the exact bytes.
+            print(f"Private QA quote diagnostic: prefix_present={prefix in private_qa}; "
+                  f"omitted={'Source quotation omitted.' in private_qa}; "
+                  f"encoded_length={len(encoded)}; expected_length={len(exact_encoded)}; "
+                  f"decoded_exact={isinstance(decoded,str) and decoded.encode('utf-8')==raw}",flush=True)
+            raise Failed("The private QA artifact did not preserve exact quoted source bytes.")
+        switch_audience(1) # QA → Investor
+        public_reason="No separately reviewed public wording is available for this revision. Material caveats, protections and unknowns must be reviewed for this audience; private draft text and source citations cannot be used as public copy. Nothing has been prepared or authorized for this audience."
+        expect_blocked_artifact(public_reason)
+        switch_audience(-2) # Investor → Design
+        checkbox=ui.wait(process,quote_checkbox,"Design quotation choice did not return.")
+        if ui.has(checkbox,api.STATE_CHECKED) or brief_payload() is not None:
+            raise Failed("Design inherited the previous private quotation or output.")
+        prepare_artifact("Design",["Actor and journey: Saved case:",
+            "Access states: Access and denial states outside this saved case were not reviewed.",
+            "Accessibility: No accessibility requirements or verification were selected.",
+            "Source quotation omitted."])
+        switch_audience(4) # Design → Leadership
+        prepare_artifact("Leadership",["Trade-off: No alternative or trade-off was reviewed.",
+            "Evidence gap: The inspected citation is context only.",
+            "Source quotation omitted."])
+        switch_audience(1) # Leadership → Marketing
+        expect_blocked_artifact(public_reason)
+        switch_audience(-7) # Marketing → Coding agent
+        expect_blocked_artifact("An unapproved saved draft does not establish an allowed action or a reviewed implementation packet. No agent request or task has been prepared.")
+        keyboard.key("Escape")
+        def focused_brief_opener():
+            node=ui.button(window,"Preview a brief",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_brief_opener,"Artifact Escape did not restore its exact opener.")
+        unchanged=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if unchanged!=received or artifact_before!=[path.read_bytes() for path in artifact_paths]:
+            raise Failed("The local artifact preview unexpectedly changed the saved draft or evidence bytes.")
+        print("PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
             select_item("What is recorded: "+label,steps)
@@ -1854,6 +1976,61 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    # A distinct late-stage saved-case scenario does not change the prior
+    # single-case tests. Create a second ordinary saved case through the
+    # authenticated packaged owner, not the fixture or approval store.
+    from uuid import uuid4
+    sibling={"id":uuid4().hex,"name":"Unreviewed editor","condition":"Other paid editor","outcome":"Retain access"}
+    extended_body=deepcopy(latest["body"])
+    extended_body["cases"].append(sibling)
+    with owner(workspace,runtime) as send:
+        extension=send("save_draft",{"revision":latest["revision"],"body":extended_body})
+        if extension.get("state")!="saved":
+            raise Failed("Could not save an ordinary distinct sibling case.")
+        extended=send("read_draft",None)["record"]
+        if extended["body"]!=extended_body or extended["receipt"]!=extension["receipt"]:
+            raise Failed("Saved sibling identity was not exact.")
+        sibling_query={**{k:extended[k] for k in ("product","draft","revision","receipt")},
+                       "case_id":scope["case_id"],"baseline_receipt":second["receipt"]}
+        comparison=send("read_other_saved_cases",sibling_query)
+        if comparison.get("rows")!=[{"case_id":sibling["id"],"name":sibling["name"],"state":"unknown"}]:
+            raise Failed("Unknown sibling was not retained separately.")
+        if send("read_other_saved_cases",{**sibling_query,"baseline_receipt":visible})!={"state":"unavailable"}:
+            raise Failed("Other case comparison accepted a stale selected approval.")
+    extended_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        ui.activate(process,window,keyboard,"Compare other saved cases")
+        ui.wait(process,lambda:text_node("Unreviewed editor",{"heading"}),"Saved sibling was not visible.")
+        require_text("No verified matching approval. Effects unknown.")
+        require_text("1 of 1 other saved cases. Matching wording does not verify unaffected customers or fulfilled protections.")
+        ui.activate(process,window,keyboard,"Hide other saved cases")
+        def sibling_focus():
+            node=ui.button(window,"Compare other saved cases",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,sibling_focus,"Closing sibling comparison lost its keyboard opener.")
+        if text_node("Unreviewed editor",{"heading"}) is not None:
+            raise Failed("Closed sibling comparison retained old content.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:ui.button(window,"Compare with approved baseline",enabled=True),"Product Diff did not return to review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after sibling comparison failed.")
+    with owner(workspace,runtime) as send:
+        if (send("read_draft",None)["record"]!=extended
+                or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
+                or send("read_other_saved_cases",sibling_query)!=comparison):
+            raise Failed("Sibling comparison changed a durable record.")
+    if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
+        raise Failed("Sibling comparison changed a persisted database.")
+    print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -2111,6 +2288,29 @@ class LegacyPicker(ManagedWindow):
             raise Failed("The exact legacy picker identity changed; no input sent.")
 
 
+
+def accept_legacy_location(native, exact_target, returned, wait):
+    """GTK can consume the first Return to finish inline path completion.
+
+    Give the dialog a bounded opportunity to close normally. If it remains,
+    a second Return is allowed *only* on the same exact focused entry and
+    same disposable immutable file; an unexpected window or field never
+    receives a second keystroke. The caller still requires exact return.
+    """
+    if not exact_target():
+        raise Failed("Native legacy picker selection changed before acceptance.")
+    native.key("Return")
+    try:
+        wait(returned, "Native backup picker has not yet closed.", seconds=3)
+    except Failed:
+        # A completed transition racing the timeout needs no more input.
+        if returned() is not None:
+            return
+        if not exact_target():
+            raise Failed("Native legacy picker did not retain the exact focused selection; no retry sent.")
+        native.key("Return")
+
+
 def qualify_legacy_picker(api,bus_error,binary,cwd):
     """Fresh ordinary settings, exact old-schema copy, no current authority."""
     from tempfile import TemporaryDirectory
@@ -2227,9 +2427,12 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     native.check()
                     ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
                             "Exact backup path not observed in focused location.")
-                    if not owns_field() or ui.value(field)!=str(selected) or not exact_archive():
-                        raise Failed("Native legacy picker selection changed before acceptance.")
-                    native.key("Return")
+                    def returned():
+                        return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
+                    def exact_target():
+                        return owns_field() and ui.value(field)==str(selected) and exact_archive()
+                    accept_legacy_location(native,exact_target,returned,
+                            lambda predicate,reason,**kwargs:ui.wait(process,predicate,reason,**kwargs))
                 # Keep the return gate exact: never activate the previous
                 # window to manufacture focus restoration. A failed phase
                 # reports only fixed labels and same-session booleans.
