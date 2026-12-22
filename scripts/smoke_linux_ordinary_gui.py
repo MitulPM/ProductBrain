@@ -1433,6 +1433,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         print("PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS",flush=True)
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
+        # Navigation preserves the mounted saved-case review. Explicitly
+        # return to the working copy before locating its editable condition.
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),
+                "Returning from Home did not restore the saved-case review.")
+        ui.tab_to(process,window,keyboard,
+                  lambda:ui.button(window,"Return to draft",enabled=True),
+                  "Return to draft",required=True)
+        keyboard.key("Return")
         condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
         keyboard.key("ctrl+a")
         keyboard.key("BackSpace")
