@@ -23,6 +23,8 @@ export type EvidenceLibraryProps = {
   onReturn?: () => void;
   callerLabel?: string;
   scopeLabel?: string;
+  moreSources?:boolean;
+  pagination?:React.ReactNode;
 };
 
 export function EvidenceLibrary(props: EvidenceLibraryProps) {
@@ -30,7 +32,7 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
   return <LibraryWithinAuthority key={JSON.stringify([props.authorityKey, launch])} {...props} />;
 }
 
-function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
+function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, moreSources, pagination, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
   const [staged, setStaged] = useState<EvidenceFilters | null>(null);
@@ -176,8 +178,8 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
         {refreshState === 'pending' ? 'Refreshing source list…' :
           locked ? 'Evidence access is no longer available in this view. Refresh to verify every source again, or leave and reopen Evidence.' :
           refreshState === 'unavailable' ? (effective ? 'Couldn’t refresh sources. Showing the previous list, which hasn’t been reverified. Reopen a citation to check its wording.' : 'Couldn’t load the evidence list.') : null}
-        {effective?.lastChecked && <> Last refreshed: <time dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</>}
       </p>
+      {effective?.lastChecked&&<p>Last refreshed: <time dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</p>}
       {!locked && (matched.length ? <ul className="evidence-library__rows">{matched.map(item =>
         <li key={locatorKey(item)}>
           <button type="button" className="quiet" disabled={pinned || Boolean(initialCitation)}
@@ -185,10 +187,12 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
             onClick={event => openReader(item, event.currentTarget)}>{evidenceCaption(item.title,item.reference)}</button>
           <p>{item.source}{item.observedOn && <> · <time dateTime={item.observedOn}>{item.observedOn}</time></>}</p>
           {item.startLine !== undefined && <p>Lines {item.startLine}–{item.endLine}</p>}
+          {item.checkedAt&&<p>Source checked: <time dateTime={item.checkedAt}>{item.checkedAt}</time></p>}
           <EvidenceCitationDetails key={item.reference} reference={item.reference} />
           {item.corrects && <p>Revised source</p>}
-        </li>)}</ul> : effective ? <p>{rows.length ? 'No matching sources.' : 'No evidence in this view yet.'}</p> :
+        </li>)}</ul> : effective ? <p>{rows.length ? (moreSources?'No matching sources in the loaded pages.':'No matching sources.') : (moreSources?'No matching sources in the loaded pages.':'No evidence in this view yet.')}</p> :
         refreshState !== 'unavailable' ? <p>No source list is connected to this view. Open an exact citation to read its wording.</p> : null)}
+      {!initialCitation&&!locked&&refreshState==='idle'&&pagination}
     </div>
     {readerOpen && <aside ref={inspector} className="evidence-library__inspect" id={inspectorId} aria-label="Evidence inspector"
       onKeyDown={event => {

@@ -2,6 +2,7 @@
 import base64
 import binascii
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 from heapq import nsmallest
@@ -121,13 +122,26 @@ def action(workspace, name, value):
         if name == "search_evidence_attachments":
             return _search_attachments(root, value)
         if name == "list_retained_sources":
-            if value.keys()!={"product"}:
+            paged=value.keys()=={"product","cursor"}
+            if not paged and value.keys()!={"product"}:
                 return {"state":"invalid"}
             drafts=_private_file(root,"drafts-v1.sqlite3")
             product=_existing_product(drafts)
             if value["product"]!=product:
                 return {"state":"unavailable"}
             store=_private_file(root,"evidence-v1.sqlite3")
+            if paged:
+                cursor=value["cursor"]
+                if not store.exists() and cursor is not None:
+                    return {"state":"unavailable"}
+                rows,next_cursor=[],None
+                if store.exists():
+                    with closing(_readonly(store)) as db:
+                        rows,next_cursor=EvidenceReader(db).retained_page(product,cursor)
+                if _existing_product(drafts)!=product:
+                    return {"state":"unavailable"}
+                return {"state":"retained_sources_page","product":product,"rows":rows,
+                        "next":next_cursor,"checked_at":datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00","Z")}
             rows,partial=[],False
             if store.exists():
                 with closing(_readonly(store)) as db:

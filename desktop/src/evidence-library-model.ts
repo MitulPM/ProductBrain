@@ -1,7 +1,7 @@
 export type EvidenceLocator = { reference: string; startLine?: number; endLine?: number };
 export type EvidenceCaseLink = { key: string; label: string; locator: EvidenceLocator };
 export type EvidenceLibraryRow = EvidenceLocator & {
-  title: string; source: string; observedOn?: string; corrects?: string; cases?: readonly EvidenceCaseLink[];
+  title: string; source: string; observedOn?: string; checkedAt?: string; corrects?: string; cases?: readonly EvidenceCaseLink[];
 };
 export type EvidenceFilters = { query: string; source: string; from: string; through: string };
 export const emptyEvidenceFilters: EvidenceFilters = { query: '', source: '', from: '', through: '' };

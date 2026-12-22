@@ -45,7 +45,7 @@ if operation == 'seed_retained_test_row':
     from contextlib import closing
     from engine.python.evidence_store import EvidenceStore
     with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection:
-        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],data.get('selection_digest','9'*64),'Retained review note',data.get('text','Exact retained evidence.').encode('utf-8'))
+        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],data.get('selection_digest','9'*64),data.get('caption','Retained review note'),data.get('text','Exact retained evidence.').encode('utf-8'))
 elif operation == 'change_retained_test_bytes':
     import sqlite3
     from pathlib import Path
@@ -498,6 +498,62 @@ for line in sys.stdin:
     assert.equal(await sources.getByText('No sources kept from discovery.',{exact:true}).count(),0);
     await home.press('Enter');
     await button('Open decision draft').click();
+  }
+
+  if(process.argv.includes('--retained-page-failure')){
+    const entries=[];
+    for(let i=1;i<=21;i++){
+      const caption='Retained page '+String(i).padStart(2,'0');
+      const text='Exact kept source '+i+'.';
+      entries.push({caption,text,reference:engine('seed_retained_test_row',{product:saved.product,caption,text,selection_digest:i.toString(16).padStart(64,'0')})});
+    }
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    await nav.getByRole('button',{name:'Evidence',exact:true}).press('Enter');
+    const library=page.getByRole('region',{name:'Evidence workspace',exact:true});
+    const newest=library.getByRole('button',{name:entries[20].caption,exact:true});
+    await visible(newest);
+    const firstPage=library.locator('.evidence-library__rows li');
+    const timestamp=await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime');
+    assert.ok(Number.isFinite(Date.parse(timestamp)));
+    assert.equal(await firstPage.count(),20);
+    await button('Filter sources').press('Enter');
+    await page.getByRole('textbox',{name:'Title or exact citation',exact:true}).fill(entries[20].caption);
+    await button('Apply filters').press('Enter');
+    assert.equal(await firstPage.count(),1);
+    await button('Filter sources').press('Enter');
+    await page.getByRole('textbox',{name:'Title or exact citation',exact:true}).fill('No such source');
+    await button('Cancel').press('Enter');
+    await visible(newest);
+    await button('Filter sources').press('Enter');
+    assert.equal(await page.getByRole('textbox',{name:'Title or exact citation',exact:true}).inputValue(),entries[20].caption);
+    await button('Cancel').press('Enter');
+    // Actual local provider read failure: damage only a disposable page-two
+    // revision; no mocked response or added production failure switch.
+    assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:entries[0].reference,bytes:'damaged page two'}),1);
+    await button('Load more kept sources').press('Enter');
+    await visible(library.getByText('The next kept source page could not be checked. Previous results retain their original check times; no new results were verified.',{exact:true}));
+    const failed=actions.filter(row=>row.operation==='list_retained_sources').at(-1);
+    assert.ok(failed.value.cursor);
+    assert.equal(failed.answer.state,'damaged');
+    await visible(newest);
+    assert.equal(await firstPage.count(),1);
+    assert.equal(await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime'),timestamp);
+    assert.equal(await library.getByText('No evidence in this view yet.',{exact:true}).count(),0);
+    assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:entries[0].reference,bytes:entries[0].text}),1);
+    await button('Retry next kept source page').press('Enter');
+    await visible(newest);
+    await button('Filter sources').press('Enter');
+    await page.getByRole('textbox',{name:'Title or exact citation',exact:true}).fill('');
+    await button('Apply filters').press('Enter');
+    await visible(library.getByRole('button',{name:entries[0].caption,exact:true}));
+    assert.equal(await firstPage.count(),21);
+    assert.equal(await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime'),timestamp);
+    await library.getByRole('button',{name:entries[0].caption,exact:true}).press('Enter');
+    await visible(page.getByText(entries[0].text,{exact:true}));
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+    await button('Open decision draft').click();
+    console.log('Ordinary kept source pages: filter/cancel/reopen, real SQLite damaged page-two failure preserved earlier timestamp and results, exact retry and source read.');
   }
 
   if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){

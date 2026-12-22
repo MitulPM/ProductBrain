@@ -108,6 +108,43 @@ class EvidenceReader:
             rows.append({key:value[key] for key in ("reference","source_id","caption")})
         return rows,partial
 
+    def retained_page(self, product, cursor):
+        """Read one exact keyset page. A damaged row is not an empty success."""
+        _product(product)
+        if not self._has_table("retained_discovery_evidence"):
+            if cursor is not None:
+                raise MissingRevision("The retained continuation is unavailable.")
+            return [], None
+        if cursor is None:
+            predicate, params = "", (product,)
+        else:
+            if (type(cursor) is not dict or cursor.keys() != {"rowid","reference"}
+                    or type(cursor["rowid"]) is not int or not 0<cursor["rowid"]<2**53
+                    or not isinstance(cursor["reference"],str)
+                    or re.fullmatch(r"[0-9a-f]{32}#text",cursor["reference"]) is None):
+                raise InvalidLocator("Invalid retained continuation.")
+            anchor=self._db.execute("""SELECT revision,content_sha FROM retained_discovery_evidence
+                WHERE product=? AND rowid=?""",(product,cursor["rowid"])).fetchone()
+            if (anchor is None or anchor[0]+"#text"!=cursor["reference"] or
+                    self.passage(product,cursor["reference"])["content_sha"]!=anchor[1]):
+                raise MissingRevision("The retained continuation changed.")
+            predicate, params = " AND r.rowid<?", (product,cursor["rowid"])
+        selected=self._db.execute("""SELECT r.rowid,r.revision,r.content_sha
+            FROM retained_discovery_evidence r WHERE r.product=?"""+predicate+
+            " ORDER BY r.rowid DESC LIMIT 21",params).fetchall()
+        if cursor is not None and not selected:
+            raise MissingRevision("The promised next page is unavailable.")
+        rows=[]
+        for identity,revision,digest in selected[:20]:
+            if type(identity) is not int or not 0<identity<2**53:
+                raise DamagedRevision("Invalid retained row identity.")
+            value=self.passage(product,revision+"#text")
+            if value["content_sha"]!=digest:
+                raise DamagedRevision("Retained evidence digest does not match.")
+            rows.append({key:value[key] for key in ("reference","source_id","caption")})
+        next_cursor={"rowid":selected[19][0],"reference":rows[-1]["reference"]} if len(selected)>20 else None
+        return rows,next_cursor
+
     def prior_of(self, product, reference):
         # Older sources may have a shared identity but no explicit predecessor.
         # Return unknown rather than guessing a prior from names or upload order.

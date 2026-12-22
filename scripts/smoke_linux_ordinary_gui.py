@@ -2120,6 +2120,166 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
 
+    # Ordinary local retained-page qualification, not a connected external
+    # provider. Only disposable chosen notes are seeded by the packaged owner.
+    page_dir=cwd/"retained-pages"
+    page_dir.mkdir(mode=0o700)
+    for index in range(1,21):
+        (page_dir/f"Retained page {index:02d}.txt").write_text(f"Exact kept source {index}.",encoding="utf-8")
+    with owner(workspace,runtime) as send:
+        preview=send("discover_preview",{"path":str(page_dir)})
+        selected={"selection":preview["selection"]}
+        count=0
+        for _ in range(8):
+            stage=send("discover_step",selected)
+            for item in stage["files"]:
+                params={**selected,"staged":item["staged"]}
+                if not send("inspect_staged_source",{**params,"start_line":None,"end_line":None}).get("can_retain"):
+                    raise Failed("Disposable retained page did not expose exact reviewed bytes.")
+                if send("retain_staged_source",{**params,"choice":"keep_as_evidence"}).get("state")!="retained_evidence":
+                    raise Failed("Explicit retained source did not record.")
+                count+=1
+            if stage["done"]:
+                break
+        if count!=20 or not stage["done"] or send("discover_discard",selected)!={"state":"discarded"}:
+            raise Failed("Expected exactly twenty additional kept sources.")
+        first_page=send("list_retained_sources",{"product":scope["product"],"cursor":None})
+        if len(first_page.get("rows",[]))!=20 or not first_page.get("next"):
+            raise Failed("Expected a genuine retained continuation.")
+        oldest_page=send("list_retained_sources",{"product":scope["product"],"cursor":first_page["next"]})
+        if ([item["reference"] for item in oldest_page.get("rows",[])]!=[retained["reference"]] or
+                oldest_page.get("next") is not None or send("read_draft",None)["record"]!=extended):
+            raise Failed("Retained pages did not preserve original source or current draft.")
+    first_caption=first_page["rows"][0]["caption"]
+    evidence_file=workspace/"evidence-v1.sqlite3"
+    hidden_file=workspace/"disposable-page-failure.sqlite3"
+    page_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Evidence")
+        ui.wait(process,lambda:ui.button(window,first_caption,enabled=True),"First-page source was not visible.")
+        def checked_time():
+            node=ui.button(window,first_caption,enabled=True)
+            if node is None:
+                return None
+            parent=node.parent
+            for _ in range(4):
+                if parent is None or parent.getRoleName()=="list item":
+                    break
+                parent=parent.parent
+            if parent is None:
+                return None
+            stamps=set()
+            for item in ui.nodes(parent):
+                item.clearCache()
+                if not ui.has(item,api.STATE_VISIBLE):
+                    continue
+                values=[ui.label(item)]
+                try:
+                    values.append(ui.value(item).strip())
+                except Unsupported:
+                    pass
+                for value in values:
+                    match=re.fullmatch(r"(?:Source checked: )?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)",value)
+                    if match:
+                        stamps.add(match[1])
+            return next(iter(stamps)) if len(stamps)==1 else None
+        timestamp=ui.wait(process,checked_time,"First-page source had no exact verified check timestamp.")
+        ui.activate(process,window,keyboard,"Filter sources")
+        label_query="Title or exact citation"
+        ui.fill(process,window,keyboard,label_query,first_caption,authorized_values={label_query:first_caption})
+        ui.activate(process,window,keyboard,"Apply filters")
+        ui.wait(process,lambda:ui.button(window,first_caption,enabled=True),"Applying a title filter lost the exact source.")
+        ui.activate(process,window,keyboard,"Filter sources")
+        ui.tab_to(process,window,keyboard,lambda:ui.field(window,label_query),label_query,required=True)
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,label_query,"No such source",authorized_values={label_query:"No such source"})
+        ui.activate(process,window,keyboard,"Cancel")
+        ui.activate(process,window,keyboard,"Filter sources")
+        query=ui.wait(process,lambda:ui.field(window,label_query),"Reopened filter field unavailable.")
+        if ui.value(query)!=first_caption:
+            raise Failed("Cancelling a staged filter changed the applied filter.")
+        ui.activate(process,window,keyboard,"Cancel")
+        # Fault injection is storage refusal to the actual ordinary reader,
+        # not a mocked provider response, widget flag, or changed source bytes.
+        import ctypes
+        import stat
+        expected_workspace=cwd.resolve()/"data"/"org.productbrain.desktop"/"workspace-v1"
+        if (workspace!=expected_workspace or workspace.resolve(strict=True)!=expected_workspace or
+                evidence_file.parent!=workspace or hidden_file.parent!=workspace):
+            raise Failed("Disposable storage refusal requires the exact private test workspace.")
+        # Linux renameat2 with RENAME_NOREPLACE atomically refuses any existing
+        # destination. Never overwrite a new file on either fault or restore.
+        libc=ctypes.CDLL(None,use_errno=True)
+        try:
+            rename_noreplace=libc.renameat2
+        except AttributeError:
+            raise Failed("Safe no-overwrite fault injection is unavailable.")
+        rename_noreplace.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        rename_noreplace.restype=ctypes.c_int
+        directory=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        def private_identity(name):
+            info=os.stat(name,dir_fd=directory,follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1 or
+                    stat.S_IMODE(info.st_mode) not in (0o600,0o644)):
+                raise Failed("The disposable evidence file is not an expected owned regular database.")
+            return (info.st_dev,info.st_ino,info.st_uid,info.st_mode,info.st_nlink,info.st_size,info.st_mtime_ns)
+        def move_exact(source,destination,expected):
+            if private_identity(source)!=expected:
+                raise Failed("Disposable evidence identity changed; refusing to move either file.")
+            if rename_noreplace(directory,os.fsencode(source),directory,os.fsencode(destination),1)!=0:
+                raise Failed("Safe evidence move failed without replacing the destination; preserve both files.")
+            if private_identity(destination)!=expected:
+                raise Failed("Moved disposable evidence identity changed; preserving files for inspection.")
+        try:
+            directory_info=os.fstat(directory)
+            named_info=workspace.lstat()
+            if (not stat.S_ISDIR(directory_info.st_mode) or directory_info.st_uid!=os.geteuid() or
+                    stat.S_IMODE(directory_info.st_mode)!=0o700 or
+                    (directory_info.st_dev,directory_info.st_ino)!=(named_info.st_dev,named_info.st_ino)):
+                raise Failed("Disposable evidence directory identity or mode is untrusted.")
+            original_identity=private_identity(evidence_file.name)
+            move_exact(evidence_file.name,hidden_file.name,original_identity)
+            try:
+                ui.activate(process,window,keyboard,"Load more kept sources")
+                failure="The next kept source page could not be checked. Previous results retain their original check times; no new results were verified."
+                ui.wait(process,lambda:ui.has_status(window,failure),"Second-page local storage refusal was not reported.")
+                if checked_time()!=timestamp or ui.button(window,first_caption,enabled=True) is None:
+                    raise Failed("Second-page refusal lost an exact previous result or its check timestamp.")
+                if investigation_text("No evidence in this view yet.") or investigation_text("No matching sources."):
+                    raise Failed("Second-page refusal was reported as empty success.")
+            finally:
+                move_exact(hidden_file.name,evidence_file.name,original_identity)
+        finally:
+            os.close(directory)
+        ui.activate(process,window,keyboard,"Retry next kept source page")
+        ui.wait(process,lambda:True if (ui.button(window,"Retry next kept source page") is None and
+                    ui.button(window,"Load more kept sources") is None) else None,
+                "Restored exact continuation did not finish.")
+        if checked_time()!=timestamp:
+            raise Failed("Retry changed the first page's original verified check timestamp.")
+        ui.activate(process,window,keyboard,"Filter sources")
+        ui.tab_to(process,window,keyboard,lambda:ui.field(window,label_query),label_query,required=True)
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.activate(process,window,keyboard,"Apply filters")
+        ui.activate(process,window,keyboard,"Discovery exercise.txt")
+        opened_quote=ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
+        expected_retained=" ".join(retained_raw.decode("utf-8").split())
+        leaves=(quote_words(node) for node in ui.nodes(opened_quote) if node!=opened_quote and
+                node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if quote_words(opened_quote)!=expected_retained and " ".join(" ".join(leaves).split())!=expected_retained:
+            raise Failed("Retry opened a source other than the exact retained second page.")
+        keyboard.key("Escape")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after retained-page recovery failed.")
+    if tuple(path.read_bytes() for path in history_paths)!=page_bytes:
+        raise Failed("Retained pagination or refusal/retry altered durable source, draft or receipt.")
+    print("PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS",flush=True)
+
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
