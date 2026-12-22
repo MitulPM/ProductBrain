@@ -85,6 +85,9 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
     }
   }:undefined}>
     <h2 id="overview-heading" ref={heading} tabIndex={-1}>Product overview</h2>
+    {/* Keep the caller and adjacent actions stable when asynchronous product
+        approval content below changes height during re-entry. */}
+    {actions}
     {preview && <label>Switch fictional product
       <select aria-label="Switch fictional product" value={scope} onChange={event => {
         setView(null); setError(false); setScope(event.target.value);
@@ -143,7 +146,6 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
       </>}
     {preview && <button className="quiet" ref={browse} onClick={() => setExploring(true)}>Browse all plans</button>}
     {!preview && <SourceDiscovery primary={Boolean(current&&!current.decision&&!visibleDimensions.length)} />}
-    {actions}
     {onClose && <button className="quiet" onClick={onClose}>{closeLabel ?? (preview ? 'Back' : 'Return to draft')}</button>}
   </section>;
 }

@@ -74,14 +74,14 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
   }, [exploring, surface.visible]);
   return <>
     <div hidden={exploring}>
-      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={
+      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={<React.Fragment>
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
           returnBrowse.current = false;
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
-      } />
-      <ProductKeptContext key={surface.product.product} product={surface.product.product}
-        visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+        <ProductKeptContext key={surface.product.product} product={surface.product.product}
+          visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+      </React.Fragment>} />
     </div>
     {visited && <div hidden={!exploring}>
       <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {

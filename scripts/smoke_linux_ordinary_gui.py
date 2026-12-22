@@ -1336,8 +1336,44 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,explorer_heading_focused,
                     f"Product Explorer visit {visit} did not focus its heading.")
             ui.activate(process,window,keyboard,"Return to workspace")
-            ui.wait(process,browse_launcher_focused,
-                    f"Return from Product Explorer visit {visit} did not restore its launcher focus.")
+            try:
+                ui.wait(process,browse_launcher_focused,
+                        f"Return from Product Explorer visit {visit} did not restore its launcher focus.")
+            except Failed:
+                # A logical DOM focus can still fail accessible SHOWING when
+                # an async Overview refresh moves the launcher out of view.
+                # Report only bounded role/state tuples and known labels in
+                # this same qualified app; no content, IDs or field values.
+                try:
+                    keyboard.check()
+                    root=doc()
+                    allowed={"Browse product items","Return to workspace",
+                             "Product overview","Sources kept for this product"}
+                    focused=[];launchers=[]
+                    for candidate in ui.nodes(root) if root is not None else ():
+                        try:
+                            candidate.clearCache()
+                            name=ui.label(candidate)
+                            role=candidate.getRoleName()
+                            role=role if role in {"push button","heading","toggle button",
+                                "document web","document frame","panel","section","entry",
+                                "text","link","other","combo box","frame"} else "other"
+                            states=tuple(ui.has(candidate,state) for state in (
+                                api.STATE_FOCUSED,api.STATE_VISIBLE,api.STATE_SHOWING,
+                                api.STATE_FOCUSABLE,api.STATE_SENSITIVE))
+                            detail=(name if name in allowed else "<other>",role,states)
+                            if name=="Browse product items" and len(launchers)<8:
+                                launchers.append(detail)
+                            if states[0] and len(focused)<8:
+                                focused.append(detail)
+                            if len(launchers)>=8 and len(focused)>=8: break
+                        except (LookupError,RuntimeError,bus_error):
+                            continue
+                    print("Product Explorer return diagnostic (focused,visible,showing,focusable,sensitive): "
+                          f"launcher={launchers!r}, focused={focused!r}",flush=True)
+                except (Failed,Unsupported,LookupError,RuntimeError,bus_error):
+                    print("Product Explorer return diagnostic unavailable.",flush=True)
+                raise
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS",flush=True)
         ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
         keyboard.key("Return")

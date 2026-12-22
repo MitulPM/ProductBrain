@@ -122,7 +122,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let holdComparisonHistory, overrideNextBuildHistory, holdRetained;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview;
   let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
@@ -133,6 +133,7 @@ try{
     }
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
+    if(args.operation==='read_overview'&&holdOverview){const hold=holdOverview;holdOverview=undefined;await hold;}
     if(args.operation==='list_retained_sources'&&holdRetained){const hold=holdRetained;holdRetained=undefined;return await hold();}
     if(args.operation==='approve_baseline'&&loseApprovalReply){
       loseApprovalReply=false;
@@ -1347,6 +1348,41 @@ try{
     const checkedCoverage=actions.findLast(item=>item.operation==='read_overview'&&item.value?.scope==='current-citation-coverage');
     assert.deepEqual(checkedCoverage.answer.citation_coverage,{state:'verified',passages:1});
     assert.equal(engine('read_overview',{scope:'current',request:'a'.repeat(32)}).citation_coverage,undefined);
+    if(process.argv.includes('--populated-browse-focus')){
+      for(const viewport of [{width:900,height:700},{width:1280,height:600}]){
+        await page.setViewportSize(viewport);
+        const browse=button('Browse product items');
+        await browse.press('Enter');
+        const explorer=page.locator('.pb-product-explorer');
+        await page.waitForFunction(()=>document.activeElement===document.querySelector('.pb-product-explorer h2'));
+        let hydrate;
+        holdOverview=new Promise(resolve=>{hydrate=resolve;});
+        await explorer.getByRole('button',{name:'Return to workspace',exact:true}).press('Enter');
+        await visible(page.getByText('Opening product overview…',{exact:true}));
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Browse product items');
+        hydrate();
+        await visible(page.getByText('1 cited source passage verified for this approval.',{exact:true}));
+        await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+        assert.equal(await browse.evaluate(el=>{
+          const r=el.getBoundingClientRect(),scroll=el.closest('.pb-workspace__outlet').getBoundingClientRect();
+          return document.activeElement===el&&r.top>=Math.max(0,scroll.top)&&r.bottom<=Math.min(innerHeight,scroll.bottom);
+        }),true,'approved overview hydration must retain both launcher focus and showing geometry');
+      }
+      // User keyboard navigation before the delayed read returns must win.
+      await button('Browse product items').press('Enter');
+      const explorer=page.locator('.pb-product-explorer');
+      let hydrate;
+      holdOverview=new Promise(resolve=>{hydrate=resolve;});
+      await explorer.getByRole('button',{name:'Return to workspace',exact:true}).press('Enter');
+      await visible(page.getByText('Opening product overview…',{exact:true}));
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Browse product items');
+      await page.keyboard.press('Tab');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Sources kept for this product');
+      hydrate();
+      await visible(page.getByText('1 cited source passage verified for this approval.',{exact:true}));
+      assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'Sources kept for this product','late overview read must not reclaim focus');
+      await page.setViewportSize({width:1280,height:900});
+    }
     await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
     await button('Open decision draft').click();
     await page.getByRole('heading',{name:'Review saved case',exact:true}).waitFor();
