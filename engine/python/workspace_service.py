@@ -263,7 +263,7 @@ def run(stream=None, report=None):
                         return check_reviews(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
-                    if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source"}:
+                    if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source", "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector"}:
                         return discovery(name, payload)
                     if name == "discovery_fixture":
                         if is_fixture and payload is None:
