@@ -12,6 +12,7 @@ type Row={id:string;measurement:Measurement;citation:Locator;recorded_at:string;
 type Review={state:'measurement_review';review_digest:string;measurement:Measurement;quote:string;citation:Locator};
 const fields=['label','metric','definition','cohort'] as const;
 const labels={label:'Observation label',metric:'Metric',definition:'Metric definition',cohort:'Cohort and eligibility'};
+const windowLabels={start:'Window start (UTC)',end:'Window end (UTC)',zone:'Reporting time zone',cadence:'Reporting cadence'} as const;
 const empty:Input={label:'',metric:'',definition:'',cohort:'',unit:'percent',window:{start:'',end:'',zone:'',cadence:''},numerator:null,denominator:null,suppressed:false};
 const display=(record:Measurement)=>{const v=observe(record);return v.figure===null?'Value unavailable':formatFigure(v.figure,record.unit);};
 const op=<T,>(operation:string,value:unknown)=>invoke<T>('edit_draft',{operation,value});
@@ -100,14 +101,25 @@ export function LocalMeasurements({scope,caseName,citation,caption,onClose}:{sco
       <button type="button" className="quiet" disabled={pending} onClick={()=>setReview(undefined)}>Back to edit</button>
     </section>:editing?<form onSubmit={prepare}>
       <fieldset disabled={pending}><legend>Record a local observation</legend><p>Transcribe one observation from {caption}. Leave unknown figures or context blank.</p>
-        {fields.map(field=><label key={field}>{labels[field]}<input required={field==='label'||field==='metric'} maxLength={300} value={input[field]} onChange={event=>setInput({...input,[field]:event.target.value})}/></label>)}
-        <label>Unit<select aria-label="Unit" value={input.unit} onChange={event=>setInput({...input,unit:event.target.value as Input['unit']})}><option value="percent">Percent</option><option value="count">Count</option></select></label>
-        <label>Window start (UTC)<input placeholder="2026-12-01T00:00:00.000Z" value={input.window.start} onChange={event=>setInput({...input,window:{...input.window,start:event.target.value}})}/></label>
-        <label>Window end (UTC)<input placeholder="2026-12-08T00:00:00.000Z" value={input.window.end} onChange={event=>setInput({...input,window:{...input.window,end:event.target.value}})}/></label>
-        <label>Reporting time zone<input value={input.window.zone} onChange={event=>setInput({...input,window:{...input.window,zone:event.target.value}})}/></label>
-        <label>Reporting cadence<input value={input.window.cadence} onChange={event=>setInput({...input,window:{...input.window,cadence:event.target.value}})}/></label>
-        <label><input type="checkbox" checked={input.suppressed} onChange={event=>setInput({...input,suppressed:event.target.checked,numerator:null,denominator:null})}/>Sample suppressed</label>
-        {(['numerator','denominator'] as const).map(field=><label key={field}>{field==='numerator'?'Numerator':'Denominator'}<input type="text" inputMode="numeric" pattern="[0-9]*" disabled={input.suppressed} value={input[field]??''} onChange={event=>setInput({...input,[field]:event.target.value===''?null:Number(event.target.value)})}/></label>)}
+        {fields.map(field=><div className="measurement-field" key={field}>
+          <label id={id+'-'+field+'-label'} htmlFor={id+'-'+field}>{labels[field]}</label>
+          <input id={id+'-'+field} aria-labelledby={id+'-'+field+'-label'} required={field==='label'||field==='metric'} maxLength={300} value={input[field]} onChange={event=>setInput({...input,[field]:event.target.value})}/>
+        </div>)}
+        <div className="measurement-field">
+          <label id={id+'-unit-label'} htmlFor={id+'-unit'}>Unit</label>
+          <select id={id+'-unit'} aria-labelledby={id+'-unit-label'} value={input.unit} onChange={event=>setInput({...input,unit:event.target.value as Input['unit']})}><option value="percent">Percent</option><option value="count">Count</option></select>
+        </div>
+        <p id={id+'-utc-hint'}>Use a UTC date and time, such as 2026-12-01T00:00:00.000Z.</p>
+        {(Object.keys(windowLabels) as (keyof typeof windowLabels)[]).map(field=><div className="measurement-field" key={field}>
+          <label id={id+'-window-'+field+'-label'} htmlFor={id+'-window-'+field}>{windowLabels[field]}</label>
+          <input id={id+'-window-'+field} aria-labelledby={id+'-window-'+field+'-label'} aria-describedby={field==='start'||field==='end'?id+'-utc-hint':undefined} value={input.window[field]} onChange={event=>setInput({...input,window:{...input.window,[field]:event.target.value}})}/>
+        </div>)}
+        <div className="measurement-check"><input id={id+'-suppressed'} aria-labelledby={id+'-suppressed-label'} type="checkbox" checked={input.suppressed} onChange={event=>setInput({...input,suppressed:event.target.checked,numerator:null,denominator:null})}/>
+          <label id={id+'-suppressed-label'} htmlFor={id+'-suppressed'}>Sample suppressed</label></div>
+        {(['numerator','denominator'] as const).map(field=><div className="measurement-field" key={field}>
+          <label id={id+'-'+field+'-label'} htmlFor={id+'-'+field}>{field==='numerator'?'Numerator':'Denominator'}</label>
+          <input id={id+'-'+field} aria-labelledby={id+'-'+field+'-label'} type="text" inputMode="numeric" pattern="[0-9]*" disabled={input.suppressed} value={input[field]??''} onChange={event=>setInput({...input,[field]:event.target.value===''?null:Number(event.target.value)})}/>
+        </div>)}
         <button type="submit">Review observation</button><button type="button" className="quiet" onClick={()=>setEditing(false)}>Cancel</button>
       </fieldset>
     </form>:<>
@@ -116,8 +128,8 @@ export function LocalMeasurements({scope,caseName,citation,caption,onClose}:{sco
       {rows.length>0&&<ul aria-label="Retained observations">{rows.map(row=><li key={row.id}>{row.measurement.label} · {display(row.measurement)}{!row.comparison_allowed&&' · Comparison not verified'} <button id={id+'-source-'+row.id} type="button" className="quiet" onClick={()=>{if(!checking)void openSource(row.id);}}>Open source for {row.measurement.label}</button></li>)}</ul>}
       {more&&<p>Showing the latest 20 observations. Earlier records are retained.</p>}
       {rows.length>1&&<>
-        <label>Earlier observation<select aria-label="Earlier observation" value={prior} onChange={event=>{setPrior(event.target.value);void reload();}}>{rows.map(row=><option key={row.id} value={row.id}>{row.measurement.label}</option>)}</select></label>
-        <label>Later observation<select aria-label="Later observation" value={later} onChange={event=>{setLater(event.target.value);void reload();}}>{rows.map(row=><option key={row.id} value={row.id}>{row.measurement.label}</option>)}</select></label>
+        <div className="measurement-field"><label id={id+'-earlier-label'} htmlFor={id+'-earlier'}>Earlier observation</label><select id={id+'-earlier'} aria-labelledby={id+'-earlier-label'} value={prior} onChange={event=>{setPrior(event.target.value);void reload();}}>{rows.map(row=><option key={row.id} value={row.id}>{row.measurement.label}</option>)}</select></div>
+        <div className="measurement-field"><label id={id+'-later-label'} htmlFor={id+'-later'}>Later observation</label><select id={id+'-later'} aria-labelledby={id+'-later-label'} value={later} onChange={event=>{setLater(event.target.value);void reload();}}>{rows.map(row=><option key={row.id} value={row.id}>{row.measurement.label}</option>)}</select></div>
         {a&&b&&<MeasurementContext question="Compare retained observations" before={{...a.measurement,source:a.id}} after={{...b.measurement,source:b.id}}
           showDelta={!checking&&a.id!==b.id&&a.comparison_allowed&&b.comparison_allowed} onOpenSource={observationId=>{if(!checking)void openSource(observationId);}} sourceButtonId={ref=>id+'-table-source-'+ref}
           renderChart={(points,unit)=><MeasurementChart points={points} unit={unit}/>}/>}

@@ -2558,8 +2558,47 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 "Cohort and eligibility":cohort,"Window start (UTC)":start,"Window end (UTC)":end,
                 "Reporting time zone":"UTC","Reporting cadence":"7 days","Numerator":numerator}
         if denominator is not None: values["Denominator"]=denominator
+        def named_control(label,roles):
+            root=doc()
+            matches=[]
+            for node in ui.nodes(root) if root else ():
+                if node.getRoleName() not in roles:
+                    continue
+                node.clearCache()
+                if ui.label(node)==label and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_SENSITIVE):
+                    matches.append(node)
+            return matches[0] if len(matches)==1 else None
+        def named_focused(label,roles):
+            node=named_control(label,roles)
+            if node is not None:
+                node.clearCache()
+                if all(ui.has(node,state) for state in (api.STATE_FOCUSED,api.STATE_SHOWING)):
+                    return node
+            return None
+        # Do not substitute the previously focused anonymous object. Require
+        # the exact visible named control both before and after native typing.
+        def verify_named_field(name,value):
+            roles={"entry","text"}
+            node=ui.tab_to(process,window,keyboard,lambda:named_control(name,roles),name,required=True)
+            if named_focused(name,roles)!=node or ui.value(node):
+                raise Failed("Fresh measurement field did not have exact named focus: "+name)
+            keyboard.type(name,value,authorized_values={name:value})
+            def complete():
+                actual=named_focused(name,roles)
+                if actual is not None and actual==node and ui.value(actual)==value:
+                    return actual
+                return None
+            ui.wait(process,complete,"Measurement field lost its exact accessible name or value: "+name)
         for name,value in values.items():
-            ui.fill(process,window,keyboard,name,value,authorized_values={name:value},required=True)
+            if name=="Window start (UTC)":
+                ui.tab_to(process,window,keyboard,lambda:named_control("Unit",{"combo box","popup button"}),"Unit",required=True)
+                if named_focused("Unit",{"combo box","popup button"}) is None:
+                    raise Failed("The unit did not keep exact named focus.")
+            if name=="Numerator":
+                suppression=ui.tab_to(process,window,keyboard,lambda:named_control("Sample suppressed",{"check box"}),"Sample suppressed",required=True)
+                if named_focused("Sample suppressed",{"check box"})!=suppression or ui.has(suppression,api.STATE_CHECKED):
+                    raise Failed("Suppression did not expose its exact named unchecked state.")
+            verify_named_field(name,value)
         ui.activate(process,window,keyboard,"Review observation")
         ui.wait(process,lambda:text_node("Review observation",{"heading"}),"The exact local measurement review did not open.")
         check_correction_text("Reviewed measurement passage",measurement_raw)
@@ -2580,6 +2619,21 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         enter_measurement("Earlier pilot","Pilot guests","20","100",earlier_start,later_start)
         enter_measurement("Later pilot","Pilot guests","24","100",later_start,later_end)
         measurement_status("Observed change: +4 percentage points.")
+        for caption in ("Earlier observation","Later observation"):
+            def observation_selector(caption=caption):
+                root=doc()
+                nodes=[]
+                for node in ui.nodes(root) if root else ():
+                    if node.getRoleName() not in {"combo box","popup button"}:
+                        continue
+                    node.clearCache()
+                    if ui.label(node)==caption and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_SENSITIVE):
+                        nodes.append(node)
+                return nodes[0] if len(nodes)==1 else None
+            selector=ui.tab_to(process,window,keyboard,observation_selector,caption,required=True)
+            selector.clearCache()
+            if observation_selector()!=selector or not all(ui.has(selector,state) for state in (api.STATE_FOCUSED,api.STATE_SHOWING)):
+                raise Failed("Measurement comparison selector lost exact named focus: "+caption)
         def table_value(expected):
             root=doc()
             tables=[node for node in ui.nodes(root) if node.getRoleName()=="table" and ui.has(node,api.STATE_VISIBLE)] if root else []

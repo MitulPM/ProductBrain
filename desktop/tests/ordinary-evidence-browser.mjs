@@ -1123,8 +1123,28 @@ for line in sys.stdin:
     const draftBefore=await readFile(join(workspace,'drafts-v1.sqlite3'));
     const record=async(label,numerator,denominator,cohort,start,end)=>{
       await button('Record observation').click();
-      for(const [field,value] of Object.entries({'Observation label':label,'Metric':'Guest comment rate','Metric definition':'Commenting guests / eligible invitees','Cohort and eligibility':cohort,'Window start (UTC)':start,'Window end (UTC)':end,'Reporting time zone':'UTC','Reporting cadence':'7 days','Numerator':String(numerator),'Denominator':denominator===null?'':String(denominator)})){
-        await page.getByLabel(field,{exact:true}).fill(value);
+      const values={'Observation label':label,'Metric':'Guest comment rate','Metric definition':'Commenting guests / eligible invitees','Cohort and eligibility':cohort,'Window start (UTC)':start,'Window end (UTC)':end,'Reporting time zone':'UTC','Reporting cadence':'7 days','Numerator':String(numerator),'Denominator':denominator===null?'':String(denominator)};
+      const order=['Observation label','Metric','Metric definition','Cohort and eligibility','Unit','Window start (UTC)','Window end (UTC)','Reporting time zone','Reporting cadence','Sample suppressed','Numerator','Denominator'];
+      async function exactNamedFocus(control,name){
+        assert.equal(await control.count(),1,'each measurement control has one exact label');
+        assert.equal(await control.evaluate((node,expected)=>{
+          const label=document.getElementById(node.getAttribute('aria-labelledby'));
+          const rect=node.getBoundingClientRect();
+          return document.activeElement===node&&label?.tagName==='LABEL'&&label.textContent===expected
+            &&label.htmlFor===node.id&&!label.contains(node)&&rect.width>0&&rect.height>0
+            &&getComputedStyle(node).visibility==='visible';
+        },name),true,'exact detached label and visible keyboard focus: '+name);
+      }
+      for(const [index,field] of order.entries()){
+        const control=page.getByRole(field==='Unit'?'combobox':field==='Sample suppressed'?'checkbox':'textbox',{name:field,exact:true});
+        if(index===0)await control.focus();else await page.keyboard.press('Tab');
+        await exactNamedFocus(control,field);
+        if(field in values){
+          await control.fill(values[field]);
+          await exactNamedFocus(control,field);
+          assert.equal(await control.inputValue(),values[field]);
+        }else if(field==='Unit')assert.equal(await control.inputValue(),'percent');
+        else assert.equal(await control.isChecked(),false);
       }
       await button('Review observation').click();
       await visible(page.getByRole('heading',{name:'Review observation',exact:true}));
@@ -1150,8 +1170,19 @@ for line in sys.stdin:
     await page.waitForFunction(()=>document.activeElement?.textContent==='Open source for Earlier pilot');
     await button('Close measurements').click();await visible(button('Measurements'));
     await button('Measurements').click();await visible(button('Open source for Enterprise later'));
-    await page.getByLabel('Earlier observation',{exact:true}).selectOption({label:'Earlier pilot'});
-    await page.getByLabel('Later observation',{exact:true}).selectOption({label:'Later pilot'});
+    const earlier=page.getByRole('combobox',{name:'Earlier observation',exact:true});
+    const later=page.getByRole('combobox',{name:'Later observation',exact:true});
+    await earlier.focus();
+    for(const [selector,name] of [[earlier,'Earlier observation'],[later,'Later observation']]){
+      assert.equal(await selector.evaluate((node,expected)=>{
+        const label=document.getElementById(node.getAttribute('aria-labelledby'));
+        return document.activeElement===node&&label?.textContent===expected&&label.htmlFor===node.id&&!label.contains(node)
+          &&node.getBoundingClientRect().width>0;
+      },name),true,'named focused comparison control');
+      if(name==='Earlier observation')await page.keyboard.press('Tab');
+    }
+    await earlier.selectOption({label:'Earlier pilot'});
+    await later.selectOption({label:'Later pilot'});
     await visible(page.getByRole('status').filter({hasText:'Observed change: +4 percentage points.'}));
     const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:saved.body.cases[0].id};
     assert.equal(engine('read_local_measurements',scope).rows.length,4);
