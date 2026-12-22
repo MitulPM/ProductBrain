@@ -275,8 +275,12 @@ class Desktop:
 
 
 @contextmanager
-def launched(binary, cwd):
-    process = subprocess.Popen([binary], cwd=cwd, stdin=subprocess.DEVNULL)
+def launched(binary, cwd, *, trace=None):
+    command=[binary]
+    if trace is not None:
+        from sample_network_witness import wrapped
+        command=wrapped(trace,command)
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, close_fds=True)
     try:
         yield process
     finally:
@@ -319,6 +323,23 @@ def enter(ui, process, *, sample_paths=None):
         ui.wait(process, focused_sample, "Fictional example did not expose its focused heading")
         if any(path.exists() or path.is_symlink() for path in sample_paths):
             raise Failed("Fictional example created a local workspace or owner session before exit.")
+        ui.tab_to(process,window,keyboard,
+                  lambda: ui.button(window,"← Starting points",enabled=True)
+                          or ui.button(window,"Starting points",enabled=True),
+                  "Starting points",required=True)
+        keyboard.key("Return")
+        def focused_launcher():
+            target = ui.button(window,"Explore a fictional example",enabled=True)
+            if target is not None:
+                target.clearCache()
+                if ui.has(target,ui.api.STATE_FOCUSED):
+                    return target
+            return None
+        ui.wait(process, focused_launcher, "Sample did not return native keyboard focus to its launcher")
+        keyboard.key("Return")
+        ui.wait(process, focused_sample, "Reopened sample did not expose its focused heading")
+        if any(path.exists() or path.is_symlink() for path in sample_paths):
+            raise Failed("Reopened example created a workspace or owner session before exit.")
         activate_required("Leave example and open my product")
     ui.activate(process, window, keyboard, "Open decision draft")
     ui.wait(process, lambda: ui.button(window, "Save draft"),
@@ -337,7 +358,31 @@ def qualify(api, bus_error, binary, cwd):
     marker = profile / ".productbrain-draft-smoke"
     if any(path.exists() or path.is_symlink() for path in (*sample_paths, marker)):
         raise Failed("First-launch qualification requires a fresh unmarked workspace.")
-    with launched(binary, cwd) as first:
+    if os.environ.get("PB_SAMPLE_NETWORK_TRACE")!="1":
+        return qualify_sample_start(ui,binary,cwd,workspace,sample_paths,None)
+    from tempfile import TemporaryDirectory
+    from sample_network_witness import positive_control, private_unix_destinations
+    parent_net=os.environ.get("PB_ORDINARY_PARENT_NET_NS")
+    if not parent_net or parent_net==os.readlink("/proc/self/ns/net"):
+        raise Unsupported("Sample network trace requires a separate network namespace.")
+    with TemporaryDirectory(prefix="pb-sample-witness-",dir=cwd/"tmp") as scratch:
+        if not positive_control(Path(scratch)/"loopback.trace"):
+            raise Unsupported("Sample network trace did not record the isolated positive control.")
+        try:
+            destinations=private_unix_destinations(runtime)
+        except (ValueError,SyntaxError,OSError,subprocess.SubprocessError) as error:
+            category = str(error)
+            if category not in {"Not a local X11 test display", "private-session-address",
+                               "private-accessibility-query", "private-accessibility-response",
+                               "private-accessibility-address"}:
+                category = "unknown"
+            raise Unsupported(f"Could not establish exact private UI bus and X11 destinations ({category}).") from None
+        qualify_sample_start(ui,binary,cwd,workspace,sample_paths,Path(scratch)/"sample.trace",destinations)
+
+
+def qualify_sample_start(ui,binary,cwd,workspace,sample_paths,trace,destinations=None):
+    api = ui.api
+    with launched(binary, cwd,trace=trace) as first:
         window, keyboard = enter(ui, first, sample_paths=sample_paths)
         print("Installed ProductBrain GTK window and normal WebKit controls exposed.", flush=True)
         if not workspace.is_dir() or workspace.is_symlink():
@@ -349,6 +394,19 @@ def qualify(api, bus_error, binary, cwd):
                 raise Failed(f"Sample content leaked into the fresh editor: {label}")
         if ui.button(window, "Review saved case", enabled=True) is not None:
             raise Failed("Fresh workspace already exposed a committed case after leaving the sample.")
+        if trace is not None:
+            import sqlite3
+            draft_db=workspace/"drafts-v1.sqlite3"
+            if not draft_db.is_file() or draft_db.is_symlink():
+                raise Failed("No ordinary draft store was available for zero-import verification.")
+            from contextlib import closing
+            with closing(sqlite3.connect(draft_db.as_uri()+"?mode=ro",uri=True)) as db:
+                if (db.execute("SELECT count(*) FROM draft_workspace").fetchone()!=(1,) or
+                        any(db.execute(f"SELECT count(*) FROM {table}").fetchone()!=(0,)
+                       for table in ("draft_heads","draft_revisions"))):
+                    raise Failed("Fresh workspace contained persisted sample draft data.")
+            if {item.name for item in workspace.glob("*.sqlite3")}-{"drafts-v1.sqlite3"}:
+                raise Failed("Fresh workspace contained additional persisted sample stores.")
         print("PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS", flush=True)
         for label, value in FIELDS.items():
             ui.fill(first, window, keyboard, label, value)
@@ -360,6 +418,12 @@ def qualify(api, bus_error, binary, cwd):
         ui.activate(first, window, keyboard, "Quit")
         if first.wait(timeout=9) != 0:
             raise Failed("Normal Quit returned an error.")
+    if trace is not None:
+        from sample_network_witness import wait_trace, failure_category
+        if not wait_trace(trace,first.pid,destinations=destinations):
+            print("Sample trace diagnostic: "+failure_category(trace,first.pid,destinations=destinations,details=True),flush=True)
+            raise Failed("Sample direct-egress trace incomplete or included out-of-contract network activity.")
+        print("PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS",flush=True)
     with launched(binary, cwd) as second:
         window, keyboard = enter(ui, second)
         for label, value in FIELDS.items():

@@ -126,8 +126,12 @@ local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
+local sample_trace="${PB_SAMPLE_NETWORK_TRACE:-0}"
+[[ "$sample_trace" != 1 || ( "${GITHUB_ACTIONS:-}" == true && -x /usr/bin/strace ) ]] || return 1
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
+fi
+if [[ "$packet_chain" == 1 || "$sample_trace" == 1 ]]; then
   parent_net="$(readlink /proc/self/ns/net)" || return 1
 fi
 executable="$(command -v productbrain)"
@@ -189,12 +193,13 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
             PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE="$9" \
-            PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
+            PB_ORDINARY_PARENT_NET_NS="${10}" PB_SAMPLE_NETWORK_TRACE="${12}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
           fi
+          if [[ "${12}" == 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS "$1/ordinary-baseline.log"; fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
@@ -237,11 +242,12 @@ chmod 700 "$work/run"
             fi
           fi
         else
-          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 PB_SAMPLE_NETWORK_TRACE="${12}" PB_ORDINARY_PARENT_NET_NS="${10}" \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
+          if [[ "${12}" == 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS "$1/ordinary-sample.log"; fi
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$sample_trace"
 )
 }
 
