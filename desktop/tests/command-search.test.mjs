@@ -20,3 +20,12 @@ test('search stays scoped, preserves ambiguous aliases and prefers exact IDs',()
 test('superseded requests have no results', async()=>{
   assert.deepEqual(await lookupFromScopedRows(records)(scope,'Guest',AbortSignal.abort()),[]);
 });
+test('server-indexed exact prior labels preserve casefolded ambiguity without partial alias expansion',()=>{
+  const query='STRASSE PLAN';
+  const matched=[row('x','Renamed one',[],{exactAliasQuery:query}),row('y','Renamed two',[],{exactAliasQuery:query}),
+    row('foreign','Different product',[],{product:'elsewhere',exactAliasQuery:query})];
+  assert.deepEqual(matchScoped(scope,matched,query).map(r=>r.id),['x','y']);
+  assert.equal(formerName(matched[0],query),true);
+  assert.deepEqual(matchScoped(scope,matched,'STRASSE'),[]);
+  assert.equal(formerName(matched[0],'STRASSE'),false);
+});

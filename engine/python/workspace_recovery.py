@@ -21,17 +21,19 @@ if __package__:
     from .evidence_store import EvidenceStore
     from .evidence_provenance import Provenance
     from .ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
+    from .product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
 else:
     from workspace_lock import own_workspace, WorkspaceBusy
     from draft_store import SCHEMA
     from evidence_store import EvidenceStore
     from evidence_provenance import Provenance
     from ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
+    from product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
 
 ACTIVE=("drafts-v1.sqlite3","evidence-v1.sqlite3")
 HISTORICAL=("local-approvals-v1.sqlite3","reviewed-checks-v1.sqlite3",
             "local-build-verification-v1.sqlite3","correction-attention-v1.sqlite3",
-            "owner-pasted-proposals-v1.sqlite3")
+            "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE)
 MANIFEST="recovery-manifest.json"
 LIMIT=128*1024*1024
 
@@ -108,6 +110,8 @@ def _validate(path,name):
         db.execute("PRAGMA query_only=ON")
         if db.execute("PRAGMA integrity_check").fetchall()!=[("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("Corrupt or incompatible recovery database.")
+        if name==STATEMENT_FILE:
+            validate_statement_schema(db)
         if name in ACTIVE:
             schema=dict(db.execute("select name,sql from sqlite_schema where sql is not null"))
             lineage = name==ACTIVE[1] and any(key in schema for key in
@@ -136,9 +140,14 @@ def _copy_sqlite(source,target):
         raise ValueError("Close the workspace and use a clean checkpoint before backup.")
     fd=os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     os.close(fd)
-    with closing(sqlite3.connect(source.as_uri()+"?mode=ro&immutable=1",uri=True)) as origin, closing(sqlite3.connect(target)) as copy:
-        origin.execute("PRAGMA trusted_schema=OFF")
-        origin.backup(copy)
+    if source.name==STATEMENT_FILE:
+        # Exact cold bytes of the immutable historical statement journal.
+        with source.open("rb") as origin,target.open("wb") as copy:
+            shutil.copyfileobj(origin,copy)
+    else:
+        with closing(sqlite3.connect(source.as_uri()+"?mode=ro&immutable=1",uri=True)) as origin, closing(sqlite3.connect(target)) as copy:
+            origin.execute("PRAGMA trusted_schema=OFF")
+            origin.backup(copy)
     _sync(target)
 
 

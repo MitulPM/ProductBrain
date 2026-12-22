@@ -7,16 +7,19 @@ import sqlite3
 from uuid import uuid4
 from time import monotonic
 from datetime import datetime, timezone, timedelta
+from dataclasses import replace
 from math import ceil
 
 if __package__:
     from .draft_store import DraftStore, _readonly
+    from .draft_api import action as draft_action
     from .evidence_api import _existing_product, _private_file
     from .evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from .selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
     from .selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 else:
     from draft_store import DraftStore, _readonly
+    from draft_api import action as draft_action
     from evidence_api import _existing_product, _private_file
     from evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
@@ -24,8 +27,9 @@ else:
 
 
 class Discovery:
-    def __init__(self, workspace):
+    def __init__(self, workspace, *, approval_owner=None):
         self.workspace = Path(workspace)
+        self._approvals = approval_owner
         self._choice = None
         self._eligible = None
         self._grant = None
@@ -36,10 +40,65 @@ class Discovery:
         self._fetch_attempts = 0
         self._expires_utc = None
         self._last_success_utc = None
+        self._last_change = None
+        self._notification_mode=False
 
     @staticmethod
     def _utc(value):
         return value.isoformat(timespec="seconds").replace("+00:00","Z")
+
+    def _saved_scope(self, product):
+        # Only the current saved local draft, never an inferred source/case
+        # link, renderer-supplied case identity, or other product inventory.
+        result=draft_action(self.workspace,"read_draft",None)
+        if result.get("state")!="draft":return None
+        saved=result.get("record",{})
+        return saved if saved.get("product")==product and saved.get("revision",0)>0 else None
+
+    def _approval_utc(self):
+        now=self._approvals.clock() if self._approvals and self._approvals.clock else datetime.now(timezone.utc)
+        return now.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+
+    def _linked_case_scope(self, product, target):
+        if self._approvals is None:return ()
+        saved=self._saved_scope(product)
+        if saved is None:return ()
+        utc=self._approval_utc()
+        links=[]
+        # Draft schema independently bounds this to at most fifty cases.
+        for case in saved["body"]["cases"]:
+            accepted=self._approvals("read_baseline",{"product":product,"case_id":case["id"],
+                                                       "recorded_at":utc,"effective_at":utc})
+            if accepted.get("state")!="accepted":continue
+            basis=accepted["selection"]["basis"]
+            if (basis["product"],basis["case_id"],basis["draft"])!=(product,case["id"],saved["draft"]):continue
+            if any(pin["source_id"]==target.source_id and pin["reference"]==target.original_ref for pin in basis["pins"]):
+                links.append((case["id"],accepted["receipt"]))
+        if self._saved_scope(product)!=saved:return ()
+        return tuple(links)
+
+    def _change_review(self):
+        change=self._last_change
+        if change is None:return None
+        try:
+            if _existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))!=change["product"]:
+                return None
+            saved=self._saved_scope(change["product"])
+            cases=[]
+            if saved is not None and self._approvals is not None:
+                utc=self._approval_utc()
+                for case_id,receipt in change["links"]:
+                    row=next((case for case in saved["body"]["cases"] if case["id"]==case_id),None)
+                    if row is None:continue
+                    correction=self._approvals.correction_context(change["product"],case_id,saved["draft"],utc)
+                    if (correction is not None and correction["previous_receipt"]==receipt
+                        and correction["original"]["reference"]==change["original"]
+                        and correction["replacement"]["reference"]==change["reference"]):
+                        cases.append({"name":row["name"],"condition":row["condition"],"active":case_id==saved["body"]["active_case"]})
+                if self._saved_scope(change["product"])!=saved:cases=[]
+            return {"reference":change["reference"],"cases":cases}
+        except (DamagedRevision,MissingRevision,OSError,sqlite3.Error,KeyError,TypeError,ValueError):
+            return None
 
     def _connector_status(self):
         state=self._connector_state
@@ -49,8 +108,14 @@ class Discovery:
         if self._eligible and state in {"eligible","active","queued"}:
             result["source"]=self._eligible["target"].selected.path
             result["selection"]=self._eligible["selection"]
+        review=self._change_review()
+        if review is not None:result["staged_change"]=review
         if state in {"active","queued"} and self._grant:
             result["remaining_ms"]=max(0,ceil((self._grant.expires_at-monotonic())*1000))
+            if self._notification_mode:
+                result["mode"]="notifications"
+                if state=="queued" and self._watch is not None:
+                    result["pending_ms"]=max(0,ceil(self._watch.pending_delay()*1000))
         return result
 
     def _stop_connector(self,state="revoked"):
@@ -62,9 +127,11 @@ class Discovery:
         self._revoked_selection=self._eligible["selection"] if self._eligible else None
         self._eligible=None
         self._connector_state=state
+        self._notification_mode=False
         if state=="unselected":
             self._expires_utc=None
             self._last_success_utc=None
+            self._last_change=None
 
     def _local_connector(self,name,value):
         eligible=self._eligible
@@ -85,18 +152,29 @@ class Discovery:
             return {"state":"unavailable"}
         elif name=="authorize_local_connector":
             if (set(value) not in ({"selection","choice"},{"selection","choice","duration_seconds"})
-                    or value.get("selection")!=eligible["selection"] or value.get("choice")!="authorize_one_local_source"
+                    or value.get("selection")!=eligible["selection"] or value.get("choice") not in
+                    ("authorize_one_local_source","watch_one_local_source")
                     or type(value.get("duration_seconds",600)) is not int or value.get("duration_seconds",600) not in (60,600)):
                 return {"state":"unavailable"}
         elif value!={"selection":eligible["selection"]}:
             return {"state":"unavailable"}
+        # Status drains only metadata for an explicitly chosen notification
+        # grant. Neither a hint nor a status request reads source contents.
+        if (self._notification_mode and self._watch is not None
+            and name in {"read_local_connector","queue_local_connector","run_local_connector"}
+            and self._watch.poll_notifications()):
+            self._connector_state="queued"
         if name=="revoke_local_connector":
             self._stop_connector()
         elif name=="authorize_local_connector":
             if self._connector_state!="eligible" or eligible is None:
                 return {"state":"unavailable"}
             target=eligible["target"]
+            links=self._linked_case_scope(eligible["product"],target)
+            target=replace(target,cases=tuple(case for case,_ in links))
+            eligible["links"]=links
             duration=value.get("duration_seconds",600)
+            notifications=value["choice"]=="watch_one_local_source"
             grant=WatchGrant(self._session,eligible["product"],uuid4().hex,1,
                 selection_digest((target,)),eligible["key"],monotonic()+duration)
             self._expires_utc=self._utc(datetime.now(timezone.utc)+timedelta(seconds=duration))
@@ -108,16 +186,35 @@ class Discovery:
                     return None
                 with closing(sqlite3.connect(_private_file(self.workspace,"evidence-v1.sqlite3"),isolation_level=None)) as db:
                     db.execute("PRAGMA trusted_schema=OFF")
-                    return stage_local_evidence(EvidenceStore(db),observation,raw,allowed)
+                    store=EvidenceStore(db)
+                    previous=store.passage(observation.scope.product,observation.previous_ref)
+                    if (previous["source_id"]!=target.source_id or observation.source_id!=target.source_id
+                        or sha256(previous["raw"]).hexdigest()!=observation.previous_digest):
+                        return None
+                    # Do not fork a correction chain or pretend an earlier
+                    # identical-content revision is a new observed successor.
+                    if (db.execute("SELECT 1 FROM explicit_evidence_revisions WHERE product=? AND prior=? LIMIT 1",
+                                   (observation.scope.product,observation.previous_ref)).fetchone()
+                        or db.execute("SELECT 1 FROM evidence_revisions WHERE product=? AND source_id=? AND content_sha=? LIMIT 1",
+                                      (observation.scope.product,target.source_id,observation.digest)).fetchone()):
+                        return None
+                    reference=stage_local_evidence(store,observation,raw,allowed)
+                    if reference is None or store.prior_of(observation.scope.product,reference)!=observation.previous_ref:
+                        return None
+                    return reference
             try:
-                self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,coalesce=0)
+                self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,
+                    coalesce=0.25 if notifications else 0,notifications=notifications)
             except (OSError,ValueError):
                 self._stop_connector("expired" if monotonic()>=grant.expires_at else "unavailable")
             else:
                 self._connector_state="active"
+                self._notification_mode=notifications
                 self._fetch_attempts=0
                 self._last_success_utc=self._utc(datetime.now(timezone.utc))
         elif name=="queue_local_connector":
+            if self._notification_mode and self._connector_state=="queued":
+                return self._connector_status()
             if self._connector_state!="active" or self._watch is None or eligible is None:
                 return {"state":"unavailable"}
             if self._watch.notify(eligible["target"].source_id):
@@ -125,13 +222,19 @@ class Discovery:
             else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
         elif name=="run_local_connector":
             if self._connector_state=="queued" and self._watch is not None:
-                result=self._watch.tick()
+                result=self._watch.tick(reconcile=True,limit=1)
                 self._fetch_attempts=self._watch.fetch_attempts
+                if result.changes:
+                    changed=result.changes[0]
+                    self._last_change={"product":eligible["product"],"reference":changed.evidence_ref,
+                                       "original":eligible["target"].original_ref,"links":eligible.get("links",())}
                 if result.state=="checked":
                     if monotonic()>=self._grant.expires_at:self._stop_connector("expired")
                     else:
-                        self._connector_state="active"
+                        self._connector_state="queued" if self._notification_mode and self._watch.poll_notifications() else "active"
                         self._last_success_utc=self._utc(datetime.now(timezone.utc))
+                elif result.state=="waiting" and self._notification_mode:
+                    self._connector_state="queued"
                 else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
             elif self._connector_state not in {"expired","revoked"}:
                 return {"state":"unavailable"}
@@ -219,14 +322,20 @@ class Discovery:
             store=EvidenceStore(db)
             reference=store.retain_selected_snapshot(choice["product"],origin,Path(path).name,raw)
             source=store.passage(choice["product"],reference)["source_id"]
+            current=not db.execute("SELECT 1 FROM explicit_evidence_revisions WHERE product=? AND prior=? LIMIT 1",
+                                   (choice["product"],reference)).fetchone()
         # Keeping evidence grants no future read. Expose only this exact
         # retained selection for a separate explicit session grant in Settings.
         self._stop_connector("unselected")
         matches=[row for row in choice["rows"] if row.path==path and row.state=="selected"]
-        if len(matches)==1:
+        if len(matches)==1 and current:
             self._eligible={"selection":uuid4().hex,"root":choice["path"],"key":choice["key"],"product":choice["product"],
                 "target":WatchTarget(source,matches[0],reference,sha256(raw).hexdigest(),())}
             self._connector_state="eligible"
+        elif not current:
+            # Keeping an already retained historical copy is safe, but it
+            # cannot be used to authorize a new watch from a stale revision.
+            self._connector_state="stale_source"
         return {"state":"retained_evidence","reference":reference}
 
     def _handle(self, name, value):

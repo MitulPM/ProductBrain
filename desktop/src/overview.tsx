@@ -2,6 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { SourceDiscovery } from './discovery';
 import { ExplorerPreview } from './explorer';
+import {ProductCaseSummary} from './product-case-summary';
+import {ProductStatements} from './product-statements';
+import {ProductFeatureSummary,type FeatureSelection} from './product-feature-summary';
 
 const dimensions = [
   ['identity', 'Product identity'], ['customer', 'Customers'], ['behavior', 'Behavior'], ['intent', 'Intent'],
@@ -29,8 +32,8 @@ type Result = { state: 'overview'; scope: string; request: string; product: stri
 const stateLabels: { [key: string]: string } = { present: '', stale: 'Out of date', conflicting: 'Conflicting',
   inapplicable: 'Not applicable', missing: 'Not recorded', mixed: 'Mixed evidence' };
 
-export function ProductOverview({ onClose, preview = false, closeLabel, expectedProduct, actions, visible=true }: {
-  onClose?:()=>void; preview?:boolean; closeLabel?:string; expectedProduct?:string; actions?:React.ReactNode; visible?:boolean;
+export function ProductOverview({ onClose, preview = false, closeLabel, expectedProduct, actions, visible=true,openFeature,returnFeature,onFeatureRestored }: {
+  onClose?:()=>void; preview?:boolean; closeLabel?:string; expectedProduct?:string; actions?:React.ReactNode; visible?:boolean; openFeature?:(selection:FeatureSelection)=>void; returnFeature?:string; onFeatureRestored?:()=>void;
 }) {
   const [scope, setScope] = useState(preview ? 'fixture-a' : 'current');
   const [view, setView] = useState<Extract<Result, {state: 'overview'}> | null>(null);
@@ -125,8 +128,11 @@ export function ProductOverview({ onClose, preview = false, closeLabel, expected
             : <p>Citations not checked for this approval.</p>}
         </section>}
         {current.decision?.state === 'needs_review' && <p role="status">The selected case’s approved decision needs review.</p>}
-        {!current.decision && visibleDimensions.length===0 && <p className="overview-empty">There’s no product knowledge recorded here yet. Your draft remains a working copy.</p>}
+        {!current.decision && visibleDimensions.length===0 && <p className="overview-empty">No approved decision is established for the selected saved case. Your draft remains a working copy.</p>}
         {!preview&&visibleDimensions.length>0&&unrecorded>0&&<p className="overview-empty">No knowledge recorded in {unrecorded} other {unrecorded===1?'area':'areas'}.</p>}
+        {!preview&&<ProductStatements key={"statements:"+current.product} product={current.product}/>}
+        {!preview&&openFeature&&<ProductFeatureSummary key={"features:"+current.product} product={current.product} returnFeature={returnFeature} onRestored={onFeatureRestored} onOpen={openFeature}/>}
+        {!preview&&<ProductCaseSummary key={"cases:"+current.product} product={current.product} activeDecision={current.decision}/>}
         {visibleDimensions.length>0&&<div className="overview-topics">
           {visibleDimensions.map(([key, label]) => <details key={key} open={current.dimensions[key].length > 0}>
             <summary>{label}</summary>

@@ -3,6 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 import {MeasurementContext} from './measurement-context';
 import './local-measurements.css';
 import {MeasurementChart} from './measurement-chart';
+import {LocalMeasurementWatch} from './local-measurement-watch';
 import {type Measurement,observe,formatFigure} from './measurement-comparison';
 
 type Scope={product:string;draft:string;revision:number;receipt:string;case_id:string};
@@ -25,6 +26,7 @@ export function LocalMeasurements({scope,caseName,citation,caption,onClose}:{sco
   const [prior,setPrior]=useState(''),[later,setLater]=useState('');
   const [editing,setEditing]=useState(false),[input,setInput]=useState<Input>(empty),[review,setReview]=useState<Review>();
   const [attempt,setAttempt]=useState(''),[pending,setPending]=useState(false);
+  const [watchOpen,setWatchOpen]=useState(false),watchOpener=useRef<HTMLButtonElement>(null);
   const [source,setSource]=useState<{quote:string;citation:Locator;corrected:boolean}>();
   useEffect(()=>{title.current?.focus();void reload();return ()=>{epoch.current++;};},[]);
   useEffect(()=>{if(source)reader.current?.focus();},[source]);
@@ -81,6 +83,8 @@ export function LocalMeasurements({scope,caseName,citation,caption,onClose}:{sco
   }
   function closeSource(){setSource(undefined);void reload();requestAnimationFrame(()=>{document.getElementById(sourceOpener.current)?.focus();});}
   const a=rows.find(row=>row.id===prior),b=rows.find(row=>row.id===later);
+  if(watchOpen)return <div className="local-measurements"><LocalMeasurementWatch scope={scope} rows={rows}
+    onClose={()=>{setWatchOpen(false);requestAnimationFrame(()=>{watchOpener.current?.focus();});}}/></div>;
   return <section className="local-measurements" aria-labelledby={id} onKeyDown={event=>{if(event.key==='Escape'&&!pending){event.stopPropagation();event.preventDefault();if(source)closeSource();else onClose();}}}>
     <h3 id={id} ref={title} tabIndex={-1}>Measurements</h3><p>{caseName} · Owner-reviewed observations, not approved product behavior.</p>
     {notice&&<p role="status">{notice}</p>}
@@ -125,6 +129,7 @@ export function LocalMeasurements({scope,caseName,citation,caption,onClose}:{sco
     </form>:<>
       <button type="button" disabled={checking} onClick={()=>{setEditing(true);setInput(empty);}}>Record observation</button>
       <button type="button" className="quiet" disabled={checking} onClick={()=>void reload()}>Refresh observations</button>
+      {rows.some(row=>row.measurement.unit==='count')&&<button type="button" ref={watchOpener} className="quiet" disabled={checking} onClick={()=>setWatchOpen(true)}>Review measurement watch</button>}
       {rows.length>0&&<ul aria-label="Retained observations">{rows.map(row=><li key={row.id}>{row.measurement.label} · {display(row.measurement)}{!row.comparison_allowed&&' · Comparison not verified'} <button id={id+'-source-'+row.id} type="button" className="quiet" onClick={()=>{if(!checking)void openSource(row.id);}}>Open source for {row.measurement.label}</button></li>)}</ul>}
       {more&&<p>Showing the latest 20 observations. Earlier records are retained.</p>}
       {rows.length>1&&<>

@@ -6,7 +6,9 @@ import { listRetained, WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
 import { ProductKeptContext } from './product-kept-context';
+import { LocalRelationshipOwner } from './local-relationship-owner';
 import { LocalFeatureMembership } from './local-feature-membership';
+import { featureKey,type FeatureSelection } from './product-feature-summary';
 import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
@@ -16,6 +18,8 @@ import { exactEvidenceRequest, keptEvidenceRoute } from './workspace-navigation'
 type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
 type LocalDraft = {
   product: string;
+  draft:string;
+  receipt:string|null;
   revision: number;
   body: { title: string; active_case: string; cases: LocalCase[] };
 };
@@ -64,10 +68,21 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
   const [exploring, setExploring] = useState(false);
   const [visited, setVisited] = useState(false);
   const [features,setFeatures]=useState(false);
+  const [featureSelection,setFeatureSelection]=useState<FeatureSelection>();
+  const [returnFeature,setReturnFeature]=useState<string>();
+  const [relationships,setRelationships]=useState(false);
+  const relationshipOpener=useRef<HTMLButtonElement>(null);
+  const relationshipBack=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{if(relationships&&surface.visible)relationshipBack.current?.focus();},[relationships,surface.visible]);
+  const closeRelationships=()=>{setRelationships(false);requestAnimationFrame(()=>relationshipOpener.current?.focus());};
   const featureOpener=useRef<HTMLButtonElement>(null);
   const featureBack=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{if(features&&surface.visible)featureBack.current?.focus();},[features,surface.visible]);
-  const closeFeatures=()=>{setFeatures(false);requestAnimationFrame(()=>featureOpener.current?.focus());};
+  const closeFeatures=()=>{
+    if(featureSelection)setReturnFeature(featureKey(featureSelection));
+    else requestAnimationFrame(()=>featureOpener.current?.focus());
+    setFeatureSelection(undefined);setFeatures(false);
+  };
   const browseButton = useRef<HTMLButtonElement>(null);
   const returnBrowse = useRef(false);
   // The two views remain mounted. Wait until React has committed the visible
@@ -79,20 +94,25 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
     browseButton.current?.focus();
   }, [exploring, surface.visible]);
   return <>
-    <div hidden={exploring||features}>
-      <ProductOverview visible={surface.visible&&!exploring&&!features} expectedProduct={surface.product.product} actions={<React.Fragment>
+    <div hidden={exploring||features||relationships}>
+      <ProductOverview visible={surface.visible&&!exploring&&!features&&!relationships} expectedProduct={surface.product.product} returnFeature={returnFeature}
+        onFeatureRestored={()=>setReturnFeature(undefined)} openFeature={selection=>{setReturnFeature(undefined);setFeatureSelection(selection);setFeatures(true);}} actions={<React.Fragment>
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
           returnBrowse.current = false;
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
         <ProductKeptContext key={surface.product.product} product={surface.product.product}
-          visible={surface.visible&&!exploring&&!features} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+          visible={surface.visible&&!exploring&&!features&&!relationships} returning={Boolean(surface.restored)} navigate={surface.navigate} />
         <button type="button" className="quiet pb-workspace__text-action" ref={featureOpener}
-          onClick={()=>setFeatures(true)}>Open product features</button>
+          onClick={()=>{setReturnFeature(undefined);setFeatureSelection(undefined);setFeatures(true);}}>Open product features</button>
+        <button type="button" className="quiet pb-workspace__text-action" ref={relationshipOpener}
+          onClick={()=>setRelationships(true)}>Open product relationships</button>
       </React.Fragment>} />
     </div>
+    {relationships&&<div><button type="button" className="quiet" ref={relationshipBack} onClick={closeRelationships}>Return to Product overview</button>
+      <LocalRelationshipOwner product={surface.product.product} visible={surface.visible}/></div>}
     {features&&<div><button type="button" className="quiet" ref={featureBack} onClick={closeFeatures}>Return to Product overview</button>
-      <LocalFeatureMembership product={surface.product.product} visible={surface.visible}/></div>}
+      <LocalFeatureMembership product={surface.product.product} visible={surface.visible} initialSelection={featureSelection} onReturnSelected={closeFeatures}/></div>}
     {visited && <div hidden={!exploring}>
       <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
         returnBrowse.current = true;
@@ -168,17 +188,30 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
     if (signal.aborted || saved.product !== scope.product) return [];
     const retained=await listRetained(scope.product);
     if(signal.aborted)return [];
+    let aliasRows:{case_id:string;alias:string;current_name:string}[]=[];
+    let aliasPartial=false;
+    if(saved.receipt&&saved.revision>0&&query.trim()){
+      try{
+        const reply=await invoke<{state:string;rows:typeof aliasRows;ambiguous:boolean}>('edit_draft',{operation:'read_case_aliases',value:{product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,query}});
+        if(signal.aborted)return [];
+        const fresh=await readLocalDraft();
+        if(signal.aborted||fresh.product!==saved.product||fresh.receipt!==saved.receipt)return [];
+        if(reply.state==='case_alias_matches'&&Array.isArray(reply.rows)&&reply.rows.length<=50&&reply.ambiguous===(reply.rows.length>1)&&
+          new Set(reply.rows.map(row=>row.case_id)).size===reply.rows.length&&
+          reply.rows.every(row=>typeof row.alias==='string'&&saved.body.cases.some(savedCase=>savedCase.id===row.case_id&&savedCase.name===row.current_name)))aliasRows=reply.rows;else aliasPartial=true;
+      }catch{aliasPartial=true;}
+    }
     const title = saved.body.title.trim();
     return {rows:matchScoped(scope, [
       ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
       ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
-        ...scope,id:row.id,kind:'decision' as const,label:row.name,context:'Saved draft case',
+        ...scope,id:row.id,kind:'decision' as const,label:row.name,exactAliasQuery:aliasRows.some(alias=>alias.case_id===row.id)?query:undefined,context:'Saved draft case',
       })),
       ...(retained?.rows??[]).map(row=>({
         ...scope,id:row.reference,kind:'evidence' as const,label:row.caption,
         exactSource:row.source_id,context:'Kept from discovery',
       })),
-    ], query),partial:!retained||retained.partial};
+    ], query),partial:!retained||retained.partial||aliasPartial};
   }, []);
   if (failed) return <div className="welcome-shell">
     <p role="status">Couldn’t open the local workspace.</p>

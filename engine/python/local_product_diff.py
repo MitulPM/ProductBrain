@@ -53,7 +53,7 @@ def compare_local_product_diff(accepted, proposal):
         item=metadata[key]
         return {"coverage":item["state"],"rows":[{"text":value,"status":status} for value in item["items"]]}
 
-    return {"state":"draft_comparison","coverage":"partial","product":identity[0],"case_id":identity[2],
+    projection = {"state":"draft_comparison","coverage":"partial","product":identity[0],"case_id":identity[2],
             "accepted":{"receipt":receipt,"version":version},"draft":{"revision":revision},
             "outcomes":[{"status":status,"reason":reason,
                          "accepted":{"conditions":[dict(row) for row in metadata["conditions"]],
@@ -65,6 +65,26 @@ def compare_local_product_diff(accepted, proposal):
             "gaps":[{"kind":"dependencies","status":"unknown"},
                     {"kind":"proposal_evidence","status":"not_verified"},
                     {"kind":"other_customer_outcomes","status":"unknown"}]}
+
+    # Raw fallback uses only exact saved draft values; an approved wording
+    # can differ from the earlier draft. Missing or malformed raw sections
+    # are withheld without pretending we can reconstruct them from approval.
+    fields=("name","condition","outcome")
+    earlier=basis.get("draft_case")
+    proposed={key:case.get(key) for key in fields}
+    def exact_case(value):
+        return type(value) is dict and set(value)==set(fields) and all(
+            (key=="outcome" and value[key] is None) or type(value[key]) is str and len(value[key])<=4096
+            for key in fields)
+    if exact_case(earlier) and exact_case(proposed):
+        try:
+            previous_receipt=_hex(basis["draft_receipt"])
+            projection["raw_revisions"]={
+                "earlier":{"revision":baseline_revision,"receipt":previous_receipt,"case":dict(earlier)},
+                "selected":{"revision":revision,"receipt":draft_receipt,"case":proposed}}
+        except (KeyError,InvalidApproval,ValueError,TypeError):
+            pass
+    return projection
 
 
 def read_local_product_diff(workspace, approval_owner, request, *, correction_preview=False, include_citation_count=False):

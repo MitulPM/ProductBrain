@@ -1,5 +1,5 @@
 import React,{lazy,Suspense,useEffect,useRef,useState} from 'react';
-import {mergeRelationshipPage,relationshipPageSize,scopeKey,type GraphScope,type ReadRelationships,type RelationshipPage} from './relationships-model';
+import {mergeRelationshipPage,relationshipPageSize,scopeKey,type GraphScope,type ReadRelationships,type RelationshipPage,type RelatedEdge} from './relationships-model';
 import './relationships.css';
 
 const Graph=lazy(()=>import('./relationships-graph').then(module=>({default:module.RelationshipGraph})));
@@ -8,13 +8,13 @@ class GraphFallback extends React.Component<{children:React.ReactNode},{failed:b
   static getDerivedStateFromError(){return {failed:true};}
   render(){return this.state.failed?<p role="status">The graph could not open. Ordered paths are still available below.</p>:this.props.children;}
 }
-type Props={scope:GraphScope;root:string;read:ReadRelationships;onBack:()=>void;onCitation?:(ref:string)=>void;
-  fixture?:boolean; enableGraph?:boolean};
+type Props={scope:GraphScope;root:string;read:ReadRelationships;onBack:()=>void;onCitation?:(ref:string,edge:RelatedEdge)=>void;
+  fixture?:boolean; enableGraph?:boolean; pageSize?:number; fixedCurrentScope?:boolean};
 function dateValue(value:string) {return /^\d{4}-\d\d-\d\d/.test(value)?value.slice(0,10):'';}
 export function Relationships(props:Props) {
   return <RelationshipWorkspace key={JSON.stringify([scopeKey(props.scope),props.root])} {...props} />;
 }
-function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enableGraph=true}:Props){
+function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enableGraph=true,pageSize=relationshipPageSize,fixedCurrentScope=false}:Props){
   const [scopeChoice,setScopeChoice]=useState(scope);
   const [known,setKnown]=useState(dateValue(scope.knownAt)), [effective,setEffective]=useState(dateValue(scope.effectiveAt));
   const [mode,setMode]=useState<'list'|'graph'>('list');
@@ -41,7 +41,7 @@ function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enable
       setPage(prior?{...prior,next:undefined,incomplete:true}:null);return;}
     setBusy(true);setStatus('');
     try{
-      const report=await read({scope:current,root,cursor,limit:relationshipPageSize,signal:controller.signal});
+      const report=await read({scope:current,root,cursor,limit:pageSize,signal:controller.signal});
       if(controller.signal.aborted)return;
       const merged=mergeRelationshipPage(prior,report,{scope:current,root,cursor});
       if(!merged){setPage(null);setStatus('The relationship scope changed or is unavailable. No previous paths are shown.');return;}
@@ -81,16 +81,17 @@ function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enable
     <button className="quiet" type="button" onClick={onBack}>Back to previous view</button>
     <h2 ref={heading} tabIndex={-1}>Relationship paths</h2>
     {fixture&&<p>Graph exercise · fictional records</p>}
-    <form onSubmit={event=>{event.preventDefault();apply();}} className="pb-relationship-time">
+    {!fixedCurrentScope&&<form onSubmit={event=>{event.preventDefault();apply();}} className="pb-relationship-time">
       <label>Recorded through (UTC)<input type="date" value={known} onChange={e=>setKnown(e.target.value)} /></label>
       <label>Effective on (UTC)<input type="date" value={effective} onChange={e=>setEffective(e.target.value)} /></label>
       <button type="submit" disabled={busy}>Apply dates</button>
-    </form>
+    </form>}
+    {fixedCurrentScope&&<p>Current accepted records · Explicit owner-reviewed dependencies only.</p>}
     {status&&<p role="status">{status} <button type="button" className="quiet" onClick={()=>{requestedCursors.current.clear();void load(scopeChoice,null);}}>Retry</button></p>}
     {busy&&!result&&<p role="status">Opening scoped paths…</p>}
     {result&&<>
       {result.mode==='direct_only'&&<p>Inferred paths are disabled. This view does not infer downstream impact.</p>}
-      <p role="status">{result.paths.length} loaded {result.paths.length===1?'path':'paths'} · {result.nodes.length} loaded records
+      <p role="status">{result.paths.length} loaded {result.paths.length===1?'path':'paths'} · {result.nodes.length} loaded {result.nodes.length===1?'record':'records'}
         {result.incomplete?' · Incomplete view':''}{result.omitted!==undefined?' · '+result.omitted+' omitted from this page': ''}.</p>
       {enableGraph&&<button className="quiet pb-relationship-toggle" ref={toggle} type="button"
         onClick={()=>{graphChoice.current=true;setMode(old=>old==='list'?'graph':'list');}}>{mode==='list'?'Show graph with paths':'Hide graph'}</button>}
@@ -110,8 +111,9 @@ function RelationshipWorkspace({scope,root,read,onBack,onCitation,fixture,enable
           <button type="button" className="quiet" aria-pressed={selected===hop.from} onClick={()=>setSelected(hop.from)}>{labels.get(hop.from)?.label}</button>
           <span> {hop.label} </span>
           <button type="button" className="quiet" aria-pressed={selected===hop.to} onClick={()=>setSelected(hop.to)}>{labels.get(hop.to)?.label}</button>
+          {hop.wording&&<p>{hop.wording}</p>}
           {hop.citation&&onCitation?<button type="button" className="quiet"
-            onClick={()=>onCitation(hop.citation!)}>Read exact evidence</button>:<span className="pb-relationship-muted"> · No source opened</span>}
+            onClick={()=>onCitation(hop.citation!,hop)}>Read exact evidence</button>:<span className="pb-relationship-muted"> · No source opened</span>}
         </li>)}</ol>
       </li>)}</ol>:<p>{result.incomplete?'No paths are visible in this incomplete result.':'No paths are recorded in this scope.'}</p>}
       {result.next&&<button type="button" aria-disabled={busy} onClick={()=>{if(!busy)void load(scopeChoice,result);}}>Load more paths</button>}

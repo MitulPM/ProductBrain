@@ -1,17 +1,20 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {FeatureDetail} from './feature-detail';
+import {ClaimConflict} from './claim-conflict';
+import {type ConflictPair,type ConflictOriginal,type ConflictHandle,handleKey} from './claim-conflict-model';
 import type {FeatureView} from './feature-detail-model';
 import {readExactEvidence} from './evidence';
 import './local-feature-membership.css';
+import type {FeatureSelection} from './product-feature-summary';
 
 type Endpoint={case_id:string;baseline_receipt:string;name:string;conditions:Record<string,string>[];outcome:string};
 type Source={reference:string;source_id:string;caption:string};
-type Item={feature:string;receipt:string;title:string};
+type Item=FeatureSelection;
 type Catalog={state:'feature_catalog';product:string;cases:Endpoint[];sources:Source[];features:Item[];partial:boolean};
 type Locator={reference:string;source_id:string;start_line:number|null;end_line:number|null;digest:string};
 type Report={reference:string;first:string;last:string;statement:string};
-type FeatureReply={state:'feature';feature:string;receipt:string;view:FeatureView;conflict:{state:string;policy_changed:boolean};
+type FeatureReply={state:'feature';feature:string;receipt:string;view:FeatureView;conflict:ConflictPair; report_contexts:{revision:string;predicate:string;cohort:string[];start:string;end:string;unit:string;polarity:boolean}[];
   case_locators:Locator[];report_locators:Locator[]};
 type Request={product:string;title:string;general:{case_id:string;baseline_receipt:string};exception:{case_id:string;baseline_receipt:string};reports:unknown[]};
 const emptyReport=():Report=>({reference:'',first:'1',last:'1',statement:''});
@@ -22,7 +25,7 @@ const canonical=(value:unknown):string=>Array.isArray(value)?'['+value.map(canon
   value!==null&&typeof value==='object'?'{' + Object.entries(value).sort(([a],[b])=>a.localeCompare(b))
     .map(([key,item])=>JSON.stringify(key)+':'+canonical(item)).join(',')+'}':JSON.stringify(value);
 const shortScope=(caseRow:Endpoint)=>caseRow.conditions.map(group=>Object.entries(group).map(([key,value])=>key+': '+value).join(' · ')).join(' or ');
-function ExactFeatureCitation({locator,recheck,onVerified}:{locator:Locator|undefined;recheck:()=>Promise<boolean>;onVerified?:(digest:string)=>void}){
+export function ExactContextCitation({locator,recheck,onVerified,label="Exact original feature citation"}:{locator:Locator|undefined;recheck:()=>Promise<boolean>;onVerified?:(digest:string)=>void;label?:string}){
   const [text,setText]=useState<string|null>(null),[caption,setCaption]=useState(''),[failed,setFailed]=useState(false);
   useLayoutEffect(()=>{
     let active=true;setText(null);setCaption('');setFailed(false);
@@ -38,10 +41,12 @@ function ExactFeatureCitation({locator,recheck,onVerified}:{locator:Locator|unde
     return()=>{active=false;};
   },[locator]);
   return failed?<p role="alert">This exact source is unavailable. No revision was substituted.</p>:
-    text===null?<p role="status">Reading exact source…</p>:<><h4>{caption}</h4><pre role="region" tabIndex={0} aria-label="Exact original feature citation">{text}</pre></>;
+    text===null?<p role="status">Reading exact source…</p>:<><h4>{caption}</h4><pre role="region" tabIndex={0} aria-label={label}>{text}</pre></>;
 }
 
-export function LocalFeatureMembership({product,visible}:{product:string;visible:boolean}){
+export function LocalFeatureMembership({product,visible,initialSelection,onReturnSelected}:{product:string;visible:boolean;initialSelection?:FeatureSelection;onReturnSelected?:()=>void}){
+  const [inspect,setInspect]=useState(false),[unranked,setUnranked]=useState(false);
+  const inspectOpener=useRef<HTMLButtonElement>(null),inspectHeading=useRef<HTMLHeadingElement>(null);
   const [catalog,setCatalog]=useState<Catalog>(),[mode,setMode]=useState<'list'|'edit'|'detail'>('list');
   const [item,setItem]=useState<Item>(),[detail,setDetail]=useState<FeatureReply>(),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   const [title,setTitle]=useState(''),[general,setGeneral]=useState(''),[exception,setException]=useState('');
@@ -57,9 +62,19 @@ export function LocalFeatureMembership({product,visible}:{product:string;visible
       if(epoch.current===ticket)setCatalog(result);
     }catch{if(epoch.current===ticket){setCatalog(undefined);setMessage('Couldn’t read feature records.');}}
   }
-  useEffect(()=>{const ticket=++epoch.current;setCatalog(undefined);setDetail(undefined);setMode('list');setBusy(false);inflight.current=false;setMessage('');reset();
-    if(visible)void refresh(ticket);return()=>{epoch.current++;};},[product,visible]);
+  useEffect(()=>{const ticket=++epoch.current;setCatalog(undefined);setDetail(undefined);setMode('list');setInspect(false);setUnranked(false);setBusy(false);inflight.current=false;setMessage('');reset();
+    if(visible&&initialSelection)void open(initialSelection);else if(visible)void refresh(ticket);return()=>{epoch.current++;};},[product,visible,initialSelection]);
   useEffect(()=>{if(visible&&mode!=='list')heading.current?.focus();},[mode,visible]);
+  useEffect(()=>{
+    if(!inspect||!item||!detail)return;
+    const ticket=epoch.current;
+    const recheck=()=>{if(document.visibilityState!=='visible')return;void exactRead(item).then(fresh=>{
+      if(epoch.current===ticket&&canonical([fresh.conflict,fresh.report_contexts,fresh.report_locators,fresh.case_locators,fresh.view.rows])!==
+        canonical([detail.conflict,detail.report_contexts,detail.report_locators,detail.case_locators,detail.view.rows]))throw Error();
+    }).catch(()=>{if(epoch.current===ticket){setInspect(false);setDetail(undefined);setMessage('The exact feature needs review or is unavailable.');}});};
+    window.addEventListener('focus',recheck);document.addEventListener('visibilitychange',recheck);
+    return()=>{window.removeEventListener('focus',recheck);document.removeEventListener('visibilitychange',recheck);};
+  },[inspect,item,detail]);
   async function exactRead(selected:Item){
     const reply=await call<FeatureReply>('read_current_feature',{product,feature:selected.feature,receipt:selected.receipt});
     if(reply.state!=='feature'||reply.feature!==selected.feature||reply.receipt!==selected.receipt||
@@ -68,13 +83,13 @@ export function LocalFeatureMembership({product,visible}:{product:string;visible
     return reply;
   }
   async function open(selected:Item,trigger?:HTMLButtonElement){
-    if(inflight.current)return;const ticket=++epoch.current;inflight.current=true;setBusy(true);setMessage('');setDetail(undefined);setItem(selected);setMode('detail');
+    if(inflight.current)return;const ticket=++epoch.current;inflight.current=true;setBusy(true);setMessage('');setDetail(undefined);setItem(selected);setMode('detail');setInspect(false);setUnranked(false);
     if(trigger)opener.current=trigger;
     try{const result=await exactRead(selected);if(ticket===epoch.current)setDetail(result);}
     catch{if(ticket===epoch.current)setMessage('This feature needs review or is unavailable. No other record was opened.');}
     finally{if(ticket===epoch.current){setBusy(false);inflight.current=false;}}
   }
-  const back=()=>{++epoch.current;setMode('list');setDetail(undefined);setItem(undefined);setMessage('');setBusy(false);inflight.current=false;reset();void refresh(epoch.current);
+  const back=()=>{if(initialSelection&&onReturnSelected){++epoch.current;onReturnSelected();return;}++epoch.current;setMode('list');setDetail(undefined);setItem(undefined);setMessage('');setBusy(false);inflight.current=false;reset();void refresh(epoch.current);
     requestAnimationFrame(()=>opener.current?.focus());};
   async function prepare(){
     if(inflight.current||!catalog)return;
@@ -105,15 +120,51 @@ export function LocalFeatureMembership({product,visible}:{product:string;visible
     }catch{if(ticket===epoch.current)setMessage('Membership could not be confirmed. Retry this exact review, or return to edit. Existing policies were not changed.');}
     finally{if(ticket===epoch.current){setBusy(false);inflight.current=false;}}
   }
+  const backLabel=initialSelection?"Back to Product summary":"Back to features";
   if(!visible)return null;
+  if(mode==='detail'&&detail&&item&&inspect){
+    const context=detail.report_contexts?.[0];
+    const matching=detail.report_contexts?.length===2&&context&&detail.report_contexts.every(r=>
+      canonical([r.predicate,r.cohort,r.start,r.end,r.unit])===canonical([context.predicate,context.cohort,context.start,context.end,context.unit]));
+    const reference=detail.conflict;
+    const comparison=unranked?{...reference,state:'unranked' as const,comparison:undefined,next:null}:reference;
+    const ticket=epoch.current;
+    const same=async()=>{if(epoch.current!==ticket)return false;try{
+      const fresh=await exactRead(item);
+      const ok=canonical([fresh.conflict,fresh.report_contexts,fresh.report_locators,fresh.case_locators,fresh.view.rows])===
+        canonical([detail.conflict,detail.report_contexts,detail.report_locators,detail.case_locators,detail.view.rows]);
+      if(ok&&epoch.current===ticket)return true;
+    }catch{/* exact scope no longer available */}
+      if(epoch.current===ticket){setInspect(false);setDetail(undefined);setMessage('The exact feature needs review or is unavailable.');}return false;
+    };
+    const read=async(handle:ConflictHandle,signal:AbortSignal):Promise<ConflictOriginal|null>=>{
+      const loc=detail.report_locators.find(l=>l.reference===handle.reference&&l.start_line===handle.start_line&&l.end_line===handle.end_line);
+      if(!loc||!reference.passages.some(p=>handleKey(p)===handleKey(handle)))return null;
+      const result=await readExactEvidence({reference:loc.reference,startLine:loc.start_line!,endLine:loc.end_line!},loc.source_id);
+      if(result.state!=='passage'||signal.aborted)return null;
+      const bytes=Uint8Array.from(atob(result.exact.source.bytes),c=>c.charCodeAt(0));
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+      if(digest!==loc.digest||signal.aborted||!await same())return null;
+      return {...handle,caption:result.exact.source.caption,text:result.exact.exact};
+    };
+    return <section className="local-feature-membership">
+      <h3 ref={inspectHeading} tabIndex={-1}>Competing reports</h3>
+      <button type="button" className="quiet" onClick={()=>{setInspect(false);setUnranked(false);requestAnimationFrame(()=>inspectOpener.current?.focus());}}>Back to feature reports</button>
+      <button type="button" className="quiet" aria-pressed={unranked} onClick={()=>setUnranked(x=>!x)}>{unranked?'Compare reports':'Show original passages without comparison'}</button>
+      {matching&&context?<ClaimConflict comparison={comparison} scopeKey={JSON.stringify([product,item.feature,item.receipt,unranked])}
+        context={{...context,scopeLabel:JSON.stringify({product,feature:item.feature,feature_receipt:item.receipt,accepted_cases:detail.view.rows.filter(r=>r.kind==='behavior').map(r=>({id:r.id,approval_receipt:r.revision}))})}}
+        beforePreview={same} readExact={read}/>:<p role="status">Exact comparison context unavailable. No substitute was shown.</p>}
+    </section>;
+  }
   if(mode==='detail')return <section className="local-feature-membership">
-    {!detail?<><h3 tabIndex={-1} ref={heading}>{item?.title??'Feature'}</h3>{busy?<p role="status">Checking exact feature…</p>:<p role="alert">{message}</p>}<button type="button" onClick={back}>Back to features</button></>:
-      <><p role="status">Open question · Reports differ; accepted policy remains unchanged. Source independence is unknown.</p>
-      <FeatureDetail view={detail.view} backLabel="Back to features" onBack={back} prepareWhatIf={()=>{}}
+    {!detail?<><h3 tabIndex={-1} ref={heading}>{item?.title??'Feature'}</h3>{busy?<p role="status">Checking exact feature…</p>:<p role="alert">{message}</p>}<button type="button" onClick={back}>{backLabel}</button></>:
+      <><p role="status">Open question · Reports differ; accepted policy remains unchanged. {detail.conflict.source_independence==='unknown'?'Source independence is unknown.':detail.conflict.source_independence==='shared'?'Reports share a recorded origin.':'Reports have distinct recorded origins.'}</p>
+      <button type="button" className="quiet" ref={inspectOpener} onClick={()=>{setInspect(true);setUnranked(false);requestAnimationFrame(()=>inspectHeading.current?.focus());}}>Inspect competing reports</button>
+      <FeatureDetail view={detail.view} backLabel={backLabel} onBack={back} prepareWhatIf={()=>{}}
         sourceLabel={(row,index)=>`Open original source ${index+1} for ${row.kind==='report'?row.statement:row.cohort+' · '+row.kind}`}
         readExact={ref=>{const matches=[...detail.case_locators,...detail.report_locators].filter(l=>l.reference===ref);
           const locator=matches.length&&matches.every(l=>canonical(l)===canonical(matches[0]))?matches[0]:undefined;
-          return <ExactFeatureCitation key={ref} locator={locator} recheck={async()=>{try{const result=await exactRead(item!);
+          return <ExactContextCitation key={ref} locator={locator} recheck={async()=>{try{const result=await exactRead(item!);
             const same=canonical(result.view.rows)===canonical(detail.view.rows)&&canonical(result.report_locators)===canonical(detail.report_locators)&&canonical(result.case_locators)===canonical(detail.case_locators);
             if(!same){setDetail(undefined);setMessage('The exact feature changed. Review is required.');}return same;
           }catch{setDetail(undefined);setMessage('The exact feature needs review or is unavailable.');return false;}}}/>;
@@ -127,7 +178,7 @@ export function LocalFeatureMembership({product,visible}:{product:string;visible
         <dt>Narrower exception</dt><dd>{catalog?.cases.find(c=>c.case_id===exception)?.name} · {shortScope(catalog!.cases.find(c=>c.case_id===exception)!)}</dd>
         <dt>Comparable context</dt><dd>{audience} · {start} – {end} · {predicate} ({unit})</dd></dl>
       {prepared.proofs.map((proof,index)=><section key={proof.reference}><h4>{reports[index].statement}</h4>
-        <ExactFeatureCitation locator={proof} recheck={async()=>true} onVerified={digest=>setVerified(old=>old.includes(digest)?old:[...old,digest])}/></section>)}
+        <ExactContextCitation locator={proof} recheck={async()=>true} onVerified={digest=>setVerified(old=>old.includes(digest)?old:[...old,digest])}/></section>)}
       <button type="button" disabled={busy||!prepared.proofs.every(proof=>verified.includes(proof.digest))} onClick={()=>void approve()}>Confirm feature membership</button>
       <button type="button" className="quiet" disabled={busy} onClick={()=>{setPrepared(undefined);setMessage('');}}>Back to edit</button></>:
       <form onSubmit={event=>{event.preventDefault();void prepare();}}>

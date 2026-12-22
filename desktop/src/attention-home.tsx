@@ -51,7 +51,7 @@ function CorrectionDeferral(){
 
 const fixtureHash = '#draft-attention-home-smoke';
 type Step = 'seed' | 'defer' | 'repeat' | 'change' | 'fail';
-type Reply = { state: 'attention' | 'attention_fixture'; view: AttentionView; current_decision?:'review_needed'; current_reason?:'linked_source_correction' } | { state: 'unavailable' };
+type Reply = { state: 'attention' | 'attention_fixture'; view: AttentionView; current_decision?:'review_needed'; current_reason?:'linked_source_correction';current_measurement_watch?:{metric:string;operator:'gt'|'gte'|'lt'|'lte';threshold:number;reason:string;episode:string} } | { state: 'unavailable' };
 
 function fixtureStep(action: Step) {
   return invoke<Reply>('edit_draft', { operation: 'attention_fixture', value: { action } });
@@ -135,6 +135,12 @@ export function AttentionHome({visible=true,onReviewDecision}:{
       <h3>An approved decision needs review</h3>
       {result.current_reason==='linked_source_correction'&&<><p>A cited source has a linked correction. Review whether it changes this decision.</p><CorrectionDeferral /></>}
       <button type="button" className="quiet" onClick={onReviewDecision}>Review in Product</button>
+    </section>}
+    {!fixture&&result.current_measurement_watch&&<section aria-label="Measurement review episode">
+      <h3>Measurement needs review</h3>
+      <p>{result.current_measurement_watch.metric} crossed the reviewed count threshold ({({gt:'greater than',gte:'at least',lt:'less than',lte:'at most'} as const)[result.current_measurement_watch.operator]} {result.current_measurement_watch.threshold}).</p>
+      <p>{result.current_measurement_watch.reason}</p>
+      <p>Review the retained observation in the saved-case Measurements. No product decision has changed.</p>
     </section>}
     <AttentionQueue value={result.view} preview={fixture}
       onReview={review} onDefer={() => void advance('defer')}

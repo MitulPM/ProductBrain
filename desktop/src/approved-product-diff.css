@@ -20,3 +20,8 @@
 .approved-diff__section [data-model-row] h5 {margin:var(--space-2) 0 0;font:inherit;font-weight:600;}
 .approved-diff__section [data-model-row] p {margin-block:var(--space-1);overflow-wrap:anywhere;}
 .approved-diff__section [data-model-row] th {vertical-align:top;text-align:start;}
+
+.approved-diff__raw{inline-size:100%;table-layout:fixed;border-collapse:collapse;margin-block:var(--space-2);}
+.approved-diff__raw th,.approved-diff__raw td{text-align:start;vertical-align:top;padding:var(--space-1);border-block-end:1px solid var(--rule);}
+.approved-diff__raw th:first-child{inline-size:24%;}
+.approved-diff__raw pre{font:inherit;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;}

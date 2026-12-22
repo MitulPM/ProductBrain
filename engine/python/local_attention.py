@@ -2,9 +2,11 @@
 if __package__:
     from .attention_fixture import read_unchecked
     from .overview_api import action as overview
+    from .local_measurement_watch import current_open_watch
 else:
     from attention_fixture import read_unchecked
     from overview_api import action as overview
+    from local_measurement_watch import current_open_watch
 
 
 def read_local_attention(workspace, approval_owner):
@@ -17,4 +19,6 @@ def read_local_attention(workspace, approval_owner):
         result["current_decision"] = "review_needed"
         if scoped["decision"].get("reason") == "linked_source_correction":
             result["current_reason"] = "linked_source_correction"
+    watch=current_open_watch(approval_owner)
+    if watch is not None:result["current_measurement_watch"]=watch
     return result

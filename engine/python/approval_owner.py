@@ -164,17 +164,17 @@ class ApprovalOwner:
                 "citations":[{k:pin[k] for k in ("reference","source_id","start_line","end_line","digest")}
                              for pin in basis["pins"]]}
 
-    def correction_context(self, product, case_id, draft, utc):
+    def correction_context(self, product, case_id, draft, utc, *, include_review_time=False):
         """Owner-local context for one exact correction; never a current approval."""
         try:
             cutoff = utc.removesuffix("Z") + "+00:00"
             with closing(self._open(_private_file(self.root, _FILE), read_only=True)) as db:
                 _require(db.execute("PRAGMA user_version").fetchone() == (1,), "Unsupported approval store.")
-                row = db.execute("""SELECT receipt,body,selection FROM approvals
+                row = db.execute("""SELECT receipt,body,selection,recorded FROM approvals
                     WHERE product=? AND case_id=? AND recorded<=? AND starts<=?
                     ORDER BY version DESC LIMIT 1""",
                     (product,case_id,utc,cutoff)).fetchone()
-            receipt,body,digest = row
+            receipt,body,digest,recorded = row
             if not isinstance(body,str) or len(body.encode()) > 400000:
                 return None
             stored = json.loads(body)
@@ -244,6 +244,9 @@ class ApprovalOwner:
                                    correction_ref=result["original"]["reference"])
                 if live != basis:
                     return None
+                if include_review_time:
+                    _utc(recorded)
+                    result["previous_review_recorded_at"]=recorded
                 return result
         except (InvalidApproval, DamagedRevision, InvalidLocator, MissingRevision,
                 sqlite3.Error, OSError, KeyError, TypeError, ValueError):

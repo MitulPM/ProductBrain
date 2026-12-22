@@ -12,13 +12,15 @@ import os
 from pathlib import Path
 import re
 import stat
-from threading import RLock
+from threading import RLock, Timer
 from time import monotonic
 from weakref import finalize
 
 if __package__:
+    from .local_file_notifications import LeafNotifications
     from .selected_files import Entry, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, _DIR, _open_at, _parts, _stamp, owner_selected, read_approved
 else:
+    from local_file_notifications import LeafNotifications
     from selected_files import Entry, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, _DIR, _open_at, _parts, _stamp, owner_selected, read_approved
 
 WINDOW_MAX = 4
@@ -138,9 +140,10 @@ def _validate_target(target):
 
 
 class SelectedFileWatch:
-    def __init__(self, root, targets, grant, resolve_grant, stage, *, clock=monotonic, coalesce=0.25):
+    def __init__(self, root, targets, grant, resolve_grant, stage, *, clock=monotonic, coalesce=0.25, notifications=False):
         if (not isinstance(targets,tuple) or not 1<=len(targets)<=MAX_ENTRIES or not isinstance(grant,WatchGrant)
                 or not callable(resolve_grant) or not callable(stage) or not callable(clock)
+                or type(notifications) is not bool or (notifications and len(targets)!=1)
                 or type(coalesce) not in {int,float} or not isfinite(coalesce) or not 0<=coalesce<=5
                 or type(grant.expires_at) not in {int,float} or not isfinite(grant.expires_at)):
             raise WatchUnavailable("The watch selection is unavailable.")
@@ -168,6 +171,11 @@ class SelectedFileWatch:
         self._sequence = {}
         self._queue = {}
         self._cursor = 0
+        self._notifications = notifications
+        self._notice = None
+        self._expiry_timer = None
+        self._needs_rearm = False
+        self._last_read_stamp = {}
         self.fetch_attempts = 0 # Actual post-authorize file-read attempts, not queued hints.
         self._stopped = False
         self._lock = RLock()
@@ -188,9 +196,65 @@ class SelectedFileWatch:
                         raw,_,_ = read_approved(parent,entry)
                         if _digest(raw)!=target.original_digest:
                             raise WatchUnavailable("Select and review the baseline again.")
+                        if notifications:
+                            self._arm_notice(parent,parts[-1],entry.stamp)
         except (OSError,ValueError,TypeError):
             self.disable()
             raise WatchUnavailable("The selected baseline is unavailable.") from None
+        if notifications:
+            # The Settings pane may close while the owner is still running.
+            # This timer only releases metadata descriptors/queued hints at
+            # the known grant deadline; it never reads a file or stages data.
+            self._expiry_timer=Timer(max(0,self._grant.expires_at-self._clock()),self.disable)
+            self._expiry_timer.daemon=True
+            self._expiry_timer.start()
+
+    def _arm_notice(self, parent, leaf, expected_stamp):
+        if not self._allowed():
+            raise WatchUnavailable("The watch is not authorized.")
+        if not hasattr(os,"O_PATH"):
+            raise WatchUnavailable("Local file notifications are unavailable.")
+        with _open_at(parent,[leaf],os.O_PATH|os.O_NOFOLLOW|os.O_CLOEXEC) as fd:
+            info=os.fstat(fd)
+            if not _stamp_is_file(info) or _stamp(info)!=expected_stamp:
+                raise WatchUnavailable("The selected file changed before notification binding.")
+            notice=LeafNotifications(fd)
+        if self._notice is not None:self._notice.close()
+        self._notice=notice
+        self._needs_rearm=False
+
+    def _rearm_after_read(self, root, target):
+        if not self._notifications or not self._needs_rearm:return
+        try:
+            parts=_parts(target.selected.path)
+            with _open_at(root,parts[:-1],_DIR) as parent:
+                if _fingerprint_parent(os.fstat(parent))!=self._parents[target.source_id]:
+                    raise WatchUnavailable("The selected parent is unavailable.")
+                self._arm_notice(parent,parts[-1],self._last_read_stamp[target.source_id])
+        except (OSError,ValueError,KeyError):
+            # Another edit raced the rebind. Queue a later explicit stable
+            # read rather than silently missing it or reading in background.
+            self.notify(target.source_id)
+
+    def poll_notifications(self):
+        """Observe metadata only. No source read or stage, even on overflow."""
+        with self._lock:
+            if not self._allowed():
+                self.disable()
+                return False
+            if self._notice is not None:
+                hint,rearm=self._notice.drain()
+                if rearm:
+                    self._notice.close()
+                    self._notice=None
+                    self._needs_rearm=True
+                if hint:self.notify(next(iter(self._targets)))
+            return bool(self._queue)
+
+    def pending_delay(self):
+        with self._lock:
+            if not self._allowed() or not self._queue:return 0
+            return max(0,min(self._queue.values())-self._clock())
 
     def _pin(self, fd):
         identity = _fingerprint_parent(os.fstat(fd))
@@ -217,6 +281,12 @@ class SelectedFileWatch:
         with self._lock:
             self._stopped = True
             self._queue.clear()
+            if self._expiry_timer is not None:
+                self._expiry_timer.cancel()
+                self._expiry_timer=None
+            if self._notice is not None:
+                self._notice.close()
+                self._notice=None
             self._release()
 
     def notify(self, source_id):
@@ -250,6 +320,7 @@ class SelectedFileWatch:
                 if (_fingerprint_parent(os.fstat(parent)) != self._parents[target.source_id]
                         or _stamp(os.stat(parts[-1],dir_fd=parent,follow_symlinks=False))!=entry.stamp):
                     raise WatchUnavailable("The selected file changed while reading.")
+        self._last_read_stamp[target.source_id]=entry.stamp
         return raw
 
     def tick(self, *, reconcile=False, limit=WINDOW_MAX):
@@ -311,6 +382,7 @@ class SelectedFileWatch:
                         digest = _digest(raw)
                         previous,reference = self._known[source]
                         if digest==previous:
+                            self._rearm_after_read(fd,target)
                             continue
                         # The owner recorder fences its transaction with the
                         # supplied current-grant check and dedupes this receipt.
@@ -331,6 +403,7 @@ class SelectedFileWatch:
                         self._known[source]=(digest,next_ref)
                         self._sequence[source]=self._sequence.get(source,0)+1
                         changes.append(Change(observation,next_ref))
+                        self._rearm_after_read(fd,target)
             except (OSError,ValueError):
                 self.disable()
                 return WatchResult("unavailable")
@@ -350,4 +423,4 @@ def stage_local_evidence(store, observation, raw, current_grant):
         return None
     if not current_grant():
         return None
-    return store.ingest(observation.scope.product,"Local source update",raw,observation.previous_ref)
+    return store.ingest(observation.scope.product,prior["caption"],raw,observation.previous_ref)

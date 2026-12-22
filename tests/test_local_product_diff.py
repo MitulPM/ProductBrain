@@ -45,3 +45,19 @@ class LocalProductDiffTest(unittest.TestCase):
             foreign["record"][key]="0"*32
             self.assertEqual(compare_local_product_diff(self.accepted,foreign),{"state":"unavailable"})
         self.assertEqual(compare_local_product_diff({"state":"needs_review"},self.proposal),{"state":"unavailable"})
+
+    def test_raw_revisions_never_substitute_approved_text_or_normalize_draft_words(self):
+        legacy=compare_local_product_diff(self.accepted,self.proposal)
+        self.assertNotIn("raw_revisions",legacy)
+        basis=self.accepted["selection"]["basis"]
+        basis["draft_case"]={"name":"Prior title","condition":"New guests only","outcome":"Earlier draft, not approved."}
+        self.proposal["record"]["case"].update(name="Renamed draft",condition="New guests only  ",outcome=None)
+        result=compare_local_product_diff(self.accepted,self.proposal)
+        self.assertEqual(result["outcomes"][0]["status"],"unknown")
+        self.assertEqual(result["outcomes"][0]["accepted"]["outcome"],"Can view")
+        self.assertEqual(result["raw_revisions"],{
+          "earlier":{"revision":1,"receipt":"e"*32,"case":basis["draft_case"]},
+          "selected":{"revision":2,"receipt":"f"*32,"case":{
+            "name":"Renamed draft","condition":"New guests only  ","outcome":None}}})
+        basis["draft_receipt"]="not-a-receipt"
+        self.assertNotIn("raw_revisions",compare_local_product_diff(self.accepted,self.proposal))

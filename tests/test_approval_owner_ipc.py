@@ -174,3 +174,45 @@ class InstalledOwnerApproval(TestCase):
                 self.assertTrue(reopened("read_current_correction_deferral",None)["deferred"])
                 self.assertEqual(reopened("read_attention",None)["current_decision"],"review_needed")
                 self.assertEqual({p:p.read_bytes() for p in proof},proof)
+
+    def test_product_statement_only_authenticated_desktop_owner(self):
+        from base64 import b64encode
+        with tempfile.TemporaryDirectory(prefix="pbs-") as temp:
+            workspace,runtime=Path(temp)/"workspace",Path(temp)/"run"
+            workspace.mkdir(mode=0o700);runtime.mkdir(mode=0o700)
+            with owner(workspace,runtime) as send:
+                product=send("read_draft",None)["record"]["product"]
+                raw=b"Goal: reduce decision review time.\r\n"
+                ref=send("add_evidence",{"caption":"Intent.md","bytes":b64encode(raw).decode(),"replaces":None})["reference"]
+                scope={"product":product}
+                source=send("list_product_statement_sources",scope)["rows"][0]
+                self.assertEqual(source["reference"],ref)
+                request={**scope,"category":"goal","operation":"approve","previous":None,"reason":"Owner reviewed wording.",
+                         "effective_from":datetime.now(timezone.utc).isoformat().replace("+00:00","Z"),
+                         "locator":{"reference":ref,"source_id":source["source_id"],"start_line":1,"end_line":1}}
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("prepare_product_statement",request,authenticated=False)
+                review=send("prepare_product_statement",request)
+                self.assertEqual(review["state"],"review_required")
+                self.assertEqual(review["decision"]["citation"]["quote"].encode(),raw)
+                command={**scope,"category":"goal","review_digest":review["review_digest"],"attempt":uuid4().hex,
+                         "choice":"confirm_reviewed_product_statement"}
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("confirm_product_statement",command,authenticated=False)
+                self.assertFalse((workspace/"product-statements-v1.sqlite3").exists())
+                self.assertEqual(send("decline_product_statement",{**scope,"category":"goal","review_digest":review["review_digest"]}),{"state":"declined"})
+                self.assertEqual(send("confirm_product_statement",command),{"state":"unavailable"})
+                review=send("prepare_product_statement",request)
+                command={**command,"review_digest":review["review_digest"]}
+                receipt=send("confirm_product_statement",command)
+                self.assertEqual(receipt["state"],"recorded")
+                self.assertEqual(send("confirm_product_statement",command),receipt)
+                current=send("read_product_statements",scope)
+                self.assertEqual(current["goal"]["measured_outcome"],"not_checked")
+                self.assertEqual(current["goal"]["receipt"],receipt["receipt"])
+                self.assertEqual(current["purpose"],{"state":"unknown"})
+                self.assertFalse((workspace/"local-approvals-v1.sqlite3").exists())
+            with owner(workspace,runtime) as reopened:
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    reopened("read_product_statements",scope,authenticated=False)
+                self.assertEqual(reopened("read_product_statements",scope),current)

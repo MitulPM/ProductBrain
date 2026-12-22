@@ -133,12 +133,16 @@ local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
-if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=490; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=730; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
 fi
 executable="$(command -v productbrain)"
+if [[ "$mode" == discovery ]]; then
+  baseline_engine="${approval_engines[0]:-}"
+  [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
+fi
 if [[ "$mode" == ordinary && "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
   [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
@@ -155,13 +159,13 @@ if [[ "$mode" == ordinary && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   gui_timeout=$((gui_timeout + 108))
 fi
 [[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 160))
+[[ "$mode" != ordinary || -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 160))
 if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   gui_timeout=$((gui_timeout + 180))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 1300))
+[[ "$mode" != ordinary || -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 2460))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -196,12 +200,13 @@ chmod 700 "$work/run"
           exit
         fi
         if [[ "${12}" == discovery ]]; then
-          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
-            /usr/bin/python3 -u "$2" "$3" --discovery-picker-only | tee "$1/ordinary-discovery.log"
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 PB_APPROVAL_PACKAGED_ENGINE="$4" \
+            /usr/bin/python3 -u "$2" "$3" --discovery-picker-only --linked-watch-engine "$4" | tee "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LINKED_LOCAL_WATCH_PASS "$1/ordinary-discovery.log"
           exit
         fi
         args=("$3")
@@ -237,9 +242,11 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_DIFF_RAW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_CORRECTION_PREVIEW_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_ROUTE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS "$1/ordinary-baseline.log"
@@ -247,8 +254,16 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_CASE_UNDERSTANDING_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENTS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_UNDERSTANDING_JOINED_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_SUPERSESSION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_MEASUREMENT_WATCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_RELATIONSHIP_GRAPH_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_CLAIM_CONFLICT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS "$1/ordinary-baseline.log"
@@ -256,6 +271,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
@@ -424,7 +440,14 @@ elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/
             ( "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ||
               "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ||
               "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ||
-              "${GITHUB_HEAD_REF:-}" == feat/ordinary-retained-pagination ) ) ]]; then
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-product-understanding ||
+              "${GITHUB_HEAD_REF:-}" == test/purpose-goal-history-after69 ||
+              "${GITHUB_HEAD_REF:-}" == test/relationship-on-actual87 ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-retained-pagination ||
+              "${GITHUB_HEAD_REF:-}" == test/product-diff-repaired63 ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-linked-local-watch ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-measurement-watch ||
+              "${GITHUB_HEAD_REF:-}" == test/correction-routing-full72 ) ) ]]; then
   echo 'Native GUI lanes: sequential (unexpected event or ref).'
 elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
         "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||

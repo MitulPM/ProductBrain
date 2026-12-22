@@ -1,6 +1,6 @@
 export type GraphScope = Readonly<{product:string; authority:string; snapshot:string; knownAt:string; effectiveAt:string}>;
 export type RelatedNode=Readonly<{id:string;label:string;kind:string}>;
-export type RelatedEdge=Readonly<{id:string;from:string;to:string;label:string;citation?:string}>;
+export type RelatedEdge=Readonly<{id:string;from:string;to:string;label:string;citation?:string;wording?:string}>;
 export type RelatedPath=Readonly<{direction?:'incoming'|'outgoing'; hops:readonly RelatedEdge[]}>;
 export type RelationshipPage=Readonly<{
   scope:GraphScope; root:string; nodes:readonly RelatedNode[]; paths:readonly RelatedPath[];

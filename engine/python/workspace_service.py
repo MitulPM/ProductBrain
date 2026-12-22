@@ -36,16 +36,20 @@ if __package__:
     from .local_attention import read_local_attention
     from .attention_observations import action as attention_observations
     from .local_correction_deferral import action as correction_deferral
+    from .local_case_alias import action as case_alias
     from .local_implementation_packet import preview_implementation_packet
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from .feature_owner import FeatureOwner, OPERATIONS as feature_operations
+    from .product_statement_owner import ProductStatementOwner, OPERATIONS as statement_operations
+    from .relationship_owner import RelationshipOwner, OPERATIONS as relationship_operations
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .historical_memos import action as historical_memo_action
     from .local_measurements import action as measurement_action, OPERATIONS as measurement_operations
+    from .local_measurement_watch import action as measurement_watch, OPERATIONS as measurement_watch_operations
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
     from .name_fixture import action as explorer_fixture
@@ -79,16 +83,20 @@ else:
     from local_attention import read_local_attention
     from attention_observations import action as attention_observations
     from local_correction_deferral import action as correction_deferral
+    from local_case_alias import action as case_alias
     from local_implementation_packet import preview_implementation_packet
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from feature_owner import FeatureOwner, OPERATIONS as feature_operations
+    from product_statement_owner import ProductStatementOwner, OPERATIONS as statement_operations
+    from relationship_owner import RelationshipOwner, OPERATIONS as relationship_operations
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from historical_memos import action as historical_memo_action
     from local_measurements import action as measurement_action, OPERATIONS as measurement_operations
+    from local_measurement_watch import action as measurement_watch, OPERATIONS as measurement_watch_operations
     from grant_api import LocalAuthority
     from overview_api import action as overview
     from name_fixture import action as explorer_fixture
@@ -244,19 +252,25 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 legacy_archive = LegacyArchiveOwner()
-                discovery = Discovery(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
+                discovery = Discovery(workspace_root, approval_owner=approvals)
 
+                statements=ProductStatementOwner(approvals)
                 check_reviews=CheckReviewOwner(approvals)
                 features=FeatureOwner(approvals)
+                relationships=RelationshipOwner(approvals)
 
                 def desktop_action(name, payload):
+                    if name in measurement_watch_operations:
+                        return measurement_watch(approvals,name,payload)
                     if name in measurement_operations:
                         return measurement_action(approvals,name,payload)
                     if name in {"record_historical_memo","read_historical_memos"}:
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:
                         return legacy_archive(name, payload)
+                    if name in {"read_case_aliases","review_case_alias","record_case_alias","review_case_alias_withdrawal","withdraw_case_alias"}:
+                        return case_alias(approvals,name,payload)
                     if name == "read_other_saved_cases":
                         return read_other_saved_cases(workspace_root, approvals, payload)
                     if name in {"read_local_product_diff", "preview_diff_source_correction"}:
@@ -270,6 +284,10 @@ def run(stream=None, report=None):
                         return read_build_reports(check_reviews,payload)
                     if name in check_review_operations:
                         return check_reviews(name,payload)
+                    if name in statement_operations:
+                        return statements(name,payload)
+                    if name in relationship_operations:
+                        return relationships(name,payload)
                     if name in feature_operations:
                         return features(name,payload)
                     if name in approval_operations:
@@ -289,6 +307,12 @@ def run(stream=None, report=None):
                         return paired_entrances_fixture(workspace_root, identity.incarnation) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "agent_reply_fixture":
                         return agent_reply_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
+                    if name == "read_correction_route":
+                        if __package__:
+                            from .local_correction_route import action as correction_route
+                        else:
+                            from local_correction_route import action as correction_route
+                        return correction_route(approvals,payload)
                     if name in {"read_current_correction_deferral", "defer_current_correction"}:
                         return correction_deferral(approvals,name,payload)
                     if name == "attention_observations":

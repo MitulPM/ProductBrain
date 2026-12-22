@@ -768,7 +768,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
 
         ui.activate(process,window,keyboard,"Product")
         ui.wait(process,lambda:investigation_text(
-            "There’s no product knowledge recorded here yet. Your draft remains a working copy."),
+            "No approved decision is established for the selected saved case. Your draft remains a working copy."),
             "Initial Product Overview did not settle to the unapproved state.")
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
@@ -1217,6 +1217,38 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                          "Read-only comparison. The proposed change is not approved."):
                 require_text(text)
             if inspect_packet:
+                raw_paths=tuple(workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"))
+                raw_before=tuple(path.read_bytes() for path in raw_paths)
+                raw_opener="Compare exact saved revisions"
+                ui.activate(process,window,keyboard,raw_opener)
+                ui.wait(process,lambda:text_node("Exact saved revisions",{"heading"}),"Exact raw comparison heading did not open.")
+                def raw_table():
+                    root=doc()
+                    return ui.find(root,"Exact saved revisions",{"table"}) if root else None
+                table=ui.wait(process,raw_table,"Exact raw revision semantic table was not available.")
+                for value in ("Earlier draft 1",f"Selected draft {revision}",FIELDS["Expected outcome"],outcome):
+                    def raw_value():
+                        current=raw_table()
+                        for node in ui.nodes(current) if current is not None else ():
+                            if not ui.has(node,api.STATE_VISIBLE):continue
+                            if ui.label(node)==value:return node
+                            try:
+                                if ui.value(node).strip()==value:return node
+                            except Unsupported:pass
+                        return None
+                    ui.wait(process,raw_value,"Raw table did not show the exact paired draft value.")
+                if ui.button(window,"Preview approved implementation packet") is not None or text_node(expected,{"paragraph","text","static","label"}) is not None:
+                    raise Failed("Raw comparison still offered semantic-impact actions or summary.")
+                keyboard.key("Escape")
+                def raw_focus():
+                    node=ui.button(window,raw_opener,enabled=True)
+                    if node is None:return None
+                    node.clearCache()
+                    return node if ui.has(node,api.STATE_FOCUSED) else None
+                ui.wait(process,raw_focus,"Returning from exact raw comparison lost its opener.")
+                if tuple(path.read_bytes() for path in raw_paths)!=raw_before:
+                    raise Failed("Raw comparison mutated an exact ordinary owner store.")
+                print("PRODUCTBRAIN_ORDINARY_PRODUCT_DIFF_RAW_PASS",flush=True)
                 private_capture(capture_dir,keyboard,"02-product-diff")
                 check_packet()
                 # Ordinary Escape has already restored the exact packet
@@ -1880,6 +1912,18 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 "replacement":{"reference":addition["reference"],"text":corrected.decode("utf-8")}}}
         if send("preview_diff_source_correction",diff_scope)!=expected_correction:
             raise Failed("The owner preview did not contain the exact approved citation and linked correction.")
+        try:send("read_correction_route",diff_scope,authenticated=False)
+        except (LocalPeerError,ConnectionError):pass
+        else:raise Failed("Unauthenticated caller received an owner correction route.")
+        routed=send("read_correction_route",diff_scope)
+        if (routed.get("state")!="correction_route" or routed.get("scope")!=diff_scope
+                or routed.get("previous_receipt")!=active["receipt"] or routed.get("approved_recorded_at")!=active["recorded_at"]
+                or routed.get("original")!=expected_correction["source_correction"]["original"]
+                or routed.get("replacement")!=expected_correction["source_correction"]["replacement"]
+                or routed.get("materiality")!="unknown" or routed.get("source_revision_dates")!="not_recorded"):
+            raise Failed("Corrected owner route did not preserve both exact sources and the historical approval clock.")
+        if send("read_correction_route",{**diff_scope,"product":"0"*32})!={"state":"unavailable"}:
+            raise Failed("Owner correction route crossed the product scope.")
         for key in ("case_id","receipt"):
             if send("preview_diff_source_correction",{**diff_scope,key:"0"*32})!={"state":"unavailable"}:
                 raise Failed(f"The owner exposed a correction for the wrong {key}.")
@@ -1903,8 +1947,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Product Diff",{"heading"}),"Product Diff did not open after correction.")
         status="The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline."
         ui.wait(process,lambda:ui.has_status(window,status),"Installed Product Diff omitted the review-needed status.")
-        if ui.button(window,"Preview approved implementation packet") is not None:
-            raise Failed("A corrected source left an obsolete packet accessible.")
+        if ui.button(window,"Preview approved implementation packet") is not None or ui.button(window,"Compare exact saved revisions") is not None:
+            raise Failed("A corrected source left an obsolete packet or raw accepted baseline accessible.")
         question="Does this source correction change the decision?"
         def correction_disclosure():
             return next((node for node in ui.nodes(doc()) if ui.label(node)==question
@@ -1930,6 +1974,18 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 raise Failed(f"Product Diff displayed unexpected wording in {label}.")
         check_correction_text("Original cited text",raw)
         check_correction_text("Linked replacement text",corrected)
+        require_text("Whether the correction changes the decision is unknown. A citation link is not proof of impact.")
+        require_text("No conclusion about unlisted customer groups.")
+        if routed.get("current_draft_case") and (routed.get("deferral") or {}).get("deferred") is False:
+            snapshot_paths=tuple(workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"))
+            before_review=tuple(p.read_bytes() for p in snapshot_paths)
+            ui.activate(process,window,keyboard,"Defer linked correction")
+            ui.wait(process,lambda:ui.button(window,"Confirm deferral in comparison",enabled=True),
+                    "Exact correction did not require confirmation before deferring.")
+            ui.activate(process,window,keyboard,"Cancel deferral")
+            if tuple(p.read_bytes() for p in snapshot_paths)!=before_review:
+                raise Failed("Canceling the correction confirmation changed saved draft, evidence or approval.")
+        print("PRODUCTBRAIN_ORDINARY_CORRECTION_ROUTE_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_DIFF_CORRECTION_PREVIEW_PASS",flush=True)
         ui.activate(process,window,keyboard,"Close Product Diff")
         check_history(read_decision=True)
@@ -3371,7 +3427,22 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 raise Failed("Cold opposing observation did not preserve exact original bytes.")
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
-        open_feature()
+        ui.activate(process,window,keyboard,"Product")
+        require_text("Two reviewed cases · Conflicting reports; policy unchanged.")
+        summary_opener="Open feature: Guest commenting feature"
+        ui.activate(process,window,keyboard,summary_opener)
+        ui.wait(process,lambda:text_node("Guest commenting feature",{"heading"}),"Exact feature summary link did not open current receipt.")
+        require_text("Comment succeeded")
+        require_text("Enterprise approval is required")
+        ui.activate(process,window,keyboard,"Back to Product summary")
+        def summary_focus():
+            node=ui.button(window,summary_opener,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):return node
+            return None
+        ui.wait(process,summary_focus,"Returning from exact feature did not restore Product summary keyboard focus.")
+        require_text("Two reviewed cases · Conflicting reports; policy unchanged.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:raise Failed("Quit after cold feature reopen failed.")
     if feature_path.read_bytes()!=feature_bytes or tuple(path.read_bytes() for path in history_paths)!=feature_before:
@@ -3616,6 +3687,241 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             private_variants_path.read_bytes()!=private_variants_bytes or lineage_metadata_rows()!=protected_lineage_rows):
         raise Failed("Retained pagination or refusal/retry altered durable source, lineage, draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS",flush=True)
+    # Installed direct owner dependencies: actual independently approved hub
+    # and peers, specific current line citations, visible reverse cycle,
+    # bounded graph pages and ordered list parity. No fixture graph or grant.
+    retained_context_paths=(measurement_path,private_variants_path,feature_path)
+    retained_context_bytes=tuple(path.read_bytes() for path in retained_context_paths)
+    relation_hub={"id":uuid4().hex,"name":"Commenting relationship hub","condition":"New guest","outcome":"Comment persists"}
+    relation_peers=[{"id":uuid4().hex,"name":f"Related outcome {i+1:02}","condition":"New guest","outcome":f"Protect outcome {i+1:02}"}
+                    for i in range(12)]
+    relation_cases=[relation_hub,*relation_peers]
+    relation_lines=[relation_peers[0]["name"]+" depends on "+relation_hub["name"]+".",
+                    *(relation_hub["name"]+" depends on "+peer["name"]+"." for peer in relation_peers)]
+    relation_raw=(chr(13)+chr(10)).join(relation_lines)+(chr(13)+chr(10))
+    with owner(workspace,runtime) as send:
+        original=send("read_draft",None)["record"]
+        relation_body=deepcopy(original["body"]);relation_body["cases"].extend(relation_cases)
+        if send("save_draft",{"revision":original["revision"],"body":relation_body}).get("state")!="saved":
+            raise Failed("Could not save independent relationship cases.")
+        relation_draft=send("read_draft",None)["record"]
+        policy_raw=(chr(10).join(case["outcome"] for case in relation_cases)+chr(10)).encode("utf-8")
+        policy_ref=send("add_evidence",{"caption":"Reviewed relationship case policy.md","bytes":b64encode(policy_raw).decode("ascii"),"replaces":None})["reference"]
+        relation_ref=send("add_evidence",{"caption":"Reviewed directed dependencies.md","bytes":b64encode(relation_raw.encode()).decode("ascii"),"replaces":None})["reference"]
+        endpoints=[]
+        for index,case in enumerate(relation_cases):
+            req={"product":relation_draft["product"],"case_id":case["id"],"draft":relation_draft["draft"],
+                 "draft_revision":relation_draft["revision"],"draft_receipt":relation_draft["receipt"],
+                 "locators":[{"reference":policy_ref,"start_line":index+1,"end_line":index+1}],
+                 "metadata":{"conditions":[{"condition":"New guest"}],"outcome":case["outcome"],
+                 "protections":{"state":"none","items":[]},"exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                 "effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}}
+            prepared=send("prepare_baseline",req)
+            if prepared.get("state")!="review_required":raise Failed("Relationship case exact preparation failed.")
+            receipt=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
+            if receipt.get("state")!="recorded":raise Failed("Relationship case owner approval failed.")
+            endpoints.append({"case_id":case["id"],"baseline_receipt":receipt["receipt"]})
+        relation_path=workspace/"local-relationships-v1.sqlite3"
+        relation_before=tuple(path.read_bytes() for path in history_paths)
+        actual_links=[]
+        for index,line in enumerate(relation_lines):
+            a,b=(endpoints[1],endpoints[0]) if index==0 else (endpoints[0],endpoints[index])
+            req={"product":relation_draft["product"],"source":a,"target":b,"kind":"DEPENDS_ON","wording":line,
+                 "citation":{"reference":relation_ref,"start_line":index+1,"end_line":index+1},
+                 "effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}
+            prepared=send("prepare_relationship",req)
+            if prepared.get("state")!="review_required" or (index==0 and relation_path.exists()):
+                raise Failed("Relationship preview did not preserve pre-admission boundary.")
+            receipt=send("approve_relationship",{**req,"choice":"approve_dependency","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
+            if receipt.get("state")!="recorded":raise Failed("Explicit directed owner dependency was not recorded.")
+            actual_links.append(receipt["receipt"])
+        if tuple(path.read_bytes() for path in history_paths)!=relation_before:
+            raise Failed("Dependency admission modified draft, approved cases, or evidence.")
+        context=send("list_relationship_context",{"product":relation_draft["product"]})
+        roots=context.get("cases",[])
+        root_steps=next((index+1 for index,row in enumerate(roots) if row["case_id"]==relation_hub["id"]),None)
+        if root_steps is None:raise Failed("Accepted hub was outside the ordinary bounded context.")
+        graph_selector={"product":relation_draft["product"],**endpoints[0]}
+        graph_view=send("prepare_relationship_view",graph_selector)
+        if graph_view.get("state")!="relationship_view":raise Failed("Owner read did not open exact relationship view.")
+        page_query={"scope":graph_view["scope"],"root":graph_view["root"],"cursor":None,"limit":4}
+        pages=[send("read_relationship_page",page_query)]
+        for _ in range(3):pages.append(send("read_relationship_page",{**page_query,"cursor":pages[-1]["next"]}))
+        edges=[path["hops"][0] for page in pages for path in page["paths"]]
+        if (len(edges)!=13 or len({edge["id"] for edge in edges})!=13 or set(edge["id"] for edge in edges)!=set(actual_links)
+                or any(page.get("mode")!="direct_only" or any(len(path["hops"])!=1 for path in page["paths"]) for page in pages)
+                or [len(page["paths"]) for page in pages]!=[4,4,4,1]
+                or [page["omitted"] for page in pages]!=[9,5,1,0]
+                or len({node["id"] for page in pages for node in page["nodes"]})!=13
+                or [path["direction"] for path in pages[0]["paths"]][:2]!=["incoming","outgoing"]):
+            raise Failed("Exact owner graph did not preserve bounded distinct cycle paths.")
+        if send("read_relationship_page",{**page_query,"cursor":"4."+"a"*64})!={"state":"unavailable"}:
+            raise Failed("Foreign continuation was not denied.")
+    relation_bytes=relation_path.read_bytes()
+    def graph_status(text):
+        def exists():
+            root=doc()
+            if root is None:return None
+            for node in ui.nodes(root):
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                if ui.label(node)==text:return node
+                if node.getRoleName() in {"status bar","paragraph","static","text","label"} and quote_words(node)==text:return node
+            return None
+        return ui.wait(process,exists,"Exact ordinary relationship count/truncation was not visible.")
+    def ordered_relationship_list():
+        root=doc()
+        return ui.find(root,"Ordered relationship paths",{"list"}) if root else None
+    def paths_labels():
+        region=ordered_relationship_list()
+        if region is None:return None
+        return tuple(ui.label(node) for node in ui.nodes(region) if node.getRoleName()=="push button" and ui.has(node,api.STATE_VISIBLE))
+    def first_path_citation():
+        region=ordered_relationship_list()
+        if region is None:return None
+        # Exact first row, not any of the identically named citation buttons.
+        return next((node for node in ui.nodes(region) if node.getRoleName()=="push button"
+                     and ui.label(node)=="Read exact evidence" and ui.has(node,api.STATE_VISIBLE)
+                     and ui.has(node,api.STATE_SENSITIVE)),None)
+    def first_path_citation_focused():
+        node=first_path_citation()
+        if node is not None:
+            node.clearCache()
+            if ui.has(node,api.STATE_FOCUSED):return node
+        return None
+    def exact_relation_focus(label):
+        def focused():
+            node=ui.button(window,label,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):return node
+            return None
+        ui.wait(process,focused,"Relationship keyboard focus did not return to its exact opener.")
+    def open_relation_graph():
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Open product relationships")
+        select_item("Accepted case to explore",root_steps)
+        ui.activate(process,window,keyboard,"Explore relationships")
+        ui.wait(process,lambda:text_node("Relationship paths",{"heading"}),"Ordinary relationship paths did not open.")
+        graph_status("4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_relation_graph()
+        initial_paths=ui.wait(process,paths_labels,"Exact ordered relationship path list inaccessible.")
+        if len(initial_paths)!=12 or initial_paths[:3]!=(relation_peers[0]["name"],relation_hub["name"],"Read exact evidence") or initial_paths[3:6]!=(relation_hub["name"],relation_peers[0]["name"],"Read exact evidence"):
+            raise Failed("Initial native relationship list omitted explicit reverse cycle.")
+        require_text("Inferred paths are disabled. This view does not infer downstream impact.")
+        def one_step_first_path():
+            region=ordered_relationship_list()
+            if region is None:return None
+            headings=[node for node in ui.nodes(region) if node.getRoleName()=="heading"
+                      and ui.has(node,api.STATE_VISIBLE)]
+            if not headings:return None
+            first=headings[0]
+            leaves=(quote_words(node) for node in ui.nodes(first) if node!=first and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            return first if "Path 1 · 1 step" in (quote_words(first)," ".join(" ".join(leaves).split())) else None
+        ui.wait(process,one_step_first_path,"First visible relationship path was not one direct step.")
+        if text_node("Original dependency evidence",{"heading"}) is not None:
+            raise Failed("Original dependency evidence appeared before explicit disclosure.")
+        ui.tab_to(process,window,keyboard,first_path_citation,"first relationship citation",required=True)
+        ui.wait(process,first_path_citation_focused,"Keyboard did not target the exact first relationship citation.")
+        keyboard.key("Return")
+        ui.wait(process,lambda:text_node("Original dependency evidence",{"heading"}),"First original dependency citation did not open.")
+        ui.wait(process,lambda:text_node("Reviewed directed dependencies.md",{"heading"}),"Original dependency source identity was not shown.")
+        def first_original_quote():
+            root=doc()
+            regions=[node for node in ui.nodes(root) if ui.label(node)=="Exact original dependency citation"
+                     and ui.has(node,api.STATE_VISIBLE)] if root else []
+            if len(regions)!=1:return None
+            region=regions[0]
+            leaves=(quote_words(node) for node in ui.nodes(region) if node!=region and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            # AT-SPI normalizes whitespace. The packaged cold evidence read
+            # below separately compares the complete original CRLF bytes.
+            return region if relation_lines[0] in (quote_words(region)," ".join(" ".join(leaves).split())) else None
+        ui.wait(process,first_original_quote,"The first relationship citation did not show the exact original wording.")
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Back to relationship paths",enabled=True),
+                  "Back to relationship paths",required=True)
+        keyboard.key("Return")
+        ui.wait(process,first_path_citation_focused,"Citation return did not restore the exact first path button.")
+        if paths_labels()!=initial_paths:raise Failed("Returning from a citation changed the initial ordered paths.")
+        ui.activate(process,window,keyboard,"Show graph with paths")
+        graph_status("Graph: 4 records · 4 directed connections.")
+        if paths_labels()!=initial_paths:raise Failed("Graph altered ordered list semantics.")
+        for edges_count,node_count,omitted in ((8,8,5),(12,12,1)):
+            ui.activate(process,window,keyboard,"Load more paths")
+            graph_status(f"{edges_count} loaded paths · {node_count} loaded records · Incomplete view · {omitted} omitted from this page.")
+            graph_status(f"Graph: {node_count} records · {edges_count} directed connections.")
+            exact_relation_focus("Load more paths")
+            expanded=ui.wait(process,paths_labels,"Expanded native list inaccessible.")
+            if len(expanded)!=edges_count*3 or expanded[:len(initial_paths)]!=initial_paths:
+                raise Failed("Expanded graph lost or duplicated ordered path controls.")
+        expanded_paths=paths_labels()
+        ui.activate(process,window,keyboard,"Hide graph")
+        exact_relation_focus("Show graph with paths")
+        if paths_labels()!=expanded_paths:raise Failed("List parity changed when closing graph.")
+        ui.activate(process,window,keyboard,"Back to previous view")
+        exact_relation_focus("Explore relationships")
+        ui.activate(process,window,keyboard,"Explore relationships")
+        graph_status("4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.")
+        if paths_labels()!=initial_paths:raise Failed("Returning to the same selected case changed ordered semantics.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after ordinary relationship exploration failed.")
+    with owner(workspace,runtime) as send:
+        cold_view=send("prepare_relationship_view",graph_selector)
+        cold_page=send("read_relationship_page",{"scope":cold_view["scope"],"root":cold_view["root"],"cursor":None,"limit":4})
+        if cold_page.get("paths")!=pages[0]["paths"]:raise Failed("Cold exact relationship receipts changed.")
+        for edge in edges:
+            query={"scope":cold_view["scope"],"root":cold_view["root"],"receipt":edge["id"]}
+            pin=send("read_relationship_citation",query)
+            if pin.get("state")!="relationship_citation":raise Failed("Cold relationship citation unavailable.")
+            locator=pin["proof"]
+            line_number=actual_links.index(edge["id"])+1
+            if (locator["reference"],locator["start_line"],locator["end_line"])!=(relation_ref,line_number,line_number):
+                raise Failed("Cold relationship receipt was not bound to its exact original source line.")
+            passage=send("read_evidence",{"reference":locator["reference"],"start_line":locator["start_line"],"end_line":locator["end_line"]})
+            exact=(relation_lines[line_number-1]+chr(13)+chr(10)).encode()
+            if passage.get("passage",{}).get("bytes")!=b64encode(exact).decode("ascii"):
+                raise Failed("Cold exact directed relationship bytes changed.")
+    if relation_path.read_bytes()!=relation_bytes or tuple(path.read_bytes() for path in history_paths)!=relation_before or feature_path.read_bytes()!=feature_bytes:
+        raise Failed("Ordinary graph read modified feature or approved product state.")
+    with owner(workspace,runtime) as send:
+        before_correction=send("prepare_relationship_view",graph_selector)
+        old_query={"scope":before_correction["scope"],"root":before_correction["root"],"cursor":None,"limit":4}
+        old_page=send("read_relationship_page",old_query)
+        if old_page.get("state")!="relationship_page" or not old_page.get("next"):
+            raise Failed("Current relation snapshot unavailable before explicit correction.")
+        correction=send("add_evidence",{"caption":"Reviewed dependency correction.md",
+             "bytes":b64encode(b"Review the recorded dependencies again.").decode("ascii"),"replaces":relation_ref})
+        if correction.get("state")!="added":raise Failed("Explicit relationship source correction failed.")
+        if send("read_relationship_page",{**old_query,"cursor":old_page["next"]})!={"state":"unavailable"}:
+            raise Failed("Changed evidence allowed an old relationship continuation.")
+        updated=send("prepare_relationship_view",graph_selector)
+        if updated.get("state")!="relationship_view":raise Failed("Could not reopen the same accepted root after correction.")
+        withheld=send("read_relationship_page",{"scope":updated["scope"],"root":updated["root"],"cursor":None,"limit":4})
+        if withheld.get("paths")!=[] or withheld.get("omitted")!=13 or not withheld.get("incomplete"):
+            raise Failed("Corrected source did not withhold each affected dependency.")
+    corrected_evidence=(workspace/"evidence-v1.sqlite3").read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Open product relationships")
+        select_item("Accepted case to explore",root_steps)
+        ui.activate(process,window,keyboard,"Explore relationships")
+        graph_status("0 loaded paths · 1 loaded record · Incomplete view · 13 omitted from this page.")
+        require_text("No paths are visible in this incomplete result.")
+        if paths_labels() is not None:raise Failed("Corrected relationship view retained old ordered paths.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after corrected relationship view failed.")
+    if (relation_path.read_bytes()!=relation_bytes or feature_path.read_bytes()!=feature_bytes or
+            tuple(path.read_bytes() for path in history_paths[:2])!=relation_before[:2] or
+            (workspace/"evidence-v1.sqlite3").read_bytes()!=corrected_evidence):
+        raise Failed("Corrected relationship read damaged durable product or evidence records.")
+    if tuple(path.read_bytes() for path in retained_context_paths)!=retained_context_bytes:
+        raise Failed("Relationship exploration altered measurement, private variant, or feature journal bytes.")
+    if lineage_metadata_rows()!=protected_lineage_rows:
+        raise Failed("Relationship graph changed prior owner lineage metadata.")
+    print("PRODUCTBRAIN_ORDINARY_RELATIONSHIP_GRAPH_PASS",flush=True)
 
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
@@ -3634,7 +3940,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     # owner, which creates its own workspace-bound approval receipts.
     from tempfile import TemporaryDirectory
     from uuid import uuid4
-    parent_paths=(*history_paths,observation_path,deferrals_path,measurement_path,private_variants_path,feature_path)
+    parent_paths=(*history_paths,observation_path,deferrals_path,measurement_path,private_variants_path,feature_path,relation_path)
     parent_state=tuple(path.read_bytes() for path in parent_paths)
     parent_product=scope["product"]
     stale_profile=TemporaryDirectory(prefix="pbs-",dir=cwd.resolve().parent)
@@ -3822,6 +4128,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     print("PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS",flush=True)
 
 
+
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -3881,7 +4189,7 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
         raise Failed("The exact earlier draft receipt is unavailable.")
     # What-if was already independently qualified on this original
     # workspace. A later ordinary rename must not edit its private journal.
-    protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3")}
+    protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3","local-relationships-v1.sqlite3")}
     ui=Desktop(api,bus_error)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -3992,6 +4300,225 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
             or any((workspace/name).read_bytes()!=raw for name,raw in protected.items())):
         raise Failed("Recovery changed earlier revision bytes or approval/evidence.")
     print("PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS",flush=True)
+
+    # Only after the independent rename proof and its immutable history check.
+    # Reuse the latest retained correction; do not create an approval or alias
+    # through the qualification harness. All choices are native owner actions.
+    # Preserve the ordinary journals already qualified earlier in the same
+    # profile even when this owner explicitly approves a rename.
+    protected_related={name:(workspace/name).read_bytes() for name in
+                       ("local-features-v1.sqlite3","local-measurements-v1.sqlite3",
+                        "local-private-variants-v1.sqlite3","local-relationships-v1.sqlite3")}
+    with owner(workspace,runtime) as send:
+        alias_scope={**query,"case_id":case_id}
+        correction=send("preview_diff_source_correction",alias_scope).get("source_correction",{})
+        reference=correction.get("replacement",{}).get("reference")
+        if not isinstance(reference,str) or not reference or correction.get("draft_receipt")!=after["receipt"]:
+            raise Failed("Alias witness needs the exact current retained correction.")
+        locator={"reference":reference,"start_line":None,"end_line":None}
+        historic_scope={"product":after["product"],"case_id":case_id,
+                        "receipt":correction.get("previous_receipt")}
+        historic=send("read_historical_decision",historic_scope)
+        if historic.get("state")!="historical_decision" or historic.get("receipt")!=historic_scope["receipt"]:
+            raise Failed("The original corrected approval receipt is not independently readable.")
+        if send("read_case_aliases",query)!={"state":"case_aliases","rows":[]}:
+            raise Failed("A previous name association already exists.")
+    alias_path=workspace/"case-search-aliases-v1.sqlite3"
+    if alias_path.exists():
+        raise Failed("The alias witness is not a fresh journal.")
+    # Restrict named controls to unique visible editable/interactive targets;
+    # never fall back to a previous anonymous input after typing.
+    def exact(label,roles,*,focus=False):
+        document=ui.document(window)
+        found=[]
+        for node in ui.nodes(document) if document else ():
+            node.clearCache()
+            if (ui.label(node)==label and node.getRoleName() in roles
+                    and all(ui.has(node,st) for st in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))):
+                found.append(node)
+        if len(found)!=1:
+            return None
+        node=found[0]
+        if focus and not all(ui.has(node,st) for st in (api.STATE_SHOWING,api.STATE_FOCUSED)):
+            return None
+        return node
+    def tab_named(label,roles):
+        ui.tab_to(process,window,keyboard,lambda:exact(label,roles),label,required=True)
+        return ui.wait(process,lambda:exact(label,roles,focus=True),
+                       f"The exact {label} control was not focused and showing.")
+    def press(label,roles={"push button"}):
+        tab_named(label,roles)
+        keyboard.key("Return")
+    def text_input(label,value,*,replace=False):
+        roles={"entry","text","combo box"}
+        prior=tab_named(label,roles)
+        if replace:
+            keyboard.key("ctrl+a");keyboard.key("BackSpace")
+        if ui.value(prior):
+            raise Failed(f"Expected an empty exact {label} control.")
+        keyboard.type(label,value,authorized_values={label:value})
+        ui.wait(process,lambda:True if exact(label,roles,focus=True)==prior and ui.value(prior)==value else None,
+                f"The exact named {label} did not retain its keyboard-edited text.")
+    def choose(label,steps):
+        tab_named(label,{"combo box","popup button"})
+        for _ in range(steps): keyboard.key("Down")
+        keyboard.key("Tab")
+    def visible_literal(label,roles=None):
+        document=ui.document(window)
+        for node in ui.nodes(document) if document else ():
+            node.clearCache()
+            if not ui.has(node,api.STATE_VISIBLE) or (roles is not None and node.getRoleName() not in roles):
+                continue
+            if ui.label(node).strip()==label:
+                return node
+            try:
+                if ui.value(node).strip()==label:return node
+            except Unsupported:pass
+        return None
+    def require_literal(label,roles=None):
+        return ui.wait(process,lambda:visible_literal(label,roles),"Expected exact ordinary alias witness text was absent.")
+    def review():
+        press("Review saved case")
+        choose("Saved case",index+1)
+        text_input("Exact citation",reference)
+        press("Read case and citation")
+        require_literal("What the source says",{"heading"})
+    reason="Recognize the previous saved label"
+    withdrawal="Withdraw the previous search label"
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        review()
+        press("Review previous case name")
+        text_input("Alias review reason",reason)
+        press("Review previous name")
+        require_literal("Review unavailable. A distinct previous saved name and an exact current approved citation are required.")
+        if alias_path.exists():
+            raise Failed("An unapproved alias review created a journal.")
+        press("Close previous name")
+        press("Prepare a baseline")
+        # Ordinary approval controls already independently qualified; this
+        # approval is deliberately for the newly renamed exact draft revision.
+        for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
+            choose("What is recorded: "+label,steps)
+        protection="Existing paid editors keep access."
+        ui.fill(process,window,keyboard,"What must stay true",protection,
+                authorized_values={"What must stay true":protection},required=True)
+        date=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        ui.fill(process,window,keyboard,"Applies from (UTC)",date,
+                authorized_values={"Applies from (UTC)":date},required=True)
+        choose("Stops applying",2)
+        press("Review approval")
+        press("Approve this baseline")
+        require_literal("Baseline approved",{"heading"})
+        press("Show approval receipt")
+        def approved_receipt():
+            document=ui.document(window)
+            found=set()
+            for node in ui.nodes(document) if document else ():
+                if not ui.has(node,api.STATE_VISIBLE) or node.getRoleName() not in {"paragraph","static","text","label"}:
+                    continue
+                value=ui.label(node).strip()
+                if not value:
+                    try:value=ui.value(node).strip()
+                    except Unsupported:continue
+                if re.fullmatch(r"[0-9a-f]{32}",value):found.add(value)
+            return next(iter(found)) if len(found)==1 else None
+        displayed_approval=ui.wait(process,approved_receipt,"New exact owner approval receipt missing.")
+        press("Hide approval receipt")
+        press("Back to comparison")
+        protected_alias={name:(workspace/name).read_bytes() for name in
+                         ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3")}
+        press("Review previous case name")
+        text_input("Alias review reason",reason)
+        press("Review previous name")
+        require_literal("Previous name: "+old["name"])
+        require_literal("Current saved case: "+title)
+        require_literal("Review reason: "+reason)
+        press("Review exact references",{"push button","toggle button","summary"})
+        require_literal("Earlier saved receipt: "+before["receipt"])
+        require_literal("Current approved receipt: "+displayed_approval)
+        require_literal("Exact citation: "+reference+" · Whole source")
+        press("Retain reviewed alias")
+        require_literal("Search alias: "+old["name"])
+        press("Close previous name")
+        press("Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after retaining ordinary alias failed.")
+    with owner(workspace,runtime) as send:
+        stamp=datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00","Z")
+        current=send("read_baseline",{"product":after["product"],"case_id":case_id,"recorded_at":stamp,"effective_at":stamp})
+        aliases=send("read_case_aliases",query)
+        basis=current.get("selection",{}).get("basis",{})
+        pins=[{k:pin[k] for k in locator} for pin in basis.get("pins",[])]
+        matches=aliases.get("rows",[])
+        indexed=send("read_case_aliases",{**query,"query":old["name"].upper()})
+        if indexed!={"state":"case_alias_matches","rows":matches,"ambiguous":False}:
+            raise Failed("The current indexed normalized alias did not match the exact cold inventory.")
+        if (current.get("state")!="accepted" or current.get("receipt")!=displayed_approval or basis.get("draft_receipt")!=after["receipt"]
+                or locator not in pins or len(matches)!=1 or matches[0].get("case_id")!=case_id
+                or matches[0].get("alias")!=old["name"] or matches[0].get("current_name")!=title
+                or send("read_draft",None)["record"]!=after):
+            raise Failed("Cold owner did not recover the exact retained alias and current cited approval.")
+    if any((workspace/name).read_bytes()!=raw for name,raw in protected_alias.items()):
+        raise Failed("Recording the search-only association changed draft, evidence or approval bytes.")
+    hit=title+" · Saved draft case · Former name"
+    def open_search():
+        press("Search",{"push button","combo box"})
+        require_literal("Find in ProductBrain",{"dialog"})
+        # Explicitly choose the accessible ordinary standard form to select by
+        # keyboard and avoid platform-specific active-descendant behavior.
+        if exact("Use standard search form",{"push button"}) is not None:
+            press("Use standard search form")
+        text_input("Search by name or ID",old["name"],replace=True)
+        keyboard.key("Return")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_search()
+        ui.wait(process,lambda:exact(hit,{"push button"}),"Named former-name result missing.")
+        if visible_literal(title,{"heading"}) is not None or exact("Back to results",{"push button"}) is not None:
+            raise Failed("Searching a prior label automatically opened a saved case.")
+        press(hit)
+        require_literal(title,{"heading"})
+        press("Back to results")
+        field=ui.wait(process,lambda:exact("Search by name or ID",{"entry","text"}),"Back lost the named search query.")
+        if ui.value(field)!=old["name"]:
+            raise Failed("Back changed the exact selected query.")
+        ui.wait(process,lambda:exact(hit,{"push button"},focus=True),"Back did not return focus to the exact result.")
+        keyboard.key("Escape")
+        review()
+        press("Review previous case name")
+        require_literal("Search alias: "+old["name"])
+        text_input("Alias review reason",withdrawal)
+        press("Review withdrawal")
+        require_literal("Review reason: "+withdrawal)
+        press("Withdraw reviewed alias")
+        ui.wait(process,lambda:ui.button(window,"Review previous name"),"The confirmed withdrawal did not close the active association.")
+        if visible_literal("Search alias: "+old["name"]) is not None:
+            raise Failed("The withdrawn alias remained visible.")
+        press("Close previous name")
+        press("Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after withdrawing ordinary alias failed.")
+    with owner(workspace,runtime) as send:
+        if (send("read_case_aliases",query)!={"state":"case_aliases","rows":[]}
+                or send("read_case_aliases",{**query,"query":old["name"].upper()})!={"state":"case_alias_matches","rows":[],"ambiguous":False}):
+            raise Failed("Cold owner retained withdrawn search authority.")
+        if send("read_historical_decision",historic_scope)!=historic:
+            raise Failed("The explicitly approved rename or alias modified the earlier historical receipt.")
+    alias_bytes=alias_path.read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_search()
+        require_literal("No matches in this scope.")
+        if visible_literal(hit) is not None or visible_literal(title,{"heading"}) is not None:
+            raise Failed("Cold ordinary search exposed a withdrawn association.")
+        keyboard.key("Escape")
+        press("Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after cold withdrawn search failed.")
+    if alias_path.read_bytes()!=alias_bytes or any((workspace/name).read_bytes()!=raw for name,raw in {**protected_related,**protected_alias}.items()):
+        raise Failed("Cold alias search changed the reviewed journal or protected bytes.")
+    print("PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS",flush=True)
 
 
 def gtk_location_field(ui, dialog):
@@ -4122,7 +4649,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     with owner(workspace,runtime) as send:
         saved=send("read_draft",None)["record"]
     protected={name:(workspace/name).read_bytes() for name in
-               ("drafts-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3")}
+               ("drafts-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3","local-relationships-v1.sqlite3")}
     ui=Desktop(api,bus_error)
     from contextlib import closing
     import sqlite3
@@ -4842,7 +5369,7 @@ class DiscoveryPicker(ManagedWindow):
             raise Failed("Picker destination lost editable focus after typing.")
 
 
-def qualify_discovery_picker(api,bus_error,binary,cwd):
+def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
     import stat
     from tempfile import TemporaryDirectory
     cwd=cwd.resolve(strict=True)
@@ -5066,8 +5593,8 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 heading=ui.find(doc,selected.name,{"heading"})
                 return heading if heading and ui.button(window,stage,enabled=True) else None
 
-            def exact_review_text(expected):
-                doc=ui.document(window)
+            def exact_review_text(expected, *, scope=None):
+                doc=scope if scope is not None else ui.document(window)
                 if doc is None:
                     return None
                 for node in ui.nodes(doc):
@@ -5411,10 +5938,1105 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 raise Failed("Normal Quit after cold retained source reads returned an error.")
         if retained_snapshot()!=receipts:
             raise Failed("Cold reading changed retained source identities or receipt bytes.")
+        # The original discovery witness is complete before any approval exists.
+        # Reuse only its own disposable profile and exact native-kept sources.
+        # No fixture route, direct DB write, or inherited authority.
+        if watch_engine is not None:
+            import ctypes,struct,sqlite3
+            from contextlib import closing
+            from datetime import datetime,timezone
+            from uuid import uuid4
+            import base64
+            paths=Path(__file__).resolve().parents[1]
+            sys.path.insert(0,str(paths))
+            sys.path.insert(0,str(paths/"tests"))
+            from test_approval_owner_ipc import owner
+            owned_runtime=runtime/"productbrain"
+            if (watch_engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+                    or not watch_engine.is_file() or owned_runtime.is_symlink()):
+                raise Failed("Exact packaged owner is required for the separate linked watch witness.")
+            source=selected/"B/Plan.md"
+            other=selected/"A/Plan.md"
+            source.write_bytes(expected_sources["B/Plan.md"])
+            original_ref=receipts[0][2]+"#text"
+            sibling_ref=receipts[1][2]+"#text"
+            with owner(workspace,owned_runtime) as send:
+                old=send("read_draft",None)["record"]
+                linked={"id":old["body"]["active_case"],"name":"Guest comment decision",
+                        "condition":"Next guest invite","outcome":"Guest comments without a paid seat."}
+                sibling={"id":uuid4().hex,"name":"Paid editor decision",
+                         "condition":"Existing paid editor","outcome":"Existing editors retain access."}
+                saved=send("save_draft",{"revision":old["revision"],"body":{
+                    "title":"Scoped local source decisions","active_case":linked["id"],"cases":[linked,sibling]}})
+                if saved.get("state")!="saved":
+                    raise Failed("Could not save the two exact disposable cases through the installed owner.")
+                saved=send("read_draft",None)["record"]
+                def approve(case,ref):
+                    selection={"product":saved["product"],"case_id":case["id"],"draft":saved["draft"],
+                        "draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                        "locators":[{"reference":ref,"start_line":None,"end_line":None}],
+                        "metadata":{"conditions":[{"condition":case["condition"]}],"outcome":case["outcome"],
+                            "protections":{"state":"none","items":[]},"exclusions":{"state":"none","items":[]},
+                            "questions":{"state":"unknown","items":[]},"effective_from":"2020-01-01T00:00:00Z",
+                            "effective_end":{"state":"open"}}}
+                    review=send("prepare_baseline",selection)
+                    if review.get("state")!="review_required":
+                        raise Failed("Exact local scope did not provide an owner review.")
+                    result=send("approve_baseline",{**selection,"choice":"approve_selected",
+                        "attempt":uuid4().hex,"review_digest":review["review_digest"]})
+                    if result.get("state")!="recorded":raise Failed("Independent disposable approval failed.")
+                    return result
+                first=approve(linked,original_ref)
+                unrelated=approve(sibling,sibling_ref)
+            stores=[workspace/name for name in ("drafts-v1.sqlite3","local-approvals-v1.sqlite3","evidence-v1.sqlite3")]
+            def bytes_of_stores():
+                if any(path.is_symlink() or not path.is_file() for path in stores):
+                    raise Failed("Exact private owner store unavailable.")
+                return tuple(path.read_bytes() for path in stores)
+            def revisions():
+                with closing(sqlite3.connect(stores[2].as_uri()+"?mode=ro",uri=True)) as db:
+                    return db.execute("SELECT product,source_id,revision,raw FROM evidence_revisions ORDER BY revision").fetchall()
+            def verify_correction(raw):
+                rows=revisions()
+                extra=[row for row in rows if row not in previous_rows]
+                if len(rows)!=len(previous_rows)+1 or len(extra)!=1 or extra[0][:2]!=receipts[0][:2] or extra[0][3]!=raw:
+                    raise Failed("Local refresh did not retain exactly one successor for the selected source.")
+                new_ref=extra[0][2]+"#text"
+                with closing(sqlite3.connect(stores[2].as_uri()+"?mode=ro",uri=True)) as db:
+                    prior=db.execute("SELECT prior FROM explicit_evidence_revisions WHERE product=? AND revision=?",
+                        (saved["product"],extra[0][2])).fetchall()
+                if prior!=[(original_ref,)]:raise Failed("Exact source correction lineage missing.")
+                return new_ref
+            def select_current():
+                ui.activate(process,window,keyboard,"Product")
+                trigger="Preview another folder" if ui.button(window,"Preview another folder",enabled=True) else "Preview a source folder"
+                stage_in_product(trigger)
+                keep("B/Plan.md")
+            libc=ctypes.CDLL(None,use_errno=True)
+            read_fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            if read_fd<0:raise Unsupported("Selected file content-read observation unavailable.")
+            try:
+                watched_b=libc.inotify_add_watch(read_fd,os.fsencode(source),0x1)
+                watched_a=libc.inotify_add_watch(read_fd,os.fsencode(other),0x1)
+                if watched_b<0 or watched_a<0 or watched_a==watched_b:
+                    raise Unsupported("Exact selected/unrelated file access observation unavailable.")
+                def reads():
+                    counts={watched_b:0,watched_a:0}
+                    while True:
+                        try:data=os.read(read_fd,64*1024)
+                        except BlockingIOError:return counts
+                        offset=0
+                        while offset<len(data):
+                            wd,mask,cookie,length=struct.unpack_from("iIII",data,offset)
+                            if wd not in counts or not mask&1:raise Failed("Exact file-access observation lost.")
+                            counts[wd]+=1
+                            offset+=16+length
+                with launched(binary,cwd) as process:
+                    window,keyboard=enter(ui,process)
+                    select_current()
+                    baseline_bytes=bytes_of_stores()
+                    previous_rows=revisions()
+                    reads() # Owner explicitly inspected/kept source.
+                    ui.activate(process,window,keyboard,"Settings")
+                    ui.activate(process,window,keyboard,"Watch this local source for edits")
+                    notice="Notifications active for this selected file. After initial verification, content is read only when you run a refresh."
+                    ui.wait(process,lambda:ui.has_status(window,notice),"Explicit watch grant did not become active.")
+                    initial_reads=reads()
+                    if initial_reads[watched_b]==0 or initial_reads[watched_a]:
+                        raise Failed("Watch authorization did not verify only the selected kept source.")
+                    other.write_bytes(b"Unrelated disposable edit.\n")
+                    # More than one UI metadata poll and debounce interval.
+                    time.sleep(1.25)
+                    if ui.button(window,"Run queued refresh",enabled=True) is not None or any(reads().values()):
+                        raise Failed("An unrelated file change queued or read scoped work.")
+                    source.write_bytes(b"Intermediate selected change.\r\n")
+                    corrected=b"Final selected change requires review.\r\n"
+                    source.write_bytes(corrected)
+                    ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Two selected file edits did not coalesce into one ready action.")
+                    ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 0"),"Metadata-only watch changed the read counter.")
+                    if any(reads().values()) or bytes_of_stores()!=baseline_bytes:
+                        raise Failed("Automatic file hints read content or modified a store before explicit Run.")
+                    ui.activate(process,window,keyboard,"Run queued refresh")
+                    ui.wait(process,lambda:ui.has_status(window,"A changed source revision was kept as evidence. No product knowledge was approved."),
+                            "Explicit changed revision did not complete.")
+                    ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Coalesced change did not perform one content read.")
+                    observed=reads()
+                    if observed[watched_b]==0 or observed[watched_a]:
+                        raise Failed("Explicit refresh did not read only the selected leaf.")
+                    new_ref=verify_correction(corrected)
+                    def scoped_review():
+                        doc=ui.document(window)
+                        if doc is None:return None
+                        regions=[item for item in ui.nodes(doc) if ui.label(item)=="Staged local source change"
+                                 and item.getRoleName() in {"landmark","region","section","panel"}
+                                 and ui.has(item,api.STATE_VISIBLE)]
+                        if len(regions)!=1:return None
+                        region=regions[0]
+                        if not exact_review_text("Exact linked decisions that need review:",scope=region):return None
+                        rows=[item for item in ui.nodes(region) if item.getRoleName()=="list item"
+                              and ui.has(item,api.STATE_VISIBLE)]
+                        if len(rows)!=1:return None
+                        words=[]
+                        for leaf in ui.nodes(rows[0]):
+                            if leaf==rows[0] or leaf.getChildCount()!=0 or not ui.has(leaf,api.STATE_VISIBLE):continue
+                            try:words.append(ui.value(leaf))
+                            except Unsupported:words.append(ui.label(leaf))
+                        if " ".join(" ".join(words).split())!=linked["name"]+" "+linked["condition"]:return None
+                        return region
+                    reviewed=ui.wait(process,scoped_review,"Exact linked case name and condition not shown in one scoped review.")
+                    # Both same-caption sources and independently approved cases
+                    # remain distinct; a condition unique to the other case must
+                    # not appear in this Settings review.
+                    if exact_review_text(sibling["condition"],scope=reviewed) or bytes_of_stores()[:2]!=baseline_bytes[:2]:
+                        raise Failed("Scoped local refresh included unrelated case or changed owner records.")
+                    keyboard.key("Escape")
+                    ui.activate(process,window,keyboard,"Home")
+                    ui.wait(process,lambda:exact_review_text("A cited source has a linked correction. Review whether it changes this decision."),
+                            "Ordinary Home did not reopen the exact linked decision.")
+                    ui.activate(process,window,keyboard,"Review in Product")
+                    ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                            "Ordinary Product did not expose the scoped review.")
+                    evidence_after=bytes_of_stores()
+                    ui.activate(process,window,keyboard,"Settings")
+                    source.write_bytes(b"Queued changed wording must not be read.\r\n")
+                    ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Second local edit did not queue.")
+                    ui.activate(process,window,keyboard,"Revoke local source access")
+                    ui.wait(process,lambda:ui.has_status(window,"Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here."),
+                            "Explicit revocation did not cancel queued notification work.")
+                    if any(reads().values()) or bytes_of_stores()!=evidence_after or ui.button(window,"Run queued refresh",enabled=True):
+                        raise Failed("Revoked queued watcher read, wrote or retained a Run action.")
+                    keyboard.key("Escape")
+                    ui.activate(process,window,keyboard,"Quit")
+                    if process.wait(timeout=9)!=0:raise Failed("Normal Quit after linked watch failed.")
+            finally:
+                os.close(read_fd)
+            with owner(workspace,owned_runtime) as send:
+                now=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+                def current(case):
+                    return send("read_baseline",{"product":saved["product"],"case_id":case["id"],
+                        "recorded_at":now,"effective_at":now})
+                if (current(linked)!={"state":"needs_review"} or current(sibling).get("receipt")!=unrelated["receipt"]
+                        or send("read_draft",None)["record"]!=saved):
+                    raise Failed("Cold exact owner read did not preserve the scoped review and independent approval.")
+                for ref,raw in ((original_ref,receipts[0][4]),(sibling_ref,receipts[1][4]),(new_ref,corrected)):
+                    read=send("read_evidence",{"reference":ref,"start_line":None,"end_line":None})
+                    if base64.b64decode(read["passage"]["bytes"],validate=True)!=raw:
+                        raise Failed("Cold exact source read did not preserve bytes.")
+            source.write_bytes(corrected)
+            other.write_bytes(expected_sources["A/Plan.md"])
+            expected_sources["B/Plan.md"]=corrected
+            with launched(binary,cwd) as process:
+                window,keyboard=enter(ui,process)
+                ui.activate(process,window,keyboard,"Settings")
+                ui.wait(process,lambda:ui.has_status(window,"No local source has been selected for refresh. Discover and keep a copy, then return here."),
+                        "Cold restart revived watcher permission.")
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Home")
+                ui.wait(process,lambda:exact_review_text("A cited source has a linked correction. Review whether it changes this decision."),
+                        "Cold Home lost the scoped correction.")
+                select_current()
+                if verify_correction(corrected)!=new_ref:
+                    raise Failed("Explicit reselection did not reuse current exact corrected revision.")
+                with closing(sqlite3.connect(stores[2].as_uri()+"?mode=ro",uri=True)) as db:
+                    mapping=db.execute("SELECT origin FROM retained_discovery_evidence WHERE product=? AND revision=?",
+                        (saved["product"],new_ref.removesuffix("#text"))).fetchall()
+                if mapping!=[(receipts[0][6],)]:raise Failed("Current correction retained mapping had wrong origin.")
+                ui.activate(process,window,keyboard,"Settings")
+                ui.activate(process,window,keyboard,"Authorize this local source")
+                ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Re-selected correction did not allow explicit local read.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.activate(process,window,keyboard,"Run queued refresh")
+                ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Re-selected unchanged revision was not checked.")
+                if verify_correction(corrected)!=new_ref or bytes_of_stores()[:2]!=baseline_bytes[:2]:
+                    raise Failed("Unchanged reread duplicated evidence or modified owner approval.")
+                ui.activate(process,window,keyboard,"Revoke local source access")
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Normal Quit after re-selection failed.")
+            if verify_correction(corrected)!=new_ref or bytes_of_stores()[:2]!=baseline_bytes[:2]:
+                raise Failed("Cold re-selection changed exact history.")
+            print("PRODUCTBRAIN_ORDINARY_LINKED_LOCAL_WATCH_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
 
+
+def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
+    """Distinct ordinary owner approvals in an isolated native profile."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from hashlib import sha256
+    import stat
+    from test_approval_owner_ipc import owner
+    from engine.python.workspace_ipc import LocalPeerError
+    parent_profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent_profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent_profile!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent_profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Product understanding requires the exact unmarked hosted owner profile.")
+    def parent_snapshot():
+        paths=tuple(sorted(parent_workspace.glob("*.sqlite3")))
+        required={"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}
+        if not required<=set(path.name for path in paths) or any(path.is_symlink() or not path.is_file() for path in paths):
+            raise Failed("Independent understanding requires the exact parent journal inventory.")
+        return {path.name:path.read_bytes() for path in paths}
+    parent_before=parent_snapshot()
+    with TemporaryDirectory(prefix="pbu-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:
+            raise Failed("Distinct overview profile requires a bounded private runtime path.")
+        env={**os.environ,**xdg}
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0 or (workspace/"local-approvals-v1.sqlite3").exists():
+                raise Failed("Distinct overview witness inherited approval authority.")
+            ids=[initial["body"]["active_case"],uuid4().hex,uuid4().hex,uuid4().hex]
+            rows=[
+                {"id":ids[0],"name":"Guest overview case","condition":"New guest invitation","outcome":"Comment without another paid seat"},
+                {"id":ids[1],"name":"Team overview case","condition":"Team owner invitation","outcome":"Keep editing access"},
+                {"id":ids[2],"name":"Historical overview case","condition":"Earlier invitation","outcome":"Read only"},
+                {"id":ids[3],"name":"Unconfirmed overview case","condition":"Unknown eligibility","outcome":"Unapproved proposal"}]
+            body={"title":"Independent product understanding","active_case":ids[0],"cases":rows}
+            saved=send("save_draft",{"revision":0,"body":body})
+            if saved.get("state")!="saved":raise Failed("Overview owner setup draft did not save.")
+            refs=[];receipts=[]
+            for i,row in enumerate(rows[:3]):
+                caption=["Overview Guest.md","Overview Team.md","Overview Prior.md"][i]
+                raw=("Exact owner note.\r\n"+row["outcome"]+".\r\n").encode("ascii")
+                ref=send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":None})["reference"]
+                refs.append(ref)
+                request={"product":saved["product"],"case_id":row["id"],"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                         "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
+                         "conditions":[{"condition":row["condition"]}],"outcome":row["outcome"],
+                         "protections":{"state":"recorded","items":["Existing paid editors retain access"]},
+                         "exclusions":{"state":"none","items":[]},"questions":{"state":"recorded","items":["Earlier invitation eligibility unresolved"]},
+                         "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+                reviewed=send("prepare_baseline",request)
+                if reviewed.get("state")!="review_required":raise Failed("Independent overview approval was not prepared.")
+                receipt=send("approve_baseline",{**request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":reviewed["review_digest"]})
+                if receipt.get("state")!="recorded":raise Failed("Independent overview approval was not recorded.")
+                receipts.append(receipt["receipt"])
+            if send("add_evidence",{"caption":"Overview Prior.md","bytes":b64encode(b"Prior wording needs review.\r\n").decode("ascii"),"replaces":refs[2]}).get("state")!="added":
+                raise Failed("Explicit correction for stale overview case was not retained.")
+            query={"scope":"current-case-understanding","request":uuid4().hex}
+            checked=send("read_overview",query)
+            if checked.get("state")!="case_understanding" or checked.get("product")!=saved["product"]:
+                raise Failed("Ordinary exact-scoped case understanding was unavailable.")
+            by_id={r["case_id"]:r for r in checked["rows"]}
+            if ([by_id[i]["state"] for i in ids]!=["approved","approved","needs_review","unknown"]
+                    or by_id[ids[0]]["receipt"]!=receipts[0] or by_id[ids[1]]["receipt"]!=receipts[1]
+                    or by_id[ids[1]]["citations"][0]["reference"]!=refs[1]
+                    or by_id[ids[1]]["citations"][0]["digest"]!=sha256(b"Keep editing access.\r\n").hexdigest()
+                    or any("outcome" in by_id[i] or "citations" in by_id[i] for i in ids[2:])
+                    or checked.get("purpose")!="not_recorded_in_view" or checked.get("goals")!="not_recorded_in_view"
+                    or checked.get("features")!="not_recorded_in_view" or checked.get("measured_outcomes")!="not_checked"):
+                raise Failed("Current scope mixed unapproved/stale wording or invented catalogue coverage.")
+        paths=tuple(workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"))
+        before=tuple(path.read_bytes() for path in paths)
+        ui=Desktop(api,bus_error)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            def text(value,roles={"paragraph","text","static","label","heading"}):
+                doc=ui.document(window)
+                for node in ui.nodes(doc) if doc else ():
+                    if node.getRoleName() not in roles or not ui.has(node,api.STATE_VISIBLE):continue
+                    if ui.label(node)==value:return node
+                    try:
+                        if ui.value(node).strip()==value:return node
+                    except Unsupported:pass
+                return None
+            def exact_citation(label,expected):
+                document=ui.document(window)
+                scoped=[n for n in ui.nodes(document) if ui.label(n)==label and ui.has(n,api.STATE_VISIBLE)] if document else []
+                if len(scoped)!=1:return None
+                def words(node):
+                    try:return ui.value(node).strip()
+                    except Unsupported:return ui.label(node).strip()
+                region=scoped[0]
+                if words(region)==expected:return region
+                leaves=[words(node) for node in ui.nodes(region) if node!=region and node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE)]
+                if " ".join(" ".join(leaves).split())==" ".join(expected.split()):return region
+                return None
+            for expected in ("Product understanding","Team overview case","Keep editing access",
+                             "Applies when: Team owner invitation","Earlier invitation eligibility unresolved",
+                             "Historical overview case","This recorded decision needs review. Current approval wording is withheld.",
+                             "Unconfirmed overview case","Saved draft only. No current approved outcome is established."):
+                ui.wait(process,lambda:text(expected),"Native overview omitted exact independently scoped wording.")
+            if text("Read only") or text("Unapproved proposal"):
+                raise Failed("Overview rendered unapproved or stale behavior as current knowledge.")
+            opener="Read source for Team overview case: Overview Team.md"
+            ui.activate(process,window,keyboard,opener)
+            ui.wait(process,lambda:text("Exact source for Team overview case",{"heading"}),"Exact citation reader unavailable.")
+            def quote():
+                doc=ui.document(window)
+                for node in ui.nodes(doc) if doc else ():
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    try:
+                        if ui.value(node).strip()=="Keep editing access.":return node
+                    except Unsupported:
+                        if ui.label(node)=="Keep editing access.":return node
+                return None
+            ui.wait(process,quote,"Exact approved source wording was not exposed.")
+            keyboard.key("Escape")
+            def returned():
+                node=ui.button(window,opener,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):return node
+                return None
+            ui.wait(process,returned,"Returning from exact citation lost its keyboard opener.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after product understanding failed.")
+        if tuple(path.read_bytes() for path in paths)!=before:
+            raise Failed("Read-only product understanding changed saved knowledge, evidence, or approval.")
+        with owner(workspace,runtime) as send:
+            after=send("read_overview",query)
+            if after!=checked:raise Failed("Cold product understanding changed exact receipt or source rows.")
+            pin=send("read_evidence",{"reference":refs[1],"start_line":2,"end_line":2})
+            if pin["passage"]["bytes"]!=b64encode(b"Keep editing access.\r\n").decode("ascii"):
+                raise Failed("Cold approved original bytes were not exact.")
+            # Join actual approved user scopes and two independent reports in
+            # this same ordinary Product, not the earlier separate feature profile.
+            feature_cases=[{"id":uuid4().hex,"name":"General guest commenting","condition":"Guest","outcome":"Guests may comment"},
+                           {"id":uuid4().hex,"name":"Enterprise guest exception","condition":"Enterprise guest","outcome":"Enterprise approval is required"}]
+            latest=send("read_draft",None)["record"]
+            joined_body={**latest["body"],"cases":latest["body"]["cases"]+feature_cases}
+            joined=send("save_draft",{"revision":latest["revision"],"body":joined_body})
+            if joined.get("state")!="saved":raise Failed("Joined overview case setup failed.")
+            feature_raw=(b"General guest comment policy.\r\nExisting editor stays.\r\n",b"Enterprise approval is required.\n",
+                         b"Guest comment persisted in pilot.\r\n",b"Guest comment did not persist in pilot.\n")
+            feature_refs=[]
+            for name,raw in zip(("Overview general guest.md","Overview enterprise rule.md","Overview report A.md","Overview report B.md"),feature_raw,strict=True):
+                result=send("add_evidence",{"caption":name,"bytes":b64encode(raw).decode("ascii"),"replaces":None})
+                if result.get("state")!="added":raise Failed("Joined feature source retention failed.")
+                feature_refs.append(result["reference"])
+            endpoints=[]
+            for idx,case in enumerate(feature_cases):
+                req={"product":joined["product"],"case_id":case["id"],"draft":joined["draft"],"draft_revision":joined["revision"],"draft_receipt":joined["receipt"],
+                     "locators":[{"reference":feature_refs[idx],"start_line":None,"end_line":None}],"metadata":{
+                        "conditions":[{"role":"guest"} if idx==0 else {"role":"guest","plan":"enterprise"}],"outcome":case["outcome"],
+                        "protections":{"state":"recorded","items":["Existing editor stays."]} if idx==0 else {"state":"none","items":[]},
+                        "exclusions":{"state":"none","items":[]},"questions":{"state":"recorded","items":["Pilot comment results remain unresolved."]},
+                        "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+                review=send("prepare_baseline",req)
+                if review.get("state")!="review_required":raise Failed("Joined exact user scope review failed.")
+                approval=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+                if approval.get("state")!="recorded":raise Failed("Joined user scope owner approval failed.")
+                endpoints.append({"case_id":case["id"],"baseline_receipt":approval["receipt"]})
+            membership={"product":joined["product"],"title":"Reviewed guest commenting",
+                        "general":endpoints[0],"exception":endpoints[1],"reports":[
+                        {"citation":{"reference":feature_refs[idx],"start_line":1,"end_line":1},"statement":wording,
+                         "cohort":["pilot-guests"],"start":"2020-01-01T00:00:00Z","end":"2020-01-02T00:00:00Z",
+                         "predicate":"comment-persisted","unit":"boolean","polarity":idx==2}
+                        for idx,wording in ((2,"Comment succeeded"),(3,"Comment failed"))]}
+            feature_path=workspace/"local-features-v1.sqlite3"
+            feature_baseline_bytes=tuple(path.read_bytes() for path in paths)
+            prepared=send("prepare_feature",membership)
+            if (prepared.get("state")!="review_required" or feature_path.exists() or
+                    prepared["selection"]["comparison"].get("state")!="open_question"):
+                raise Failed("Joined feature review did not preserve the proposed conflict boundary.")
+            feature_receipt=send("approve_feature",{**membership,"choice":"approve_feature_membership","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
+            if feature_receipt.get("state")!="recorded":raise Failed("Joined feature membership approval failed.")
+            feature_scope={"product":joined["product"],"feature":feature_receipt["feature"],"receipt":feature_receipt["receipt"]}
+            feature_view=send("read_current_feature",feature_scope)
+            feature_query={"scope":"current-feature-understanding","request":uuid4().hex}
+            feature_summary=send("read_overview",feature_query)
+            expected_scopes=["General case · role: guest","Scoped exception · plan: enterprise · role: guest"]
+            expected_feature={"feature":feature_receipt["feature"],"receipt":feature_receipt["receipt"],"recorded_title":"Reviewed guest commenting",
+                              "state":"current","reviewed_cases":2,"case_scopes":expected_scopes,"open_question":"conflicting_reports","promise":"unknown","measured_outcome":"not_checked"}
+            joined_cases=send("read_overview",query)
+            indexed={row["case_id"]:row for row in joined_cases.get("rows",[])}
+            if (feature_summary.get("rows")!=[expected_feature] or feature_view.get("state")!="feature" or
+                    feature_view.get("conflict",{}).get("policy_changed") is not False or
+                    any(indexed[endpoint["case_id"]].get("receipt")!=endpoint["baseline_receipt"] for endpoint in endpoints) or
+                    tuple(path.read_bytes() for path in paths)!=feature_baseline_bytes):
+                raise Failed("Joined feature summary fabricated scope, policy, coverage or changed approved records.")
+            feature_bytes=feature_path.read_bytes()
+            intent_values=(b"Purpose: retain trusted decisions.\r\n",b"Goal: shorten time to a reviewed decision.\r\n")
+            intent_refs=[]
+            for caption,raw in zip(("Product Purpose.md","Product Goal.md"),intent_values,strict=True):
+                added=send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":None})
+                if added.get("state")!="added":raise Failed("Exact product intent source not retained.")
+                intent_refs.append(added["reference"])
+            selected=send("list_product_statement_sources",{"product":saved["product"]})
+            if [r["reference"] for r in selected.get("rows",[])[:2]]!=list(reversed(intent_refs)):
+                raise Failed("Native intent source selector did not provide retained exact current revisions.")
+        statement_before=tuple(path.read_bytes() for path in paths)
+        statement_path=workspace/"product-statements-v1.sqlite3"
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            def choose_statement(category,steps,raw,decline=False):
+                ui.activate(process,window,keyboard,"Record "+category)
+                def combo():
+                    document=ui.document(window)
+                    nodes=[n for n in ui.nodes(document) if n.getRoleName() in {"combo box","popup button"}
+                           and ui.label(n)=="Saved source" and all(ui.has(n,x) for x in
+                           (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if document else []
+                    return nodes[0] if len(nodes)==1 else None
+                ui.tab_to(process,window,keyboard,combo,"Saved source",required=True)
+                for _ in range(steps):keyboard.key("Down")
+                keyboard.key("Tab")
+                reason="Owner checked exact product intent."
+                ui.fill(process,window,keyboard,"Reason for recording",reason,
+                        authorized_values={"Reason for recording":reason},required=True)
+                ui.activate(process,window,keyboard,"Review exact statement")
+                expected=raw.decode("ascii").strip()
+                def exact_wording():
+                    document=ui.document(window)
+                    for node in ui.nodes(document) if document else ():
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return node
+                        try:
+                            if ui.value(node).strip()==expected:return node
+                        except Unsupported:pass
+                    return None
+                ui.wait(process,exact_wording,"Native product statement review lacked exact selected quote.")
+                ui.activate(process,window,keyboard,"Decline review" if decline else "Confirm product statement")
+                ui.wait(process,lambda:ui.button(window,"Record "+category if decline else "Read "+category+" source",enabled=True),
+                        "Product intent review did not return to current summary.")
+            choose_statement("purpose",2,intent_values[0],decline=True)
+            if statement_path.exists():raise Failed("Declined statement unexpectedly created approval authority.")
+            choose_statement("purpose",2,intent_values[0])
+            choose_statement("goal",1,intent_values[1])
+            ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Goal was not explicitly unmeasured.")
+            ui.activate(process,window,keyboard,"Read goal source")
+            ui.wait(process,lambda:text("Goal source",{"heading"}),"Exact goal source was not opened.")
+            def exact_goal():
+                document=ui.document(window)
+                expected=intent_values[1].decode("ascii").strip()
+                for node in ui.nodes(document) if document else ():
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    if ui.label(node)==expected:return node
+                    try:
+                        if ui.value(node).strip()==expected:return node
+                    except Unsupported:pass
+                return None
+            ui.wait(process,exact_goal,"Native goal source did not expose exact retained wording.")
+            keyboard.key("Escape")
+            def goal_return():
+                node=ui.button(window,"Read goal source",enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):return node
+                return None
+            ui.wait(process,goal_return,"Exact goal source did not restore keyboard opener.")
+            # All dimensions must coexist visibly in the same selected Product
+            # after reviewed purpose/goal, not just in separate profile tests.
+            for expected in ("Purpose: retain trusted decisions.","Goal: shorten time to a reviewed decision.",
+                             "Owner-recorded goal · no observed result established","General guest commenting","Enterprise guest exception",
+                             "Pilot comment results remain unresolved.",*expected_scopes,
+                             "Two reviewed cases · Conflicting reports; policy unchanged."):
+                ui.wait(process,lambda:text(expected),"Joined Product summary omitted approved wording, exact user scope, or uncertainty: "+expected)
+            ui.activate(process,window,keyboard,"Read purpose source")
+            ui.wait(process,lambda:text("Purpose source",{"heading"}),"Joined purpose citation did not open.")
+            ui.wait(process,lambda:exact_citation("Exact product statement text","Purpose: retain trusted decisions."),"Joined exact purpose source missing.")
+            keyboard.key("Escape")
+            def focused_button(label):
+                node=ui.button(window,label,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):return node
+                return None
+            ui.wait(process,lambda:focused_button("Read purpose source"),"Joined purpose source lost exact return focus.")
+            feature_opener="Open feature: Reviewed guest commenting"
+            ui.activate(process,window,keyboard,feature_opener)
+            ui.wait(process,lambda:text("Reviewed guest commenting",{"heading"}),"Joined exact feature receipt did not open.")
+            for expected in ("Guests may comment","Enterprise approval is required","Comment succeeded","Comment failed",
+                             "Reports are observations. They do not change accepted behavior."):
+                ui.wait(process,lambda:text(expected),"Joined exact feature omitted accepted or observed distinction.")
+            for wording,raw in (("Comment succeeded",feature_raw[2]),("Comment failed",feature_raw[3])):
+                opener="Open original source 1 for "+wording
+                ui.activate(process,window,keyboard,opener)
+                ui.wait(process,lambda:text("Original source",{"heading"}),"Joined exact feature citation did not open.")
+                expected=raw.decode("ascii").strip()
+                ui.wait(process,lambda:exact_citation("Exact original feature citation",expected),"Joined feature citation did not expose exact original wording.")
+                ui.activate(process,window,keyboard,"Back to feature")
+                ui.wait(process,lambda:focused_button(opener),"Joined feature source lost exact return focus.")
+            ui.activate(process,window,keyboard,"Back to Product summary")
+            ui.wait(process,lambda:focused_button(feature_opener),"Joined feature return lost exact summary focus.")
+            ui.wait(process,lambda:text("Purpose: retain trusted decisions."),"Joined return lost reviewed purpose.")
+            ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Joined return lost unmeasured goal.")
+            ui.activate(process,window,keyboard,"Withdraw purpose")
+            reason="Purpose needs rewriting."
+            ui.fill(process,window,keyboard,"Reason for withdrawal",reason,
+                    authorized_values={"Reason for withdrawal":reason},required=True)
+            ui.activate(process,window,keyboard,"Review withdrawal")
+            ui.activate(process,window,keyboard,"Confirm withdrawal")
+            ui.wait(process,lambda:text("Withdrawn. No current statement established."),"Explicit withdrawal not reflected.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after native product intent failed.")
+        if tuple(path.read_bytes() for path in paths)!=statement_before:
+            raise Failed("Product statement approval changed case, draft, or source database.")
+        with owner(workspace,runtime) as send:
+            cold=send("read_product_statements",{"product":saved["product"]})
+            if (cold.get("purpose",{}).get("state")!="revoked" or cold.get("goal",{}).get("state")!="approved_statement"
+                    or cold["goal"].get("measured_outcome")!="not_checked"
+                    or cold["goal"]["citation"]["reference"]!=intent_refs[1]
+                    or cold["goal"]["citation"]["quote"].encode("utf-8")!=intent_values[1]):
+                raise Failed("Native owner statement exact receipt/quote failed cold read.")
+            if feature_path.read_bytes()!=feature_bytes or send("read_overview",feature_query)!=feature_summary:
+                raise Failed("Joined Product navigation changed exact feature authority.")
+            for idx,proof in enumerate(feature_view["report_locators"]):
+                source=send("read_evidence",{"reference":proof["reference"],"start_line":proof["start_line"],"end_line":proof["end_line"]})
+                if source.get("passage",{}).get("bytes")!=b64encode(feature_raw[idx+2]).decode("ascii"):
+                    raise Failed("Joined cold feature citation is not the original report bytes.")
+            revised_raw=b"Revised goal.\r\n"
+            revised=send("add_evidence",{"caption":"Product Goal.md","bytes":b64encode(revised_raw).decode("ascii"),"replaces":intent_refs[1]})
+            if revised.get("state")!="added":raise Failed("Product goal source correction failed.")
+            revised_ref=revised["reference"]
+            if send("list_product_statement_sources",{"product":saved["product"]}).get("rows",[])[0]["reference"]!=revised_ref:
+                raise Failed("Corrected goal is not the exact newest reviewed-source option.")
+            stale=send("read_product_statements",{"product":saved["product"]})
+            if stale.get("goal")!={"state":"needs_review","receipt":cold["goal"]["receipt"]}:
+                raise Failed("Corrected goal retained current approval wording.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            ui.wait(process,lambda:text("Source changed or could not be verified. Current wording is unknown. No observed result established."),
+                    "Corrected goal did not become unknown in ordinary native Product.")
+            if ui.button(window,"Read goal source",enabled=True):
+                raise Failed("Corrected goal exposed obsolete approved source.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Cold corrected product intent quit failed.")
+        if paths[0].read_bytes()!=statement_before[0] or paths[2].read_bytes()!=statement_before[2]:
+            raise Failed("Product intent correction changed draft or case approval.")
+        # Corrected-source review after established owner approval: a declined
+        # exact proposal cannot rewrite the old receipt, and only the normal
+        # owner Confirm button can append its successor. History is checked
+        # cold from the read-only journal (not an ordinary history UI claim).
+        import sqlite3,json
+        from contextlib import closing
+        def goal_records():
+            with closing(sqlite3.connect(statement_path.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                return db.execute("SELECT sequence,receipt,review_digest,record_digest,body FROM events WHERE product=? AND category='goal' ORDER BY sequence",(saved["product"],)).fetchall()
+        original_goal_records=goal_records()
+        if len(original_goal_records)!=1 or original_goal_records[0][1]!=cold["goal"]["receipt"]:
+            raise Failed("Exact original owner goal receipt missing before supersession.")
+        statement_bytes=statement_path.read_bytes()
+        preserved_sources=tuple(path.read_bytes() for path in paths)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            def review_goal_change(decline):
+                ui.activate(process,window,keyboard,"Review new goal")
+                def combo():
+                    document=ui.document(window)
+                    nodes=[n for n in ui.nodes(document) if n.getRoleName() in {"combo box","popup button"}
+                           and ui.label(n)=="Saved source" and all(ui.has(n,x) for x in
+                           (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if document else []
+                    return nodes[0] if len(nodes)==1 else None
+                ui.tab_to(process,window,keyboard,combo,"Saved source",required=True)
+                keyboard.key("Down");keyboard.key("Tab")
+                reason="Owner reviewed corrected goal wording."
+                ui.fill(process,window,keyboard,"Reason for recording",reason,authorized_values={"Reason for recording":reason},required=True)
+                effective=ui.wait(process,lambda:ui.field(window,"Effective from (UTC)"),"Exact correction effective UTC editor unavailable.")
+                utc=ui.value(effective)
+                try:
+                    aware=datetime.fromisoformat(utc.replace("Z","+00:00"))
+                    if aware.tzinfo is None:raise ValueError("Missing UTC")
+                except ValueError:raise Failed("Correction effective time is not explicit UTC.")
+                ui.activate(process,window,keyboard,"Review exact statement")
+                for expected in (revised_raw.decode("ascii").strip(),reason,utc.replace("T"," · ").replace("Z"," UTC"),"Goal · not a measured result"):
+                    ui.wait(process,lambda:text(expected),"Inline corrected goal proposal omitted exact wording, reason, effective date, or measurement boundary.")
+                if statement_path.read_bytes()!=statement_bytes:
+                    raise Failed("Preparing corrected goal changed prior authority before owner choice.")
+                ui.activate(process,window,keyboard,"Decline review" if decline else "Confirm product statement")
+                ui.wait(process,lambda:ui.button(window,"Review new goal" if decline else "Read goal source",enabled=True),"Inline correction did not return to exact expected state.")
+                if decline and statement_path.read_bytes()!=statement_bytes:
+                    raise Failed("Declining goal correction changed old owner receipt or history.")
+                return reason,utc
+            review_goal_change(True)
+            reason,effective=review_goal_change(False)
+            ui.activate(process,window,keyboard,"Read goal source")
+            ui.wait(process,lambda:text("Goal source",{"heading"}),"Confirmed corrected goal source did not open.")
+            ui.wait(process,lambda:exact_citation("Exact product statement text",revised_raw.decode("ascii").strip()),"New goal exact retained citation unavailable.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:focused_button("Read goal source"),"Confirmed correction source lost keyboard return.")
+            ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Confirmed correction claimed a measured outcome.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Cold correction witness did not Quit normally.")
+        with owner(workspace,runtime) as send:
+            new=send("read_product_statements",{"product":saved["product"]})
+            if (new["goal"].get("state")!="approved_statement" or new["goal"]["receipt"]==cold["goal"]["receipt"] or
+                    new["goal"]["citation"]["reference"]!=revised_ref or new["goal"]["citation"]["quote"].encode("ascii")!=revised_raw or
+                    new["goal"]["reason"]!=reason or new["goal"]["effective_from"]!=effective or new["goal"]["measured_outcome"]!="not_checked" or
+                    new["purpose"]!=cold["purpose"]):
+                raise Failed("Cold corrected goal receipt did not match actual reviewed choice.")
+            for reference,raw in ((intent_refs[1],intent_values[1]),(revised_ref,revised_raw)):
+                result=send("read_evidence",{"reference":reference,"start_line":1,"end_line":1})
+                if result.get("passage",{}).get("bytes")!=b64encode(raw).decode("ascii"):
+                    raise Failed("Original or corrected goal retained source lost exact bytes.")
+        history=goal_records()
+        if len(history)!=2 or history[0]!=original_goal_records[0] or history[1][1]!=new["goal"]["receipt"]:
+            raise Failed("Confirmed correction did not append exactly one new owner event.")
+        prior=json.loads(history[0][-1]);event=json.loads(history[1][-1]);decision=event["decision"]
+        if (decision["operation"]!="supersede" or decision["previous"]!=prior["receipt"] or decision["reason"]!=reason or
+                decision["effective_from"]!=effective or decision["citation"]["reference"]!=revised_ref or
+                prior["decision"]["citation"]["reference"]!=intent_refs[1] or
+                tuple(path.read_bytes() for path in paths)!=preserved_sources or feature_path.read_bytes()!=feature_bytes):
+            raise Failed("Inline correction failed historical receipt linkage or changed case/evidence authority.")
+        sealed_history=statement_path.read_bytes()
+        with owner(workspace,runtime) as send:
+            binding={"product":saved["product"],"category":"goal","receipt":None}
+            try:send("read_product_statement_history",binding,authenticated=False)
+            except (LocalPeerError,ConnectionError):pass
+            else:raise Failed("Untrusted caller could read owner statement history.")
+            listing=send("read_product_statement_history",binding)
+            rows=listing.get("rows",[])
+            if listing.get("state")!="product_statement_history" or len(rows)!=2 or [
+                    (r["receipt"],r["previous"],r["operation"]) for r in rows]!=[
+                    (new["goal"]["receipt"],cold["goal"]["receipt"],"supersede"),
+                    (cold["goal"]["receipt"],None,"approve")]:
+                raise Failed("Cold statement history did not preserve exact predecessor and successor receipts.")
+            if (rows[0]["effective_from"],rows[0]["recorded_at"],rows[0]["reason"])!=(effective,new["goal"]["recorded_at"],reason):
+                raise Failed("Statement history did not preserve distinct effective and recorded decision times.")
+            if send("read_product_statement_history",{**binding,"category":"purpose","receipt":rows[1]["receipt"]})!={"state":"unavailable"}:
+                raise Failed("Statement history crossed category boundaries.")
+            for item,ref,original_bytes,condition in ((rows[0],revised_ref,revised_raw,"original_retained"),
+                    (rows[1],intent_refs[1],intent_values[1],"linked_correction")):
+                answer=send("read_product_statement_history",{**binding,"receipt":item["receipt"]})
+                if (answer.get("state")!="product_statement_history_source" or answer.get("row")!=item or
+                        answer.get("source_state")!=condition or answer["citation"].get("reference")!=ref or
+                        answer["citation"].get("quote","").encode()!=original_bytes):
+                    raise Failed("Historical source did not reopen exact original revision and CRLF bytes.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Goal history")
+            ui.wait(process,lambda:text("Goal history",{"heading"}),"Ordinary statement history did not open.")
+            ui.wait(process,lambda:text(reason),"Owner change reason not rendered in statement history.")
+            prior_opener="Read original event 2 source"
+            ui.activate(process,window,keyboard,prior_opener)
+            ui.wait(process,lambda:text("Original goal wording",{"heading"}),"Historical source heading unavailable.")
+            ui.wait(process,lambda:exact_citation("Exact historical statement text",intent_values[1].decode("ascii").strip()),
+                    "Exact earlier goal was not visible in the ordinary history reader.")
+            ui.wait(process,lambda:text("The original source has a linked correction. This is the original wording, not the correction."),
+                    "Ordinary history did not distinguish corrected original evidence from the current revision.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:focused_button(prior_opener),"Historical citation did not restore exact keyboard opener.")
+            ui.activate(process,window,keyboard,"Read original event 1 source")
+            ui.wait(process,lambda:exact_citation("Exact historical statement text",revised_raw.decode("ascii").strip()),
+                    "Exact successor goal was not visible in the ordinary history reader.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:focused_button("Read original event 1 source"),"Successor citation did not restore exact keyboard opener.")
+            ui.activate(process,window,keyboard,"Close goal history")
+            ui.wait(process,lambda:focused_button("Goal history"),"Closing history did not restore the Product history opener.")
+            ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),"Reading history changed the current goal state.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Ordinary history did not Quit normally.")
+        if statement_path.read_bytes()!=sealed_history or tuple(path.read_bytes() for path in paths)!=preserved_sources or feature_path.read_bytes()!=feature_bytes:
+            raise Failed("Reading statement history changed local authority or exact source files.")
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_HISTORY_PASS",flush=True)
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_UNDERSTANDING_JOINED_PASS",flush=True)
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_SUPERSESSION_PASS",flush=True)
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENTS_PASS",flush=True)
+    if parent_snapshot()!=parent_before:
+        raise Failed("Independent overview qualification changed the earlier integrated witness journal inventory.")
+    print("PRODUCTBRAIN_ORDINARY_PRODUCT_CASE_UNDERSTANDING_PASS",flush=True)
+
+
+def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
+    """Independent exact owner-approved reports, no mutation of parent profile."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))):
+        raise Failed("Claim comparison requires exact hosted owner profile.")
+    def snapshot(path):
+        paths=tuple(sorted(path.glob("*.sqlite3")))
+        if not {"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}<={p.name for p in paths} or any(p.is_symlink() for p in paths):
+            raise Failed("Claim comparison requires exact private journals.")
+        return {p.name:p.read_bytes() for p in paths}
+    parent_before=snapshot(parent_workspace)
+    with TemporaryDirectory(prefix="pbc-",dir=cwd.resolve().parent) as tmp:
+        root=Path(tmp).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Claim comparison runtime path too long.")
+        env={**os.environ,**xdg}
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Claim comparison profile not fresh.")
+            cases=[{"id":initial["body"]["active_case"],"name":"Guest commenting","condition":"Guest","outcome":"Guests may comment"},
+                   {"id":uuid4().hex,"name":"Enterprise guest exception","condition":"Enterprise guest","outcome":"Enterprise approval is required"}]
+            saved=send("save_draft",{"revision":0,"body":{"title":"Review conflicting pilot reports","active_case":cases[0]["id"],"cases":cases}})
+            if saved.get("state")!="saved":raise Failed("Claim comparison case save failed.")
+            raw=(b"Guests may comment.\r\n",b"Enterprise approval is required.\n",b"Guest comment persisted in pilot.\r\n",b"Guest comment did not persist in pilot.\n")
+            refs=[]
+            for caption,content in zip(("Guest policy.md","Enterprise policy.md","Pilot report A.md","Pilot report B.md"),raw,strict=True):
+                report=send("add_evidence",{"caption":caption,"bytes":b64encode(content).decode("ascii"),"replaces":None})
+                if report.get("state")!="added":raise Failed("Claim comparison original source not retained.")
+                refs.append(report["reference"])
+            endpoints=[]
+            for i,case in enumerate(cases):
+                req={"product":saved["product"],"case_id":case["id"],"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                     "locators":[{"reference":refs[i],"start_line":None,"end_line":None}],"metadata":{
+                     "conditions":[{"role":"guest"} if i==0 else {"role":"guest","plan":"enterprise"}],"outcome":case["outcome"],
+                     "protections":{"state":"recorded","items":["Paid editor stays"]} if i==0 else {"state":"none","items":[]},
+                     "exclusions":{"state":"none","items":[]},"questions":{"state":"recorded","items":["Pilot observations disagree."]},
+                     "effective_from":"2020-01-01T00:00:00Z","effective_end":{"state":"open"}}}
+                review=send("prepare_baseline",req)
+                if review.get("state")!="review_required":raise Failed("Claim comparison exact baseline review failed.")
+                receipt=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+                if receipt.get("state")!="recorded":raise Failed("Claim comparison baseline not approved.")
+                endpoints.append({"case_id":case["id"],"baseline_receipt":receipt["receipt"]})
+            membership={"product":saved["product"],"title":"Pilot guest reports","general":endpoints[0],"exception":endpoints[1],
+                        "reports":[{"citation":{"reference":refs[i],"start_line":1,"end_line":1},"statement":label,"cohort":["pilot-guests"],
+                        "start":"2020-01-01T00:00:00Z","end":"2020-01-02T00:00:00Z","predicate":"comment-persisted","unit":"boolean","polarity":i==2}
+                        for i,label in ((2,"Comment succeeded"),(3,"Comment failed"))]}
+            prepared=send("prepare_feature",membership)
+            if prepared.get("state")!="review_required":raise Failed("Claim comparison feature review failed.")
+            approved=send("approve_feature",{**membership,"choice":"approve_feature_membership","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
+            if approved.get("state")!="recorded":raise Failed("Claim comparison feature record failed.")
+            scope={"product":saved["product"],"feature":approved["feature"],"receipt":approved["receipt"]}
+            if send("read_current_feature",scope).get("conflict",{}).get("source_independence")!="unknown":
+                raise Failed("Distinct files were treated as independent origins without classification.")
+            choices=send("list_evidence_lineage",{"product":saved["product"]})
+            binding={**choices["binding"],"case_id":cases[0]["id"]}
+            for ref in refs[2:]:
+                item=next(row for row in choices["sources"] if row["reference"]==ref)
+                selected={k:item[k] for k in ("reference","source_id","content_sha")}
+                result=send("record_evidence_lineage",{"binding":binding,"source":selected,"relation":"independent","parent":None})
+                if result.get("state")!="lineage":raise Failed("Exact owner classified report origin unavailable.")
+            view=send("read_current_feature",scope)
+            if (view.get("conflict",{}).get("source_independence")!="distinct_recorded_origins" or
+                    view["conflict"].get("comparison")!={"predicate":"same","audience":"overlaps","time":"overlaps","unit":"same"} or
+                    view["conflict"].get("policy_changed") is not False or
+                    send("read_current_feature",{**scope,"product":"f"*32})!={"state":"unavailable"}):
+                raise Failed("Claim comparison scope/origin/dimension guard failed.")
+        before=snapshot(workspace)
+        ui=Desktop(api,bus_error)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            def text(value):
+                document=ui.document(window)
+                for node in ui.nodes(document) if document else ():
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    if ui.label(node)==value:return node
+                    try:
+                        if ui.value(node).strip()==value:return node
+                    except Unsupported:pass
+                return None
+            def focused(label):
+                node=ui.button(window,label,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):return node
+                return None
+            def pair():
+                for content in raw[2:]:
+                    if text(content.decode("ascii").strip()) is None:return None
+                return True
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Open product features")
+            ui.activate(process,window,keyboard,"Pilot guest reports")
+            ui.activate(process,window,keyboard,"Inspect competing reports")
+            ui.wait(process,pair,"Both exact report passages did not appear.")
+            for wording in ("Opposite claims about the same audience","These are distinct recorded origins. That does not settle which claim applies."):
+                ui.wait(process,lambda:text(wording),"Exact comparison wording unavailable.")
+            def disclosure():
+                d=ui.document(window)
+                return next((n for n in ui.nodes(d) if ui.label(n)=="Recorded comparison scope" and ui.has(n,api.STATE_VISIBLE) and ui.has(n,api.STATE_FOCUSABLE)),None) if d else None
+            ui.tab_to(process,window,keyboard,disclosure,"Recorded comparison scope",required=True)
+            keyboard.key("Return")
+            for wording in ("comment-persisted","pilot-guests","boolean","2020-01-01T00:00:00Z – 2020-01-02T00:00:00Z"):
+                ui.wait(process,lambda:text(wording),"Recorded scope qualifier unavailable.")
+            ui.activate(process,window,keyboard,"Preview investigation")
+            ui.wait(process,lambda:text("Two exact originals · No agent launched or billed · No policy changed"),"Unsent-only boundary unavailable.")
+            ui.activate(process,window,keyboard,"Select Markdown")
+            field=ui.wait(process,lambda:ui.field(window,"Investigation Markdown"),"Exact scoped investigation text unavailable.")
+            packet=ui.value(field)
+            if any(value not in packet for value in (scope["receipt"],scope["feature"],cases[0]["id"],cases[1]["id"],raw[2].decode("ascii").strip(),raw[3].decode("ascii").strip())):
+                raise Failed("Unsent scoped investigation omitted exact receipt, case or source.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:focused("Preview investigation"),"Closing preview lost exact keyboard opener.")
+            ui.activate(process,window,keyboard,"Show original passages without comparison")
+            ui.wait(process,lambda:text("Original passages · not compared"),"Unranked fallback unavailable.")
+            ui.wait(process,pair,"Unranked fallback changed or dropped original passage.")
+            if ui.button(window,"Preview investigation",enabled=True) is not None:raise Failed("Unranked pair exposed an investigation action.")
+            ui.activate(process,window,keyboard,"Compare reports")
+            ui.wait(process,pair,"Reopening comparison dropped original passage.")
+            ui.activate(process,window,keyboard,"Back to feature reports")
+            ui.wait(process,lambda:focused("Inspect competing reports"),"Feature report keyboard return lost opener.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Claim comparison did not quit normally.")
+        if snapshot(workspace)!=before:raise Failed("Read-only claim comparison changed durable state.")
+        with owner(workspace,runtime) as send:
+            cold=send("read_current_feature",scope)
+            if cold.get("report_locators")!=view.get("report_locators") or cold.get("conflict")!=view.get("conflict"):
+                raise Failed("Cold claim comparison changed exact scope or originals.")
+            for idx,ref in enumerate(refs[2:]):
+                source=send("read_evidence",{"reference":ref,"start_line":1,"end_line":1})
+                if source.get("passage",{}).get("bytes")!=b64encode(raw[idx+2]).decode("ascii"):
+                    raise Failed("Cold source bytes changed.")
+            correction=send("add_evidence",{"caption":"Pilot report A.md","bytes":b64encode(b"Corrected report.\r\n").decode("ascii"),"replaces":refs[2]})
+            if correction.get("state")!="added" or send("read_current_feature",scope)!={"state":"needs_review"}:
+                raise Failed("Corrected input retained current comparison authority.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Open product features")
+            ui.activate(process,window,keyboard,"Pilot guest reports")
+            ui.wait(process,lambda:text("This feature needs review or is unavailable. No other record was opened."),"Corrected source did not refuse comparison.")
+            if ui.button(window,"Inspect competing reports",enabled=True) is not None:raise Failed("Corrected report still exposed comparison action.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Corrected claim comparison did not quit normally.")
+        after=snapshot(workspace)
+        if any(after[k]!=before[k] for k in before if k!="evidence-v1.sqlite3"):
+            raise Failed("Report correction changed another durable authority.")
+    if snapshot(parent_workspace)!=parent_before:raise Failed("Independent claim comparison changed parent journals.")
+    print("PRODUCTBRAIN_ORDINARY_CLAIM_CONFLICT_PASS",flush=True)
+
+
+def qualify_measurement_watch(api,bus_error,binary,cwd,engine):
+    """Actual ordinary count-watch owner UI; independent retained inputs via authenticated owner."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from datetime import timedelta
+    from test_approval_owner_ipc import owner
+    from engine.python.workspace_ipc import LocalPeerError
+    parent_profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent_profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent_profile!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or os.geteuid()==0
+            or (parent_profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Measurement watch requires the exact unmarked hosted owner profile.")
+    def parent_snapshot():
+        paths=tuple(sorted(parent_workspace.glob("*.sqlite3")))
+        if not {"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}<={p.name for p in paths} or any(p.is_symlink() or not p.is_file() for p in paths):
+            raise Failed("Measurement watch parent journal inventory unavailable.")
+        return {p.name:p.read_bytes() for p in paths}
+    parent_before=parent_snapshot()
+    with TemporaryDirectory(prefix="pbw-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:
+            raise Failed("Distinct measurement watch needs a bounded private runtime path.")
+        env={**os.environ,**xdg}
+        data=b"Existing paid editor access remains protected.\r\nCompleted daily count export: 100, 140, 160, 90, 105. Missing count: unknown.\r\n"
+        name="Guest count review";condition="Eligible guests";outcome="Guests may comment without another paid editor seat."
+        labels=["Count day "+str(i) for i in range(1,6)]+["Count unknown"]
+        counts=(100,140,160,90,105,None)
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0 or (workspace/"local-approvals-v1.sqlite3").exists():
+                raise Failed("Independent watch inherited approval authority.")
+            case=initial["body"]["active_case"]
+            case_row={"id":case,"name":name,"condition":condition,"outcome":outcome}
+            saved=send("save_draft",{"revision":0,"body":{"title":"Independent count watch","active_case":case,"cases":[case_row]}})
+            if saved.get("state")!="saved":raise Failed("Could not retain the exact watch qualification case.")
+            scope={**{k:saved[k] for k in ("product","draft","revision","receipt")},"case_id":case}
+            ref=send("add_evidence",{"caption":"Reviewed counts.md","bytes":b64encode(data).decode("ascii"),"replaces":None})["reference"]
+            citation={"reference":ref,"start_line":None,"end_line":None}
+            approval_request={"product":scope["product"],"draft":scope["draft"],"case_id":case,
+                "draft_revision":scope["revision"],"draft_receipt":scope["receipt"],"locators":[citation],
+                "metadata":{"conditions":[{"condition":condition}],"outcome":outcome,
+                            "protections":{"state":"recorded","items":["Existing paid editor access remains protected."]},
+                            "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                            "effective_from":"2020-01-01T00:00:00Z","effective_end":{"state":"open"}}}
+            review=send("prepare_baseline",approval_request)
+            if review.get("state")!="review_required":raise Failed("Independent exact baseline review unavailable.")
+            approval=send("approve_baseline",{**approval_request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+            if approval.get("state")!="recorded":raise Failed("Independent owner approval was not explicit.")
+            ids=[]
+            # Source and count observations are actual authenticated owner
+            # prepare/retain calls, not seeded journal rows. The native watch
+            # review and all episode transitions below are UI actions.
+            for index,(label,count) in enumerate(zip(labels,counts)):
+                start=datetime(2026,12,1,tzinfo=timezone.utc)+timedelta(days=index if index<5 else 3)
+                stamp=lambda value:value.isoformat(timespec="milliseconds").replace("+00:00","Z")
+                spec={**scope,"citation":citation,"measurement":{"label":label,"metric":"Comment sessions",
+                    "definition":"Completed comment sessions","cohort":"Eligible guests","unit":"count",
+                    "window":{"start":stamp(start),"end":stamp(start+timedelta(days=1)),"zone":"UTC","cadence":"Daily UTC"},
+                    "numerator":count,"denominator":None,"suppressed":False}}
+                prepared=send("prepare_local_measurement",spec)
+                if prepared.get("state")!="measurement_review" or prepared.get("quote")!=data.decode("ascii"):
+                    raise Failed("The exact retained count source was not independently reviewed.")
+                retained=send("retain_local_measurement",{**spec,"choice":"retain_observation","review_digest":prepared["review_digest"],"attempt":uuid4().hex})
+                if retained.get("state")!="measurement_retained":raise Failed("Authenticated count retention unavailable.")
+                ids.append(retained["id"])
+            rows=send("read_local_measurements",scope)
+            if [row["id"] for row in rows.get("rows",[])]!=list(reversed(ids)) or any(not r["comparison_allowed"] for r in rows["rows"]):
+                raise Failed("The six exact ordinary retained inputs were not recoverable.")
+            try:send("read_measurement_watch",scope,authenticated=False)
+            except (LocalPeerError,ConnectionError):pass
+            else:raise Failed("Unauthenticated measurement watch read reached owner scope.")
+            if send("read_measurement_watch",scope)!={"state":"measurement_watch","rule":None,"historical":False}:
+                raise Failed("Independent watch was already configured.")
+        paths=tuple(workspace/key for key in ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3","local-measurements-v1.sqlite3"))
+        protected=tuple(path.read_bytes() for path in paths)
+        watch_db=workspace/"local-measurement-watches-v1.sqlite3"
+        if watch_db.exists():raise Failed("Unreviewed watch created a journal.")
+        ui=Desktop(api,bus_error)
+        def named(label,roles):
+            document=ui.document(window)
+            matches=[]
+            for node in ui.nodes(document) if document else ():
+                node.clearCache()
+                if (node.getRoleName() in roles and ui.label(node)==label and all(ui.has(node,s)
+                        for s in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))):matches.append(node)
+            return matches[0] if len(matches)==1 else None
+        def focused(label,roles):
+            node=named(label,roles)
+            if node is not None and all(ui.has(node,s) for s in (api.STATE_FOCUSED,api.STATE_SHOWING)):return node
+            return None
+        def exact_tab(label,roles):
+            node=ui.tab_to(process,window,keyboard,lambda:named(label,roles),label,required=True)
+            ui.wait(process,lambda:node if focused(label,roles)==node else None,
+                    "Exact watch control was not focused and showing: "+label)
+            return node
+        def press(label):
+            exact_tab(label,{"push button"})
+            keyboard.key("Return")
+        def field(label,value):
+            roles={"entry","text"}
+            node=exact_tab(label,roles)
+            if ui.value(node):raise Failed("Expected empty exact watch field: "+label)
+            keyboard.type(label,value,authorized_values={label:value})
+            ui.wait(process,lambda:node if focused(label,roles)==node and ui.value(node)==value else None,
+                    "Exact watch field lost its name, focus or value: "+label)
+        def option_from_end(label,up):
+            roles={"combo box","popup button"}
+            exact_tab(label,roles)
+            keyboard.key("End")
+            for _ in range(up):keyboard.key("Up")
+            keyboard.key("Tab")
+        def text(label,roles=None):
+            document=ui.document(window)
+            for node in ui.nodes(document) if document else ():
+                node.clearCache()
+                if not ui.has(node,api.STATE_VISIBLE) or (roles is not None and node.getRoleName() not in roles):continue
+                if ui.label(node).strip()==label:return node
+                try:
+                    if ui.value(node).strip()==label:return node
+                except Unsupported:pass
+            return None
+        def require(label,roles=None):
+            return ui.wait(process,lambda:text(label,roles),"Exact ordinary measurement watch wording missing.")
+        def status(label):
+            ui.wait(process,lambda:ui.has_status(window,label),"Exact ordinary watch status missing: "+label)
+        def open_watch():
+            press("Review saved case")
+            option_from_end("Saved case",0)
+            field("Exact citation",ref)
+            press("Read case and citation")
+            require("What the source says",{"heading"})
+            press("Measurements")
+            press("Review measurement watch")
+            def heading():
+                node=text("Measurement review watch",{"heading"})
+                return node if node is not None and all(ui.has(node,s) for s in (api.STATE_FOCUSED,api.STATE_SHOWING)) else None
+            ui.wait(process,heading,"Ordinary watch heading did not receive focus.")
+        def evaluate(index,complete,message):
+            option_from_end("Observation to evaluate",index)
+            label="I reviewed coverage of the complete UTC period"
+            node=exact_tab(label,{"check box"})
+            if ui.has(node,api.STATE_CHECKED):raise Failed("Completeness should require a fresh explicit choice.")
+            if complete:
+                keyboard.key("space")
+                ui.wait(process,lambda:node if focused(label,{"check box"})==node and ui.has(node,api.STATE_CHECKED) else None,
+                        "Owner completeness choice did not retain exact focused checked state.")
+            press("Evaluate retained observation")
+            status(message)
+        def close_to_home():
+            press("Back to measurements")
+            ui.wait(process,lambda:focused("Review measurement watch",{"push button"}),"Watch Back lost exact opener.")
+            press("Close measurements")
+            press("Return to draft")
+            ui.activate(process,window,keyboard,"Home")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            open_watch()
+            option_from_end("Watch basis observation",0)
+            field("Open threshold","100");field("Reset threshold","100")
+            reason="Investigate a complete count crossing before changing policy."
+            field("Why reconsider this decision?",reason)
+            press("Review count watch")
+            require("Review the exact watch",{"heading"})
+            require("Comment sessions · Completed comment sessions · Eligible guests")
+            require("Daily UTC · 24 hours, fixed UTC period")
+            require("Open when greater than 100. Reset when at most 100.")
+            require(reason)
+            if watch_db.exists():raise Failed("Rule review created a watch before deliberate confirmation.")
+            press("Retain reviewed watch")
+            status("Rule retained. No policy was changed.")
+            evaluate(0,True,"Baseline recorded; waiting for a threshold crossing.")
+            evaluate(1,True,"A new review episode opened.")
+            evaluate(2,True,"The existing review episode remains open.")
+            evaluate(3,False,"Waiting for a complete period and available count. The earlier episode is unchanged.")
+            evaluate(5,True,"Waiting for a complete period and available count. The earlier episode is unchanged.")
+            status("A review episode is open.")
+            evaluate(3,True,"Reset condition met. Watch is ready for another crossing.")
+            evaluate(4,True,"A new review episode opened.")
+            close_to_home()
+            require("Measurement needs review",{"heading"})
+            require("Comment sessions crossed the reviewed count threshold (greater than 100).")
+            require(reason)
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after active watch did not complete.")
+        with owner(workspace,runtime) as send:
+            cold=send("read_measurement_watch",scope).get("rule",{})
+            events=cold.get("watch",{}).get("events",[])
+            if ([e["state"] for e in events]!=["open","reset","open"] or events[0]["episode"]!=events[1]["episode"]
+                    or events[0]["episode"]==events[2]["episode"] or {e["reasoning_ref"] for e in events}!={approval["receipt"]}
+                    or [step["observation_id"] for step in cold.get("steps",[])]!=ids[:5]
+                    or cold.get("status")!="active" or send("read_attention",None).get("current_measurement_watch",{}).get("episode")!=events[2]["episode"]):
+                raise Failed("Cold owner did not recover two exact review episodes and linked reasoning.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            open_watch()
+            status("A review episode is open.")
+            require("Review episode history",{"heading"})
+            press("Suspend evaluation")
+            status("Watch suspended. History retained.")
+            close_to_home()
+            ui.wait(process,lambda:ui.button(window,"Open decision draft",enabled=True),"Home did not reopen after suspension.")
+            # The actual read of Home is asynchronous. Wait for its ordinary
+            # attention work region, then demand the former question is absent.
+            def home_ready():
+                node=text("Sources haven’t been checked yet.")
+                home=text("Home",{"heading"})
+                if node is not None and home is not None and ui.has(node,api.STATE_SHOWING) and ui.has(home,api.STATE_SHOWING):
+                    return node
+                return None
+            ui.wait(process,home_ready,"Home did not expose its ordinary visible attention state.")
+            if text("Measurement needs review",{"heading"}) is not None:
+                raise Failed("Suspended watch remained active in Home.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after suspended watch did not complete.")
+        with owner(workspace,runtime) as send:
+            final=send("read_measurement_watch",scope).get("rule",{})
+            if (final.get("status")!="suspended" or final.get("watch",{}).get("events")!=events
+                    or send("read_attention",None).get("current_measurement_watch") is not None):
+                raise Failed("Cold suspension changed episode history or retained active Home authority.")
+        if tuple(path.read_bytes() for path in paths)!=protected:
+            raise Failed("Watch actions changed draft, evidence, approval or retained measurement bytes.")
+    if parent_snapshot()!=parent_before:
+        raise Failed("Independent measurement watch changed the parent native profile.")
+    print("PRODUCTBRAIN_ORDINARY_MEASUREMENT_WATCH_PASS",flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -5428,7 +7050,10 @@ def main():
     parser.add_argument("--legacy-picker-only",action="store_true",help="Hosted GTK sealed archive witness in a fresh profile.")
     parser.add_argument("--discovery-picker-only",action="store_true",
                         help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
+    parser.add_argument("--linked-watch-engine",type=Path,help="Exact installed owner for the isolated discovery-profile linked watch witness.")
     args = parser.parse_args()
+    if args.linked_watch_engine and (not args.discovery_picker_only or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("Linked watch requires the isolated hosted discovery profile.")
     if args.legacy_picker_only and (args.discovery_picker_only or args.baseline_engine or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Legacy witness requires a separate fresh hosted profile.")
     if args.native_first_attachment and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
@@ -5475,7 +7100,7 @@ def main():
             qualify_legacy_picker(pyatspi,GLib.Error,binary,Path.cwd())
             return 0
         if args.discovery_picker_only:
-            qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd())
+            qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd(),args.linked_watch_engine.resolve(strict=True) if args.linked_watch_engine else None)
             return 0
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
@@ -5487,6 +7112,10 @@ def main():
                 print("PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS",flush=True)
         if args.baseline_engine:
             qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            qualify_product_case_understanding(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            if args.build_results:
+                qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            qualify_measurement_watch(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77
