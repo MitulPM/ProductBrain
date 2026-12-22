@@ -31,7 +31,7 @@ def _fixture():
     )
 
 
-def action(workspace, value, *, is_fixture=False, approval_owner=None):
+def action(workspace, value, *, is_fixture=False, approval_owner=None, include_attention_reason=False):
     if (not isinstance(value, dict) or value.keys() != {"scope", "request"}
             or not isinstance(value["request"], str) or not _REQUEST.fullmatch(value["request"])):
         return {"state":"unavailable"}
@@ -55,7 +55,8 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None):
             binding = {key:active[key] for key in ("product","draft","revision","receipt")}
             case_id = active["body"]["active_case"]
             comparison = read_local_product_diff(workspace, approval_owner,
-                                                 {**binding,"case_id":case_id},include_citation_count=include_citations)
+                                                 {**binding,"case_id":case_id},include_citation_count=include_citations,
+                                                 correction_preview=include_attention_reason)
             if comparison["state"] == "draft_comparison":
                 accepted = comparison["outcomes"][0]["accepted"]
                 decision = {"state":"approved","version":comparison["accepted"]["version"],
@@ -71,6 +72,11 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None):
                                          {"product":active["product"],"case_id":case_id})
                 if history.get("state") == "approval_history":
                     decision = {"state":"needs_review"}
+                    # A linked correction is a reason to ask, not proof that
+                    # the policy changed. Expose only the reason, never source
+                    # content or receipt identifiers on Home.
+                    if include_attention_reason and comparison.get("source_correction") is not None:
+                        decision["reason"] = "linked_source_correction"
                     citations = {"state":"needs_review"}
             live = draft_action(workspace, "read_draft",
                                 {"mode":"latest_saved","product":active["product"],"draft":active["draft"]})

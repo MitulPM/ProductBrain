@@ -9,9 +9,12 @@ else:
 
 def read_local_attention(workspace, approval_owner):
     result = read_unchecked()
-    scoped = overview(workspace, {"scope":"current","request":"0"*32}, approval_owner=approval_owner)
-    if scoped.get("state") == "overview" and scoped.get("decision") == {"state":"needs_review"}:
-        # Do not infer a cause, disclose other cases, mark work quiet, or
+    scoped = overview(workspace, {"scope":"current","request":"0"*32}, approval_owner=approval_owner,
+                      include_attention_reason=True)
+    if scoped.get("state") == "overview" and (scoped.get("decision") or {}).get("state") == "needs_review":
+        # Do not infer materiality, disclose other cases, mark work quiet, or
         # create a new urgency/event record on each read.
         result["current_decision"] = "review_needed"
+        if scoped["decision"].get("reason") == "linked_source_correction":
+            result["current_reason"] = "linked_source_correction"
     return result
