@@ -130,7 +130,7 @@ local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
-if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=200; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=320; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -196,6 +196,7 @@ chmod 700 "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "$3" --discovery-picker-only | tee "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS "$1/ordinary-discovery.log"
           exit
         fi
         args=("$3")

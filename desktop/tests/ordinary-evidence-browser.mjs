@@ -221,11 +221,11 @@ for line in sys.stdin:
       if(cancelPicker){cancelPicker=false;return {state:'cancelled'};}
       return discovery('discover_preview',{path:selectedFolder});
     }
-    if(discoveryRecovery&&command==='edit_draft'&&args?.operation==='discover_step'){
+    if(discoveryRecovery&&command==='edit_draft'&&['discover_step','inspect_staged_source','retain_staged_source'].includes(args?.operation)){
       const answer=await discovery(args.operation,args.value);
       actions.push({operation:args.operation,value:args.value,answer});
-      if(holdStage){const hold=holdStage;holdStage=undefined;await hold;}
-      if(loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
+      if(args.operation==='discover_step'&&holdStage){const hold=holdStage;holdStage=undefined;await hold;}
+      if(args.operation==='discover_step'&&loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
       return answer;
     }
     if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
@@ -439,7 +439,7 @@ for line in sys.stdin:
     await page.getByRole('button',{name:/Starting points/}).press('Enter');
     await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
     await button('Choose another folder').press('Enter');
-    await button('Stage one batch').press('Enter');
+    await button('Stage and pause after one batch').press('Enter');
     await visible(resume);
     assert.deepEqual(stagedFiles(),committed);
     const oneBatch=actions.filter(action=>action.operation==='discover_step').at(-1);
@@ -454,7 +454,64 @@ for line in sys.stdin:
     assert.deepEqual(requests,[]);
     await button('Open my product').press('Enter');
     await visible(button('Open decision draft'));
-    console.log('Ordinary discovery: cancellation retained preview; paused exact bytes survived stale selection; explicit reselect resumed with fresh token.');
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    const product=nav.getByRole('button',{name:'Product',exact:true});
+    const evidence=nav.getByRole('button',{name:'Evidence',exact:true});
+    const expectedA='# First plan\nExact first text\n';
+    const expectedB='# Second plan\r\nExact second text\r\n';
+    const expectedBytes=[expectedA,expectedB].map(value=>Buffer.from(value).toString('base64'));
+    await product.press('Enter');
+    async function stageDiscovery(trigger){
+      await button(trigger).press('Enter');
+      await button('Stage reviewed files').press('Enter');
+      await visible(page.getByText('Sources staged. No product knowledge was approved.',{exact:true}));
+      assert.equal(await page.getByRole('button',{name:'Review staged wording: Invalid.md',exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Review staged wording: Oversize.md',exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Review staged wording: Unsupported.bin',exact:true}).count(),0);
+      assert.deepEqual(stagedFiles(),committed);
+    }
+    async function keep(path,raw){
+      await button('Review staged wording: '+path).press('Enter');
+      const wording=page.getByRole('region',{name:'Original staged wording',exact:true});
+      await visible(wording);
+      assert.equal(await wording.textContent(),raw);
+      const inspection=actions.findLast(row=>row.operation==='inspect_staged_source');
+      assert.equal(inspection.answer.passage.bytes,Buffer.from(raw).toString('base64'));
+      await button('Keep as evidence').press('Enter');
+      await visible(button('Kept as evidence'));
+      const outcome=actions.findLast(row=>row.operation==='retain_staged_source').answer;
+      assert.equal(outcome.state,'retained_evidence');
+      await button('Close staged wording').press('Enter');
+      return outcome.reference;
+    }
+    await stageDiscovery('Preview a source folder');
+    const first=await keep('A/Plan.md',expectedA),second=await keep('B/Plan.md',expectedB);
+    assert.notEqual(first,second);
+    await stageDiscovery('Preview another folder');
+    assert.equal(await keep('A/Plan.md',expectedA),first);
+    assert.equal(await keep('B/Plan.md',expectedB),second);
+    const cold=engine('list_retained_sources',{product:engine('read_draft',null).record.product});
+    assert.equal(cold.state,'retained_sources');
+    assert.equal(cold.partial,false);
+    assert.deepEqual(cold.rows.map(row=>row.reference),[second,first]);
+    assert.equal(new Set(cold.rows.map(row=>row.source_id)).size,2);
+    await evidence.press('Enter');
+    for(const [position,reference,raw] of [[1,second,expectedB],[2,first,expectedA]]){
+      const item=button('Plan.md · source '+position+' of 2');
+      await item.press('Enter');
+      const quote=page.getByRole('region',{name:'Cited source text',exact:true});
+      await visible(quote);
+      assert.equal(await quote.textContent(),raw);
+      const read=actions.findLast(row=>row.operation==='read_evidence');
+      assert.equal(read.value.reference,reference);
+      assert.equal(read.answer.passage.bytes,Buffer.from(raw).toString('base64'));
+      await page.keyboard.press('Escape');
+      await visible(item);
+    }
+    assert.deepEqual(expectedBytes,[first,second].map(reference=>engine('read_evidence',{reference,start_line:null,end_line:null}).passage.bytes));
+    assert(!(await readdir(workspace)).some(name=>/^(local-approvals-v1|reviewed-checks-v1)\.sqlite3/.test(name)));
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+    console.log('Ordinary discovery: exact distinct retained source receipts and bytes survived same-root retry; no approved product knowledge.');
   } else await openHome();
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});

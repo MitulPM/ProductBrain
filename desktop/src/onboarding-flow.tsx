@@ -257,7 +257,7 @@ export function OnboardingFlow({
           <button type="button" ref={stageButton} aria-disabled={busy || undefined} disabled={!readyFiles || preview.truncated}
             onClick={() => void run(()=>stage())}>{results.length ? 'Resume staging' : 'Stage reviewed files'}</button>
           <button type="button" className="quiet" ref={singleBatchButton} aria-disabled={busy || undefined}
-            disabled={!readyFiles || preview.truncated} onClick={() => void run(()=>stage(true))}>Stage one batch</button>
+            disabled={!readyFiles || preview.truncated} onClick={() => void run(()=>stage(true))}>Stage and pause after one batch</button>
           {staging && <button type="button" className="quiet" onClick={() => { pauseRequested.current = true; }}>Pause after this batch</button>}
           <button type="button" className="quiet" disabled={busy} onClick={() => void run(choose)}>Choose another folder</button>
         </div>

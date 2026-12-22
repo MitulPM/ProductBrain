@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, filterEvidence, locatorKey } from '../src/evidence-library-model.ts';
+import { compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, evidenceLibraryCaption, filterEvidence, locatorKey } from '../src/evidence-library-model.ts';
 
 test('identically named records stay distinct and literal/period filters operate only on the applied scope', () => {
   const original = { title:'Policy.md', reference:'original#text', source:'Selected file', observedOn:'2026-01-02' };
@@ -43,4 +43,15 @@ test('source captions do not promote blank or opaque exact references into headl
   assert.equal(evidenceCaption(' ',ref),'Original evidence');
   assert.equal(evidenceCaption(ref,ref),'Original evidence');
   assert.equal(evidenceCaption('b'.repeat(32),ref),'Original evidence');
+});
+
+test('same-name kept evidence receives stable distinct labels in full scope, not filtered positions',()=>{
+  const first={title:'Plan.md',reference:'a'.repeat(32)+'#text',source:'Kept from discovery'};
+  const second={...first,reference:'b'.repeat(32)+'#text'};
+  const local={...first,reference:'c'.repeat(32)+'#text',source:'Local attachment'};
+  const scope=[second,local,first];
+  assert.equal(evidenceLibraryCaption(second,scope),'Plan.md · source 1 of 2');
+  assert.equal(evidenceLibraryCaption(first,scope),'Plan.md · source 2 of 2');
+  assert.equal(evidenceLibraryCaption(local,scope),'Plan.md');
+  assert.equal(evidenceLibraryCaption(first,[first]),'Plan.md');
 });

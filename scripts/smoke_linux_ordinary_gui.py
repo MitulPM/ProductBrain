@@ -2867,7 +2867,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
         (selected/"Invalid.md").write_bytes(b"\xff\xfe")
         (selected/"Oversize.md").write_bytes(b"x"*(128*1024+1))
         (selected/"Unsupported.bin").write_bytes(b"unsupported")
-        def staged_snapshot(count):
+        def staged_snapshot(count, *, retained=False):
             import sqlite3
             from contextlib import closing
             from hashlib import sha256
@@ -2876,7 +2876,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             if (path.resolve(strict=True)!=path or not stat.S_ISREG(info.st_mode)
                     or info.st_uid!=os.geteuid()):
                 raise Failed("Discovery staging snapshot is not the exact private owner store.")
-            if any(os.path.lexists(workspace/name) for name in removed[1:]):
+            if any(os.path.lexists(workspace/name) for name in removed[2 if retained else 1:]):
                 raise Failed("Ordinary discovery staged bytes crossed into retained or approved stores.")
             with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
                 rows=db.execute("SELECT product,root,path,digest,raw FROM staged_source ORDER BY path").fetchall()
@@ -2885,6 +2885,98 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                     or any(row[4]!=expected_sources[row[2]] or sha256(row[4]).hexdigest()!=row[3] for row in rows)):
                 raise Failed("Staged source identities or exact bytes differ from the approved disposable selection.")
             return rows
+        def retained_snapshot():
+            import sqlite3
+            from contextlib import closing
+            from hashlib import sha256
+            path=workspace/"evidence-v1.sqlite3"
+            info=path.lstat()
+            if (path.resolve(strict=True)!=path or not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                    or any(os.path.lexists(workspace/name) for name in removed[2:])):
+                raise Failed("Kept evidence must remain in its exact owner store without approval.")
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                rows=db.execute("""SELECT e.product,e.source_id,e.revision,e.caption,e.raw,e.content_sha,r.origin
+                    FROM retained_discovery_evidence r JOIN evidence_revisions e
+                    ON e.product=r.product AND e.revision=r.revision ORDER BY r.rowid DESC""").fetchall()
+                total=db.execute("SELECT count(*) FROM evidence_revisions").fetchone()[0]
+            staged={row[2]:row for row in staged_snapshot(4,retained=True)}
+            expected_kept=[staged["B/Plan.md"],staged["A/Plan.md"]]
+            expected_origins=[sha256((row[1]+"\0"+row[2]).encode("utf-8")).hexdigest() for row in expected_kept]
+            if (len(rows)!=2 or total!=2 or len({row[0] for row in rows})!=1
+                    or len({row[1] for row in rows})!=2 or len({row[2] for row in rows})!=2
+                    or [row[6] for row in rows]!=expected_origins
+                    or [row[0] for row in rows]!=[row[0] for row in expected_kept]
+                    or [row[4] for row in rows]!=[row[4] for row in expected_kept]
+                    or any(row[3]!="Plan.md" or sha256(row[4]).hexdigest()!=row[5]
+                           or any(not re.fullmatch(r"[0-9a-f]{32}",row[index]) for index in (1,2))
+                           for row in rows)):
+                raise Failed("Kept sources were duplicated, merged, misbound or changed.")
+            return rows
+        def quote_visible(window,label,raw):
+            doc=ui.document(window)
+            if doc is None:
+                return None
+            region=ui.find(doc,label,{"region","landmark","section","panel","text","paragraph"})
+            if region is None:
+                return None
+            expected=" ".join(raw.decode().split())
+            parts=[]
+            for node in (region,*ui.nodes(region)):
+                if not ui.has(node,api.STATE_VISIBLE):
+                    continue
+                try:
+                    value=ui.value(node)
+                    if " ".join(value.split())==expected:
+                        return True
+                    if node!=region and node.getChildCount()==0 and value:
+                        parts.append(value)
+                except Unsupported:
+                    value=ui.label(node)
+                    if " ".join(value.split())==expected:
+                        return True
+                    if node!=region and node.getChildCount()==0 and value:
+                        parts.append(value)
+            return True if " ".join(" ".join(parts).split())==expected else None
+
+        def evidence_read_both(process,window,keyboard,receipts):
+            ui.activate(process,window,keyboard,"Evidence")
+            for position,record in enumerate(receipts,start=1):
+                label=f"Plan.md · source {position} of 2"
+                ui.activate(process,window,keyboard,label)
+                ui.wait(process,lambda:quote_visible(window,"Cited source text",record[4]),
+                        "The exact selected kept source did not expose its wording.")
+                def inspector():
+                    doc=ui.document(window)
+                    if doc is None:return None
+                    hits=[node for node in ui.nodes(doc) if ui.label(node)=="Evidence inspector" and
+                          ui.has(node,api.STATE_VISIBLE)]
+                    return hits[0] if len(hits)==1 else None
+                def citation_button():
+                    area=inspector()
+                    return next((node for node in ui.nodes(area) if ui.label(node)=="Exact citation" and
+                          ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)),None) if area else None
+                ui.tab_to(process,window,keyboard,citation_button,"Exact retained citation disclosure",required=True)
+                keyboard.key("Return")
+                def citation_visible():
+                    area=inspector()
+                    if area is None:return None
+                    expected=record[2]+"#text"
+                    for node in ui.nodes(area):
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return True
+                        try:
+                            if ui.value(node).strip()==expected:return True
+                        except Unsupported:pass
+                    return None
+                ui.wait(process,citation_visible,"Source library did not expose its exact retained receipt.")
+                keyboard.key("Escape")
+                def focused_row():
+                    row=ui.button(window,label,enabled=True)
+                    if row is not None:
+                        row.clearCache()
+                        return row if ui.has(row,api.STATE_FOCUSED) else None
+                    return None
+                ui.wait(process,focused_row,"Source library did not restore focus to the exact selected row.")
         with launched(binary,cwd) as process:
             window=ui.wait(process,lambda:ui.window(process),"Installed ProductBrain window not exposed",unsupported=True)
             ui.wait(process,lambda:ui.document(window),"Installed onboarding accessibility tree not exposed",unsupported=True)
@@ -3022,7 +3114,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                           f" store_present={any(os.path.lexists(workspace/name) for name in removed)}",flush=True)
                     raise
                 if (ui.button(window,stage) is not None or ui.button(window,"Resume staging") is not None
-                        or ui.button(window,"Stage one batch") is not None or preview() is not None):
+                        or ui.button(window,"Stage and pause after one batch") is not None or preview() is not None):
                     raise Failed("The invalid preview remained available for stage or resume.")
                 keyboard.key("Tab")
                 def focused_choose():
@@ -3045,7 +3137,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             stores_absent()
             # A normal explicit one-batch control is deterministic, unlike
             # racing an in-flight automatic loop to click Pause.
-            ui.activate(process,window,keyboard,"Stage one batch")
+            ui.activate(process,window,keyboard,"Stage and pause after one batch")
             ui.wait(process,lambda:ui.button(window,"Resume staging",enabled=True),"One batch did not leave a Resume action.")
             partial=staged_snapshot(3)
             selected.rename(detached)
@@ -3075,11 +3167,49 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             ui.wait(process,review,"Second unchanged scan did not reach staged review.")
             if staged_snapshot(4)!=complete:
                 raise Failed("Second unchanged scan changed source identities or created duplicates.")
+            # Explicitly enter ordinary Product and keep two inspected
+            # originals, never the corrupt or excluded rows. No fixture bridge.
+            ui.activate(process,window,keyboard,"Open my product")
+            ui.activate(process,window,keyboard,"Product")
+            def stage_in_product(trigger):
+                pick(trigger)
+                ui.activate(process,window,keyboard,stage)
+                ui.wait(process,lambda:ui.has_status(window,"Sources staged. No product knowledge was approved."),
+                        "Ordinary Product discovery did not finish staging.")
+                for invalid in ("Invalid.md","Oversize.md","Unsupported.bin"):
+                    if ui.button(window,"Review staged wording: "+invalid) is not None:
+                        raise Failed("Corrupt or excluded input was offered for retaining.")
+            def keep(path):
+                ui.activate(process,window,keyboard,"Review staged wording: "+path)
+                ui.wait(process,lambda:quote_visible(window,"Original staged wording",expected_sources[path]),
+                        "The exact staged source did not expose its wording.")
+                ui.activate(process,window,keyboard,"Keep as evidence")
+                ui.wait(process,lambda:ui.button(window,"Kept as evidence"),"Explicit source retention did not complete.")
+                ui.activate(process,window,keyboard,"Close staged wording")
+            stage_in_product("Preview a source folder")
+            keep("A/Plan.md")
+            keep("B/Plan.md")
+            receipts=retained_snapshot()
+            stage_in_product("Preview another folder")
+            keep("A/Plan.md")
+            keep("B/Plan.md")
+            if retained_snapshot()!=receipts or staged_snapshot(4,retained=True)!=complete:
+                raise Failed("Same-root retry duplicated kept sources or changed staged bytes.")
+            evidence_read_both(process,window,keyboard,receipts)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after discovery returned an error.")
-        if staged_snapshot(4)!=complete:
-            raise Failed("Cold staged store did not preserve exact sources after normal Quit.")
+        if staged_snapshot(4,retained=True)!=complete or retained_snapshot()!=receipts:
+            raise Failed("Cold staged and retained stores did not preserve exact sources after normal Quit.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            evidence_read_both(process,window,keyboard,receipts)
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Normal Quit after cold retained source reads returned an error.")
+        if retained_snapshot()!=receipts:
+            raise Failed("Cold reading changed retained source identities or receipt bytes.")
+    print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
 
 
