@@ -1546,7 +1546,23 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 node.clearCache()
                 return node if ui.has(node,api.STATE_FOCUSED) and ui.value(node)==temporary else None
             return None
-        ui.wait(process,unsaved_condition_focused,"Evidence return lost the exact unsaved condition or its focus.")
+        try:
+            ui.wait(process,unsaved_condition_focused,"Evidence return lost the exact unsaved condition or its focus.")
+        except Failed:
+            root=doc()
+            names={"When","Expected outcome","Inspect evidence","Return to draft","Case name","Decision title"}
+            roles={"entry","text","push button","heading"}
+            focused={(ui.label(node) if ui.label(node) in names else "other",
+                      node.getRoleName() if node.getRoleName() in roles else "other")
+                     for node in (ui.nodes(root) if root else ()) if ui.has(node,api.STATE_FOCUSED)}
+            named=ui.field(window,"When")
+            try:
+                value_matches=named is not None and ui.value(named)==temporary
+            except Unsupported:
+                value_matches=None
+            print(f"Native evidence return: focus={sorted(focused)}, condition named={named is not None}, "
+                  f"condition value matches={value_matches}",flush=True)
+            raise
         ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Evidence return unexpectedly saved the draft.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:

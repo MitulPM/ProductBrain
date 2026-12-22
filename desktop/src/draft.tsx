@@ -80,13 +80,18 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
   // Keep the form mounted while inspecting evidence. Return focus to the
   // field actually in use (or the opener), not merely the top of the page.
   const lastField = useRef<HTMLElement | null>(null);
+  const lastEditedField = useRef<{field:HTMLElement; draft:typeof draft; caseId:string}|null>(null);
   const evidenceButton = useRef<HTMLButtonElement>(null);
   const overviewButton = useRef<HTMLButtonElement>(null);
   const evidenceReturn = useRef<InteractionReturn | undefined>(undefined);
   function openEvidence(opener: HTMLElement, resumeField: boolean) {
     // A pinned citation returns to its own button, not a detached editor from
     // an earlier case. The general inspector can still resume the last field.
-    evidenceReturn.current = captureInteractionReturn(opener, resumeField ? lastField.current ?? undefined : undefined);
+    const edited=lastEditedField.current;
+    const workingEdit=edited?.draft===draft && edited?.caseId===body?.active_case && !readFirst &&
+      draft && body && JSON.stringify(body)!==JSON.stringify(draft.body) && edited?.field.isConnected
+      ? edited.field : undefined;
+    evidenceReturn.current = captureInteractionReturn(opener, resumeField ? workingEdit ?? lastField.current ?? undefined : undefined);
     setEvidenceOpen(true);
   }
   function closeEvidence() {
@@ -357,6 +362,12 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     <div hidden={evidenceOpen || overviewOpen || reviewOpen} onFocus={event => {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
         lastField.current = event.target;
+      }
+    }} onInputCapture={event=>{
+      const field=event.target;
+      if(!readFirst && (field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type==='text')) &&
+          !field.readOnly && !field.disabled){
+        lastEditedField.current={field,draft,caseId:body.active_case};
       }
     }}>
     <header className="draft-heading"><h2>Decision draft</h2><span>{draft.revision > 0 ? `Revision ${draft.revision}` : 'Not yet saved'}</span></header>

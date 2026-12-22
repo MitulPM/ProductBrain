@@ -530,8 +530,19 @@ try{
   assert.equal(await conditionInput.inputValue(),condition);
   if(process.argv.includes('--same-name-evidence-dirty-return')){
     const unsaved=condition+' This change remains unsaved.';
-    await conditionInput.fill(unsaved);
-    await openEvidence();
+    await conditionInput.press('End');
+    await page.keyboard.type(' This change remains unsaved.');
+    assert.equal(await conditionInput.inputValue(),unsaved);
+    const inspect=button('Inspect evidence');
+    let traversedOutcome=false;
+    for(let step=0;step<20 && !await inspect.evaluate(el=>el===document.activeElement);step++){
+      await page.keyboard.press('Tab');
+      if(await page.getByRole('textbox',{name:'Expected outcome',exact:true}).evaluate(el=>el===document.activeElement))traversedOutcome=true;
+    }
+    assert(traversedOutcome,'real Tab navigation must traverse an unedited outcome field');
+    assert(await inspect.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Enter');
+    await button('Open a citation or attach a file').press('Enter');
     for (const [role,name] of [['textbox','Citation'],['spinbutton','First line'],['spinbutton','Last line']]) {
       const field=page.getByRole(role,{name,exact:true});
       await visible(field);
