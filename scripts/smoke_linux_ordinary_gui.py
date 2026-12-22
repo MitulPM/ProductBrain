@@ -271,6 +271,51 @@ class Desktop:
             except Unsupported:
                 continue
         return None
+    def recovery_description(self, window, label, expected):
+        """The exact focused reselect control must carry its reason in the AX tree."""
+        target=self.button(window,label,enabled=True)
+        if target is None:
+            return None
+        target.clearCache()
+        if not all(self.has(target,state) for state in (
+                self.api.STATE_FOCUSED,self.api.STATE_VISIBLE,self.api.STATE_SHOWING)):
+            return None
+        # aria-describedby may be flattened as the AT-SPI description or
+        # represented through the explicitly named group containing the
+        # very same button. Never infer a reject from an unrelated notice.
+        if (target.description or "").strip()==expected:
+            return True
+        document=self.document(window)
+        if document is None:
+            return None
+        for group in self.nodes(document):
+            if (group.getRoleName() in {"grouping","panel","section"}
+                    and self.label(group)==expected and self.has(group,self.api.STATE_VISIBLE)
+                    and self.has(group,self.api.STATE_SHOWING)
+                    and any(node==target for node in self.nodes(group))):
+                return True
+        return None
+
+    def has_alert(self, window, expected):
+        """An ARIA alert is not AT-SPI status bar; prove exact visible text."""
+        document=self.document(window)
+        if document is None:
+            return None
+        for alert in self.nodes(document):
+            if alert.getRoleName()!="alert" or not self.has(alert,self.api.STATE_VISIBLE):
+                continue
+            for node in (alert,*self.nodes(alert)):
+                if not self.has(node,self.api.STATE_VISIBLE):
+                    continue
+                if self.label(node)==expected:
+                    return True
+                try:
+                    if self.value(node).strip()==expected:
+                        return True
+                except Unsupported:
+                    continue
+        return None
+
 
 
 
@@ -1891,6 +1936,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         previous=send("read_historical_decision",{**scope,"receipt":visible})
         if previous.get("state")!="historical_decision" or previous.get("outcome")!=row["outcome"]:
             raise Failed("The original recorded decision was unavailable before a separate approval.")
+        # The historical locator must match the earlier authoritative receipt,
+        # not just today's current source or a renderer-supplied reference.
+        old_claim=data["basis"]["pins"][0]
+        expected_pin={key:old_claim[key] for key in ("reference","source_id","start_line","end_line","digest")}
+        if (previous.get("citations")!=[expected_pin] or expected_pin["reference"]==reference
+                or expected_pin["digest"]!=sha256(raw).hexdigest()
+                or expected_pin["start_line"] is not None or expected_pin["end_line"] is not None):
+            raise Failed("The historical citation did not match the earlier approved exact pin.")
+        locator={k:expected_pin[k] for k in ("reference","start_line","end_line")}
+        old_source=send("read_evidence",{**locator,"include_prior":True})
+        if (old_source.get("state")!="passage"
+                or old_source["passage"].get("source_id")!=expected_pin["source_id"]
+                or old_source["passage"].get("reference")!=expected_pin["reference"]
+                or old_source["passage"].get("bytes")!=b64encode(raw).decode("ascii")):
+            raise Failed("Cold owner could not read the original exact historical source.")
+        try:
+            send("read_historical_decision",{**scope,"receipt":visible},authenticated=False)
+        except (LocalPeerError,ConnectionError):
+            pass
+        else:
+            raise Failed("Unauthenticated owner IPC returned a historical citation.")
         prepared=send("prepare_baseline",second_request)
         if prepared.get("state")!="review_required" or not prepared.get("review_digest"):
             raise Failed("The separate history candidate could not be reviewed.")
@@ -1920,6 +1986,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_baseline_history",{**scope,"recorded_at":dates[second["receipt"]],
                     "effective_at":"1900-01-01T00:00:00Z"})!={"state":"unavailable"}:
             raise Failed("The packaged owner substituted a historical selection before the first effective date.")
+        # Genuine earlier recorded time before any memo import. The normal
+        # WebKit file picker and Retain action below exclusively write it.
+        memo_prior=send("read_historical_memos",scope)
+        if memo_prior.get("state")!="historical_memos" or memo_prior.get("memos")!=[]:
+            raise Failed("The fresh ordinary memo history was not empty.")
+        memo_raw=b"Late memo: new context, not approved.\r\n"
+        memo_cutoffs={"effective_at":memo_prior["effective_at"],"recorded_at":memo_prior["recorded_at"]}
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -2003,6 +2076,78 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             return None
         ui.wait(process,cutoff_return,"Returning from cutoffs did not restore the exact opener.")
         ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"History list was not restored.")
+        # Actual ordinary UI: select the owned disposable file, enter its
+        # stated UTC date, and retain it without any helper/fixture write.
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(prefix="pb-historical-memo-",dir=cwd) as temp:
+            fixtures=Path(temp).resolve(strict=True)
+            memo_path=fixtures/"Backdated memo.md"
+            memo_path.write_bytes(memo_raw)
+            select_native_memo_file(ui,process,window,keyboard,fixtures,memo_path,memo_raw)
+            enter_cutoff("Memo stated effective from (UTC)","2020-01-01T00:00:00Z")
+            ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Retain memo as evidence",enabled=True),
+                      "Retain memo as evidence",required=True)
+            keyboard.key("Return")
+            check_correction_text("Exact memo text",memo_raw)
+        def memo_reference():
+            root=doc()
+            if root is None:
+                return None
+            matches=[node for node in ui.nodes(root) if ui.label(node)=="Memo citation reference"
+                     and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)]
+            if len(matches)!=1:
+                return None
+            refs={quote_words(node) for node in ui.nodes(matches[0]) if ui.has(node,api.STATE_VISIBLE)}
+            refs={ref for ref in refs if re.fullmatch(r"[0-9a-f]{32}#text",ref)}
+            return next(iter(refs)) if len(refs)==1 else None
+        memo_ref=ui.wait(process,memo_reference,"The retained memo did not expose exactly one citation.")
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
+        if tuple(path.read_bytes() for path in history_paths[:2])!=history_bytes[:2]:
+            raise Failed("Native memo import mutated the approval journal or saved draft.")
+        history_bytes=tuple(path.read_bytes() for path in history_paths)
+        def current_memo_button():
+            root=doc()
+            if root is None:
+                return None
+            matches=[node for node in ui.nodes(root) if ui.label(node)=="Backdated memo.md" and
+                node.getRoleName() in {"push button","toggle button"} and
+                all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))]
+            return matches[0] if len(matches)==1 else None
+        ui.wait(process,current_memo_button,"Native memo import did not add the exact title to the current view.")
+        enter_cutoff("Memo effective cutoff (UTC)",memo_cutoffs["effective_at"])
+        enter_cutoff("Memo recorded cutoff (UTC)",memo_cutoffs["recorded_at"])
+        ui.activate(process,window,keyboard,"View earlier memo history")
+        def memo_view(text,selected=False):
+            root=doc()
+            if root is None:
+                return None
+            region=next((node for node in ui.nodes(root) if ui.label(node)=="Memo cutoff view" and
+                         node.getRoleName() in {"landmark","panel","section","region"} and ui.has(node,api.STATE_VISIBLE)),None)
+            if region is None:
+                return None
+            words=set()
+            for node in ui.nodes(region):
+                node.clearCache()
+                if ui.has(node,api.STATE_VISIBLE):
+                    words.add(ui.label(node).strip())
+                    try:
+                        words.add(ui.value(node).strip())
+                    except Unsupported:
+                        pass
+            button=current_memo_button()
+            if text not in words:
+                return None
+            if selected:
+                return region if button is not None else None
+            return region if "No matching memos at these cutoffs." in words and button is None else None
+        ui.wait(process,lambda:memo_view("Earlier recorded view"),"Earlier recorded memo view did not exclude the later memo.")
+        ui.activate(process,window,keyboard,"Read selected exact memo")
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
+        check_correction_text("Exact memo text",memo_raw)
+        ui.activate(process,window,keyboard,"Return to now")
+        ui.wait(process,lambda:memo_view("Current recorded view",True),"Return to now omitted the selected memo.")
+        check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
+        check_correction_text("Exact memo text",memo_raw)
         ui.activate(process,window,keyboard,"Read decision for baseline 2")
         compare_label="Compare with previous recorded baseline"
         # The disclosure can be below the fold; require visible semantics,
@@ -2041,6 +2186,33 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,matching,f"Archived baseline {version} did not show its exact outcome and protection.")
         exact_archived_text(1,row["outcome"],protection)
         exact_archived_text(2,next_case["outcome"],second_protection)
+        # Inspect the original approved source, not the linked replacement.
+        cite_label="Inspect original citation 1 for baseline 1"
+        if text_node("Recorded evidence for baseline 1",{"heading"}) is not None:
+            raise Failed("The historical source was shown before explicit disclosure.")
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,cite_label,enabled=True),cite_label,required=True)
+        keyboard.key("Return")
+        def focused_historical_citation():
+            node=text_node("Recorded evidence for baseline 1",{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_historical_citation,"The historical citation did not focus its exact heading.")
+        check_correction_text("Original citation reference",expected_pin["reference"].encode("ascii"))
+        check_correction_text("Original cited text",raw)
+        keyboard.key("Escape")
+        def cite_focus_return():
+            node=ui.button(window,cite_label,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,cite_focus_return,"Escape did not restore the original historical citation opener.")
+        exact_archived_text(1,row["outcome"],protection)
+        exact_archived_text(2,next_case["outcome"],second_protection)
         keyboard.key("Escape")
         def historical_focus_return():
             node=pair_opener()
@@ -2060,10 +2232,30 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive or
                 send("read_draft",None)["record"]!=latest):
             raise Failed("The ordinary history comparison changed a persisted decision or draft.")
+        cold_memos=send("read_historical_memos",scope)
+        rows=cold_memos.get("memos",[])
+        if (cold_memos.get("state")!="historical_memos" or cold_memos.get("product")!=scope["product"]
+                or cold_memos.get("case_id")!=scope["case_id"] or len(rows)!=1):
+            raise Failed("The cold packaged owner did not preserve one scoped native-imported memo.")
+        memo_pin=rows[0]
+        past=send("read_historical_memos",{**scope,**memo_cutoffs})
+        memo_source=send("read_evidence",{"reference":memo_ref,"start_line":None,"end_line":None})
+        if (memo_pin.get("reference")!=memo_ref or memo_pin.get("caption")!="Backdated memo.md"
+                or memo_pin.get("authority")!="unreviewed_evidence"
+                or memo_pin.get("asserted_effective_from")!="2020-01-01T00:00:00.000000Z"
+                or memo_pin.get("recorded_at","")<=memo_prior["recorded_at"]
+                or memo_pin.get("digest")!=sha256(memo_raw).hexdigest()
+                or past.get("state")!="historical_memos" or past.get("memos")!=[]
+                or memo_source.get("passage",{}).get("bytes")!=b64encode(memo_raw).decode("ascii")
+                or memo_source.get("passage",{}).get("source_id")!=memo_pin.get("source_id")
+                or send("read_baseline_history",scope)!=journal):
+            raise Failed("Cold owner did not preserve the exact native-imported memo, cutoffs, and unmodified approval.")
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS",flush=True)
 
     # A distinct late-stage saved-case scenario does not change the prior
     # single-case tests. Create a second ordinary saved case through the
@@ -2119,6 +2311,220 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+
+    # Independent new same-approval correction chain after the history proof.
+    # Both additions enter through the packaged owner on disposable evidence.
+    # No scan, materiality classification, or approval is implied.
+    # Sibling scenario deliberately saved a new draft revision; bind the
+    # reawakening to that current exact draft and unchanged active case.
+    diff_scope={**{k:extended[k] for k in ("product","draft","revision","receipt")},
+                "case_id":scope["case_id"]}
+    if extended["body"]["active_case"]!=scope["case_id"]:
+        raise Failed("The sibling save changed the selected case.")
+    deferrals_path=workspace/"correction-attention-v1.sqlite3"
+    with owner(workspace,runtime) as send:
+        intermediate=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Intermediate linked review.\r\n").decode("ascii"),"replaces":reference})
+        if intermediate.get("state")!="added" or intermediate.get("reference") in (None,reference):
+            raise Failed("Intermediate correction was not retained by the packaged owner.")
+        event=send("read_current_correction_deferral",None)
+        if event.get("deferred") is not False or event.get("correction")!="linked_source_correction":
+            raise Failed("An earlier approval's deferral suppressed a new exact correction.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "The intermediate exact correction deferral did not appear.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after correction deferral returned an error.")
+    with owner(workspace,runtime) as send:
+        prior=send("read_current_correction_deferral",None)
+        if prior.get("deferred") is not True or prior.get("event")!=event["event"]:
+            raise Failed("The intermediate deferral did not survive restart.")
+        old_deferrals=deferrals_path.read_bytes()
+        final_correction=send("add_evidence",{"caption":"Owner review.txt",
+            "bytes":b64encode(b"Later linked review.\r\n").decode("ascii"),"replaces":intermediate["reference"]})
+        if final_correction.get("state")!="added":
+            raise Failed("The later linked correction was not retained.")
+        changed=send("read_current_correction_deferral",None)
+        change_preview=send("preview_diff_source_correction",diff_scope).get("source_correction",{})
+        if (change_preview.get("previous_receipt")!=second["receipt"]
+                or change_preview.get("original")!={"reference":reference,"start_line":None,"end_line":None,"text":corrected.decode("ascii")}
+                or change_preview.get("replacement")!={"reference":final_correction["reference"],"text":"Later linked review.\r\n"}):
+            raise Failed("The later correction was not anchored to the exact second approval and latest source.")
+        new_attention=send("read_attention",None)
+        if (new_attention.get("current_decision")!="review_needed"
+                or new_attention.get("current_reason")!="linked_source_correction"
+                or new_attention.get("view",{}).get("quiet") is not False
+                or new_attention.get("view",{}).get("coverage")!="not_checked"):
+            raise Failed("A distinct correction did not preserve the review and unknown scan coverage.")
+        if (changed.get("event")==prior["event"] or changed.get("deferred") is not False
+                or changed.get("earlier_deferral")!=prior["prior_deferral"]
+                or changed.get("change")!="different_linked_revision_or_approval"
+                or changed!=send("read_current_correction_deferral",None)):
+            raise Failed("A changed linked correction did not preserve the earlier deferral without inheriting it.")
+    new_evidence_bytes=(workspace/"evidence-v1.sqlite3").read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        notice=("The linked correction no longer matches the earlier deferral recorded at "+
+                prior["prior_deferral"]["recorded"]+". Review the latest revision; whether it materially changes the decision is unknown.")
+        def exact_visible_notice():
+            root=doc()
+            if root is not None:
+                for node in ui.nodes(root):
+                    if node.getRoleName() not in {"status bar","paragraph","static","text","label"} or not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    if ui.label(node)==notice:
+                        return True
+                    try:
+                        if ui.value(node).strip()==notice:
+                            return True
+                    except Unsupported:
+                        pass
+            return None
+        ui.wait(process,exact_visible_notice,"Home omitted earlier exact deferral or unknown materiality.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"The new correction was still deferred.")
+        ui.activate(process,window,keyboard,"Review in Product")
+        ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
+                "The changed correction did not return to the exact Product review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after reawakened correction returned an error.")
+    if (deferrals_path.read_bytes()!=old_deferrals or approval_db.read_bytes()!=extended_bytes[0]
+            or (workspace/"drafts-v1.sqlite3").read_bytes()!=extended_bytes[1]
+            or (workspace/"evidence-v1.sqlite3").read_bytes()!=new_evidence_bytes):
+        raise Failed("A read of the later correction changed the earlier deferral or approval/draft.")
+    print("PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS",flush=True)
+    # Actual owner observation intake: separate explicit observation receipts,
+    # same cause and exact attached revision; distinct blocking question.
+    def owner_observation(send,command):
+        prepared=send("attention_observations",{"action":"preview","command":command})
+        if prepared.get("state")!="observation_preview" or not prepared.get("quotes"):
+            raise Failed("Owner observation preview did not resolve its exact attached evidence.")
+        stored=send("attention_observations",{"action":"commit","command":command,
+            "choice":"record_owner_observation","token":prepared["token"],"attempt":uuid4().hex})
+        if stored.get("state")!="recorded":
+            raise Failed("Explicit owner observation was not recorded.")
+        return prepared,stored
+    with owner(workspace,runtime) as send:
+        policy=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations excluded.\r\n").decode("ascii"),"replaces":None})["reference"]
+        blocker=send("add_evidence",{"caption":"Owner billing.md",
+            "bytes":b64encode(b"Billing unresolved.\r\n").decode("ascii"),"replaces":None})["reference"]
+        observations=[]
+        for _ in range(3):
+            _,row_ob=owner_observation(send,{"kind":"observe","reference":policy,"question":"Review earlier invitations","category":"question"})
+            observations.append(row_ob["receipt"])
+        if len(set(observations))!=3:
+            raise Failed("The owner observation journal did not record three distinct receipts.")
+        owner_observation(send,{"kind":"observe","reference":blocker,"question":"Resolve billing blocker","category":"blocker"})
+        grouped=send("attention_observations",{"action":"read"})
+        items=grouped["groups"]
+        if len(items)!=2 or items[0]["observations"]!=3 or items[1]["category"]!="blocker" or grouped.get("coverage")!="not_checked":
+            raise Failed("Owner evidence intake did not group three observations and a distinct blocker.")
+        cause=items[0]["cause"]
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("Review earlier invitations",{"heading"}),"Ordinary grouped invitation question missing.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Distinct blocking question missing.")
+        require_text("Blocker reported by owner (effects unverified).")
+        require_text("3 recorded observations")
+        ui.wait(process,lambda:text_node("2 questions for review",{"heading"}),"Three observations plus separate blocker did not form exactly two visible questions.")
+        ui.activate(process,window,keyboard,"Defer: Review earlier invitations")
+        ui.fill(process,window,keyboard,"Deferral reason","Wait for owner policy review",
+            authorized_values={"Deferral reason":"Wait for owner policy review"},required=True)
+        ui.activate(process,window,keyboard,"Preview owner action")
+        ui.wait(process,lambda:text_node("Exact evidence for review",{"heading"}),"The deferral did not show exact evidence.")
+        ui.activate(process,window,keyboard,"Confirm owner action")
+        ui.wait(process,lambda:ui.has_status(window,"Owner observation recorded."),"Owner deferral was not confirmed.")
+        ui.wait(process,lambda:text_node("1 questions for review",{"heading"}),"Deferral did not leave only the distinct blocker for review.")
+        require_text("Deferred until owner-reviewed material change")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after grouped owner deferral failed.")
+    with owner(workspace,runtime) as send:
+        deferred=send("attention_observations",{"action":"read"})["groups"][0]
+        if not deferred.get("deferred") or deferred.get("observations")!=3:
+            raise Failed("Grouped deferral did not survive restart.")
+        fmt=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations excluded.\n").decode("ascii"),"replaces":policy})["reference"]
+        preview,_=owner_observation(send,{"kind":"classify","cause":cause,"reference":fmt,
+            "question":"Review earlier invitations","classification":"formatting","reason":"Line endings only"})
+        if [quote["text"] for quote in preview["quotes"]]!=["Earlier invitations excluded.\r\n","Earlier invitations excluded.\n"]:
+            raise Failed("Formatting review did not show exact old and new passages.")
+        formatted=send("attention_observations",{"action":"read"})["groups"][0]
+        if not formatted["deferred"] or formatted["generation"]!=deferred["generation"]:
+            raise Failed("Owner-marked formatting incorrectly reopened a question.")
+    # Prove the no-change path on the actual ordinary cold UI too, before
+    # introducing the material exception. A backend receipt is insufficient.
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("1 questions for review",{"heading"}),"Formatting-only review incorrectly reawakened an ordinary question.")
+        ui.wait(process,lambda:text_node("Review earlier invitations",{"heading"}),"The deferred question was lost after formatting review.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"The distinct blocker was lost after formatting review.")
+        require_text("Owner marked formatting only: Line endings only")
+        require_text("Deferred until owner-reviewed material change")
+        require_text("Earlier deferral: Wait for owner policy review · "+deferred["earlier_deferral"]["recorded"])
+        if ui.has_status(window,"Returned after owner-reviewed material change.") or ui.button(window,"Defer: Review earlier invitations",enabled=True):
+            raise Failed("The formatting-only decision exposed a reawakened question.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after ordinary formatting review failed.")
+    with owner(workspace,runtime) as send:
+        mat=send("add_evidence",{"caption":"Owner invitations.md",
+            "bytes":b64encode(b"Earlier invitations included.\n").decode("ascii"),"replaces":fmt})["reference"]
+        preview,_=owner_observation(send,{"kind":"classify","cause":cause,"reference":mat,
+            "question":"Review changed earlier invitation exception","classification":"material","reason":"Earlier invitations now included"})
+        if [quote["text"] for quote in preview["quotes"]]!=["Earlier invitations excluded.\n","Earlier invitations included.\n"]:
+            raise Failed("Material review did not show exact old and new passages.")
+        reopened=send("attention_observations",{"action":"read"})["groups"]
+        if (len(reopened)!=2 or reopened[0]["deferred"] or reopened[0]["generation"]!=deferred["generation"]+1
+                or reopened[0]["earlier_deferral"]!=deferred["earlier_deferral"] or reopened[1]!=items[1]):
+            raise Failed("Material review did not preserve one reawakened question and its prior deferral.")
+    observation_path=workspace/"owner-attention-observations-v1.sqlite3"
+    observation_bytes=observation_path.read_bytes()
+    witness_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("Review changed earlier invitation exception",{"heading"}),"One materially reviewed question did not reopen.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Unrelated blocker was lost.")
+        ui.wait(process,lambda:text_node("2 questions for review",{"heading"}),"Material review did not reawaken exactly one visible question alongside the distinct blocker.")
+        require_text("Returned after owner-reviewed material change.")
+        require_text("Owner marked material: Earlier invitations now included")
+        require_text("3 recorded observations")
+        require_text("Earlier deferral: Wait for owner policy review · "+deferred["earlier_deferral"]["recorded"])
+        if text_node("Review earlier invitations",{"heading"}) is not None:
+            raise Failed("The previous question was duplicated.")
+        ui.activate(process,window,keyboard,"Inspect evidence: Review changed earlier invitation exception")
+        ui.wait(process,lambda:text_node("Exact evidence for review",{"heading"}),"The ordinary evidence access was unavailable.")
+        for text in ("Earlier invitations excluded.","Earlier invitations included."):
+            def visible_quote():
+                root=doc()
+                return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                             and quote_words(node)==text),None) if root else None
+            ui.wait(process,visible_quote,"An exact reviewed evidence passage was missing.")
+        ui.activate(process,window,keyboard,"Close owner review")
+        def returned_group():
+            node=ui.button(window,"Inspect evidence: Review changed earlier invitation exception",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,returned_group,"Closing grouped evidence lost its exact keyboard opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after group reentry failed.")
+    if observation_path.read_bytes()!=observation_bytes or tuple(path.read_bytes() for path in history_paths)!=witness_bytes:
+        raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
+    print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
 
     # Ordinary local retained-page qualification, not a connected external
     # provider. Only disposable chosen notes are seeded by the packaged owner.
@@ -2275,7 +2681,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after retained-page recovery failed.")
-    if tuple(path.read_bytes() for path in history_paths)!=page_bytes:
+    if (tuple(path.read_bytes() for path in history_paths)!=page_bytes or
+            observation_path.read_bytes()!=observation_bytes or deferrals_path.read_bytes()!=old_deferrals):
         raise Failed("Retained pagination or refusal/retry altered durable source, draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS",flush=True)
 
@@ -2320,6 +2727,82 @@ def gtk_location_field(ui, dialog):
                 name == "" and placeholders == ["Location"]):
             hits.append(node)
     return hits[0] if len(hits) == 1 else None
+
+
+def owned_memo_identity(root,path,body):
+    """Exact owned disposable bytes and inode; no symlink or hard link."""
+    import stat
+    try:
+        if root.resolve(strict=True)!=root or path.parent!=root or path.resolve(strict=True)!=path:
+            return None
+        parent=root.lstat()
+        item=path.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=os.geteuid()
+                or not stat.S_ISREG(item.st_mode) or item.st_uid!=os.geteuid()
+                or item.st_nlink!=1 or item.st_size!=len(body) or path.read_bytes()!=body):
+            return None
+        return (parent.st_dev,parent.st_ino,item.st_dev,item.st_ino,item.st_mtime_ns,item.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def select_native_memo_file(ui,process,window,keyboard,fixtures,path,body):
+    """Same exact WebKitGTK single-file picker path as native attachment."""
+    api=ui.api
+    identity=owned_memo_identity(fixtures,path,body)
+    if identity is None:
+        raise Failed("Memo chooser requires the exact owned disposable file.")
+    title="Select File"
+    def dialog():
+        apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+        hits=[n for app in apps for n in ui.nodes(app) if ui.label(n)==title
+              and n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+        return hits[0] if len(hits)==1 else None
+    def picker_window():
+        try:
+            active=x11("getactivewindow")
+            return active if (active!=keyboard.id and re.fullmatch(r"[1-9][0-9]*",active)
+                and x11("getwindowpid",active)==str(process.pid)
+                and x11("getwindowname",active)==title and dialog() is not None) else None
+        except Unsupported:
+            return None
+    def picker_field():
+        return gtk_location_field(ui,dialog())
+    ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Choose memo file",enabled=True),
+              "Choose memo file",required=True)
+    keyboard.key("Return")
+    picker=ui.wait(process,picker_window,"No exact same-process native memo Select File dialog.",unsupported=True)
+    def guarded_key(key):
+        if picker_window()!=picker:
+            raise Failed("Native memo picker identity changed; no keystroke sent.")
+        x11("key","--clearmodifiers","--delay","16",key)
+    if picker_field() is None:
+        guarded_key("ctrl+l")
+    field=ui.wait(process,picker_field,"No unique editable memo Location control.",unsupported=True)
+    def owns_field():
+        return picker_window()==picker and picker_field()==field
+    if not owns_field():
+        raise Failed("Memo picker lost the exact focused Location field.")
+    guarded_key("ctrl+a")
+    if not owns_field() or owned_memo_identity(fixtures,path,body)!=identity:
+        raise Failed("Memo picker lost the exact field or file identity.")
+    x11("type","--clearmodifiers","--delay","18","--",str(path))
+    def exact_target():
+        return owns_field() and ui.value(field)==str(path) and owned_memo_identity(fixtures,path,body)==identity
+    ui.wait(process,lambda:True if exact_target() else None,"Native memo Location did not contain the exact fixed path.")
+    def returned():
+        return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
+    # GTK can consume an initial Return to complete the inline path, as in
+    # legacy inspection. Reuse its bounded exact-target retry, never guess.
+    class NativeKeys:
+        def key(self,key):
+            guarded_key(key)
+    accept_legacy_location(NativeKeys(),exact_target,returned,
+                           lambda predicate,reason,**kwargs:ui.wait(process,predicate,reason,**kwargs))
+    ui.wait(process,returned,"Memo chooser did not return to the original ProductBrain window.")
+    keyboard.check()
+    if owned_memo_identity(fixtures,path,body)!=identity:
+        raise Failed("The exact selected memo file changed before acceptance.")
 
 
 def qualify_native_attachment(api,bus_error,binary,cwd,engine):
@@ -2763,6 +3246,571 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
     print("PRODUCTBRAIN_ORDINARY_LEGACY_ARCHIVE_PICKER_PASS",flush=True)
 
 
+PICKER_TITLE = "Choose a folder with product notes"
+
+
+def gtk_discovery_accept_button(ui, dialog):
+    """The exact custom action declared by choose_discovery_folder in Rust."""
+    if dialog is None:
+        return None
+    api=ui.api
+    hits=[]
+    for node in ui.nodes(dialog):
+        if node.getRoleName()!="push button" or ui.label(node)!="Preview folder":
+            continue
+        node.clearCache()
+        if all(ui.has(node,state) for state in (
+                api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_SENSITIVE)):
+            hits.append(node)
+    return hits[0] if len(hits)==1 else None
+
+
+def gtk_discovery_folder_row(ui, dialog, parent_name, folder_name, *, selected=False):
+    """Verify the exact disposable parent breadcrumb and unique folder cell."""
+    if dialog is None:
+        return None
+    api=ui.api
+    crumbs=[]
+    rows=[]
+    for node in ui.nodes(dialog):
+        role=node.getRoleName()
+        label=ui.label(node)
+        if role not in {"push button","toggle button","table cell","table row"}:
+            continue
+        node.clearCache()
+        if not all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING)):
+            continue
+        # GTK GtkPathBar marks the current directory's toggle active.
+        # Merely seeing an ancestor breadcrumb is not sufficient.
+        if role=="toggle button" and label==parent_name and ui.has(node,api.STATE_CHECKED):
+            crumbs.append(node)
+        if role in {"table cell","table row"} and label==folder_name:
+            rows.append(node)
+    if len(crumbs)!=1 or len(rows)!=1:
+        return None
+    return rows[0] if not selected or ui.has(rows[0],api.STATE_SELECTED) else None
+
+
+class DiscoveryPicker(ManagedWindow):
+    """Separate X11 identity for one known in-process GTK native picker."""
+    def __init__(self, process, window_id, root):
+        self.process=process
+        self.id=window_id
+        self.root=root
+        self.check()
+        self.root_identity=self.directory_identity()
+        self.parent_identity=self.directory_identity(self.root.parent)
+
+    def check(self, *, active=True):
+        if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
+                or x11("getwindowname",self.id)!=PICKER_TITLE
+                or (active and x11("getactivewindow")!=self.id)):
+            raise Failed("The exact native picker lost its verified X11 identity; no key was sent.")
+
+    def directory_identity(self, path=None):
+        import stat
+        path=self.root if path is None else path
+        try:
+            info=path.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid!=os.geteuid()
+                    or path.resolve(strict=True)!=path):
+                raise Failed("The disposable folder is not an owned non-symlink directory.")
+            return (info.st_dev,info.st_ino,info.st_uid)
+        except OSError as error:
+            raise Failed("The exact disposable folder could not be verified.") from error
+
+    def location_matches(self, observed):
+        # GTK SELECT_FOLDER completion may append exactly one separator.
+        # Never normalize arbitrary input or resolve an observed alternative.
+        if observed not in (str(self.root),str(self.root)+os.sep):
+            return False
+        self.check()
+        return self.directory_identity()==self.root_identity
+
+    def parent_matches(self, observed):
+        self.check()
+        return (observed in (str(self.root.parent),str(self.root.parent)+os.sep)
+                and self.directory_identity(self.root.parent)==self.parent_identity
+                and self.directory_identity()==self.root_identity)
+
+    def click_verified(self, locate, guard, bounds):
+        """A bounded single pointer action; exact controller/selection proof is repeated."""
+        self.check()
+        target=locate()
+        if target is None or not guard():
+            raise Failed("Verified chooser target unavailable; no click sent.")
+        def point():
+            self.check()
+            if locate()!=target or not guard():
+                raise Failed("Verified chooser target changed; no click sent.")
+            x,y,w,h=bounds(target)
+            geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
+            try:
+                gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+            except (KeyError,ValueError) as error:
+                raise Failed("Native chooser geometry unavailable; no click sent.") from error
+            if (geometry.get("WINDOW")!=self.id or w<=0 or h<=0 or gw<=0 or gh<=0
+                    or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
+                raise Failed("Verified chooser target outside window; no click sent.")
+            return (x+w//2,y+h//2)
+        px,py=point()
+        self.check()
+        x11("mousemove",str(px),str(py))
+        pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
+        if point()!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+            raise Failed("Verified chooser target or pointer moved; no click sent.")
+        self.check()
+        x11("click","1")
+
+    def accept_root(self, read_location, locate_button, bounds):
+        """Explicit native action on the exact button; AT-SPI is observation only.
+
+        GTK uses the previously focused location entry for a dialog action
+        button (gtkfilechooserwidget.c gtk_file_chooser_widget_should_respond).
+        Avoid Tab through the tree view, which can change selection semantics.
+        The actual pointer is used only on this private test display.
+        """
+        self.check()
+        button = locate_button()
+        if button is None or not self.location_matches(read_location()):
+            raise Failed("The exact folder and Preview folder button must be verified before acceptance.")
+        def point():
+            self.check()
+            if locate_button()!=button or not self.location_matches(read_location()):
+                raise Failed("The exact chooser destination or action changed; no click was sent.")
+            x,y,w,h=bounds(button)
+            geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
+            try:
+                gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+            except (KeyError,ValueError) as error:
+                raise Failed("Native chooser geometry unavailable; no click was sent.") from error
+            if (geometry.get("WINDOW")!=self.id or w<=0 or h<=0 or gw<=0 or gh<=0
+                    or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
+                raise Failed("Preview folder button is outside the verified chooser; no click was sent.")
+            return (x+w//2,y+h//2)
+        px,py=point()
+        self.check()
+        x11("mousemove",str(px),str(py))
+        if point()!=(px,py):
+            raise Failed("Preview folder button moved; no click was sent.")
+        pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
+        if pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+            raise Failed("Native pointer position changed; no click was sent.")
+        self.check()
+        if point()!=(px,py):
+            raise Failed("Exact chooser destination or button moved before native acceptance.")
+        self.check()
+        x11("click","1")
+
+    def type_root(self, editable):
+        self.check()
+        if not editable() or self.directory_identity()!=self.root_identity:
+            raise Failed("A verified focused picker destination and the exact disposable folder are required.")
+        # Match the installedly-qualified GTK Select File input: one
+        # xdotool typing operation, not a process per character. Between
+        # individual commands GTK location completion can update the entry's
+        # selection. The hosted display is private; scope this operation to
+        # the exact active chooser and focused field on both sides.
+        self.check()
+        if not editable():
+            raise Failed("Picker destination lost editable focus before typing.")
+        x11("type","--clearmodifiers","--delay","18","--",str(self.root))
+        self.check()
+        if not editable():
+            raise Failed("Picker destination lost editable focus after typing.")
+
+
+def qualify_discovery_picker(api,bus_error,binary,cwd):
+    import stat
+    from tempfile import TemporaryDirectory
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"])
+    runtime=Path(os.environ["XDG_RUNTIME_DIR"])
+    home=Path(os.environ["HOME"])
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or runtime!=cwd/"run"
+            or home!=cwd/"home" or home.resolve(strict=True)!=home
+            or profile.resolve(strict=True)!=profile or runtime.resolve(strict=True)!=runtime
+            or (profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Discovery picker witness requires a private unmarked hosted profile.")
+    for directory in (cwd,profile,runtime,home):
+        info=directory.stat()
+        if info.st_uid!=os.geteuid() or not stat.S_ISDIR(info.st_mode) or directory.is_symlink():
+            raise Failed("Discovery picker profile must be an owned directory.")
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    if workspace.exists() or workspace.is_symlink():
+        raise Failed("Discovery picker qualification requires a brand-new profile.")
+    ui=Desktop(api,bus_error)
+    removed=(
+        "discovery-staging-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3",
+        "reviewed-checks-v1.sqlite3",
+    )
+    def stores_absent():
+        if any(os.path.lexists(workspace/name) for name in removed):
+            raise Failed("A preview, cancel or rejected stage wrote a staging, retained, or approval store.")
+    # A unique owned folder directly in the isolated HOME avoids fragile
+    # GTK filename autocomplete entirely. No production picker bypass.
+    with TemporaryDirectory(prefix="Owner-selected-notes-",dir=home) as temp:
+        selected=Path(temp).resolve(strict=True)
+        detached=selected.with_name(selected.name+"-renamed")
+        expected_sources={
+            "A/Plan.md":b"# First plan\nDisposable first product notes.\n",
+            "B/Plan.md":b"# Second plan\r\nDisposable second product notes.\r\n",
+            "C.md":b"# Earlier note\nDisposable third source.\n",
+            "D.md":b"# Later note\nDisposable fourth source.\n",
+        }
+        for name,raw in expected_sources.items():
+            path=selected/name
+            path.parent.mkdir(mode=0o700,exist_ok=True)
+            path.write_bytes(raw)
+        (selected/"Invalid.md").write_bytes(b"\xff\xfe")
+        (selected/"Oversize.md").write_bytes(b"x"*(128*1024+1))
+        (selected/"Unsupported.bin").write_bytes(b"unsupported")
+        def staged_snapshot(count, *, retained=False):
+            import sqlite3
+            from contextlib import closing
+            from hashlib import sha256
+            path=workspace/"discovery-staging-v1.sqlite3"
+            info=path.lstat()
+            if (path.resolve(strict=True)!=path or not stat.S_ISREG(info.st_mode)
+                    or info.st_uid!=os.geteuid()):
+                raise Failed("Discovery staging snapshot is not the exact private owner store.")
+            if any(os.path.lexists(workspace/name) for name in removed[2 if retained else 1:]):
+                raise Failed("Ordinary discovery staged bytes crossed into retained or approved stores.")
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                rows=db.execute("SELECT product,root,path,digest,raw FROM staged_source ORDER BY path").fetchall()
+            if (len(rows)!=count or len({(row[0],row[1]) for row in rows})!=1
+                    or {row[2] for row in rows}!=set(sorted(expected_sources)[:count])
+                    or any(row[4]!=expected_sources[row[2]] or sha256(row[4]).hexdigest()!=row[3] for row in rows)):
+                raise Failed("Staged source identities or exact bytes differ from the approved disposable selection.")
+            return rows
+        def retained_snapshot():
+            import sqlite3
+            from contextlib import closing
+            from hashlib import sha256
+            path=workspace/"evidence-v1.sqlite3"
+            info=path.lstat()
+            if (path.resolve(strict=True)!=path or not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                    or any(os.path.lexists(workspace/name) for name in removed[2:])):
+                raise Failed("Kept evidence must remain in its exact owner store without approval.")
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                rows=db.execute("""SELECT e.product,e.source_id,e.revision,e.caption,e.raw,e.content_sha,r.origin
+                    FROM retained_discovery_evidence r JOIN evidence_revisions e
+                    ON e.product=r.product AND e.revision=r.revision ORDER BY r.rowid DESC""").fetchall()
+                total=db.execute("SELECT count(*) FROM evidence_revisions").fetchone()[0]
+            staged={row[2]:row for row in staged_snapshot(4,retained=True)}
+            expected_kept=[staged["B/Plan.md"],staged["A/Plan.md"]]
+            expected_origins=[sha256((row[1]+"\0"+row[2]).encode("utf-8")).hexdigest() for row in expected_kept]
+            if (len(rows)!=2 or total!=2 or len({row[0] for row in rows})!=1
+                    or len({row[1] for row in rows})!=2 or len({row[2] for row in rows})!=2
+                    or [row[6] for row in rows]!=expected_origins
+                    or [row[0] for row in rows]!=[row[0] for row in expected_kept]
+                    or [row[4] for row in rows]!=[row[4] for row in expected_kept]
+                    or any(row[3]!="Plan.md" or sha256(row[4]).hexdigest()!=row[5]
+                           or any(not re.fullmatch(r"[0-9a-f]{32}",row[index]) for index in (1,2))
+                           for row in rows)):
+                raise Failed("Kept sources were duplicated, merged, misbound or changed.")
+            return rows
+        def quote_visible(window,label,raw):
+            doc=ui.document(window)
+            if doc is None:
+                return None
+            region=ui.find(doc,label,{"region","landmark","section","panel","text","paragraph"})
+            if region is None:
+                return None
+            expected=" ".join(raw.decode().split())
+            parts=[]
+            for node in (region,*ui.nodes(region)):
+                if not ui.has(node,api.STATE_VISIBLE):
+                    continue
+                try:
+                    value=ui.value(node)
+                    if " ".join(value.split())==expected:
+                        return True
+                    if node!=region and node.getChildCount()==0 and value:
+                        parts.append(value)
+                except Unsupported:
+                    value=ui.label(node)
+                    if " ".join(value.split())==expected:
+                        return True
+                    if node!=region and node.getChildCount()==0 and value:
+                        parts.append(value)
+            return True if " ".join(" ".join(parts).split())==expected else None
+
+        def evidence_read_both(process,window,keyboard,receipts):
+            ui.activate(process,window,keyboard,"Evidence")
+            for position,record in enumerate(receipts,start=1):
+                label=f"Plan.md · source {position} of 2"
+                ui.activate(process,window,keyboard,label)
+                ui.wait(process,lambda:quote_visible(window,"Cited source text",record[4]),
+                        "The exact selected kept source did not expose its wording.")
+                def inspector():
+                    doc=ui.document(window)
+                    if doc is None:return None
+                    hits=[node for node in ui.nodes(doc) if ui.label(node)=="Evidence inspector" and
+                          ui.has(node,api.STATE_VISIBLE)]
+                    return hits[0] if len(hits)==1 else None
+                def citation_button():
+                    area=inspector()
+                    return next((node for node in ui.nodes(area) if ui.label(node)=="Exact citation" and
+                          ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)),None) if area else None
+                ui.tab_to(process,window,keyboard,citation_button,"Exact retained citation disclosure",required=True)
+                keyboard.key("Return")
+                def citation_visible():
+                    area=inspector()
+                    if area is None:return None
+                    expected=record[2]+"#text"
+                    for node in ui.nodes(area):
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return True
+                        try:
+                            if ui.value(node).strip()==expected:return True
+                        except Unsupported:pass
+                    return None
+                ui.wait(process,citation_visible,"Source library did not expose its exact retained receipt.")
+                keyboard.key("Escape")
+                def focused_row():
+                    row=ui.button(window,label,enabled=True)
+                    if row is not None:
+                        row.clearCache()
+                        return row if ui.has(row,api.STATE_FOCUSED) else None
+                    return None
+                ui.wait(process,focused_row,"Source library did not restore focus to the exact selected row.")
+        with launched(binary,cwd) as process:
+            window=ui.wait(process,lambda:ui.window(process),"Installed ProductBrain window not exposed",unsupported=True)
+            ui.wait(process,lambda:ui.document(window),"Installed onboarding accessibility tree not exposed",unsupported=True)
+            keyboard=ManagedWindow(process)
+            choose="Choose a folder to preview"
+            stage="Stage reviewed files"
+            ui.activate(process,window,keyboard,"Import product notes",prefix=True)
+            def native_dialog():
+                app=next((item for item in api.Registry.getDesktop(0) if item.get_process_id()==process.pid),None)
+                if app is None:
+                    return None
+                matches=[item for item in ui.nodes(app) if item.getRoleName() in {"file chooser","dialog","frame"}
+                         and ui.label(item)==PICKER_TITLE and ui.has(item,api.STATE_VISIBLE)]
+                return matches[0] if len(matches)==1 else None
+            def picker_instance():
+                try:
+                    active=x11("getactivewindow")
+                    if (not re.fullmatch(r"[1-9][0-9]*",active) or
+                        x11("getwindowpid",active)!=str(process.pid) or
+                        x11("getwindowname",active)!=PICKER_TITLE or native_dialog() is None):
+                        return None
+                    return DiscoveryPicker(process,active,selected)
+                except Unsupported:
+                    # The WM may be moving focus; do not send input while the
+                    # target's process/title/role is not simultaneously known.
+                    return None
+            def pick(trigger,cancel=False):
+                ui.activate(process,window,keyboard,trigger)
+                picker=ui.wait(process,picker_instance,"No same-PID, exact-title native GTK chooser exposed",unsupported=True)
+                if cancel:
+                    picker.key("Escape")
+                else:
+                    # GTK 3.24 FileChooserWidget::home-folder binds Alt+Home.
+                    # Navigate only the already verified dialog, then prove
+                    # the current Home breadcrumb and unique nonce folder.
+                    # https://docs.gtk.org/gtk3/signal.FileChooserWidget.home-folder.html
+                    def parent_identity_verified():
+                        return (picker.root.parent==home and
+                                picker.directory_identity(home)==picker.parent_identity and
+                                picker.directory_identity()==picker.root_identity)
+                    if not parent_identity_verified():
+                        raise Failed("Exact disposable home destination unavailable.")
+                    picker.key("alt+Home")
+                    def row(*, selected_only=False):
+                        picker.check()
+                        return gtk_discovery_folder_row(ui,native_dialog(),home.name,selected.name,
+                                                        selected=selected_only)
+                    def parent_verified():
+                        return row() is not None and parent_identity_verified()
+                    def bounds(node):
+                        return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
+                    ui.wait(process,row,"No exact owned parent breadcrumb and target folder row",unsupported=True)
+                    picker.click_verified(row,parent_verified,bounds)
+                    ui.wait(process,lambda:row(selected_only=True),"Exact folder row was not selected")
+                    def accept_button():
+                        picker.check()
+                        return gtk_discovery_accept_button(ui,native_dialog())
+                    ui.wait(process,accept_button,"No enabled exact Preview folder button",unsupported=True)
+                    picker.click_verified(accept_button,lambda:parent_verified() and row(selected_only=True) is not None,
+                                          bounds)
+                def returned():
+                    try:
+                        return True if native_dialog() is None and x11("getactivewindow")==keyboard.id else None
+                    except Unsupported:
+                        return None
+                ui.wait(process,returned,"The native chooser did not return to its original application")
+                keyboard.check()
+            def preview():
+                doc=ui.document(window)
+                if doc is None:
+                    return None
+                heading=ui.find(doc,selected.name,{"heading"})
+                return heading if heading and ui.button(window,stage,enabled=True) else None
+
+            def exact_review_text(expected):
+                doc=ui.document(window)
+                if doc is None:
+                    return None
+                for node in ui.nodes(doc):
+                    if node.getRoleName() not in {"list item","paragraph","text","static","label"}:
+                        continue
+                    if not ui.has(node,api.STATE_VISIBLE):
+                        continue
+                    try:
+                        if ui.label(node)==expected or ui.value(node).strip()==expected:
+                            return True
+                    except Unsupported:
+                        if ui.label(node)==expected:
+                            return True
+                    if node.getRoleName()=="list item":
+                        words=[]
+                        for leaf in ui.nodes(node):
+                            if leaf!=node and leaf.getChildCount()==0 and ui.has(leaf,api.STATE_VISIBLE):
+                                try: words.append(ui.value(leaf))
+                                except Unsupported: words.append(ui.label(leaf))
+                        if " ".join(" ".join(words).split())==expected:
+                            return True
+                return None
+            pick(choose,cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"No folder selected."),"Cancel did not return to empty discovery.")
+            if ui.button(window,stage) is not None:
+                raise Failed("Cancel created a resumable selection.")
+            stores_absent()
+            pick(choose)
+            ui.wait(process,preview,"The exact disposable folder was not previewed.")
+            for expected in ("5 ready · 2 excluded",
+                             "Text and Markdown only. Up to 128 KiB per file and 768 KiB per scan.",
+                             "A/Plan.md: Ready","B/Plan.md: Ready","Invalid.md: Ready",
+                             "Oversize.md: Over size limit","Unsupported.bin: Not text or Markdown"):
+                ui.wait(process,lambda:exact_review_text(expected),"Selected source preview did not expose exact limits or exclusion.")
+            pick("Choose another folder",cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"Folder selection cancelled. The previous preview is unchanged."),
+                    "Cancel of a replacement did not preserve the current preview.")
+            ui.wait(process,preview,"The exact pre-existing preview was lost.")
+            stores_absent()
+            recovery_text="The folder is unavailable or changed. Choose it again to review what can be resumed."
+            def reject_and_reselect(action):
+                ui.activate(process,window,keyboard,action)
+                def recovery_heading():
+                    doc=ui.document(window)
+                    node=ui.find(doc,recovery_text,{"heading"}) if doc is not None else None
+                    return node if node is not None and ui.has(node,api.STATE_SHOWING) else None
+                try:
+                    heading=ui.wait(process,recovery_heading,"The exact recovery heading was not exposed after reject.")
+                    def focused_heading():
+                        heading.clearCache()
+                        return True if recovery_heading()==heading and ui.has(heading,api.STATE_FOCUSED) else None
+                    ui.wait(process,focused_heading,"Recovery heading did not receive native keyboard focus.")
+                except Failed:
+                    print("Discovery stale-folder diagnostic:"
+                          f" heading_visible={recovery_heading() is not None}"
+                          f" choose_visible={ui.button(window,choose,enabled=True) is not None}"
+                          f" stage_visible={ui.button(window,stage) is not None}"
+                          f" resume_visible={ui.button(window,'Resume staging') is not None}"
+                          f" store_present={any(os.path.lexists(workspace/name) for name in removed)}",flush=True)
+                    raise
+                if (ui.button(window,stage) is not None or ui.button(window,"Resume staging") is not None
+                        or ui.button(window,"Stage and pause after one batch") is not None or preview() is not None):
+                    raise Failed("The invalid preview remained available for stage or resume.")
+                keyboard.key("Tab")
+                def focused_choose():
+                    target=ui.button(window,choose,enabled=True)
+                    if target is not None:
+                        target.clearCache()
+                        if ui.has(target,api.STATE_FOCUSED):
+                            return target
+                    return None
+                ui.wait(process,focused_choose,"Recovery heading did not Tab directly to Choose.")
+
+            selected.rename(detached)
+            try:
+                reject_and_reselect(stage)
+                stores_absent()
+            finally:
+                detached.rename(selected)
+            pick(choose)
+            ui.wait(process,preview,"Fresh selection did not preview the restored exact folder.")
+            stores_absent()
+            # A normal explicit one-batch control is deterministic, unlike
+            # racing an in-flight automatic loop to click Pause.
+            ui.activate(process,window,keyboard,"Stage and pause after one batch")
+            ui.wait(process,lambda:ui.button(window,"Resume staging",enabled=True),"One batch did not leave a Resume action.")
+            partial=staged_snapshot(3)
+            selected.rename(detached)
+            try:
+                reject_and_reselect("Resume staging")
+                if staged_snapshot(3)!=partial:
+                    raise Failed("Reject modified the completed partial staging snapshot.")
+            finally:
+                detached.rename(selected)
+            pick(choose)
+            ui.wait(process,preview,"Explicit reselection did not recreate the reviewed preview.")
+            ui.activate(process,window,keyboard,stage)
+            def review():
+                doc=ui.document(window)
+                return ui.find(doc,"Your notes are staged",{"heading"}) if doc is not None else None
+            ui.wait(process,review,"Ordinary resumed batch did not reach staged review.")
+            ui.wait(process,lambda:exact_review_text("Invalid.md: Unreadable or changed"),
+                    "Corrupt UTF-8 source was not localized as skipped.")
+            complete=staged_snapshot(4)
+            if complete[:3]!=partial:
+                raise Failed("Resume changed earlier source identities or bytes.")
+            ui.activate(process,window,keyboard,"← Starting points")
+            ui.activate(process,window,keyboard,"Import product notes",prefix=True)
+            pick("Choose another folder")
+            ui.wait(process,preview,"Unchanged second scan did not recreate reviewed preview.")
+            ui.activate(process,window,keyboard,stage)
+            ui.wait(process,review,"Second unchanged scan did not reach staged review.")
+            if staged_snapshot(4)!=complete:
+                raise Failed("Second unchanged scan changed source identities or created duplicates.")
+            # Explicitly enter ordinary Product and keep two inspected
+            # originals, never the corrupt or excluded rows. No fixture bridge.
+            ui.activate(process,window,keyboard,"Open my product")
+            ui.activate(process,window,keyboard,"Product")
+            def stage_in_product(trigger):
+                pick(trigger)
+                ui.activate(process,window,keyboard,stage)
+                ui.wait(process,lambda:ui.has_status(window,"Sources staged. No product knowledge was approved."),
+                        "Ordinary Product discovery did not finish staging.")
+                for invalid in ("Invalid.md","Oversize.md","Unsupported.bin"):
+                    if ui.button(window,"Review staged wording: "+invalid) is not None:
+                        raise Failed("Corrupt or excluded input was offered for retaining.")
+            def keep(path):
+                ui.activate(process,window,keyboard,"Review staged wording: "+path)
+                ui.wait(process,lambda:quote_visible(window,"Original staged wording",expected_sources[path]),
+                        "The exact staged source did not expose its wording.")
+                ui.activate(process,window,keyboard,"Keep as evidence")
+                ui.wait(process,lambda:ui.button(window,"Kept as evidence"),"Explicit source retention did not complete.")
+                ui.activate(process,window,keyboard,"Close staged wording")
+            stage_in_product("Preview a source folder")
+            keep("A/Plan.md")
+            keep("B/Plan.md")
+            receipts=retained_snapshot()
+            stage_in_product("Preview another folder")
+            keep("A/Plan.md")
+            keep("B/Plan.md")
+            if retained_snapshot()!=receipts or staged_snapshot(4,retained=True)!=complete:
+                raise Failed("Same-root retry duplicated kept sources or changed staged bytes.")
+            evidence_read_both(process,window,keyboard,receipts)
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Normal Quit after discovery returned an error.")
+        if staged_snapshot(4,retained=True)!=complete or retained_snapshot()!=receipts:
+            raise Failed("Cold staged and retained stores did not preserve exact sources after normal Quit.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            evidence_read_both(process,window,keyboard,receipts)
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:
+                raise Failed("Normal Quit after cold retained source reads returned an error.")
+        if retained_snapshot()!=receipts:
+            raise Failed("Cold reading changed retained source identities or receipt bytes.")
+    print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -2773,11 +3821,16 @@ def main():
                         help="Optional owner-only existing empty directory for native disposable-app captures.")
     parser.add_argument("--native-first-attachment",action="store_true",help="Hosted exact native file picker and first-citation regression.")
     parser.add_argument("--legacy-picker-only",action="store_true",help="Hosted GTK sealed archive witness in a fresh profile.")
+    parser.add_argument("--discovery-picker-only",action="store_true",
+                        help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
     args = parser.parse_args()
-    if args.legacy_picker_only and (args.baseline_engine or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment or os.environ.get("GITHUB_ACTIONS")!="true"):
+    if args.legacy_picker_only and (args.discovery_picker_only or args.baseline_engine or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Legacy witness requires a separate fresh hosted profile.")
     if args.native_first_attachment and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Native attachment qualification requires hosted installed baseline.")
+    if args.discovery_picker_only and (args.native_first_attachment or args.baseline_engine or args.same_profile_codex or args.build_results or
+            args.private_capture_dir or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("The native discovery witness is a separate fresh hosted profile.")
     capture=None
     if args.private_capture_dir is not None:
         import stat
@@ -2815,6 +3868,9 @@ def main():
         binary=args.binary.resolve(strict=True)
         if args.legacy_picker_only:
             qualify_legacy_picker(pyatspi,GLib.Error,binary,Path.cwd())
+            return 0
+        if args.discovery_picker_only:
+            qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd())
             return 0
         qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:

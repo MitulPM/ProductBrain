@@ -123,12 +123,14 @@ smoke_ordinary_gui() {
 local mode="${1:-ordinary}"
 local work="$RUNNER_TEMP/PB ordinary GUI"
 if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
+if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; fi
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=320; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -155,8 +157,8 @@ if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   gui_timeout=$((gui_timeout + 150))
 fi
-# Allow the final independent historical baseline and retained-page review.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 270))
+# Allow the final, independent historical baseline comparison.
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 515))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -190,6 +192,13 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_LEGACY_ARCHIVE_PICKER_PASS "$1/ordinary-legacy.log"
           exit
         fi
+        if [[ "${12}" == discovery ]]; then
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+            /usr/bin/python3 -u "$2" "$3" --discovery-picker-only | tee "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS "$1/ordinary-discovery.log"
+          exit
+        fi
         args=("$3")
         if [[ -n "$4" ]]; then args+=(--baseline-engine "$4"); fi
         chain=0
@@ -213,6 +222,8 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS "$1/ordinary-baseline.log"
@@ -222,6 +233,8 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_SOURCE_REENTRY_PASS "$1/ordinary-baseline.log"
@@ -400,6 +413,14 @@ if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
   printf '::endgroup::\n'
 fi
 
+discovery_status=0
+if [[ "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" == 1 ]]; then
+  test "${GITHUB_ACTIONS:-}" = true
+  printf '::group::Ordinary installed GTK discovery picker qualification\n'
+  time smoke_ordinary_gui discovery || discovery_status=$?
+  printf '::endgroup::\n'
+fi
+
 baseline_status=0
 wait "$baseline_pid" || baseline_status=$?
 trap - EXIT
@@ -421,3 +442,5 @@ test "$approval_status" -eq 0
 
 # An opted-in native picker witness is required.
 test "$legacy_status" -eq 0
+# An opted-in native picker witness is required, never a skipped pass.
+test "$discovery_status" -eq 0

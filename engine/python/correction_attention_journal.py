@@ -71,8 +71,8 @@ class CorrectionAttentionJournal:
             scope,event,pin=found
             result.update(correction="linked_source_correction",event=event,pin=pin,deferred=False)
             rows=self.db.execute("""SELECT event,pin,recorded,until,receipt,attempt FROM correction_deferrals
-                  WHERE workspace=? AND product=? AND case_id=? AND event=?
-                  ORDER BY recorded DESC, rowid DESC LIMIT 1""",(*scope,event)).fetchone()
+                  WHERE workspace=? AND product=? AND case_id=?
+                  ORDER BY CASE WHEN event=? THEN 0 ELSE 1 END, recorded DESC, rowid DESC LIMIT 1""",(*scope,event)).fetchone()
             if rows is not None:
                 old_event,old_pin,recorded,until,receipt,attempt=rows
                 now=self._now()
@@ -80,8 +80,12 @@ class CorrectionAttentionJournal:
                                   "recorded":recorded,"until":until})
                 if receipt!=expected or _utc(recorded)>_utc(now):
                     return {"state":"review_needed","coverage":"not_checked","correction":"unknown"}
-                result.update(deferred=until is None or _utc(now)<_utc(until),
-                              prior_deferral={"receipt":receipt,"recorded":recorded,"until":until})
+                if old_event == event:
+                    result.update(deferred=until is None or _utc(now)<_utc(until),
+                                  prior_deferral={"receipt":receipt,"recorded":recorded,"until":until})
+                else:
+                    result["earlier_deferral"]={"receipt":receipt,"recorded":recorded,"until":until}
+                    result["change"]="different_linked_revision_or_approval"
             return result
         except (KeyError,TypeError,ValueError,sqlite3.Error,OSError):
             return result if result["correction"]=="unknown" else {"state":"review_needed","coverage":"not_checked","correction":"unknown"}

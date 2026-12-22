@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, filterEvidence, locatorKey,
+  compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, evidenceLibraryCaption, filterEvidence, locatorKey,
   type EvidenceCaseLink, type EvidenceFilters, type EvidenceLibraryRow, type EvidenceLocator,
 } from './evidence-library-model';
 import './evidence-library.css';
@@ -174,17 +174,17 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
           <button type="button" className="quiet" onClick={() => finishFilters(false)}>Cancel</button>
         </fieldset>
       </form>}
-      <p role="status">
+      <p role="status" data-evidence-refresh-status>
         {refreshState === 'pending' ? 'Refreshing source list…' :
           locked ? 'Evidence access is no longer available in this view. Refresh to verify every source again, or leave and reopen Evidence.' :
           refreshState === 'unavailable' ? (effective ? 'Couldn’t refresh sources. Showing the previous list, which hasn’t been reverified. Reopen a citation to check its wording.' : 'Couldn’t load the evidence list.') : null}
       </p>
-      {effective?.lastChecked&&<p>Last refreshed: <time dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</p>}
+      {effective?.lastChecked&&<p>Last refreshed: <time data-evidence-last-refreshed dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</p>}
       {!locked && (matched.length ? <ul className="evidence-library__rows">{matched.map(item =>
         <li key={locatorKey(item)}>
           <button type="button" className="quiet" disabled={pinned || Boolean(initialCitation)}
             aria-current={selected && locatorKey(selected) === locatorKey(item) ? 'true' : undefined}
-            onClick={event => openReader(item, event.currentTarget)}>{evidenceCaption(item.title,item.reference)}</button>
+            onClick={event => openReader(item, event.currentTarget)}>{evidenceLibraryCaption(item,rows)}</button>
           <p>{item.source}{item.observedOn && <> · <time dateTime={item.observedOn}>{item.observedOn}</time></>}</p>
           {item.startLine !== undefined && <p>Lines {item.startLine}–{item.endLine}</p>}
           {item.checkedAt&&<p>Source checked: <time dateTime={item.checkedAt}>{item.checkedAt}</time></p>}

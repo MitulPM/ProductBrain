@@ -178,7 +178,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
         }}>
           <h4 ref={reviewTitle} tabIndex={-1}>{review.file}</h4>
           <p>Staged copy · {review.lines} {review.lines === 1 ? 'line' : 'lines'} · Not approved</p>
-          {review.text ? <pre tabIndex={0} aria-label="Original staged wording">{review.text}</pre> : <p>This file is empty.</p>}
+          {review.text ? <pre tabIndex={0} role="region" aria-label="Original staged wording">{review.text}</pre> : <p>This file is empty.</p>}
           {review.canRetain&&<button type="button" aria-disabled={retaining||Boolean(retained)}
             onClick={()=>void retain()}>{retained?'Kept as evidence':retaining?'Keeping source…':'Keep as evidence'}</button>}
           {retained&&<p role="status">Source is in Evidence. Its claims are not approved.</p>}
@@ -196,6 +196,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
           {results.length ? 'Resume staging' : 'Stage reviewed files'}
         </button>}
         {busy && !done && <button className="quiet" onClick={() => { paused.current = true; }}>Pause after this batch</button>}
+        <button className="quiet" disabled={busy} onClick={() => void choose()}>Preview another folder</button>
         <button className="quiet" disabled={busy} onClick={() => void discard()}>Discard uncommitted staging</button>
       </p>
     </>}

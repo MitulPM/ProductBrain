@@ -187,7 +187,9 @@ class OwnerApprovalTests(TestCase):
             selected={**fields,"receipt":approved["receipt"]}
             old=fresh("read_historical_decision",selected)
             self.assertEqual(old,{"state":"historical_decision",**selected,"version":1,
-                **{k:data["metadata"][k] for k in ("conditions","outcome","protections","exclusions","questions")}})
+                **{k:data["metadata"][k] for k in ("conditions","outcome","protections","exclusions","questions")},
+                "citations":[{k:pin[k] for k in ("reference","source_id","start_line","end_line","digest")}
+                             for pin in active["selection"]["basis"]["pins"]]})
             for foreign in ({"case_id":"d"*32},{"product":"d"*32},{"receipt":"d"*32}):
                 self.assertEqual(fresh("read_historical_decision",{**selected,**foreign}),{"state":"unavailable"})
             self.assertEqual(ApprovalOwner(root,workspace_identity="foreign",session="9"*32)(
