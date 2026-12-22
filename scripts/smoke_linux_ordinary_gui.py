@@ -1854,6 +1854,61 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    # A distinct late-stage saved-case scenario does not change the prior
+    # single-case tests. Create a second ordinary saved case through the
+    # authenticated packaged owner, not the fixture or approval store.
+    from uuid import uuid4
+    sibling={"id":uuid4().hex,"name":"Unreviewed editor","condition":"Other paid editor","outcome":"Retain access"}
+    extended_body=deepcopy(latest["body"])
+    extended_body["cases"].append(sibling)
+    with owner(workspace,runtime) as send:
+        extension=send("save_draft",{"revision":latest["revision"],"body":extended_body})
+        if extension.get("state")!="saved":
+            raise Failed("Could not save an ordinary distinct sibling case.")
+        extended=send("read_draft",None)["record"]
+        if extended["body"]!=extended_body or extended["receipt"]!=extension["receipt"]:
+            raise Failed("Saved sibling identity was not exact.")
+        sibling_query={**{k:extended[k] for k in ("product","draft","revision","receipt")},
+                       "case_id":scope["case_id"],"baseline_receipt":second["receipt"]}
+        comparison=send("read_other_saved_cases",sibling_query)
+        if comparison.get("rows")!=[{"case_id":sibling["id"],"name":sibling["name"],"state":"unknown"}]:
+            raise Failed("Unknown sibling was not retained separately.")
+        if send("read_other_saved_cases",{**sibling_query,"baseline_receipt":visible})!={"state":"unavailable"}:
+            raise Failed("Other case comparison accepted a stale selected approval.")
+    extended_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        ui.activate(process,window,keyboard,"Compare other saved cases")
+        ui.wait(process,lambda:text_node("Unreviewed editor",{"heading"}),"Saved sibling was not visible.")
+        require_text("No verified matching approval. Effects unknown.")
+        require_text("1 of 1 other saved cases. Matching wording does not verify unaffected customers or fulfilled protections.")
+        ui.activate(process,window,keyboard,"Hide other saved cases")
+        def sibling_focus():
+            node=ui.button(window,"Compare other saved cases",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,sibling_focus,"Closing sibling comparison lost its keyboard opener.")
+        if text_node("Unreviewed editor",{"heading"}) is not None:
+            raise Failed("Closed sibling comparison retained old content.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:ui.button(window,"Compare with approved baseline",enabled=True),"Product Diff did not return to review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after sibling comparison failed.")
+    with owner(workspace,runtime) as send:
+        if (send("read_draft",None)["record"]!=extended
+                or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
+                or send("read_other_saved_cases",sibling_query)!=comparison):
+            raise Failed("Sibling comparison changed a durable record.")
+    if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
+        raise Failed("Sibling comparison changed a persisted database.")
+    print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)

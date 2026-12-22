@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -31,7 +31,7 @@ from engine.python.evidence_api import action as evidence
 from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.approval_owner import ApprovalOwner
-from engine.python.local_product_diff import read_local_product_diff
+from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
 from engine.python.check_review_owner import CheckReviewOwner
@@ -63,6 +63,8 @@ elif operation in ('prepare_baseline','approve_baseline','recover_baseline_recei
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation=='read_other_saved_cases':
+    result=read_other_saved_cases(root,ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_local_product_diff','preview_diff_source_correction'):
     result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data,
         correction_preview=operation=='preview_diff_source_correction')
@@ -402,6 +404,13 @@ for line in sys.stdin:
     assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
   }
   await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval?'Guest comments without a paid editor seat.':'');
+  if(process.argv.includes('--other-saved-cases')){
+    await button('Add a case').click();
+    await page.getByRole('textbox',{name:'Case name',exact:true}).fill('Unreviewed editor');
+    await page.getByRole('textbox',{name:'When',exact:true}).fill('Paid editor');
+    await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Retain access');
+    await page.getByRole('combobox',{name:'Case',exact:true}).selectOption({label:'Earlier invitations'});
+  }
   await button('Save draft').click();
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
@@ -1610,6 +1619,14 @@ for line in sys.stdin:
     await visible(diff.getByText('Existing paid editors keep access.',{exact:true}));
     await visible(diff.getByText('Whether the proposal preserves these outcomes is unverified.',{exact:true}));
     await visible(diff.getByText('Other customer outcomes have not been classified.',{exact:true}));
+    if(process.argv.includes('--other-saved-cases')){
+      const beforeCases=engine('read_draft',null).record;
+      await button('Compare other saved cases').press('Enter');
+      await visible(diff.getByRole('heading',{name:'Unreviewed editor',exact:true}));
+      await visible(diff.getByText('No verified matching approval. Effects unknown.',{exact:true}));
+      await button('Hide other saved cases').press('Enter');
+      assert.deepEqual(engine('read_draft',null).record,beforeCases);
+    }
     const previewPacket=button('Preview approved implementation packet');
     await previewPacket.press('Enter');
     const packet=page.getByRole('region',{name:'Implementation packet',exact:true});
