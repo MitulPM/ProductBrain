@@ -211,8 +211,8 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
       <h3 ref={passageHeading} tabIndex={-1}>{evidenceCaption(passage.source.caption,passage.source.reference)}</h3>
       {passage.target.startLine!==undefined && <p>Lines {passage.target.startLine}–{passage.target.endLine}</p>}
       <EvidenceCitationDetails key={passage.source.reference} reference={passage.source.reference} />
-      <pre tabIndex={0} role={confirmExact||readOnly?'region':undefined}
-        aria-label={confirmExact||readOnly?'Cited source text':undefined}>{passage.exact}</pre>
+      <pre tabIndex={0} role="region"
+        aria-label="Cited source text">{passage.exact}</pre>
       {onPin && <button className="quiet" type="button" onClick={() => {
         const { source, target } = passage;
         onPin({ reference:source.reference, sourceId:source.source_id,

@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
-  compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, filterEvidence, locatorKey,
+  compareEvidenceWords, emptyEvidenceFilters, evidenceCaption, evidenceLibraryCaption, filterEvidence, locatorKey,
   type EvidenceCaseLink, type EvidenceFilters, type EvidenceLibraryRow, type EvidenceLocator,
 } from './evidence-library-model';
 import './evidence-library.css';
@@ -182,7 +182,7 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
         <li key={locatorKey(item)}>
           <button type="button" className="quiet" disabled={pinned || Boolean(initialCitation)}
             aria-current={selected && locatorKey(selected) === locatorKey(item) ? 'true' : undefined}
-            onClick={event => openReader(item, event.currentTarget)}>{evidenceCaption(item.title,item.reference)}</button>
+            onClick={event => openReader(item, event.currentTarget)}>{evidenceLibraryCaption(item,rows)}</button>
           <p>{item.source}{item.observedOn && <> · <time dateTime={item.observedOn}>{item.observedOn}</time></>}</p>
           {item.startLine !== undefined && <p>Lines {item.startLine}–{item.endLine}</p>}
           <EvidenceCitationDetails key={item.reference} reference={item.reference} />

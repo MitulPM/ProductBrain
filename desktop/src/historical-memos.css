@@ -1,0 +1,4 @@
+.historical-memos {min-inline-size:0;overflow-wrap:anywhere;margin-block:var(--space-3);}
+.historical-memos label {display:block;margin-block:var(--space-2);}
+.historical-memos input:not([hidden]) {display:block;max-inline-size:100%;inline-size:24rem;box-sizing:border-box;}
+.historical-memos__quote {white-space:pre-wrap;overflow-wrap:anywhere;max-block-size:16rem;overflow:auto;}

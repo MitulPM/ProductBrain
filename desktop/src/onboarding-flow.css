@@ -18,3 +18,7 @@
 @media (forced-colors: active) {
   .pb-onboarding h1:focus-visible, .pb-onboarding-note summary:focus-visible { outline-color: Highlight; }
 }
+
+.pb-onboarding .pb-recovery-heading { font-size: 1rem; line-height: 1.5; margin-block: .8rem; }
+.pb-onboarding .pb-recovery-heading:focus-visible { outline: 2px solid var(--iris, currentColor); outline-offset: 4px; }
+@media (forced-colors: active) { .pb-onboarding .pb-recovery-heading:focus-visible { outline-color: Highlight; } }
