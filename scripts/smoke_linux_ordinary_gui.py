@@ -2087,6 +2087,22 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
 PICKER_TITLE = "Choose a folder with product notes"
 
 
+def gtk_discovery_accept_button(ui, dialog):
+    """The exact custom action declared by choose_discovery_folder in Rust."""
+    if dialog is None:
+        return None
+    api=ui.api
+    hits=[]
+    for node in ui.nodes(dialog):
+        if node.getRoleName()!="push button" or ui.label(node)!="Preview folder":
+            continue
+        node.clearCache()
+        if all(ui.has(node,state) for state in (
+                api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_SENSITIVE)):
+            hits.append(node)
+    return hits[0] if len(hits)==1 else None
+
+
 class DiscoveryPicker(ManagedWindow):
     """Separate X11 identity for one known in-process GTK native picker."""
     def __init__(self, process, window_id, root):
@@ -2120,6 +2136,46 @@ class DiscoveryPicker(ManagedWindow):
             return False
         self.check()
         return self.directory_identity()==self.root_identity
+
+    def accept_root(self, read_location, locate_button, bounds):
+        """Explicit native action on the exact button; AT-SPI is observation only.
+
+        GTK uses the previously focused location entry for a dialog action
+        button (gtkfilechooserwidget.c gtk_file_chooser_widget_should_respond).
+        Avoid Tab through the tree view, which can change selection semantics.
+        The actual pointer is used only on this private test display.
+        """
+        self.check()
+        button = locate_button()
+        if button is None or not self.location_matches(read_location()):
+            raise Failed("The exact folder and Preview folder button must be verified before acceptance.")
+        def point():
+            self.check()
+            if locate_button()!=button or not self.location_matches(read_location()):
+                raise Failed("The exact chooser destination or action changed; no click was sent.")
+            x,y,w,h=bounds(button)
+            geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
+            try:
+                gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
+            except (KeyError,ValueError) as error:
+                raise Failed("Native chooser geometry unavailable; no click was sent.") from error
+            if (geometry.get("WINDOW")!=self.id or w<=0 or h<=0 or gw<=0 or gh<=0
+                    or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
+                raise Failed("Preview folder button is outside the verified chooser; no click was sent.")
+            return (x+w//2,y+h//2)
+        px,py=point()
+        self.check()
+        x11("mousemove",str(px),str(py))
+        if point()!=(px,py):
+            raise Failed("Preview folder button moved; no click was sent.")
+        pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
+        if pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+            raise Failed("Native pointer position changed; no click was sent.")
+        self.check()
+        if point()!=(px,py):
+            raise Failed("Exact chooser destination or button moved before native acceptance.")
+        self.check()
+        x11("click","1")
 
     def type_root(self, editable):
         self.check()
@@ -2235,7 +2291,17 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                         raise
                     if not owns_field() or not picker.location_matches(ui.value(field)):
                         raise Failed("Native chooser location changed before acceptance.")
-                    picker.key("Return")
+                    # GTK's native folder dialog can interpret Return in the
+                    # location entry as navigation or completion. Act on the
+                    # explicit custom accept button while the exact location
+                    # entry still owns focus; no guessed coordinate or key.
+                    def accept_button():
+                        picker.check()
+                        return gtk_discovery_accept_button(ui,native_dialog())
+                    ui.wait(process,accept_button,"No exact visible Preview folder button",unsupported=True)
+                    picker.accept_root(lambda:ui.value(field) if owns_field() else None,
+                                       accept_button,
+                                       lambda button: tuple(button.queryComponent().getExtents(api.DESKTOP_COORDS)))
                 def returned():
                     try:
                         return True if native_dialog() is None and x11("getactivewindow")==keyboard.id else None
