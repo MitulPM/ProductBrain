@@ -155,13 +155,13 @@ if [[ "$mode" == ordinary && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   gui_timeout=$((gui_timeout + 108))
 fi
 [[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 100))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 160))
 if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   gui_timeout=$((gui_timeout + 150))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 515))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 630))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -221,6 +221,7 @@ chmod 700 "$work/run"
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_INVESTOR_PREVIEW_BOUNDARY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
@@ -243,6 +244,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_SOURCE_REENTRY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
@@ -408,7 +410,8 @@ if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then
   echo 'Native GUI lanes: sequential (not an eligible develop workflow).'
 elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/develop ) &&
         ! ( "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop &&
-            "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ) ]]; then
+            ( "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ||
+              "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ) ) ]]; then
   echo 'Native GUI lanes: sequential (unexpected event or ref).'
 elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
         "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||
