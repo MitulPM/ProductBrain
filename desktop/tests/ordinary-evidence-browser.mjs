@@ -1473,6 +1473,24 @@ try{
     await visible(inquiry.getByText('The cause is unknown. A replacement result won’t change this original record.',{exact:true}));
     assert.equal(await inquiry.getByRole('heading',{name:'Guest comment',exact:true}).count(),0,'matching comment did not become a failure');
     assert.equal(await inquiry.getByRole('button',{name:/send|approve|retry/i}).count(),0);
+    const repairStart=actions.length;
+    const repair=inquiry.getByRole('button',{name:'Preview repair brief for Paid seats',exact:true});
+    await repair.press('Enter');
+    const repairBrief=inquiry.getByRole('region',{name:'Local repair brief for Paid seats',exact:true});
+    await visible(repairBrief);
+    await visible(repairBrief.getByText('Local repair brief · not sent',{exact:true}));
+    await visible(repairBrief.getByText('Guest comment · Expected Persisted · Matched',{exact:true}));
+    const failed=measuredMismatch.checks.find(check=>check.id==='billing');
+    for(const item of failed.observations){
+      const rows=await repairBrief.locator('dd').allTextContents();
+      assert.ok(rows.some(row=>row.includes(item.source)&&row.includes(new Date(item.observed_at).toISOString())),'exact source and observation time remain together');
+    }
+    for(const id of [measuredMismatch.run,measuredMismatch.receipt,measuredMismatch.artifact_digest])
+      await visible(repairBrief.locator('code').filter({hasText:id}));
+    assert.deepEqual(actions.slice(repairStart).map(row=>row.operation),['read_build_verification_history'],'local preview revalidates exact original, no write or send');
+    await inquiry.getByRole('button',{name:'Hide repair brief for Paid seats',exact:true}).press('Enter');
+    assert.equal(await repairBrief.count(),0);
+
     if(process.argv.includes('--mismatch-escape-focus')){
       const selector=inquiry.getByRole('combobox',{name:'Compare another recorded build'});
       const chosen=await selector.locator('option').evaluateAll(rows=>rows.find(row=>row.value.startsWith('billing:'))?.value);
@@ -1504,8 +1522,14 @@ try{
     assert.equal(await inquiry.getByText('Expected 10 · Observed 11',{exact:true}).count(),0);
     await button('Back to observed builds').press('Enter');
     await visible(page.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
-
-
+    await opener.press('Enter');
+    await visible(inquiry.getByText('Expected 10 · Observed 11',{exact:true}));
+    overrideNextBuildHistory=answer=>({...answer,runs:answer.runs.filter(run=>run.all_pass)});
+    await repair.press('Enter');
+    await visible(inquiry.getByText('The exact result is no longer available for these checks. Reopen build results.',{exact:true}));
+    assert.equal(await repairBrief.count(),0,'missing original receipt prevents local repair brief');
+    await button('Back to observed builds').press('Enter');
+    await visible(page.getByText('Matched · Expected 10 · Observed 10',{exact:true}));
 
     console.log('Ordinary typed checks: explicit boolean and seat count, no record before approval, exact durable receipt; no fabricated proof, 11-seat mismatch and 10-seat match both visible after reopening.');
 

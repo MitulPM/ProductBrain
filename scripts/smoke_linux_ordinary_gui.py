@@ -1269,6 +1269,24 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     "Mismatch investigation did not open.")
             require_text("Expected 10 · Observed 11")
             require_text("The cause is unknown. A replacement result won’t change this original record.")
+            ui.activate(process,window,keyboard,"Preview repair brief for Paid seats")
+            brief=ui.wait(process,lambda:text_node("Local repair brief · not sent",{"heading"}),
+                    "Exact local repair brief did not open.")
+            block=brief.parent
+            original_mismatch=by_seats[11]
+            check=next(row for row in original_mismatch["checks"] if row["id"]=="billing")
+            for observation in check["observations"]:
+                utc=datetime.fromtimestamp(observation["observed_at"]/1000,timezone.utc)
+                stamp=utc.isoformat(timespec="milliseconds").replace("+00:00","Z")
+                statement=f"11 · {stamp} · Source {observation['source']}"
+                ui.wait(process,lambda:row_label(statement),"Repair brief did not preserve exact prior proof.")
+            ui.wait(process,lambda:row_label("Guest comment · Expected Persisted · Matched"),
+                    "Repair brief lost the other reviewed invariant.")
+            for exact in (original_mismatch["receipt"],check_receipt):
+                ui.wait(process,lambda:row_label(exact),"Repair brief did not expose the exact original receipt.")
+            require_text("Confirm both invariants independently on an explicitly reviewed new build. No replacement, investigation resolution or build chronology is established here.")
+            ui.activate(process,window,keyboard,"Hide repair brief for Paid seats")
+            print("PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS",flush=True)
             compare_button="Compare selected build"
             if ui.button(window,compare_button,enabled=True) is not None:
                 raise Failed("Mismatch comparison selected another build without an explicit choice.")
