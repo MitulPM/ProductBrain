@@ -416,7 +416,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
     <button onClick={() => void save()} disabled={saving || preparing || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
-    {recovery && <label>Portable copy<textarea readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
+    {recovery && <label>Portable copy<textarea aria-label="Portable copy" readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
     </>}
     <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(undefined); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
