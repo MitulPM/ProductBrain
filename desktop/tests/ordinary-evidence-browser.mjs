@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
-const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -36,6 +36,7 @@ from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
+from engine.python.local_pasted_proposal import owner_proposal_action
 from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.build_report_owner import read_build_reports
 from engine.python.overview_api import action as overview
@@ -69,6 +70,8 @@ elif operation in ('prepare_baseline','approve_baseline','recover_baseline_recei
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation == 'review_pasted_proposal':
+    result = owner_proposal_action(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
 elif operation=='read_other_saved_cases':
     result=read_other_saved_cases(root,ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_local_product_diff','preview_diff_source_correction'):
@@ -342,6 +345,28 @@ for line in sys.stdin:
     await button('Open a citation or attach a file').click();
     await visible(page.getByRole('heading',{name:'Read the original evidence'}));
   }
+  async function explicitField(locator,expectedName) {
+    await locator.waitFor({state:"visible"});
+    assert.equal(await locator.count(),1,'exact accessible field is unique');
+    const association=await locator.evaluate(el=>{
+      const labels=[...document.querySelectorAll('label')].filter(label=>label.htmlFor===el.id);
+      const labelledBy=el.getAttribute('aria-labelledby');
+      return {id:el.id,unique:[...document.querySelectorAll('[id]')].filter(node=>node.id===el.id).length===1,
+        detached:labels.length===1&&!labels[0].contains(el),
+        name:labelledBy?document.getElementById(labelledBy)?.textContent?.trim():el.getAttribute('aria-label')};
+    });
+    assert.ok(association.id&&association.unique&&association.detached,'explicit unique detached label required');
+    assert.equal(association.name,expectedName);
+    return association.id;
+  }
+  async function editNamed(locator,name,value) {
+    const before=await explicitField(locator,name);
+    await locator.fill(value);
+    assert.equal(await explicitField(locator,name),before,'native field identifier must stay stable on edit');
+    assert.equal(await locator.inputValue(),value);
+    assert.equal(await locator.evaluate(el=>el===document.activeElement),true);
+  }
+
   async function attach(bytes,prior) {
     const count=actions.filter(row=>row.operation==='add_evidence').length;
     const attachPanel=page.getByText('Attach a text or Markdown source',{exact:true});
@@ -352,7 +377,12 @@ for line in sys.stdin:
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),chooseFile.press('Enter')]);
     await chooser.setFiles({name:'Invitations.md',mimeType:'text/markdown',buffer:bytes});
     await visible(page.getByText('Invitations.md',{exact:true}).and(page.getByRole('status')));
-    await page.getByLabel('Previous citation, only if this is a revision').fill(prior??'');
+    const priorName='Previous citation, only if this is a revision';
+    const priorInput=page.getByRole('textbox',{name:priorName,exact:true});
+    await editNamed(priorInput,priorName,prior??'');
+    await attachPanel.click();await attachPanel.click();
+    await visible(priorInput);await explicitField(priorInput,priorName);
+    assert.equal(await priorInput.inputValue(),prior??'');
     await button('Attach selected file').click();
     await visible(page.getByText(prior
       ? 'The new revision was attached. The old citation still points to its original bytes.'
@@ -1297,11 +1327,15 @@ for line in sys.stdin:
       assert.equal(await seats.count(),0);
       assert.equal(await independent.count(),0);
       assert.equal(actions.length,checklistStart,'opening a check must not query or write');
+      await explicitField(preset,'Verification check');
       await preset.selectOption('paid-seat-equality');
       assert.equal(await seats.inputValue(),'');
       assert.equal(await independent.isChecked(),false);
-      await seats.fill('10');
+      await editNamed(seats,'Expected paid seats','1');
+      await editNamed(seats,'Expected paid seats','10');
+      await explicitField(independent,'Require an independent billing-seat record');
       await independent.check();
+      await explicitField(independent,'Require an independent billing-seat record');
       assert.equal(actions.length,checklistStart,'choosing the expected value does not run the check');
       await button('Prepare checklist').click();
       const result=page.getByRole('region',{name:'Draft check · not approved or run',exact:true});
@@ -1677,13 +1711,26 @@ for line in sys.stdin:
     const form=page.locator('.baseline-owner-review');
     const protections=form.getByRole('group',{name:'What must stay true',exact:true});
     await protections.getByRole('combobox').selectOption('recorded');
-    await protections.getByRole('textbox').fill('Existing paid editors keep access.');
-    await form.getByRole('group',{name:'Who or what is excluded',exact:true}).getByRole('combobox').selectOption('none');
-    await form.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('combobox').selectOption('unknown');
-    await form.getByLabel('Applies from (UTC)',{exact:true}).fill('2026-12-20T00:00:20');
+    await editNamed(protections.getByRole('textbox',{name:'What must stay true',exact:true}),'What must stay true','Existing paid editors keep access.');
+    for(const [name,decision] of [['Who or what is excluded','none'],['Unresolved questions','unknown']]){
+      const group=form.getByRole('group',{name,exact:true});
+      await group.getByRole('combobox').selectOption('recorded');
+      await editNamed(group.getByRole('textbox',{name,exact:true}),name,'Temporary written boundary');
+      await group.getByRole('combobox').selectOption(decision);
+      assert.equal(await group.getByRole('textbox',{name,exact:true}).count(),0);
+    }
+    await editNamed(form.getByRole('textbox',{name:'Applies from (UTC)',exact:true}),'Applies from (UTC)','2026-12-20T00:00:20');
+    await form.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('date');
+    await editNamed(form.getByRole('textbox',{name:'Stops applying from (UTC)',exact:true}),'Stops applying from (UTC)','2027-12-21T00:00:20');
     await form.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('open');
     await form.getByRole('button',{name:'Review approval',exact:true}).click();
     const approve=button('Approve this baseline');
+    await visible(approve);
+    await form.getByRole('button',{name:'Back to edit',exact:true}).click();
+    const protection=protections.getByRole('textbox',{name:'What must stay true',exact:true});
+    assert.equal(await protection.inputValue(),'Existing paid editors keep access.');
+    await explicitField(protection,'What must stay true');
+    await form.getByRole('button',{name:'Review approval',exact:true}).click();
     await visible(approve);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,0);
     await assert.rejects(readFile(join(workspace,'local-approvals-v1.sqlite3')),{code:'ENOENT'});
@@ -1861,8 +1908,16 @@ for line in sys.stdin:
     await button('Review build expectations').click();
     const checks=page.getByRole('region',{name:'Build expectations',exact:true});
     await visible(checks.getByText('Baseline 1. Expectations do not verify a build.',{exact:true}));
-    await checks.getByRole('combobox',{name:'Guest comment outcome',exact:true}).selectOption('true');
-    await checks.getByRole('textbox',{name:'Expected paid seats',exact:true}).fill('10');
+    const commentOutcome=checks.getByRole('combobox',{name:'Guest comment outcome',exact:true});
+    const paidSeats=checks.getByRole('textbox',{name:'Expected paid seats',exact:true});
+    await explicitField(commentOutcome,'Guest comment outcome');
+    await commentOutcome.selectOption('true');
+    await editNamed(paidSeats,'Expected paid seats','10');
+    await button('Review build checks').click();
+    await visible(checks.getByRole('heading',{name:'Review these two checks',exact:true}));
+    await checks.getByRole('button',{name:'Back to edit',exact:true}).click();
+    assert.equal(await paidSeats.inputValue(),'10');
+    await explicitField(paidSeats,'Expected paid seats');
     await button('Review build checks').click();
     await visible(checks.getByRole('heading',{name:'Review these two checks',exact:true}));
     await assert.rejects(readFile(join(workspace,'reviewed-checks-v1.sqlite3')),{code:'ENOENT'});
@@ -2003,6 +2058,23 @@ for line in sys.stdin:
     await button('Close build expectations').click();
     await button('Compare with approved baseline').click();
     await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
+    await button('Preview approved implementation packet').press('Enter');
+    await visible(page.getByRole('region',{name:'Implementation packet',exact:true}));
+    // Ordinary implementation packet opens the real saved review (no fixture
+    // response or stage/adopt). Type and close twice; verify explicit labels
+    // before and after editing without writing proposal or changing approval.
+    await button('Review pasted wording').press('Enter');
+    const proposed=page.getByRole('textbox',{name:'Proposed outcome',exact:true});
+    await editNamed(proposed,'Proposed outcome','Uncommitted possible outcome');
+    await button('Back to implementation packet').press('Enter');
+    await button('Review pasted wording').press('Enter');
+    await explicitField(proposed,'Proposed outcome');
+    assert.equal(await proposed.inputValue(),'');
+    await editNamed(proposed,'Proposed outcome','Second uncommitted possible outcome');
+    await button('Back to implementation packet').press('Enter');
+    assert.equal(actions.filter(row=>row.operation==='stage_pasted_proposal').length,0);
+    await assert.rejects(readFile(join(workspace,'owner-pasted-proposals-v1.sqlite3')),{code:'ENOENT'});
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await button('Return to draft').click();
     await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Guests can comment and react without a paid editor seat.');

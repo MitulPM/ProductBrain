@@ -216,6 +216,9 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
+            if [[ "$7" == 1 ]]; then
+              grep -qx PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS "$1/ordinary-baseline.log"
+            fi
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"

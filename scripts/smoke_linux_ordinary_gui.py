@@ -256,6 +256,63 @@ class Desktop:
                   f"dirty={dirty}.", flush=True)
             raise
 
+    OWNER_FIELD_NAMES = frozenset({
+        "What must stay true", "Who or what is excluded", "Unresolved questions",
+        "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
+    })
+
+    def owner_named_field(self, window, label):
+        if label not in self.OWNER_FIELD_NAMES:
+            raise Failed("Strict owner-field witness only permits its fixed control names.")
+        document = self.document(window)
+        matches = []
+        if document is not None:
+            for node in self.nodes(document):
+                if node.getRoleName() not in {"entry", "text"}:
+                    continue
+                node.clearCache()
+                if (self.label(node) == label
+                        and all(self.has(node, state) for state in (
+                            self.api.STATE_VISIBLE, self.api.STATE_FOCUSABLE,
+                            self.api.STATE_SENSITIVE, self.api.STATE_EDITABLE))):
+                    matches.append(node)
+        return matches[0] if len(matches) == 1 else None
+
+    def owner_field_edit(self, process, window, keyboard, label, content, *, expected="", authorized_values):
+        """Exact named live control before/after clear and re-entry; no role fallback."""
+        if authorized_values.get(label) != content:
+            raise Failed("Strict owner-field witness may only enter authorized fixed values.")
+        locate = lambda: self.owner_named_field(window, label)
+        field = self.tab_to(process, window, keyboard, locate, label, required=True)
+        role = field.getRoleName()
+
+        def exact(value):
+            named = locate()
+            current = self.focused_same_field(window, field, role)
+            if named is not None and named == field and current == field and self.value(current) == value:
+                return True
+            return None
+
+        def verify(value, stage):
+            self.wait(process, lambda: exact(value),
+                      f"Strict native owner field lost its exact name, focus or value: {label} ({stage})",
+                      seconds=5)
+
+        verify(expected, "before edit")
+        if expected:
+            keyboard.key("ctrl+a")
+            verify(expected, "selected for clear")
+            keyboard.key("BackSpace")
+            verify("", "cleared")
+        keyboard.type(label, content, authorized_values=authorized_values)
+        verify(content, "typed")
+        keyboard.key("ctrl+a")
+        verify(content, "selected for repeat")
+        keyboard.key("BackSpace")
+        verify("", "cleared for repeat")
+        keyboard.type(label, content, authorized_values=authorized_values)
+        verify(content, "re-entered")
+
     def has_status(self, window, expected):
         document = self.document(window)
         if document is None:
@@ -942,11 +999,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The local artifact preview unexpectedly changed the saved draft or evidence bytes.")
         print("PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
-        for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
-            select_item("What is recorded: "+label,steps)
-        protection="Paid editors keep existing access."
-        ui.fill(process,window,keyboard,"What must stay true",protection,
-                authorized_values={"What must stay true":protection})
+        owner_fields={"What must stay true":"Paid editors keep existing access.",
+                      "Who or what is excluded":"Disposable exclusion review.",
+                      "Unresolved questions":"Disposable question review."}
+        protection=owner_fields["What must stay true"]
+        for label,content in owner_fields.items():
+            select_item("What is recorded: "+label,1)
+            ui.owner_field_edit(process,window,keyboard,label,content,authorized_values=owner_fields)
         # Enter the fixed UTC fixture in the ordinary accessible text field.
         date="2020-01-02T03:04:05"
         ui.fill(process,window,keyboard,"Applies from (UTC)",date,
@@ -955,6 +1014,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Review approval")
         ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
                 "Valid baseline never offered deliberate approval")
+        ui.activate(process,window,keyboard,"Back to edit")
+        for label,content in owner_fields.items():
+            ui.owner_field_edit(process,window,keyboard,label,content,expected=content,authorized_values=owner_fields)
+        # Preserve the original accepted receipt's none/unknown boundaries.
+        select_item("What is recorded: Who or what is excluded",1)
+        select_item("What is recorded: Unresolved questions",2)
+        ui.activate(process,window,keyboard,"Review approval")
+        ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
+                "Original baseline boundaries did not return")
         if success() is not None or approval_db.exists():
             raise Failed("Approval success or storage observed before deliberate activation.")
         ui.activate(process,window,keyboard,"Approve this baseline")
@@ -1153,7 +1221,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Preview approved implementation packet")
         ui.activate(process,window,keyboard,"Review pasted wording")
         ui.wait(process,lambda:text_node("Review pasted wording",{"heading"}),"Pasted wording review did not open")
-        ui.fill(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
+        ui.owner_field_edit(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
+        ui.activate(process,window,keyboard,"Back to implementation packet")
+        ui.activate(process,window,keyboard,"Review pasted wording")
+        ui.owner_field_edit(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
         ui.activate(process,window,keyboard,"Stage wording for review")
         ui.wait(process,lambda:text_node("Review proposed outcome",{"heading"}),"Pasted wording did not reach review")
         for value in ("Pasted wording · Not approved","Approved baseline 1",pasted,row["outcome"],protection):
@@ -1197,11 +1268,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.tab_to(process,window,keyboard,comment_control,"Guest comment outcome",required=True)
             keyboard.key("Down")
             keyboard.key("Tab")
-            ui.fill(process,window,keyboard,"Expected paid seats","10",
+            ui.owner_field_edit(process,window,keyboard,"Expected paid seats","10",
                     authorized_values={"Expected paid seats":"10"})
             ui.activate(process,window,keyboard,"Review build checks")
             ui.wait(process,lambda:ui.button(window,"Approve these checks",enabled=True),
                     "Typed checks were not available for deliberate approval.")
+            ui.activate(process,window,keyboard,"Back to edit")
+            ui.owner_field_edit(process,window,keyboard,"Expected paid seats","10",expected="10",
+                    authorized_values={"Expected paid seats":"10"})
+            ui.activate(process,window,keyboard,"Review build checks")
+            ui.wait(process,lambda:ui.button(window,"Approve these checks",enabled=True),
+                    "Reopened typed checks were not available for deliberate approval.")
             if (workspace/"reviewed-checks-v1.sqlite3").exists() or text_node("Checks approved",{"heading"}):
                 raise Failed("The typed checks were recorded before deliberate approval.")
             ui.activate(process,window,keyboard,"Approve these checks")
@@ -2660,8 +2737,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         def set_review_policy(question):
             for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",1)):
                 select_item("What is recorded: "+label,steps)
-            ui.fill(process,window,keyboard,"What must stay true",safeguard,authorized_values={"What must stay true":safeguard})
-            ui.fill(process,window,keyboard,"Unresolved questions",question,authorized_values={"Unresolved questions":question})
+            ui.owner_field_edit(process,window,keyboard,"What must stay true",safeguard,authorized_values={"What must stay true":safeguard})
+            ui.owner_field_edit(process,window,keyboard,"Unresolved questions",question,authorized_values={"Unresolved questions":question})
             ui.fill(process,window,keyboard,"Applies from (UTC)",date,authorized_values={"Applies from (UTC)":date})
             select_item("Stops applying",2)
             ui.activate(process,window,keyboard,"Review approval")
@@ -2982,7 +3059,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 select_file(path,body)
                 if i:
                     label="Previous citation, only if this is a revision"
-                    ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+                    ui.owner_field_edit(process,window,keyboard,label,references[0],authorized_values={label:references[0]})
                 ui.activate(process,window,keyboard,"Attach selected file")
                 expected_status=("The new revision was attached. The old citation still points to its original bytes."
                                  if i else "Source attached with its own exact citation.")
@@ -4008,6 +4085,8 @@ def main():
                              args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
         if args.native_first_attachment:
             qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            if args.build_results:
+                print("PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS",flush=True)
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

@@ -104,11 +104,15 @@ export function ReviewBuildExpectations({scope,onClose}:{scope:Scope;onClose:()=
           <form onSubmit={event=>{event.preventDefault();void prepare();}}>
             <fieldset disabled={pending}>
               <legend>What the build should do</legend>
-              <label>Guest comment outcome<select aria-label="Guest comment outcome" value={comment} onChange={event=>setComment(event.target.value)}>
+              <div className="draft-field">
+              <label id={id+'-comment-label'} htmlFor={id+'-comment'}>Guest comment outcome</label>
+              <select id={id+'-comment'} aria-labelledby={id+'-comment-label'} value={comment} onChange={event=>setComment(event.target.value)}>
                 <option value="">Choose the expected result</option><option value="true">Comment persists</option>
                 <option value="false">Comment does not persist</option>
-              </select></label>
-              <label>Expected paid seats<input inputMode="numeric" maxLength={6} value={seats} onChange={event=>setSeats(event.target.value)}/></label>
+              </select></div>
+              <div className="draft-field">
+                <label id={id+'-seats-label'} htmlFor={id+'-seats'}>Expected paid seats</label>
+                <input id={id+'-seats'} aria-labelledby={id+'-seats-label'} inputMode="numeric" maxLength={6} value={seats} onChange={event=>setSeats(event.target.value)}/></div>
               <button type="submit">Review build checks</button>
             </fieldset>
           </form>}
