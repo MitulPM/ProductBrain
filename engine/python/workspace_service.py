@@ -31,7 +31,7 @@ if __package__:
     from .legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
-    from .local_product_diff import read_local_product_diff
+    from .local_product_diff import read_local_product_diff, read_other_saved_cases
     from .local_attention import read_local_attention
     from .local_correction_deferral import action as correction_deferral
     from .local_implementation_packet import preview_implementation_packet
@@ -69,7 +69,7 @@ else:
     from legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
-    from local_product_diff import read_local_product_diff
+    from local_product_diff import read_local_product_diff, read_other_saved_cases
     from local_attention import read_local_attention
     from local_correction_deferral import action as correction_deferral
     from local_implementation_packet import preview_implementation_packet
@@ -242,6 +242,8 @@ def run(stream=None, report=None):
                 def desktop_action(name, payload):
                     if name in legacy_operations:
                         return legacy_archive(name, payload)
+                    if name == "read_other_saved_cases":
+                        return read_other_saved_cases(workspace_root, approvals, payload)
                     if name in {"read_local_product_diff", "preview_diff_source_correction"}:
                         return read_local_product_diff(workspace_root, approvals, payload,
                             correction_preview=name == "preview_diff_source_correction")

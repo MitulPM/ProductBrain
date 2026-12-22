@@ -113,6 +113,50 @@ function HistoricalDecision({product,caseId,row,previous}:{product:string;caseId
   </div>;
 }
 
+type Cutoffs={recorded_at:string;effective_at:string};
+type AsOfReply=Reply&{cutoffs:Cutoffs;historical_applicability:'unknown'|'not_applicable'|'recorded_interval'};
+function exactUTC(text:string){
+  const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(text);
+  return match&&Number.isFinite(Date.parse(text))?match[1]+'.'+(match[2]??'').padEnd(6,'0')+'Z':null;
+}
+function HistoricalCutoffs({product,caseId,onClose}:{product:string;caseId:string;onClose:()=>void}){
+  const [recorded,setRecorded]=useState(''),[effective,setEffective]=useState('');
+  const [result,setResult]=useState<AsOfReply|'pending'|'unavailable'|null>(null);
+  const token=useRef(0),id=useId(),heading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{heading.current?.focus();return ()=>{token.current++;};},[]);
+  function clear(){token.current++;setResult(null);}
+  async function run(){
+    const recorded_at=exactUTC(recorded),effective_at=exactUTC(effective);
+    const own=++token.current;
+    if(!recorded_at||!effective_at){setResult('unavailable');return;}
+    setResult('pending');
+    try{
+      const reply=await invoke<AsOfReply>('edit_draft',{operation:'read_baseline_history',
+        value:{product,case_id:caseId,recorded_at,effective_at}});
+      if(own!==token.current)return;
+      setResult(reply?.state==='approval_history'&&reply.product===product&&reply.case_id===caseId&&
+        reply.cutoffs?.recorded_at===recorded_at&&reply.cutoffs?.effective_at===effective_at&&
+        Array.isArray(reply.versions)&&reply.versions.length===1&&reply.versions.every(valid)&&
+        ['unknown','not_applicable','recorded_interval'].includes(reply.historical_applicability)?reply:'unavailable');
+    }catch{if(own===token.current)setResult('unavailable');}
+  }
+  return <section aria-labelledby={id} className="baseline-history__cutoffs">
+    <h5 id={id} ref={heading} tabIndex={-1}>Historical cutoffs</h5>
+    <p>Enter both exact UTC timestamps (YYYY-MM-DDTHH:mm:ssZ). The recorded cutoff excludes later decisions; the effective cutoff considers when a decision was meant to apply.</p>
+    <label htmlFor={id+"-recorded"}>Recorded cutoff (UTC)</label><input id={id+"-recorded"} aria-label="Recorded cutoff (UTC)" type="text" value={recorded} onChange={e=>{setRecorded(e.target.value);clear();}}/>
+    <label htmlFor={id+"-effective"}>Effective cutoff (UTC)</label><input id={id+"-effective"} aria-label="Effective cutoff (UTC)" type="text" value={effective} onChange={e=>{setEffective(e.target.value);clear();}}/>
+    <button className="quiet" type="button" disabled={!exactUTC(recorded)||!exactUTC(effective)} onClick={()=>void run()}>Read historical cutoff</button>
+    {result==='pending'?<p role="status">Reading exact historical interval…</p>:result==='unavailable'?
+      <p role="status">No matching recorded approval is available for these cutoffs.</p>:result&&<>
+      <p role="status">{result.historical_applicability==='recorded_interval'?'Recorded interval includes the effective cutoff.':
+        result.historical_applicability==='unknown'?'Applicability at this cutoff is unknown.':'The recorded interval had ended at this cutoff.'}</p>
+      <p>Recorded baseline {result.versions[0].version}</p><p><code>{result.versions[0].receipt}</code></p>
+      <HistoricalDecision key={result.versions[0].receipt} product={product} caseId={caseId} row={result.versions[0]}/>
+    </>}
+    <button className="quiet" type="button" onClick={onClose}>Return to approval history</button>
+  </section>;
+}
+
 export function BaselineHistory(props:{product:string;caseId:string;onClose:()=>void}){
   return <ScopedHistory key={JSON.stringify([props.product,props.caseId])} {...props}/>;
 }
@@ -122,6 +166,8 @@ function ScopedHistory({product,caseId,onClose}:{product:string;caseId:string;on
   const [state,setState]=useState<Reply|'pending'|'unavailable'>('pending');
   const [revealed,setRevealed]=useState<string>();
   const [decision,setDecision]=useState<string>();
+  const [cutoffs,setCutoffs]=useState(false),cutoffOpener=useRef<HTMLButtonElement>(null),restoreCutoff=useRef(false);
+  useEffect(()=>{if(!cutoffs&&restoreCutoff.current){restoreCutoff.current=false;cutoffOpener.current?.focus();}},[cutoffs]);
   useEffect(()=>{
     let active=true;
     invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'read_baseline_history',value:{product,case_id:caseId}})
@@ -142,6 +188,8 @@ function ScopedHistory({product,caseId,onClose}:{product:string;caseId:string;on
     {state==='pending'?<p role="status">Reading approval history…</p>:state==='unavailable'?
       <p role="status">No approval history is available for this case.</p>:<>
       <p>Past approvals are kept here even if their evidence changes. This list does not establish what applies now.</p>
+      {cutoffs?<HistoricalCutoffs product={product} caseId={caseId} onClose={()=>{restoreCutoff.current=true;setCutoffs(false);}}/>:<>
+      <button className="quiet" type="button" ref={cutoffOpener} onClick={()=>setCutoffs(true)}>Select historical cutoffs</button>
       <ol>{state.versions.map((row,index)=>{
         const candidate=state.versions[index+1];
         const previous=candidate?.version===row.version-1&&candidate.receipt!==row.receipt?candidate:undefined;
@@ -163,6 +211,7 @@ function ScopedHistory({product,caseId,onClose}:{product:string;caseId:string;on
         </li>;
       })}</ol>
       {state.more&&<p>Only the 20 most recent approvals are shown.</p>}
+      </>}
     </>}
     <button className="quiet" type="button" onClick={onClose}>Close approval history</button>
   </section>;
