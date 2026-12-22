@@ -289,7 +289,7 @@ def launched(binary, cwd):
                 process.wait(timeout=2)
 
 
-def enter(ui, process):
+def enter(ui, process, *, sample_paths=None):
     window = ui.wait(process, lambda: ui.window(process),
                      "Installed window is not exposed to AT-SPI", unsupported=True)
     ui.wait(process, lambda: ui.document(window),
@@ -297,7 +297,29 @@ def enter(ui, process):
     ui.wait(process, lambda: ui.button(window, "Open my product", prefix=True),
             "WebKit has no accessible Open my product button", unsupported=True)
     keyboard = ManagedWindow(process)
-    ui.activate(process, window, keyboard, "Open my product", prefix=True)
+    if sample_paths is None:
+        ui.activate(process, window, keyboard, "Open my product", prefix=True)
+    else:
+        def activate_required(label):
+            ui.tab_to(process, window, keyboard,
+                      lambda: ui.button(window, label, enabled=True), label, required=True)
+            keyboard.key("Return")
+
+        activate_required("Explore a fictional example")
+
+        def focused_sample():
+            document = ui.document(window)
+            heading = ui.find(document, "Would free comments change billing?", {"heading"}) if document else None
+            if heading is not None:
+                heading.clearCache()
+                if ui.has(heading, ui.api.STATE_FOCUSED):
+                    return heading
+            return None
+
+        ui.wait(process, focused_sample, "Fictional example did not expose its focused heading")
+        if any(path.exists() or path.is_symlink() for path in sample_paths):
+            raise Failed("Fictional example created a local workspace or owner session before exit.")
+        activate_required("Leave example and open my product")
     ui.activate(process, window, keyboard, "Open decision draft")
     ui.wait(process, lambda: ui.button(window, "Save draft"),
             "Normal workspace launch did not expose the draft editor")
@@ -306,9 +328,28 @@ def enter(ui, process):
 
 def qualify(api, bus_error, binary, cwd):
     ui = Desktop(api, bus_error)
+    profile = Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve(strict=True)
+    if profile != cwd.resolve() / "data" or runtime != cwd.resolve() / "run":
+        raise Failed("First-launch qualification requires an isolated disposable profile.")
+    workspace = profile / "org.productbrain.desktop" / "workspace-v1"
+    sample_paths = (workspace, runtime / "productbrain")
+    marker = profile / ".productbrain-draft-smoke"
+    if any(path.exists() or path.is_symlink() for path in (*sample_paths, marker)):
+        raise Failed("First-launch qualification requires a fresh unmarked workspace.")
     with launched(binary, cwd) as first:
-        window, keyboard = enter(ui, first)
+        window, keyboard = enter(ui, first, sample_paths=sample_paths)
         print("Installed ProductBrain GTK window and normal WebKit controls exposed.", flush=True)
+        if not workspace.is_dir() or workspace.is_symlink():
+            raise Failed("Leaving the sample did not create the ordinary local workspace.")
+        for label in FIELDS:
+            field = ui.wait(first, lambda: ui.field(window, label),
+                            f"Fresh editor field missing after leaving sample: {label}")
+            if ui.value(field).strip():
+                raise Failed(f"Sample content leaked into the fresh editor: {label}")
+        if ui.button(window, "Review saved case", enabled=True) is not None:
+            raise Failed("Fresh workspace already exposed a committed case after leaving the sample.")
+        print("PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS", flush=True)
         for label, value in FIELDS.items():
             ui.fill(first, window, keyboard, label, value)
         ui.wait(first, lambda: ui.has_status(window, "Unsaved changes"),
@@ -1397,6 +1438,24 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_local_product_diff",diff_scope)!={
                 "state":"baseline_needs_review",**scope,"draft_revision":latest["revision"]}:
             raise Failed("The cold owner did not report the exact baseline review state for Product Diff.")
+        from engine.python.workspace_ipc import LocalPeerError
+        try:
+            send("preview_diff_source_correction",diff_scope,authenticated=False)
+        except (LocalPeerError,ConnectionError):
+            pass
+        else:
+            raise Failed("Unauthenticated owner IPC returned a correction preview response.")
+        expected_correction={
+            "state":"baseline_needs_review",**scope,"draft_revision":latest["revision"],
+            "source_correction":{"previous_receipt":active["receipt"],"draft":latest["draft"],
+                "draft_receipt":latest["receipt"],
+                "original":{"reference":reference,"start_line":None,"end_line":None,"text":raw.decode("utf-8")},
+                "replacement":{"reference":addition["reference"],"text":corrected.decode("utf-8")}}}
+        if send("preview_diff_source_correction",diff_scope)!=expected_correction:
+            raise Failed("The owner preview did not contain the exact approved citation and linked correction.")
+        for key in ("case_id","receipt"):
+            if send("preview_diff_source_correction",{**diff_scope,key:"0"*32})!={"state":"unavailable"}:
+                raise Failed(f"The owner exposed a correction for the wrong {key}.")
         if send("read_overview",overview_query).get("decision")!={"state":"needs_review"}:
             raise Failed("The cold Product overview showed stale approved wording after correction.")
         attention=send("read_attention",None)
@@ -1418,6 +1477,32 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:ui.has_status(window,status),"Installed Product Diff omitted the review-needed status.")
         if ui.button(window,"Preview approved implementation packet") is not None:
             raise Failed("A corrected source left an obsolete packet accessible.")
+        question="Does this source correction change the decision?"
+        def correction_disclosure():
+            return next((node for node in ui.nodes(doc()) if ui.label(node)==question
+                        and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if doc() else None
+        ui.tab_to(process,window,keyboard,correction_disclosure,question,required=True)
+        if text_node("Linked replacement",{"heading"}) is not None:
+            raise Failed("The exact correction was exposed before its disclosure was opened.")
+        keyboard.key("Return")
+        ui.wait(process,lambda:text_node("Original citation",{"heading"}),
+                "Product Diff did not disclose the exact original citation.")
+        ui.wait(process,lambda:text_node("Linked replacement",{"heading"}),
+                "Product Diff did not disclose the linked replacement.")
+        def check_correction_text(label, raw_bytes):
+            def locate():
+                root=doc()
+                return next((node for node in ui.nodes(root) if ui.label(node)==label
+                             and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+            quote=ui.tab_to(process,window,keyboard,locate,label,required=True)
+            expected=" ".join(raw_bytes.decode("utf-8").split())
+            leaves=(quote_words(node) for node in ui.nodes(quote) if node!=quote and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            if quote_words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+                raise Failed(f"Product Diff displayed unexpected wording in {label}.")
+        check_correction_text("Original cited text",raw)
+        check_correction_text("Linked replacement text",corrected)
+        print("PRODUCTBRAIN_ORDINARY_DIFF_CORRECTION_PREVIEW_PASS",flush=True)
         ui.activate(process,window,keyboard,"Close Product Diff")
         check_history(read_decision=True)
         ui.activate(process,window,keyboard,"Product")

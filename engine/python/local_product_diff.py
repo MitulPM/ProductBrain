@@ -67,7 +67,7 @@ def compare_local_product_diff(accepted, proposal):
                     {"kind":"other_customer_outcomes","status":"unknown"}]}
 
 
-def read_local_product_diff(workspace, approval_owner, request):
+def read_local_product_diff(workspace, approval_owner, request, *, correction_preview=False):
     """Authenticate in the ordinary owner dispatcher before invoking."""
     unavailable={"state":"unavailable"}
     if type(request) is not dict or set(request)!={"product","draft","case_id","revision","receipt"}:
@@ -91,8 +91,17 @@ def read_local_product_diff(workspace, approval_owner, request):
     if draft_action(workspace,"read_draft",request)!=current:
         return unavailable
     if refreshed == {"state":"needs_review"}:
-        return {"state":"baseline_needs_review","product":request["product"],"case_id":request["case_id"],
-                "draft_revision":request["revision"]}
+        result = {"state":"baseline_needs_review","product":request["product"],"case_id":request["case_id"],
+                  "draft_revision":request["revision"]}
+        if not correction_preview:
+            return result
+        identity = (request["product"],request["case_id"],request["draft"],utc)
+        correction = approval_owner.correction_context(*identity)
+        if (correction is not None and approval_owner("read_baseline",baseline_request)==refreshed
+                and draft_action(workspace,"read_draft",request)==current
+                and approval_owner.correction_context(*identity)==correction):
+            result["source_correction"] = {**correction,"draft":request["draft"],"draft_receipt":request["receipt"]}
+        return result
     if refreshed!=accepted:
         return unavailable
     return compare_local_product_diff(refreshed,current)

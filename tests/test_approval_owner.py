@@ -32,10 +32,12 @@ class OwnerApprovalTests(TestCase):
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 source=EvidenceStore(db)
                 ref=source.ingest(product,"Invitations.md",b"Policy\r\nExisting paid editors keep access.\r\n")
+                other_ref=source.ingest(product,"Safeguard.md",b"Separate safeguard.\n")
             clock=lambda:datetime(2026,12,20,17,tzinfo=timezone.utc)
             fields={"product":product,"case_id":case_id}
             data={**fields,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
-                  "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
+                  "locators":[{"reference":ref,"start_line":2,"end_line":2},
+                              {"reference":other_ref,"start_line":None,"end_line":None}],"metadata":{
                     "conditions":[{"condition":"Next guest invite"}],
                     "outcome":"Guest comments without a paid editor seat.",
                     "protections":{"state":"recorded","items":["Existing paid editors keep access."]},
@@ -107,17 +109,23 @@ class OwnerApprovalTests(TestCase):
                 root,workspace_identity="foreign",session="a"*32,clock=clock))["decision"])
             self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
             reads=0
+            corrections=[]
             def overlap_correction(*args):
                 nonlocal reads
                 reply=draft_action(*args)
                 reads+=1
                 if reads==2:
                     with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
-                        EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref)
+                        corrections.append(EvidenceStore(db).ingest(product,"Invitations.md",b"Correction\nEditors only after renewal.\n",ref))
                 return reply
             with patch("engine.python.local_product_diff.draft_action", side_effect=overlap_correction):
-                self.assertEqual(read_local_product_diff(root,fresh,current_query),{
-                    "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
+                correction=read_local_product_diff(root,fresh,current_query,correction_preview=True)
+            self.assertEqual(correction["state"],"baseline_needs_review")
+            self.assertEqual(correction["source_correction"],{
+                "previous_receipt":approved["receipt"], "draft":current_query["draft"],
+                "draft_receipt":current_query["receipt"],
+                "original":{"reference":ref,"start_line":2,"end_line":2,"text":"Existing paid editors keep access.\r\n"},
+                "replacement":{"reference":corrections[0],"text":"Correction\nEditors only after renewal.\n"}})
             self.assertEqual(fresh("read_baseline",view),{"state":"needs_review"})
             self.assertEqual(overview(root,overview_request,approval_owner=fresh)["decision"],
                              {"state":"needs_review"})
@@ -128,10 +136,34 @@ class OwnerApprovalTests(TestCase):
             self.assertEqual(attention["view"]["coverage"],"not_checked")
             self.assertNotIn("current_decision",read_local_attention(root,ApprovalOwner(
                 root,workspace_identity="foreign",session="a"*32,clock=clock)))
+            stable_paths=(root/"drafts-v1.sqlite3",root/"local-approvals-v1.sqlite3")
+            stable_bytes=[path.read_bytes() for path in stable_paths]
+            self.assertEqual(read_local_product_diff(root,fresh,current_query,correction_preview=True),correction)
+            self.assertEqual([path.read_bytes() for path in stable_paths],stable_bytes)
+            with closing(sqlite3.connect(stable_paths[0])) as db:
+                original_body,=db.execute("SELECT body FROM draft_revisions WHERE receipt=?",(saved["receipt"],)).fetchone()
+                db.execute("UPDATE draft_revisions SET body=? WHERE receipt=?",(original_body+" ",saved["receipt"]))
+                db.commit()
+                self.assertNotIn("source_correction",read_local_product_diff(root,fresh,current_query,correction_preview=True))
+                db.execute("UPDATE draft_revisions SET body=? WHERE receipt=?",(original_body,saved["receipt"]))
+                db.commit()
+
+            self.assertNotIn("source_correction",read_local_product_diff(root,fresh,current_query))
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                db.execute("UPDATE evidence_revisions SET raw=? WHERE revision=?", (b"Wrong bytes", other_ref.split("#")[0]))
+                db.commit()
+            self.assertNotIn("source_correction",read_local_product_diff(root,fresh,current_query,correction_preview=True))
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                db.execute("UPDATE evidence_revisions SET raw=? WHERE revision=?", (b"Separate safeguard.\n", other_ref.split("#")[0]))
+                db.commit()
+
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                EvidenceStore(db).ingest(product,"Invitations.md",b"Another correction.\n",ref)
             self.assertEqual(read_local_product_diff(root,fresh,current_query),{
                 "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
             self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})
-            self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"case_id":"d"*32}),{"state":"unavailable"})
+            self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"case_id":"d"*32},correction_preview=True),{"state":"unavailable"})
+            self.assertEqual(read_local_product_diff(root,fresh,{**current_query,"receipt":"d"*32},correction_preview=True),{"state":"unavailable"})
             fingerprint=(root/"local-approvals-v1.sqlite3").read_bytes()
             history=fresh("read_baseline_history",fields)
             self.assertEqual(history["versions"],[{"version":1,"receipt":approved["receipt"],

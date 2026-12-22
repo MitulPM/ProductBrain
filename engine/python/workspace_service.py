@@ -235,8 +235,9 @@ def run(stream=None, report=None):
                 check_reviews=CheckReviewOwner(approvals)
 
                 def desktop_action(name, payload):
-                    if name == "read_local_product_diff":
-                        return read_local_product_diff(workspace_root, approvals, payload)
+                    if name in {"read_local_product_diff", "preview_diff_source_correction"}:
+                        return read_local_product_diff(workspace_root, approvals, payload,
+                            correction_preview=name == "preview_diff_source_correction")
                     if name=="preview_implementation_packet":
                         return preview_implementation_packet(approvals,payload)
                     if name in {"stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal"}:

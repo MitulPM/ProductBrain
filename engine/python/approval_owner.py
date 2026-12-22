@@ -16,12 +16,12 @@ if __package__:
     from .draft_store import _readonly
     from .evidence_api import _existing_product, _private_file
     from .evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
-    from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require
+    from .local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require, _utc
 else:
     from draft_store import _readonly
     from evidence_api import _existing_product, _private_file
     from evidence_store import DamagedRevision, EvidenceReader, InvalidLocator, MAX_SOURCE, MissingRevision
-    from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require
+    from local_approval_store import InvalidApproval, LocalApprovalStore, StaleApproval, _digest, _exact, _hex, _metadata, _observation, _require, _utc
 
 _OPERATIONS = {"prepare_baseline","approve_baseline","read_baseline","recover_baseline_receipt","read_baseline_history","read_historical_decision"}
 _FILE = "local-approvals-v1.sqlite3"
@@ -34,7 +34,7 @@ class ApprovalOwner:
         self.session=_hex(session)
         self.clock=clock
 
-    def _basis(self, product, case_id, locators, *, pinned=None):
+    def _basis(self, product, case_id, locators, *, pinned=None, correction_ref=None):
         with closing(_readonly(_private_file(self.root,"drafts-v1.sqlite3"))) as db:
             _require(db.execute("PRAGMA user_version").fetchone()==(1,),"No local draft schema.")
             row=db.execute("""SELECT r.draft,r.revision,r.receipt,r.body FROM draft_workspace w
@@ -61,7 +61,7 @@ class ApprovalOwner:
                 has_replacement=reader._has_table("explicit_evidence_revisions") and db.execute(
                     "SELECT 1 FROM explicit_evidence_revisions WHERE product=? AND prior=? LIMIT 1",
                     (product,ref)).fetchone()
-                _require(not has_replacement,"The evidence has an explicitly linked correction.")
+                _require(not has_replacement or ref == correction_ref,"The evidence has an explicitly linked correction.")
                 pins.append({**locator,"source_id":exact["source_id"],"source_head":ref,
                              "digest":sha256(exact["raw"]).hexdigest()})
         return {"product":product,"draft":draft,"case_id":case_id,"draft_revision":revision,"draft_receipt":receipt,
@@ -142,6 +142,72 @@ class ApprovalOwner:
         return {"state":"historical_decision","product":product,"case_id":case_id,"receipt":receipt,"version":version,
                 "conditions":meta["conditions"],"outcome":meta["outcome"],"protections":meta["protections"],
                 "exclusions":meta["exclusions"],"questions":meta["questions"]}
+
+    def correction_context(self, product, case_id, draft, utc):
+        """Owner-local context for one exact correction; never a current approval."""
+        try:
+            cutoff = utc.removesuffix("Z") + "+00:00"
+            with closing(self._open(_private_file(self.root, _FILE), read_only=True)) as db:
+                _require(db.execute("PRAGMA user_version").fetchone() == (1,), "Unsupported approval store.")
+                row = db.execute("""SELECT receipt,body,selection FROM approvals
+                    WHERE product=? AND case_id=? AND recorded<=? AND starts<=?
+                    ORDER BY version DESC LIMIT 1""",
+                    (product,case_id,utc,cutoff)).fetchone()
+            receipt,body,digest = row
+            if not isinstance(body,str) or len(body.encode()) > 400000:
+                return None
+            stored = json.loads(body)
+            basis = stored["basis"]
+            _observation(basis)
+            _metadata(stored["metadata"])
+            end = stored["metadata"]["effective_end"]
+            if end["state"] == "unknown" or (end["state"] == "at" and _utc(end["at"]) <= _utc(utc)):
+                return None
+            if (stored["principal"], stored["choice"], basis["incarnation"],
+                    basis["product"], basis["case_id"], basis["draft"], _digest(stored)) != (
+                    "local-workspace-owner", "approve_selected", self.workspace_binding, product, case_id, draft, digest):
+                return None
+            with closing(_readonly(_private_file(self.root, "evidence-v1.sqlite3"))) as db:
+                reader = EvidenceReader(db)
+                if not reader._has_table("explicit_evidence_revisions"):
+                    return None
+                def successors(ref):
+                    return db.execute("""SELECT revision FROM explicit_evidence_revisions
+                        WHERE product=? AND prior=? LIMIT 2""", (product,ref)).fetchall()
+                result = None
+                for pin in basis["pins"]:
+                    ref,start,end = (pin[k] for k in ("reference","start_line","end_line"))
+                    linked = successors(ref)
+                    if not linked:
+                        continue
+                    if result is not None or len(linked) != 1:
+                        return None
+                    successor = linked[0][0] + "#text"
+                    if successors(successor):
+                        return None
+                    if any(not isinstance(size := reader.byte_length(product, item), int)
+                           or not 0 < size <= 4096 for item in (ref,successor)):
+                        return None
+                    old = reader.passage(product,ref,start,end)
+                    new = reader.passage(product,successor)
+                    if (old["source_id"] != pin["source_id"] or new["source_id"] != old["source_id"]
+                            or sha256(old["raw"]).hexdigest() != pin["digest"]):
+                        return None
+                    result = {"previous_receipt":receipt,
+                        "original":{"reference":ref,"start_line":start,"end_line":end,"text":old["raw"].decode("utf-8")},
+                        "replacement":{"reference":successor,"text":new["raw"].decode("utf-8")}}
+                if result is None:
+                    return None
+                locators = [{key:pin[key] for key in ("reference","start_line","end_line")}
+                            for pin in basis["pins"]]
+                live = self._basis(product,case_id,locators,pinned=basis,
+                                   correction_ref=result["original"]["reference"])
+                if live != basis:
+                    return None
+                return result
+        except (InvalidApproval, DamagedRevision, InvalidLocator, MissingRevision,
+                sqlite3.Error, OSError, KeyError, TypeError, ValueError):
+            return None
 
     def __call__(self, operation, data):
         if operation not in _OPERATIONS:

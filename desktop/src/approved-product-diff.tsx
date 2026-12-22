@@ -11,7 +11,8 @@ type Projection={state:'draft_comparison';product:string;case_id:string;coverage
     accepted:{outcome:string;conditions:Record<string,string>[]};proposed:{condition:string;outcome:string|null}}];
   protected:Boundary;excluded:Boundary;open_questions:Boundary;
   gaps:{kind:'dependencies'|'proposal_evidence'|'other_customer_outcomes';status:string}[]};
-type NeedsReview={state:'baseline_needs_review';product:string;case_id:string;draft_revision:number};
+type SourceCorrection={draft:string;draft_receipt:string;original:{reference:string;start_line:number|null;end_line:number|null;text:string};replacement:{reference:string;text:string}};
+type NeedsReview={source_correction?:SourceCorrection;state:'baseline_needs_review';product:string;case_id:string;draft_revision:number};
 type Scope={product:string;draft:string;case_id:string;revision:number;receipt:string};
 const gaps={
   dependencies:'Dependencies and potential consequences have not been mapped.',
@@ -43,6 +44,8 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   const packetOpener=useRef<HTMLButtonElement>(null),returnToOpener=useRef(false);
   const [openPacket,setOpenPacket]=useState(false);
   const [refresh,setRefresh]=useState(0);
+  const [correction,setCorrection]=useState<{key:string;source:SourceCorrection}>();
+  const scopeKey=JSON.stringify([scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh]);
 
   const [state,setState]=useState<Projection|'pending'|'unavailable'|'needs_review'>('pending');
   useLayoutEffect(()=>{
@@ -53,15 +56,25 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   },[openPacket,state]);
   useEffect(()=>{
     let active=true;
+    setCorrection(undefined);
     void invoke<Projection|NeedsReview|{state:'unavailable'}>('edit_draft',{operation:'read_local_product_diff',value:scope}).then(result=>{
       if(!active)return;
       if(result?.state==='baseline_needs_review'&&result.product===scope.product&&
-        result.case_id===scope.case_id&&result.draft_revision===scope.revision){setState('needs_review');return;}
+        result.case_id===scope.case_id&&result.draft_revision===scope.revision){
+        setState('needs_review');
+        void invoke<NeedsReview>('edit_draft',{operation:'preview_diff_source_correction',value:scope}).then(detail=>{
+          if(active&&detail?.state==='baseline_needs_review'&&detail.product===scope.product&&
+            detail.case_id===scope.case_id&&detail.draft_revision===scope.revision&&
+            detail.source_correction?.draft===scope.draft&&detail.source_correction.draft_receipt===scope.receipt)
+            setCorrection({key:scopeKey,source:detail.source_correction});
+        }).catch(()=>{}); // Compatible engines can show the original recovery message.
+        return;
+      }
       setState(result?.state==='draft_comparison'&&result.product===scope.product&&result.case_id===scope.case_id&&
         result.draft.revision===scope.revision&&result.outcomes.length===1&&result.coverage==='partial'?result:'unavailable');
     }).catch(()=>{if(active)setState('unavailable');});
     return ()=>{active=false;};
-  },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh]);
+  },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh,scopeKey]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
@@ -76,7 +89,20 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
   }}>
     <header className="approved-diff__heading"><h4 id={id} ref={heading} tabIndex={-1}>Product Diff</h4><p>{name}</p></header>
     {state==='pending'?<p role="status">Checking the approved baseline and saved proposal…</p>:
-      state==='needs_review'?<p role="status">The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.</p>:
+      state==='needs_review'?<>
+        <p role="status">The previous approval can’t be verified against current evidence. Review the latest source before preparing a new baseline.</p>
+        {correction?.key===scopeKey&&<details className="approved-diff__section">
+          <summary>Does this source correction change the decision?</summary>
+          <p>The previous approval cited the original below. The linked replacement is shown in full; no matching passage is assumed.</p>
+          <h5>Original citation</h5>
+          <p><code>{correction.source.original.reference}</code>{correction.source.original.start_line!==null&&
+            ` · Lines ${correction.source.original.start_line}–${correction.source.original.end_line}`}</p>
+          <pre role="region" aria-label="Original cited text" tabIndex={0} style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{correction.source.original.text}</pre>
+          <h5>Linked replacement</h5>
+          <p><code>{correction.source.replacement.reference}</code></p>
+          <pre role="region" aria-label="Linked replacement text" tabIndex={0} style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{correction.source.replacement.text}</pre>
+        </details>}
+      </>:
       state==='unavailable'?<p role="status">No current approved baseline could be compared with this saved case.</p>:(()=>{
         const [outcome]=state.outcomes;
         return <>
