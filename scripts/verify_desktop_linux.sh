@@ -423,7 +423,8 @@ elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/
         ! ( "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop &&
             ( "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ||
               "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ||
-              "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ) ) ]]; then
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-retained-pagination ) ) ]]; then
   echo 'Native GUI lanes: sequential (unexpected event or ref).'
 elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
         "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||

@@ -2999,20 +2999,58 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                               (b"Damaged original.",binding["product"],a.removesuffix("#text")))
         if changed.rowcount!=1:raise Failed("Exact lineage fault target missing.")
     try:
+        # Diagnose the same cold packaged read and exact saved-case binding
+        # before checking renderer accessibility. A backend error is not a
+        # missing AT-SPI status and is never accepted as partial evidence.
+        with owner(workspace,runtime) as send:
+            partial_choices=send("list_evidence_lineage",{"product":binding["product"]})
+            if (partial_choices.get("state")!="lineage_choices" or not partial_choices.get("partial")
+                    or partial_choices.get("binding")!={k:v for k,v in binding.items() if k!="case_id"}):
+                raise Failed("Cold damaged lineage did not retain the exact saved case choice.")
+            partial_case_position=1+next((i for i,row in enumerate(partial_choices["cases"]) if row["id"]==selected),-1)
+            if not partial_case_position:raise Failed("Cold damaged lineage omitted the selected neutral saved case.")
+            partial=send("read_evidence_lineage",{"binding":binding})
+            if (partial.get("state")!="lineage" or partial.get("partial") is not True
+                    or (partial.get("known_origins"),partial.get("revision_count"),partial.get("unknown_independence"))!=(None,None,None)
+                    or partial.get("unavailable_count")!=1 or partial.get("coverage",{}).get("state")!="partial_unknown"
+                    or len(partial.get("quotes",[]))!=4 or any(q["source"]["reference"]==a for q in partial.get("quotes",[]))):
+                raise Failed("Exact cold damaged lineage failed: one input must be withheld; every aggregate stays unknown.")
         with launched(binary,cwd) as process:
             window,keyboard=enter(ui,process)
             ui.activate(process,window,keyboard,"Evidence")
             ui.activate(process,window,keyboard,"Evidence origins and coverage")
-            select_item("Saved case for evidence lineage",case_position)
-            ui.wait(process,lambda:text_node("Coverage is partial. Some exact inputs are unavailable; counts are unknown.",{"paragraph","static","text","label"}),
-                    "Ordinary lineage did not show unavailable input and unknown count.")
+            select_item("Saved case for evidence lineage",partial_case_position)
+            def coverage_notice(name,expected):
+                root=doc()
+                if root is None:return None
+                for node in ui.nodes(root):
+                    if ui.label(node)!=name or not ui.has(node,api.STATE_VISIBLE):continue
+                    if quote_words(node)==expected:return node
+                    leaves=(quote_words(child) for child in ui.nodes(node) if child!=node and
+                            child.getChildCount()==0 and ui.has(child,api.STATE_VISIBLE))
+                    if " ".join(" ".join(leaves).split())==expected:return node
+                return None
+            active_case_label=partial_choices["cases"][partial_case_position-1]["name"] or "Unnamed case"
+            try:
+                ui.wait(process,lambda:coverage_notice("Selected lineage case",active_case_label),
+                        "Cold partial lineage did not show its exact selected saved case.")
+                ui.wait(process,lambda:coverage_notice("Coverage counts unknown","Coverage is partial. Some exact inputs are unavailable; counts are unknown."),
+                        "Exact packaged partial lineage was available, but ordinary Evidence did not expose its unknown-count status.")
+            except Failed:
+                root=doc()
+                # Only named-state booleans and role types, never source content.
+                labels=("Saved case for evidence lineage","Evidence for this saved case","Partial evidence coverage",
+                        "Selected lineage case","Coverage counts unknown")
+                found={key:sorted({node.getRoleName() for node in ui.nodes(root)
+                                   if ui.label(node)==key and ui.has(node,api.STATE_VISIBLE)}) for key in labels} if root else {}
+                print("Cold partial lineage diagnostic: "+str(found),flush=True)
+                raise
+            ui.wait(process,lambda:coverage_notice("1 unavailable linked exact input","1 linked exact input is unavailable. No alternative was substituted."),
+                    "Ordinary partial lineage did not expose the exact withheld-input count.")
+            for label in ("Distinct origin count unknown","Revision count unknown","Unknown independence count unavailable"):
+                ui.wait(process,lambda:coverage_notice(label,"Unknown"),"Ordinary partial lineage failed to withhold an aggregate.")
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:raise Failed("Quit after coverage fault failed.")
-        with owner(workspace,runtime) as send:
-            partial=send("read_evidence_lineage",{"binding":binding})
-            if (partial.get("known_origins") is not None or partial.get("coverage",{}).get("state")!="partial_unknown"
-                    or any(q["source"]["reference"]==a for q in partial.get("quotes",[]))):
-                raise Failed("Corrupt source yielded false complete coverage.")
     finally:
         with sqlite3.connect(lineage_db) as fault:
             fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?",

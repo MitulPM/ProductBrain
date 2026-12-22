@@ -136,7 +136,7 @@ const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
 const paperShell=process.argv.slice(2).includes('--paper-shell');
 const fixedSearch=process.argv.slice(2).includes('--fixed-search');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
-let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
+let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, holdLineageCaseRead;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
@@ -326,6 +326,9 @@ for line in sys.stdin:
       if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     if(args.operation==='prepare_investigation'&&holdInvestigation){const hold=holdInvestigation;holdInvestigation=undefined;await hold();}
+    if(args.operation==='read_evidence_lineage'&&holdLineageCaseRead?.case===args.value.binding.case_id){
+      const {wait}=holdLineageCaseRead;holdLineageCaseRead=undefined;await wait;
+    }
     if(args.operation==='read_build_verification_history'&&holdComparisonHistory){const hold=holdComparisonHistory;holdComparisonHistory=undefined;await hold();}
     if(args.operation==='read_build_verification_history'&&overrideNextBuildHistory){
       const transform=overrideNextBuildHistory;
@@ -3293,7 +3296,7 @@ for line in sys.stdin:
     const caseRecord=engine('read_draft',null).record;
     const body=structuredClone(caseRecord.body);
     const sibling='b'.repeat(32);
-    body.cases.push({id:sibling,name:'Lineage sibling',condition:'Unrelated',outcome:'Unchanged'});
+    body.cases.unshift({id:sibling,name:'Lineage sibling',condition:'Unrelated',outcome:'Unchanged'});
     const saved=engine('save_draft',{revision:caseRecord.revision,body});
     const bind={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:body.active_case};
     const add=(raw,prior=null)=>engine('add_evidence',{caption:'Lineage Plan.md',bytes:Buffer.from(raw).toString('base64'),replaces:prior}).reference;
@@ -3327,8 +3330,10 @@ for line in sys.stdin:
       await page.keyboard.press('Enter');
       await visible(page.getByText('Lineage recorded for this saved case. No product decision approved.',{exact:true}));
     }
+    const checkedBefore=Math.floor(Date.now()/1000);
     const result=engine('read_evidence_lineage',{binding:bind});
     assert.deepEqual([result.known_origins,result.revision_count,result.unknown_independence],[2,5,1]);
+    const checkedAfter=Math.floor(Date.now()/1000);
     assert.equal(result.coverage.objects[0].inputs.length,4);
     assert.equal(result.quotes.find(q=>q.source.reference===a).revision_state,'stale');
 
@@ -3336,6 +3341,26 @@ for line in sys.stdin:
     if(process.argv.includes('--parallel-owner-reviews')){
       assert.deepEqual(result.open_questions,{state:'recorded',items:['Earlier invitation exceptions remain unresolved; review expired invitations separately.']});
       await visible(page.getByRole('region',{name:'Evidence origins and coverage'}).getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      const region=page.getByRole('region',{name:'Evidence origins and coverage',exact:true});
+      assert.equal(result.coverage.state,'coverage');
+      assert.equal(result.coverage.objects.length,1);
+      const assertionHex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(Object.fromEntries(Object.entries(bind).sort(([a],[b])=>a.localeCompare(b))))))),v=>v.toString(16).padStart(2,'0')).join('');
+      const scoped=result.coverage.objects[0];assert.equal(scoped.object,assertionHex);
+      const exactIds=new Set(result.quotes.map(q=>q.source.source_id));assert.equal(exactIds.size,4);
+      assert.deepEqual(new Set(scoped.inputs.map(i=>i.source)),exactIds);
+      assert.ok(scoped.inputs.every(i=>i.state==='verified'&&JSON.stringify(i.questions)===JSON.stringify(result.open_questions.items)));
+      assert.deepEqual(new Set(result.coverage.timestamps.map(i=>i.source)),exactIds);
+      assert.equal(result.coverage.timestamps.length,4);
+      assert.ok(result.coverage.timestamps.every(i=>Number.isSafeInteger(i.last_verified)&&i.last_verified>=checkedBefore&&i.last_verified<=checkedAfter));
+      await visible(region.getByText('Open questions: Recorded in the applicable approval',{exact:true}));
+      const freshness=region.locator('p').filter({hasText:'Freshness of any external source is unknown.'});
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('section[aria-label="Evidence origins and coverage"] p')).filter(p=>p.textContent.includes('Freshness of any external source is unknown.')).length===5);
+      assert.equal(await freshness.count(),5);assert.equal(await freshness.locator('time[datetime]').count(),5);
+      assert.ok((await freshness.locator('time[datetime]').evaluateAll(nodes=>nodes.map(n=>Date.parse(n.dateTime)/1000))).every(t=>Number.isSafeInteger(t)&&t<=checkedAfter&&t>=checkedBefore-5));
+      const hasScore=obj=>obj&&typeof obj==='object'&&(Object.entries(obj).some(([k,v])=>/score|completeness|percentage/i.test(k)||hasScore(v)));
+      assert.ok(!hasScore(result));assert.doesNotMatch(await region.innerText(),/completeness score|coverage score|\d+\s*%/i);
+      assert.match(await region.innerText(),/Older exact revision/);assert.match(await region.innerText(),/Independence unknown/);
+      console.log('Exact coverage: one bound saved object, four verified source identities and local checked timestamps, five exact revisions, applicable owner question shown and no completeness score or external freshness claim.');
     }
     await visible(page.getByText('Distinct owner-classified origins',{exact:true}));
     const derived=page.getByRole('listitem').filter({hasText:'derivation'});
@@ -3363,8 +3388,47 @@ for line in sys.stdin:
     await visible(page.getByText('No sources linked to this exact saved case yet.',{exact:true}));
     assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBytes);
     assert.equal(engine('read_evidence_lineage',{binding:{...bind,product:'c'.repeat(32)}}).state,'unavailable');
-    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(bind.case_id);
-    await visible(page.getByText('Coverage is partial. Some exact inputs are unavailable; counts are unknown.',{exact:true}));
+    const cold=engine('read_evidence_lineage',{binding:bind});
+    assert.equal(cold.state,'lineage'); assert.equal(cold.coverage.state,'partial_unknown');
+    assert.deepEqual([cold.known_origins,cold.revision_count,cold.unknown_independence,cold.unavailable_count],[null,null,null,1]);
+    assert.equal(cold.quotes.length,4);assert.equal(cold.quotes.some(q=>q.source.reference===a),false);
+    // Discard the old rendered view and reopen the ordinary disclosure
+    // against fresh SQLite reads. Native independently restarts the app.
+    await button('Evidence origins and coverage').press('Enter');
+    assert.equal(await button('Evidence origins and coverage').getAttribute('aria-expanded'),'false');
+    await button('Evidence origins and coverage').press('Enter');
+    const caseSelect=page.getByLabel('Saved case for evidence lineage',{exact:true});
+    let releasePrevious;
+    holdLineageCaseRead={case:sibling,wait:new Promise(resolve=>{releasePrevious=resolve;})};
+    await caseSelect.press('ArrowDown');
+    assert.equal(await caseSelect.inputValue(),sibling);
+    assert.ok(await caseSelect.isEnabled(),'exact case selector must not disable while its previous read is pending');
+    await caseSelect.press('ArrowDown');await caseSelect.press('Tab');
+    assert.equal(await caseSelect.inputValue(),bind.case_id);
+    const partial=page.getByRole('region',{name:'Partial evidence coverage',exact:true});
+    await visible(partial);
+    releasePrevious();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await caseSelect.inputValue(),bind.case_id,'late sibling reply changed exact selected case');
+    assert.equal(await page.getByText('No sources linked to this exact saved case yet.',{exact:true}).count(),0,'late sibling reply replaced exact partial coverage');
+    assert.equal(await page.getByLabel('Source revision',{exact:true}).inputValue(),'','previous source choice carried to new case');
+    assert.equal(await page.getByLabel('Origin relationship',{exact:true}).inputValue(),'unknown','previous relation carried to new case');
+    assert.equal(await button('Record evidence lineage').isEnabled(),false);
+    await visible(partial.getByRole('status',{name:'Coverage counts unknown',exact:true}));
+    await visible(partial.getByRole('status',{name:'1 unavailable linked exact input',exact:true}));
+    await visible(partial.getByText('Coverage is partial. Some exact inputs are unavailable; counts are unknown.',{exact:true}));
+    await visible(partial.getByText('1 linked exact input is unavailable. No alternative was substituted.',{exact:true}));
+    assert.equal(await partial.getByLabel('Selected lineage case',{exact:true}).textContent(),body.cases.find(row=>row.id===bind.case_id).name);
+    for(const label of ['Distinct origin count unknown','Revision count unknown','Unknown independence count unavailable']){
+      const value=page.getByLabel(label,{exact:true});await visible(value);assert.equal(await value.textContent(),'Unknown');
+    }
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBytes);
+    if(process.argv.includes('--parallel-owner-reviews')){
+      const region=page.getByRole('region',{name:'Evidence origins and coverage',exact:true});
+      await visible(region.getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      assert.doesNotMatch(await region.innerText(),/completeness score|coverage score|\d+\s*%/i);
+    }
+    console.log('Cold partial Evidence accessibility: '+(await partial.ariaSnapshot()).replaceAll('\n',' '));
     console.log('Ordinary Evidence lineage: five exact source revisions, two independent origins, unknown independence, exact CRLF parent, scoped sibling and partial corruption.');
   }
   assert.deepEqual(unexpected,[]);

@@ -13,7 +13,7 @@ export function EvidenceLineage({product}:{product:string}) {
   const confirmId=useId();
   const [open,setOpen]=useState(false),[choices,setChoices]=useState<Choices>(),[selected,setSelected]=useState('');
   const [summary,setSummary]=useState<Summary>(),[source,setSource]=useState(''),[parent,setParent]=useState('');
-  const [relation,setRelation]=useState('unknown'),[pending,setPending]=useState(false),[notice,setNotice]=useState('');
+  const [relation,setRelation]=useState('unknown'),[pending,setPending]=useState(false),[caseReading,setCaseReading]=useState(false),[notice,setNotice]=useState('');
   const [quote,setQuote]=useState<{label:string;exact:string}>(),[confirmed,setConfirmed]=useState(false);
   const [pair,setPair]=useState<{original:string;revised:string}>();
   const opener=useRef<HTMLElement|null>(null),sectionOpener=useRef<HTMLButtonElement>(null),restoreReading=useRef(false);
@@ -35,7 +35,7 @@ export function EvidenceLineage({product}:{product:string}) {
   useEffect(()=>()=>{epoch.current++;},[]);
   const binding=choices&&selected?{...choices.binding,case_id:selected}:undefined;
   async function load(){
-    const id=++epoch.current;setPending(true);setNotice('');setChoices(undefined);setSelected('');setSummary(undefined);clearReading();setConfirmed(false);
+    const id=++epoch.current;setCaseReading(false);setPending(true);setNotice('');setChoices(undefined);setSelected('');setSummary(undefined);clearReading();setConfirmed(false);
     setSource('');setParent('');setRelation('unknown');
     try{const r=await send<Choices>('list_evidence_lineage',{product});if(id!==epoch.current)return;
       if(r.state==='lineage_choices')setChoices(r);else setNotice('Save a case and retain evidence first.');}
@@ -44,16 +44,17 @@ export function EvidenceLineage({product}:{product:string}) {
   }
   async function read(caseId:string){
     const id=++epoch.current;setSelected(caseId);setSummary(undefined);setNotice('');clearReading();setConfirmed(false);
-    if(!choices||!caseId){setPending(false);return;}setPending(true);
+    setSource('');setParent('');setRelation('unknown');
+    if(!choices||!caseId){setPending(false);setCaseReading(false);return;}setPending(true);setCaseReading(true);
     try{const r=await send<Summary>('read_evidence_lineage',{binding:{...choices.binding,case_id:caseId}});
       if(id!==epoch.current)return;if(r.state==='lineage')setSummary(r);else setNotice('This saved case or evidence could not be checked. Refresh choices.');}
     catch{if(id===epoch.current)setNotice('Evidence lineage is unavailable.');}
-    finally{if(id===epoch.current)setPending(false);}
+    finally{if(id===epoch.current){setPending(false);setCaseReading(false);}}
   }
   async function record(){
     const id=++epoch.current;const item=choices?.sources.find(s=>s.reference===source),prior=choices?.sources.find(s=>s.reference===parent);
     if(!binding||!item||!confirmed||pending)return;
-    setPending(true);setNotice('');clearReading();setConfirmed(false);
+    setCaseReading(false);setPending(true);setNotice('');clearReading();setConfirmed(false);
     try{const r=await send<Summary>('record_evidence_lineage',{binding,source:select(item),relation,parent:relation==='derivation'||relation==='correction'?prior?select(prior):null:null});
       if(id!==epoch.current)return;if(r.state==='lineage'){setSummary(r);setNotice('Lineage recorded for this saved case. No product decision approved.');setSource('');setParent('');}
       else {setSummary(undefined);setNotice('Lineage was not recorded. Check the exact source, parent and saved case again.');}}
@@ -89,9 +90,17 @@ export function EvidenceLineage({product}:{product:string}) {
     {open&&<div>
       <p>Record where a passage came from and the saved case it informs. A source name alone is not proof of independence.</p>
       <button type="button" disabled={pending} onClick={()=>void load()}>Refresh lineage choices</button>
-      {choices&&<><label>Saved case for evidence lineage <select aria-label="Saved case for evidence lineage" value={selected} disabled={pending} onChange={e=>void read(e.target.value)}><option value="">Choose a saved case</option>{choices.cases.map(c=><option key={c.id} value={c.id}>{c.name||'Unnamed case'}</option>)}</select></label>
+      {choices&&<><label>Saved case for evidence lineage <select aria-label="Saved case for evidence lineage" value={selected} disabled={pending&&!caseReading} onChange={e=>void read(e.target.value)}><option value="">Choose a saved case</option>{choices.cases.map(c=><option key={c.id} value={c.id}>{c.name||'Unnamed case'}</option>)}</select></label>
       {choices.partial&&<p>Only part of the available evidence could be checked.</p>}
-      {selected&&summary&&<><fieldset disabled={pending}><legend>Link an exact source revision</legend>
+      {selected&&summary&&<>
+      {summary.partial&&<section aria-label="Partial evidence coverage">
+        <p role="status" aria-label="Selected lineage case">{choices.cases.find(row=>row.id===selected)?.name||'Unnamed case'}</p>
+        <p role="status" aria-label="Coverage counts unknown">Coverage is partial. Some exact inputs are unavailable; counts are unknown.</p>
+        {summary.unavailable_count>0&&<p role="status" aria-label={summary.unavailable_count+' unavailable linked exact '+(summary.unavailable_count===1?'input':'inputs')}>
+          {summary.unavailable_count} linked exact input{summary.unavailable_count===1?' is':'s are'} unavailable. No alternative was substituted.
+        </p>}
+      </section>}
+      <fieldset disabled={pending}><legend>Link an exact source revision</legend>
       <label>Source revision <select aria-label="Source revision" value={source} onChange={e=>{setSource(e.target.value);setParent('');setConfirmed(false);}}><option value="">Choose source</option>{choices.sources.map((s,i)=><option key={s.reference} value={s.reference}>{s.caption} · revision {i+1}</option>)}</select></label>
       <button type="button" disabled={!source} onClick={event=>{const item=choices.sources.find(s=>s.reference===source);if(item)void readQuote({reference:item.reference,first:1,last:item.lines},item.caption,item,event.currentTarget);}}>Preview selected revision</button>
       <label>Origin relationship <select aria-label="Origin relationship" value={relation} onChange={e=>{setRelation(e.target.value);setParent('');setConfirmed(false);}}><option value="unknown">Independence unknown</option><option value="independent">Independent origin (owner confirmed)</option><option value="derivation">Derived from another passage</option><option value="correction">Corrects the exact prior passage</option><option value="link">Already classified; link only</option></select></label>
@@ -106,7 +115,6 @@ export function EvidenceLineage({product}:{product:string}) {
       <p>Open questions: {summary.open_questions.state==='unknown'?'Unknown for this saved condition':summary.open_questions.state==='none'?'None recorded for the applicable approval':'Recorded in the applicable approval'}</p>
       {summary.open_questions.items.length>0&&<ul>{summary.open_questions.items.map(t=><li key={t}>{t}</li>)}</ul>}
       <dl><dt>Distinct owner-classified origins</dt><dd aria-label={summary.known_origins==null?'Distinct origin count unknown':summary.known_origins+' distinct owner-classified origins'}>{summary.known_origins??'Unknown'}</dd><dt>Exact revisions</dt><dd aria-label={summary.revision_count==null?'Revision count unknown':summary.revision_count+' exact revisions'}>{summary.revision_count??'Unknown'}</dd><dt>Independence unknown</dt><dd aria-label={summary.unknown_independence==null?'Unknown independence count unavailable':summary.unknown_independence+' with unknown independence'}>{summary.unknown_independence??'Unknown'}</dd></dl>
-      {summary.partial&&<><p>Coverage is partial. Some exact inputs are unavailable; counts are unknown.</p>{summary.unavailable_count>0&&<p>{summary.unavailable_count} linked exact input{summary.unavailable_count===1?' is':'s are'} unavailable. No alternative was substituted.</p>}</>}
       {summary.coverage.state==='no_visible_sources'&&<p>No sources linked to this exact saved case yet.</p>}
       <ul>{summary.quotes.map(q=>{const input=summary.coverage.objects.flatMap(o=>o.inputs).find(i=>i.source===q.source.source_id);const stamp=summary.coverage.timestamps.find(t=>t.source===q.source.source_id)?.last_verified;return <li key={q.passage.reference}>
         <strong>{q.source.caption}</strong> · {q.relation} · {q.independence==='unknown'?'Independence unknown':'Owner-classified origin'} · {q.revision_state==='stale'?'Older exact revision':input?.state==='verified'?'Verified exact input':input?.state==='stale'?'Older or stale input':'Coverage unknown'}

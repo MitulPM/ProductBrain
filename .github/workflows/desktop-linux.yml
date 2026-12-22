@@ -120,7 +120,7 @@ jobs:
           PB_PARALLEL_GUI_REQUESTED: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop'
-            && (github.head_ref == 'chore/qualify-parallel-native' || github.head_ref == 'feat/pcr001-rename-audience' || github.head_ref == 'feat/ordinary-full-page-reader')
+            && (github.head_ref == 'chore/qualify-parallel-native' || github.head_ref == 'feat/pcr001-rename-audience' || github.head_ref == 'feat/ordinary-full-page-reader' || github.head_ref == 'feat/ordinary-retained-pagination')
             && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
           PB_ORDINARY_GUI_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
