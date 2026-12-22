@@ -739,7 +739,14 @@ for line in sys.stdin:
       const view=page.getByRole('region',{name:'Product Diff impact review',exact:true});
       await visible(view.getByText('Saved outcome wording changes under the same recorded condition. Customer effects are not verified.',{exact:true}));
       await visible(view.getByText('Not established for any customer group.',{exact:true}));
-      assert.ok((await view.ariaSnapshot()).includes('Fulfillment by this proposal is not verified.'));
+      const impactAX=await view.ariaSnapshot();
+      // The safety boundary must be a distinct native-readable visible paragraph,
+      // not anonymous text flattened with the retained protection list in a dd.
+      const boundaries=['Fulfillment by this proposal is not verified.','Dependencies and unreviewed effects remain unknown.'];
+      for(const warning of boundaries){
+        const paragraphs=await view.getByRole('paragraph').allTextContents();
+        assert.equal(paragraphs.filter(text=>text===warning).length,1,'distinct impact safety paragraph: '+warning+'\n'+impactAX);
+      }
       await visible(view.getByText('Paid editors keep editing.',{exact:true}));
       await visible(view.getByText('Earlier invitation treatment is unresolved.',{exact:true}));
       await view.getByRole('button',{name:'Read approved source 1',exact:true}).press('Enter');
@@ -4378,6 +4385,10 @@ with own_workspace(sys.argv[1]) as fd:
 
     const sourceButton=browse.getByRole('button',{name:'Read source: Browse evidence.md',exact:true});await sourceButton.press('Enter');
     const quote=browse.locator('pre');await visible(quote);assert.equal(await quote.textContent(),'Guest can comment without another paid seat.\r\n');
+    assert.equal(await browse.getByRole('region',{name:'Exact approved source text',exact:true}).count(),1,'exact Browse source needs a named region for keyboard access: '+await browse.ariaSnapshot());
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Browse evidence.md');
+    await page.keyboard.press('Tab');
+    assert.equal(await quote.evaluate(node=>node===document.activeElement),true,'Tab must reach the exact named approved source');
     assert.equal(actions.findLast(r=>r.operation==='read_evidence').value.reference,reference);
     await browse.getByRole('button',{name:'Back to product record',exact:true}).press('Enter');await visible(sourceButton);
     await page.waitForFunction(()=>document.activeElement?.textContent==='Read source: Browse evidence.md');

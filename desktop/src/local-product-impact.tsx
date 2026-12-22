@@ -87,13 +87,13 @@ export function LocalProductImpact({scope}:{scope:Scope}){
        <dt>Proposed effect</dt><dd>{view.proposal.status==='outcome_changed'?'Saved outcome wording changes under the same recorded condition. Customer effects are not verified.':
         view.proposal.status==='outcome_unchanged'?'Wording matches. This does not establish that any customer is unaffected.':'The saved condition or outcome cannot be compared exactly.'}</dd>
        <dt>Protected in the approved baseline</dt><dd>{view.protected.coverage==='recorded'?<>
-        <ul>{view.protected.rows.map((item,i)=><li key={i}>{item.text}</li>)}</ul>Fulfillment by this proposal is not verified.
+        <ul>{view.protected.rows.map((item,i)=><li key={i}>{item.text}</li>)}</ul><p>Fulfillment by this proposal is not verified.</p>
        </>:view.protected.coverage==='none'?'None recorded by the owner.':'Protections are unknown.'}</dd>
        <dt>Unaffected</dt><dd>Not established for any customer group.</dd>
        <dt>Unresolved</dt><dd>{view.excluded.coverage==='recorded'&&<>
         <p>Recorded exclusions are not proof of no effect:</p><ul>{view.excluded.rows.map((item,i)=><li key={i}>{item.text}</li>)}</ul>
        </>}{view.questions.coverage==='recorded'&&<ul>{view.questions.rows.map((item,i)=><li key={i}>{item.text}</li>)}</ul>}
-        Dependencies and unreviewed effects remain unknown.</dd>
+        <p>Dependencies and unreviewed effects remain unknown.</p></dd>
       </dl>
       {view.baseline_sources.length>0&&<div aria-label="Current approval evidence">
        {view.baseline_sources.map((item,i)=><button key={i} className="quiet" type="button"

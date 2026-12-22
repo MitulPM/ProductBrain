@@ -172,6 +172,6 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
       </>:<p role="status">{selected.review.state==='needs_review'?'Earlier approval needs review. Old intent and citations withheld.':selected.review.state==='detail_unavailable'?'Reviewed detail exceeds this view’s limit.':'No current approved baseline was established for this case.'}</p>}
       <button className="quiet" disabled={busy} onClick={()=>void back()}>Back to results</button>
     </article>}
-    {selected&&source&&<section className="explorer-proof" aria-label="Exact approved source"><pre tabIndex={0} aria-label="Exact approved source text">{source.text}</pre><button className="quiet" disabled={busy} onClick={()=>void closeSource()}>Back to product record</button></section>}
+    {selected&&source&&<section className="explorer-proof" aria-label="Exact approved source"><pre role="region" tabIndex={0} aria-label="Exact approved source text">{source.text}</pre><button className="quiet" disabled={busy} onClick={()=>void closeSource()}>Back to product record</button></section>}
   </section>;
 }
