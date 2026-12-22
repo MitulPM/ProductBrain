@@ -17,15 +17,18 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
-let loseApprovalReply=false;
+const historicalPair=process.argv.slice(2).includes('--historical-pair');
+if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
+let loseApprovalReply=false, historyReplyOverride;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
 from engine.python.evidence_api import action as evidence
-from engine.python.attention_fixture import read_unchecked
+from engine.python.local_attention import read_local_attention
+from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.local_product_diff import read_local_product_diff
 from engine.python.investigation import prepare as prepare_investigation
@@ -51,8 +54,10 @@ elif operation == 'change_retained_test_bytes':
             'UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?',
             (data['bytes'].encode('ascii'),data['product'],data['reference'].removesuffix('#text'))
         ).rowcount
+elif operation in ('read_current_correction_deferral','defer_current_correction'):
+    result = correction_deferral(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
 elif operation == 'read_attention' and data is None:
-    result = read_unchecked()
+    result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
@@ -156,6 +161,8 @@ try{
       overrideNextBuildHistory=undefined;
       return transform(answer);
     }
+    if(args.operation==='read_historical_decision'&&historyReplyOverride)
+      return historyReplyOverride(args.value,answer);
     return answer;
   });
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
@@ -1674,10 +1681,12 @@ try{
       recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'}).receipt,result.answer.receipt);
     await button('Compare with approved baseline').press('Enter');
     await previewPacket.press('Enter');
+    let replacementLocator;
     const correctApprovedSource=()=>{
       const revisedSource=engine('add_evidence',{caption:'Invitations.md',
         bytes:Buffer.from('Correction: guest access needs another review.\r\n').toString('base64'),replaces:correction});
       assert.equal(revisedSource.state,'added');
+      replacementLocator=revisedSource.reference;
     };
     if(process.argv.includes('--diff-recheck-on-packet-return')){
       await visible(packet.getByText('Guest comments without a paid editor seat.',{exact:true}));
@@ -1733,6 +1742,97 @@ try{
     assert.equal(await archived.getByText('Guests can comment and react without a paid editor seat.',{exact:true}).count(),0);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,1);
+    if(historicalPair){
+      assert.equal(await button('Compare with previous recorded baseline').count(),0);
+      // A separate explicit owner decision in real disposable SQLite; no browser
+      // mock authors either historical outcome, receipt or approval.
+      const laterDraft=engine('read_draft',null).record;
+      const second={...result.value,draft_revision:laterDraft.revision,draft_receipt:laterDraft.receipt,
+        locators:[{reference:replacementLocator,start_line:null,end_line:null}],
+        metadata:{...result.value.metadata,outcome:'Guests can comment and react without a paid editor seat.',
+          protections:{state:'recorded',items:['Existing paid editors keep editing.']}}};
+      delete second.choice;delete second.attempt;delete second.review_digest;
+      const review2=engine('prepare_baseline',second);
+      assert.equal(review2.state,'review_required');
+      const approval2=engine('approve_baseline',{...second,choice:'approve_selected',attempt:'b'.repeat(32),review_digest:review2.review_digest});
+      assert.equal(approval2.state,'recorded');
+      assert.equal(approval2.version,2);
+      assert.notEqual(approval2.receipt,result.answer.receipt);
+      const readOnlyPaths=['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>join(workspace,name));
+      const beforeHistoryCompare=await Promise.all(readOnlyPaths.map(path=>readFile(path)));
+      await page.keyboard.press('Escape');
+      await button('Approval history').press('Enter');
+      await button('Read decision for baseline 2').press('Enter');
+      const pairOpener=button('Compare with previous recorded baseline');
+      await visible(pairOpener);
+      await pairOpener.press('Enter');
+      const pair=page.getByRole('region',{name:'Compare recorded baselines',exact:true});
+      const previous=pair.getByRole('region',{name:'Recorded baseline 1',exact:true});
+      const selected=pair.getByRole('region',{name:'Recorded baseline 2',exact:true});
+      await visible(previous.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      await visible(selected.getByText('Guests can comment and react without a paid editor seat.',{exact:true}));
+      await visible(previous.getByText('Existing paid editors keep access.',{exact:true}));
+      await visible(selected.getByText('Existing paid editors keep editing.',{exact:true}));
+      assert.deepEqual(await pair.getByRole('heading',{name:'Compare recorded baselines',exact:true}).evaluate(el=>el===document.activeElement),true);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      assert.equal(await pair.locator('.baseline-history__pair').evaluate(el=>el.children[0].getBoundingClientRect().left===el.children[1].getBoundingClientRect().left),true);
+      await page.setViewportSize({width:1280,height:900});
+      const wideLayout=await pair.locator('.baseline-history__pair').evaluate(el=>({
+        width:el.getBoundingClientRect().width,
+        lefts:[...el.children].map(item=>item.getBoundingClientRect().left),
+      }));
+      assert.ok(wideLayout.lefts[0]<wideLayout.lefts[1],`Expected two columns: ${JSON.stringify(wideLayout)}`);
+      await page.setViewportSize({width:320,height:640});
+      assert.deepEqual(new Set(actions.filter(item=>item.operation==='read_historical_decision').slice(-2).map(item=>item.value.receipt)),
+        new Set([approval2.receipt,result.answer.receipt]));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==='Compare with previous recorded baseline');
+      historyReplyOverride=(input,answer)=>input.receipt===result.answer.receipt?{state:'unavailable'}:answer;
+      await pairOpener.press('Enter');
+      await visible(pair.getByText('Both exact recorded decisions are needed. No comparison is shown.',{exact:true}));
+      assert.equal(await pair.getByRole('region',{name:/Recorded baseline/}).count(),0);
+      await page.keyboard.press('Escape');
+      let releaseHistory,heldHistory;
+      const started=new Promise(resolve=>{heldHistory=resolve;});
+      historyReplyOverride=(input,answer)=>input.receipt===result.answer.receipt?new Promise(resolve=>{
+        const next=()=>resolve(answer);
+        if(releaseHistory){resolve(answer);return;}
+        releaseHistory=next;heldHistory();
+      }):answer;
+      await pairOpener.press('Enter');
+      await visible(pair.getByText('Reading both recorded decisions…',{exact:true}));
+      await started;
+      await button('Read decision for baseline 1').press('Enter');
+      await visible(archived.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      releaseHistory();historyReplyOverride=undefined;
+      assert.equal(await pair.count(),0);
+      assert.equal(await pairOpener.count(),0);
+      assert.deepEqual(await Promise.all(readOnlyPaths.map(path=>readFile(path))),beforeHistoryCompare);
+      console.log('Ordinary historical pair: two durable owner approvals by exact receipt, keyboard return, denied/late pair withheld and no writes.');
+    }else{
+      const attention=engine('read_attention',null);
+      assert.equal(attention.current_reason,'linked_source_correction');
+      assert.deepEqual(engine('read_attention',null),attention);
+      assert.equal(attention.view.coverage,'not_checked');
+      assert.equal(attention.view.quiet,false);
+      await page.keyboard.press('Escape');
+      await coverageNav.getByRole('button',{name:'Product',exact:true}).click();
+      await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
+      await visible(page.getByText('A cited source has a linked correction. Review whether it changes this decision.',{exact:true}));
+      assert.equal(await page.getByText('A cited source has a linked correction. Review whether it changes this decision.',{exact:true}).count(),1);
+      await button('Defer this correction').press('Enter');
+      await visible(button('Confirm correction deferral'));
+      assert.equal(actions.filter(row=>row.operation==='defer_current_correction').length,0);
+      await button('Confirm correction deferral').press('Enter');
+      await visible(page.getByText('This exact correction is deferred until it changes. The approved decision still needs review.',{exact:true}));
+      assert.equal(actions.filter(row=>row.operation==='defer_current_correction').length,1);
+      await coverageNav.getByRole('button',{name:'Product',exact:true}).click();
+      await coverageNav.getByRole('button',{name:'Home',exact:true}).click();
+      await visible(page.getByText('This exact correction is deferred until it changes. The approved decision still needs review.',{exact:true}));
+      await button('Review in Product').press('Enter');
+      await visible(page.getByText('The selected case’s approved decision needs review.',{exact:true}));
+      assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
+    }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
   }
   assert.deepEqual(unexpected,[]);
