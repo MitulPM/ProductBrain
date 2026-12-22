@@ -154,6 +154,8 @@ if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
   gui_timeout=$((gui_timeout + 150))
 fi
+# Allow the final, independent historical baseline comparison.
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 65))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -205,6 +207,7 @@ chmod 700 "$work/run"
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS "$1/ordinary-baseline.log"
@@ -213,6 +216,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OVERVIEW_REENTRY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_SOURCE_REENTRY_PASS "$1/ordinary-baseline.log"

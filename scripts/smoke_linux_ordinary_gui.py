@@ -1544,6 +1544,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The cold Product overview showed stale approved wording after correction.")
         attention=send("read_attention",None)
         if (attention!=send("read_attention",None) or attention.get("current_decision")!="review_needed"
+                or attention.get("current_reason")!="linked_source_correction"
                 or attention.get("view",{}).get("quiet") is not False
                 or attention.get("view",{}).get("coverage")!="not_checked"):
             raise Failed("The cold owner did not preserve one scoped attention prompt with unknown scan coverage.")
@@ -1597,6 +1598,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.wait(process,lambda:text_node("An approved decision needs review",{"heading"}),
                 "Home did not flag the current decision requiring review.")
+        ui.wait(process,lambda:ui.has_status(window,"A cited source has a linked correction. Review whether it changes this decision."),"Home omitted the verified correction reason.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"Exact correction deferral was unavailable.")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Owner-confirmed correction deferral was not read back.")
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Deferring one exact correction lost the generic review or did not survive navigation.")
+        print("PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS",flush=True)
         ui.activate(process,window,keyboard,"Review in Product")
         ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
                 "The Home review action did not return to the scoped Product decision.")
@@ -1740,6 +1752,108 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_draft",None)["record"]!=latest:
             raise Failed("The same-name evidence comparison changed the saved draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS",flush=True)
+    # Separate final qualification stage. Earlier checks still observe exactly
+    # one approval. Only now does the disposable packaged owner record a new
+    # explicit choice for the corrected citation and saved wording.
+    second_protection="Existing paid editors keep editing."
+    next_case=next(case for case in latest["body"]["cases"] if case["id"]==scope["case_id"])
+    if next_case["outcome"]==row["outcome"] or second_protection==protection:
+        raise Failed("History qualification needs distinct recorded outcomes and protections.")
+    second_request={**scope,"draft":latest["draft"],"draft_revision":latest["revision"],
+                    "draft_receipt":latest["receipt"],
+                    "locators":[{"reference":reference,"start_line":None,"end_line":None}],
+                    "metadata":{**metadata,"outcome":next_case["outcome"],
+                                "protections":{"state":"recorded","items":[second_protection]}}}
+    history_paths=(approval_db,workspace/"drafts-v1.sqlite3",workspace/"evidence-v1.sqlite3")
+    with owner(workspace,runtime) as send:
+        previous=send("read_historical_decision",{**scope,"receipt":visible})
+        if previous.get("state")!="historical_decision" or previous.get("outcome")!=row["outcome"]:
+            raise Failed("The original recorded decision was unavailable before a separate approval.")
+        prepared=send("prepare_baseline",second_request)
+        if prepared.get("state")!="review_required" or not prepared.get("review_digest"):
+            raise Failed("The separate history candidate could not be reviewed.")
+        second=send("approve_baseline",{**second_request,"choice":"approve_selected",
+                    "review_digest":prepared["review_digest"],"attempt":"f"*32})
+        if second.get("state")!="recorded" or second.get("version")!=2 or second.get("receipt") in (None,visible):
+            raise Failed("The packaged owner did not record a distinct second approval.")
+        current_archive=send("read_historical_decision",{**scope,"receipt":second["receipt"]})
+        if (current_archive.get("state")!="historical_decision" or current_archive.get("outcome")!=next_case["outcome"]
+                or current_archive.get("protections")!={"state":"recorded","items":[second_protection]}
+                or previous.get("protections")!={"state":"recorded","items":[protection]}):
+            raise Failed("The two exact archived owner records were not distinguishable.")
+    history_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Approval history")
+        ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"The second archived baseline is not shown.")
+        for version,receipt in ((1,visible),(2,second["receipt"])):
+            ui.activate(process,window,keyboard,f"Show receipt for baseline {version}")
+            if ui.wait(process,receipt_text,"The history items did not expose the exact receipt.")!=receipt:
+                raise Failed("The visible history item carried the wrong receipt.")
+            ui.activate(process,window,keyboard,f"Hide receipt for baseline {version}")
+            ui.wait(process,lambda:ui.button(window,f"Show receipt for baseline {version}",enabled=True),
+                    "The receipt disclosure did not collapse before the next history action.")
+        ui.activate(process,window,keyboard,"Read decision for baseline 2")
+        compare_label="Compare with previous recorded baseline"
+        # The disclosure can be below the fold; require visible semantics,
+        # not STATE_SHOWING before Tab scrolls it into the viewport.
+        def pair_opener():
+            return ui.button(window,compare_label,enabled=True)
+        ui.tab_to(process,window,keyboard,pair_opener,compare_label,required=True)
+        keyboard.key("Return")
+        def focused_pair():
+            node=text_node("Compare recorded baselines",{"heading"})
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_pair,"Historical comparison did not focus its heading.")
+        require_text("Both decisions are historical. This comparison does not establish what applies now.")
+        def exact_archived_text(version,outcome,protected):
+            def matching():
+                root=doc()
+                if root is None:
+                    return None
+                region=next((node for node in ui.nodes(root) if ui.label(node)==f"Recorded baseline {version}"
+                              and ui.has(node,api.STATE_VISIBLE)),None)
+                if region is None:
+                    return None
+                words=set()
+                for node in ui.nodes(region):
+                    if ui.has(node,api.STATE_VISIBLE):
+                        words.add(ui.label(node).strip())
+                        try:
+                            words.add(ui.value(node).strip())
+                        except Unsupported:
+                            pass
+                return region if {outcome,protected}<=words else None
+            ui.wait(process,matching,f"Archived baseline {version} did not show its exact outcome and protection.")
+        exact_archived_text(1,row["outcome"],protection)
+        exact_archived_text(2,next_case["outcome"],second_protection)
+        keyboard.key("Escape")
+        def historical_focus_return():
+            node=pair_opener()
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,historical_focus_return,"Escape did not restore the exact history comparison opener.")
+        if text_node("Compare recorded baselines",{"heading"}) is not None:
+            raise Failed("Closing comparison left its historical pair visible.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Normal Quit after historical comparison returned an error.")
+    with owner(workspace,runtime) as send:
+        if (send("read_historical_decision",{**scope,"receipt":visible})!=previous or
+                send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive or
+                send("read_draft",None)["record"]!=latest):
+            raise Failed("The ordinary history comparison changed a persisted decision or draft.")
+    if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
+        raise Failed("The ordinary history comparison changed a persisted database.")
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -2116,8 +2230,22 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     if not owns_field() or ui.value(field)!=str(selected) or not exact_archive():
                         raise Failed("Native legacy picker selection changed before acceptance.")
                     native.key("Return")
-                ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
-                        "Native picker did not restore original app window.")
+                # Keep the return gate exact: never activate the previous
+                # window to manufacture focus restoration. A failed phase
+                # reports only fixed labels and same-session booleans.
+                phase = "cancel" if cancel else "accept"
+                try:
+                    ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
+                            f"Native legacy picker {phase} did not restore original app window.")
+                except Failed:
+                    try:
+                        active = x11("getactivewindow")
+                        print("Legacy picker return diagnostic:"
+                              f" phase={phase} dialog_visible={dialog() is not None}"
+                              f" picker_active={active==native.id} app_active={active==keyboard.id}",flush=True)
+                    except Unsupported:
+                        pass
+                    raise
                 keyboard.check()
             choose="Inspect an older backup"
             archive="Historical backup · v0.0.1"

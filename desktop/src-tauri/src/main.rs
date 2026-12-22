@@ -828,7 +828,7 @@ enum DraftOperation {
     ReadLegacyArchiveRecord, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
@@ -970,6 +970,8 @@ fn draft_request(
         DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
         DraftOperation::ReadAttention => "read_attention",
+        DraftOperation::ReadCurrentCorrectionDeferral => "read_current_correction_deferral",
+        DraftOperation::DeferCurrentCorrection => "defer_current_correction",
         DraftOperation::AttentionFixture => "attention_fixture",
         DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
         DraftOperation::ExplorerFixture => "explorer_fixture",
@@ -1711,18 +1713,27 @@ async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, St
 #[tauri::command]
 async fn choose_legacy_archive(app: AppHandle) -> Result<serde_json::Value, String> {
     let (send, receive) = mpsc::sync_channel(1);
+    let handle = app.clone();
     app.run_on_main_thread(move || {
+        // Parent the modal chooser to the actual main application window.
+        // An unparented native dialog may leave keyboard focus on the root
+        // desktop after cancellation or selection. Fail closed if unavailable.
+        let Some(parent) = handle.get_webview_window("main").and_then(|window| window.gtk_window().ok()) else {
+            let _ = send.send(Err("The backup picker has no application window."));
+            return;
+        };
         let dialog = gtk::FileChooserNative::new(
-            Some("Choose a sealed ProductBrain backup"), None::<&gtk::Window>,
+            Some("Choose a sealed ProductBrain backup"), Some(&parent),
             gtk::FileChooserAction::Open, Some("Inspect read-only"), Some("Cancel")
         );
+        dialog.set_modal(true);
         dialog.set_local_only(true);
         dialog.set_select_multiple(false);
         let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
-        let _ = send.send(chosen);
+        let _ = send.send(Ok(chosen));
     }).map_err(|_| "Could not open the backup picker.".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let chosen = receive.recv().map_err(|_| "The backup picker closed.".to_string())?;
+        let chosen = receive.recv().map_err(|_| "The backup picker closed.".to_string())?.map_err(String::from)?;
         let value = chosen.as_ref().and_then(|path| path.to_str())
             .map(|path| serde_json::json!({"path":path}));
         // Cancellation also revokes any earlier selection. The renderer can

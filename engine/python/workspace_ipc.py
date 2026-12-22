@@ -139,7 +139,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
                 "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "preview_diff_source_correction", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
                 "prepare_build_checks", "approve_build_checks", "read_build_checks", "read_current_build_checks", "read_build_verification_history", "preview_implementation_packet",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
-                "read_attention", "attention_fixture", "private_alternatives_fixture",
+                "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture",
                 "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
                 "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",
             }
