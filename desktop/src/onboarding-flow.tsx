@@ -157,9 +157,13 @@ export function OnboardingFlow({
     setStaging(true);
     setNotice('Staging your reviewed files…');
     try { while (mounted.current) {
-      const reply = await operations.stage(preview.selection);
+      let reply: Step | { state: 'unavailable' };
+      try { reply = await operations.stage(preview.selection); }
+      catch { reply = { state: 'unavailable' }; }
+      // A missing IPC reply cannot prove whether the last batch committed.
+      // Require a fresh selection; never discard persisted staging here.
       if (!mounted.current) return;
-      if (reply.state !== 'staging' || (!reply.done && reply.files.length === 0)) {
+      if (!reply || reply.state !== 'staging' || !Array.isArray(reply.files) || typeof reply.done !== 'boolean' || (!reply.done && reply.files.length === 0)) {
         // A failed selection cannot be retried from this preview. Staged bytes
         // stay in the owner store and can resume after an explicit reselection.
         focusReselect.current = document.activeElement === stageButton.current;

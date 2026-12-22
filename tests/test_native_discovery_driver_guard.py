@@ -186,3 +186,21 @@ class NativePickerGuards(TestCase):
                     picker.click_verified(lambda:button,mock.Mock(side_effect=[True,True,False]),
                                           lambda n:(20,30,40,30))
                 self.assertFalse(any(c.args[0]=="click" for c in x.call_args_list))
+
+    def test_exact_visible_alert_is_not_a_status_bar(self):
+        from smoke_linux_ordinary_gui import Desktop
+        expected="The folder is unavailable or changed. Choose it again to review what can be resumed."
+        def node(role,label="",children=(),visible=True):
+            return SimpleNamespace(getRoleName=lambda:role,label=label,children=children,visible=visible)
+        leaf=node("text",expected)
+        alert=node("alert",children=(leaf,))
+        def nodes(parent): return parent.children
+        doc=node("document",children=(alert,))
+        ui=SimpleNamespace(document=lambda w:doc,nodes=nodes,label=lambda n:n.label,
+                           value=lambda n:n.label,has=lambda n,s:n.visible,api=SimpleNamespace(STATE_VISIBLE=1))
+        self.assertTrue(Desktop.has_alert(ui,None,expected))
+        self.assertIsNone(Desktop.has_alert(ui,None,expected+" extra"))
+        doc.children=(node("status bar",expected),)
+        self.assertIsNone(Desktop.has_alert(ui,None,expected))
+        doc.children=(node("alert",children=(leaf,),visible=False),)
+        self.assertIsNone(Desktop.has_alert(ui,None,expected))

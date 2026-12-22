@@ -125,7 +125,7 @@ function archiveCall(operation,value){
 }
 const discoveryRecovery=process.argv.includes('--discovery-reselect');
 const selectedFolder=join(temp,'Reviewed notes'), movedFolder=join(temp,'Moved notes');
-let discoveryWorker, holdStage, cancelPicker=false;
+let discoveryWorker, holdStage, cancelPicker=false, loseStageReply=false;
 const discoveryPending=[];
 function discovery(operation,value) {
   return new Promise((resolve,reject)=>{
@@ -215,6 +215,7 @@ for line in sys.stdin:
       const answer=await discovery(args.operation,args.value);
       actions.push({operation:args.operation,value:args.value,answer});
       if(holdStage){const hold=holdStage;holdStage=undefined;await hold;}
+      if(loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
       return answer;
     }
     if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
@@ -370,8 +371,18 @@ for line in sys.stdin:
     assert.equal(rejected[1].answer.state,'unavailable');
     await rename(movedFolder,selectedFolder);
     await choose.press('Enter');
+    loseStageReply=true;
+    await button('Stage reviewed files').press('Enter');
+    await visible(page.getByRole('alert').filter({hasText:'Choose it again'}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Choose a folder to preview');
+    assert.equal(await button('Stage reviewed files').count(),0,'lost reply must not leave stale Stage');
+    const committed=stagedFiles();
+    assert.equal(committed.length,4);
+    assert.deepEqual(committed.slice(0,3),preserved);
+    await choose.press('Enter');
     await button('Stage reviewed files').press('Enter');
     await visible(page.getByRole('heading',{name:'Your notes are staged'}));
+    assert.deepEqual(stagedFiles(),committed,'reselect after lost reply must not mutate staged bytes');
     const final=actions.filter(action=>action.operation==='discover_step').at(-1);
     assert.notEqual(final.value.selection,rejected[1].value.selection);
     assert.equal(final.answer.done,true);
