@@ -225,6 +225,12 @@ def main():
         else:
             from context_transport import main as context
         return context()
+    if sys.argv[1:] == ["--workspace-recovery"] and sys.platform == "linux":
+        if __package__:
+            from .workspace_recovery import main as recovery
+        else:
+            from workspace_recovery import main as recovery
+        return recovery()
     if sys.argv[1:] == ["--workspace-owner"] and sys.platform == "linux":
         if __package__:
             from .workspace_service import run

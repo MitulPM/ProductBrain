@@ -20,6 +20,8 @@
   outline-offset: 2px;
 }
 .evidence-library__filters fieldset { margin-block: 16px 0; }
+.evidence-library__filter-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evidence-library__filter-field input { min-inline-size: 0; max-inline-size: 100%; font: inherit; }
 .evidence-library__rows { padding: 0; margin: 0; list-style: none; }
 .evidence-library__rows li {
   padding-block: 8px 12px;
@@ -78,6 +80,9 @@
 }
 
 .evidence-citation-details { margin-block: .35rem; min-inline-size: 0; }
-.evidence-citation-details > summary { cursor: pointer; min-block-size: 44px; align-content: center; }
-.evidence-citation-details > p { margin-block: 0 .5rem; overflow-wrap: anywhere; user-select: text; }
-.evidence-citation-details > span { display: block; }
+.evidence-citation-details__toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; text-align: start; }
+.evidence-citation-details__toggle::before { content: ""; inline-size: .4rem; block-size: .4rem; border-inline-end: 1.5px solid; border-block-end: 1.5px solid; transform: rotate(-45deg); flex: none; }
+.evidence-citation-details__toggle[aria-expanded=true]::before { transform: rotate(45deg); }
+.evidence-citation-details__content[hidden] { display: none !important; }
+.evidence-citation-details__content p { margin-block: .25rem .5rem; overflow-wrap: anywhere; user-select: text; }
+.evidence-citation-details__content > span { display: block; }

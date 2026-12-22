@@ -32,6 +32,7 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
 
 function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
+  const filterId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
   const [staged, setStaged] = useState<EvidenceFilters | null>(null);
   const [selected, setSelected] = useState<EvidenceLocator | undefined>(initialCitation);
@@ -167,8 +168,11 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
         onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); finishFilters(false); } }}>
         <fieldset>
           <legend>Filter the evidence list</legend>
-          <label>Title or exact citation<input ref={filterInput} value={staged.query} maxLength={200}
-            onChange={event => setStaged({...staged, query: event.target.value})} /></label>
+          <div className="evidence-library__filter-field">
+            <label id={filterId+'-query-label'} htmlFor={filterId+'-query'}>Title or exact citation</label>
+            <input id={filterId+'-query'} aria-labelledby={filterId+'-query-label'} ref={filterInput} value={staged.query} maxLength={200}
+              onChange={event => setStaged({...staged, query: event.target.value})} />
+          </div>
           <label>Source<select value={staged.source} onChange={event => setStaged({...staged, source: event.target.value})}>
             <option value="">All sources</option>
             {[...new Set([...sourceOptions, ...(staged.source ? [staged.source] : [])])].map(source => <option key={source}>{source}</option>)}

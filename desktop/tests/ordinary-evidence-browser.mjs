@@ -551,8 +551,21 @@ for line in sys.stdin:
       const read=actions.findLast(row=>row.operation==='read_evidence');
       assert.equal(read.value.reference,reference);
       assert.equal(read.answer.passage.bytes,Buffer.from(raw).toString('base64'));
+      const inspector=page.getByRole('complementary',{name:'Evidence inspector',exact:true});
+      const disclosure=inspector.getByRole('button',{name:'Exact citation',exact:true});
+      assert.equal(await disclosure.getAttribute('aria-expanded'),'false');
+      assert.equal(await inspector.getByText(reference,{exact:true}).isVisible(),false);
+      // Exact native-style Tab progression: reach the semantic disclosure
+      // even when the reader toolbar has shifted it beyond the scrollport.
+      for(let step=0;step<25&&!await disclosure.evaluate(el=>el===document.activeElement);step++)await page.keyboard.press('Tab');
+      assert(await disclosure.evaluate(el=>el===document.activeElement));
+      await page.keyboard.press('Enter');
+      assert.equal(await disclosure.getAttribute('aria-expanded'),'true');
+      await visible(inspector.getByText(reference,{exact:true}));
+      assert(await disclosure.evaluate(el=>el===document.activeElement));
       await page.keyboard.press('Escape');
       await visible(item);
+      assert(await item.evaluate(el=>el===document.activeElement));
     }
     assert.deepEqual(expectedBytes,[first,second].map(reference=>engine('read_evidence',{reference,start_line:null,end_line:null}).passage.bytes));
     assert(!(await readdir(workspace)).some(name=>/^(local-approvals-v1|reviewed-checks-v1)\.sqlite3/.test(name)));
@@ -966,6 +979,11 @@ for line in sys.stdin:
       const staged=page.getByLabel('Title or exact citation',{exact:true});
       assert.equal(await staged.inputValue(),original);
       await staged.fill(correction);
+      assert(await staged.evaluate(el=>{
+        const label=document.getElementById(el.getAttribute('aria-labelledby'));
+        return label instanceof HTMLLabelElement && label.control===el && !label.contains(el)
+          && label.textContent.trim()==='Title or exact citation' && document.activeElement===el;
+      }));
       await button('Cancel').press('Enter');
       assert.equal(await staged.count(),0);
       assert(await button('Filter sources').evaluate(el=>el===document.activeElement));
@@ -1011,7 +1029,7 @@ for line in sys.stdin:
       assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
       assert.equal(await page.locator('.evidence-library__listing').isVisible(),false);
     }
-    await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
+    await reader.getByRole('button',{name:'Exact citation',exact:true}).press('Enter');
     await visible(reader.getByText(original,{exact:true}));
     const beforeCompare=actions.length;
     await button('Compare with corrected revision').press('Enter');
@@ -1021,7 +1039,7 @@ for line in sys.stdin:
     ]){
       const column=reader.getByRole('article',{name:title,exact:true});
       assert.equal(await column.locator('pre').textContent(),bytes);
-      await column.locator('summary').filter({hasText:label}).press('Enter');
+      await column.getByRole('button',{name:label,exact:true}).press('Enter');
       await visible(column.getByText(reference,{exact:true}));
     }
     await page.keyboard.press('Escape');
@@ -1030,7 +1048,7 @@ for line in sys.stdin:
     assert.equal(await reader.getByRole('heading',{name:'Invitations.md',exact:true}).evaluate(el=>el===document.activeElement),true);
     const pairReads=actions.slice(beforeCompare).filter(row=>row.operation==='read_evidence');
     assert.deepEqual(pairReads.map(row=>row.value.reference).sort(),[original,correction].sort());
-    await reader.locator('summary').filter({hasText:/^Exact citation$/}).press('Enter');
+    await reader.getByRole('button',{name:'Exact citation',exact:true}).press('Enter');
     await visible(reader.getByText(original,{exact:true}));
     assert.equal(await reader.getByText(correction,{exact:true}).count(),0);
     if(fullPageXreg){
@@ -1101,7 +1119,7 @@ for line in sys.stdin:
     assert.equal(await reader.getByRole('article',{name:'Revised wording'}).locator('pre').textContent(),'Corrected rules\n'+changed);
     for(const [title,label,reference] of [['Earlier wording','Earlier exact citation',original],['Revised wording','Revised exact citation',correction]]){
       const column=reader.getByRole('article',{name:title,exact:true});
-      const disclosure=column.locator('summary').filter({hasText:label});
+      const disclosure=column.getByRole('button',{name:label,exact:true});
       await disclosure.press('Enter');
       await visible(column.getByText(reference,{exact:true}));
     }
@@ -1134,14 +1152,24 @@ for line in sys.stdin:
     await visible(reader.getByText('Lines 2–2',{exact:true}));
     const start=actions.length;
     await context.grantPermissions(['clipboard-read','clipboard-write'],{origin});
-    await details.getByText('Exact citation',{exact:true}).press('Enter');
+    const disclosure=details.getByRole('button',{name:'Exact citation',exact:true});
+    assert.equal(await disclosure.getAttribute('aria-expanded'),'false');
+    assert(await disclosure.evaluate(el=>{
+      const target=document.getElementById(el.getAttribute('aria-controls'));
+      return el instanceof HTMLButtonElement && target?.hidden===true;
+    }));
+    await disclosure.press('Enter');
     await visible(details.locator('code'));
+    assert.equal(await disclosure.getAttribute('aria-expanded'),'true');
+    assert(await disclosure.evaluate(el=>document.activeElement===el));
     assert.equal(await details.locator('code').textContent(),original);
     await details.getByRole('button',{name:'Copy reference',exact:true}).press('Enter');
     await visible(details.getByRole('status').filter({hasText:'Reference copied.'}));
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),original);
-    await details.getByText('Exact citation',{exact:true}).press('Enter');
+    await disclosure.press('Enter');
     assert.equal(await details.locator('code').isVisible(),false);
+    assert.equal(await disclosure.getAttribute('aria-expanded'),'false');
+    assert(await disclosure.evaluate(el=>document.activeElement===el));
 
     // In-flow filters stay out of the exact reader and cancellation is local.
     const filter=button('Filter sources');
@@ -1260,7 +1288,7 @@ for line in sys.stdin:
       await previous.click();
       await focus(page.getByRole('heading',{name:'Earlier wording from the same source',exact:true}));
       assert.deepEqual(await quote.allTextContents(),[changed,'Original rules\r\n'+priorLine]);
-      assert.deepEqual(await page.getByRole('article',{name:'Exact cited wording'}).locator('summary').allTextContents(),['Exact citation','Earlier exact citation']);
+      assert.deepEqual(await page.getByRole('article',{name:'Exact cited wording'}).locator('.evidence-citation-details__toggle').allTextContents(),['Exact citation','Earlier exact citation']);
       const [first,current,earlier,confirm,last,...extra]=actions.slice(earlierStart);
       assert.equal(extra.length,0);
       verifyScope(first);
@@ -1327,7 +1355,7 @@ for line in sys.stdin:
       assert.equal(await quote.textContent(),priorLine);
     }
     const detailRegion=page.getByRole('article',{name:'Exact cited wording'});
-    const disclosure=detailRegion.locator('summary').filter({hasText:'Exact citation'});
+    const disclosure=detailRegion.getByRole('button',{name:'Exact citation',exact:true});
     const exactId=detailRegion.getByText(original,{exact:true});
     assert.equal(await exactId.isVisible(),false,'routine review hides the implementation locator');
     const beforeDisclosure=actions.length;
@@ -1776,6 +1804,93 @@ for line in sys.stdin:
     assert.equal(read.selection.basis.pins[0].reference,correction);
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     await button('Back to comparison').click();
+    if(process.argv.includes('--parallel-owner-reviews')){
+      // This scenario uses only the ordinary rendered owner actions. The engine
+      // receives independent prepare/approve requests from the two review forms.
+      await button('Return to draft').press('Enter');
+      const earlierCase='Unaccepted earlier invitations';
+      const earlierCondition='Guest received an invitation before the policy changed and has not accepted it.';
+      const earlierOutcome='Earlier invitations may permit guest reactions without a paid editor seat.';
+      await page.getByRole('textbox',{name:'Case name',exact:true}).fill(earlierCase);
+      await page.getByRole('textbox',{name:'When',exact:true}).fill(earlierCondition);
+      await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(earlierOutcome);
+      await button('Save draft').press('Enter');
+      await visible(button('Review saved case'));
+      const next=engine('read_draft',null).record;
+      assert.equal(next.revision,2);
+      assert.deepEqual(next.body.cases[0],{id:saved.body.cases[0].id,name:earlierCase,condition:earlierCondition,outcome:earlierOutcome});
+      await button('Review saved case').press('Enter');
+      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption({label:earlierCase});
+      await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(correction);
+      await button('Read case and citation').press('Enter');
+      await button('Compare with approved baseline').press('Enter');
+      const changedScope=page.getByRole('region',{name:'Product Diff',exact:true});
+      await visible(changedScope.getByText('Customer conditions differ or cannot be compared.',{exact:true}));
+      await visible(changedScope.getByText(condition,{exact:true}));
+      await visible(changedScope.getByText(earlierCondition,{exact:true}));
+      const conditionParagraphs=changedScope.locator('dd.approved-diff__condition > p');
+      assert.deepEqual(await conditionParagraphs.allTextContents(),[condition,earlierCondition],
+        'Distinct baseline/proposed conditions must stay accessible in their respective definition values.');
+
+      await visible(changedScope.getByText(earlierOutcome,{exact:true}));
+      await page.keyboard.press('Escape');
+      const protect='Existing paid editors keep access. Guest reactions must not create a paid editor seat.';
+      async function setPolicy(question){
+        const current=page.getByRole('region',{name:'Prepare a baseline',exact:true});
+        await current.getByRole('group',{name:'What must stay true',exact:true}).getByRole('combobox').selectOption('recorded');
+        await current.getByRole('group',{name:'What must stay true',exact:true}).getByRole('textbox').fill(protect);
+        await current.getByRole('group',{name:'Who or what is excluded',exact:true}).getByRole('combobox').selectOption('none');
+        await current.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('combobox').selectOption('recorded');
+        await current.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('textbox').fill(question);
+        await current.getByLabel('Applies from (UTC)',{exact:true}).fill('2026-12-20T00:00:20');
+        await current.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('open');
+        await current.getByRole('button',{name:'Review approval',exact:true}).press('Enter');
+        await visible(button('Approve this baseline'));
+      }
+      await button('Prepare a baseline').press('Enter');
+      await setPolicy('Earlier invitation exceptions are unresolved.');
+      const first=actions.filter(row=>row.operation==='prepare_baseline').at(-1);
+      await button('Set aside and open another review').press('Enter');
+      await visible(page.getByRole('heading',{name:'Review 2 of 2',exact:true}));
+      await setPolicy('Earlier invitation exceptions remain unresolved; review expired invitations separately.');
+      const preparedSecond=actions.filter(row=>row.operation==='prepare_baseline').at(-1);
+      assert.notEqual(first.answer.review_digest,preparedSecond.answer.review_digest);
+      assert.deepEqual(first.value.metadata.conditions,[{condition:earlierCondition}]);
+      assert.deepEqual(preparedSecond.value.metadata.conditions,[{condition:earlierCondition}]);
+      await button('Approve this baseline').press('Enter');
+      await visible(page.getByRole('heading',{name:'Baseline approved',exact:true}));
+      const second=actions.filter(row=>row.operation==='approve_baseline').at(-1);
+      assert.equal(second.answer.version,2);
+      const journal=join(workspace,'local-approvals-v1.sqlite3');
+      const beforeReject=await readFile(journal);
+      const scope={product:saved.product,case_id:saved.body.cases[0].id};
+      const old=engine('read_historical_decision',{...scope,receipt:result.answer.receipt});
+      await button('Return to earlier review').press('Enter');
+      await visible(page.getByRole('heading',{name:'Review 1 of 2',exact:true}));
+      await button('Approve this baseline').press('Enter');
+      await visible(page.getByText('This exact draft or citation could not be rechecked. Return to review before approving.',{exact:true}));
+      const reject=actions.filter(row=>row.operation==='approve_baseline').at(-1);
+      assert.equal(reject.value.review_digest,first.answer.review_digest);
+      assert.equal(reject.answer.state,'review_again');
+      assert.deepEqual(engine('recover_baseline_receipt',{...scope,attempt:reject.value.attempt}),{state:'unavailable'});
+      assert.deepEqual(await readFile(journal),beforeReject);
+      assert.deepEqual(engine('read_historical_decision',{...scope,receipt:result.answer.receipt}),old);
+      await button('Cancel baseline').press('Enter');
+      await button('Compare with approved baseline').press('Enter');
+      await visible(page.getByText(protect,{exact:true}));
+      await visible(page.getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
+      assert.equal(engine('read_baseline_history',scope).versions.length,2);
+      const fresh=engine('read_baseline',{...scope,recorded_at:new Date().toISOString(),effective_at:'2026-12-20T01:00:00Z'});
+      assert.equal(fresh.receipt,second.answer.receipt);
+      assert.deepEqual(fresh.selection.metadata.conditions,[{condition:earlierCondition}]);
+      assert.deepEqual(fresh.selection.basis.draft_case,{name:earlierCase,condition:earlierCondition,outcome:earlierOutcome});
+      assert.equal(fresh.selection.basis.pins[0].reference,correction);
+      await visible(changedScope.getByText(earlierCondition,{exact:true}));
+      assert.deepEqual(engine('read_draft',null).record,next);
+      assert.deepEqual(await readFile(journal),beforeReject);
+      console.log('Ordinary parallel reviews: genuine owner policy revision, earlier digest rejected, exact refreshed Product Diff protects paid editors and no-seat invariant, unresolved exceptions visible, original receipt immutable.');
+    }else{
     await button('Approval history').click();
     await visible(page.getByRole('heading',{name:'Approved baseline 1',exact:true}));
     await button('Show receipt for baseline 1').click();
@@ -2317,6 +2432,7 @@ for line in sys.stdin:
       assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
     }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
+    }
   }
   if(process.argv.includes('--owner-observations')){
     const policy=engine('add_evidence',{caption:'Owner invitations.md',bytes:Buffer.from('Prior invitations excluded.\r\n').toString('base64'),replaces:null});
