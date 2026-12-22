@@ -27,3 +27,13 @@ test('empty choice, empty written protections, unknown outcome, malformed range 
   assert.equal(prepareOwnerBaseline(basis,{...form,startDate:'2026-02-30T00:00'}).field,'starts');
   assert.equal(prepareOwnerBaseline(basis,{...form,endDate:form.startDate}).field,'ends');
 });
+
+test('structured scope is optional, explicit and not parsed from condition wording',()=>{
+  const free=prepareOwnerBaseline(basis,form);
+  assert.equal(free.ok,true); assert.equal(free.preview.structuredConditions,undefined);
+  const explicit=prepareOwnerBaseline(basis,{...form,structuredConditions:{role:'guest',plan:'enterprise'}});
+  assert.equal(explicit.ok,true); assert.deepEqual(explicit.preview.structuredConditions,{role:'guest',plan:'enterprise'});
+  assert.equal(explicit.preview.basis.saved.condition,basis.saved.condition);
+  assert.equal(prepareOwnerBaseline(basis,{...form,structuredConditions:{role:' guest '}}).field,'conditions');
+  assert.equal(prepareOwnerBaseline(basis,{...form,structuredConditions:{arbitrary:'guest'}}).field,'conditions');
+});

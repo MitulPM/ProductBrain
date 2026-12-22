@@ -19,6 +19,8 @@ const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
 const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const featureMembership=process.argv.includes('--feature-membership');
+const featureOps=new Set(['list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -33,6 +35,7 @@ from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.attention_observations import action as observations
 from engine.python.approval_owner import ApprovalOwner
+from engine.python.feature_owner import FeatureOwner
 from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
@@ -67,6 +70,8 @@ elif operation == 'read_attention' and data is None:
     result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation in ('list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt'):
+    result=FeatureOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation=='read_other_saved_cases':
@@ -111,7 +116,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok((featureMembership&&(featureOps.has(operation)||baselineOps.has(operation)))||draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -234,7 +239,7 @@ for line in sys.stdin:
       if(args.operation==='discover_step'&&loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
       return answer;
     }
-    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
+    if(command!=='edit_draft'||!args||(!(featureMembership&&(featureOps.has(args.operation)||baselineOps.has(args.operation)))&&!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
     const answer=engine(args.operation,args.value??null);
@@ -356,6 +361,78 @@ for line in sys.stdin:
     assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
     assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
     assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
+  } else if(featureMembership){
+    await openHome();
+    const empty=engine('read_draft',null).record;
+    const cases=[{id:empty.body.cases[0].id,name:'General guest commenting',condition:'Guest',outcome:'Guests may comment'},
+      {id:'d'.repeat(32),name:'Enterprise exception',condition:'Enterprise guest',outcome:'Enterprise approval is required'}];
+    const saved=engine('save_draft',{revision:empty.revision,body:{...empty.body,title:'Guest commenting',cases,active_case:cases[0].id}});
+    assert.equal(saved.state,'saved');
+    const current=engine('read_draft',null).record;
+    const texts=['General guest commenting policy.\r\nExisting editor stays.\n','Enterprise approval is required.\n','Guest comment persisted.\r\n','Guest comment did not persist.\n'];
+    const refs=texts.map((text,index)=>engine('add_evidence',{caption:['General.md','Exception.md','Observed A.md','Observed B.md'][index],bytes:Buffer.from(text).toString('base64'),replaces:null}).reference);
+    for(const [index,row] of cases.entries()){
+      const request={product:current.product,case_id:row.id,draft:current.draft,draft_revision:current.revision,draft_receipt:current.receipt,
+        locators:[{reference:refs[index],start_line:null,end_line:null}],metadata:{conditions:[index===0?{role:'guest'}:{role:'guest',plan:'enterprise'}],
+        outcome:row.outcome,protections:index===0?{state:'recorded',items:['Existing editor stays.']}:{state:'none',items:[]},
+        exclusions:{state:'none',items:[]},questions:{state:'unknown',items:[]},effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}}};
+      const prepared=engine('prepare_baseline',request);assert.equal(prepared.state,'review_required');
+      assert.equal(engine('approve_baseline',{...request,choice:'approve_selected',attempt:String(index+1).repeat(32),review_digest:prepared.review_digest}).state,'recorded');
+    }
+    const prior=await readFile(join(workspace,'local-approvals-v1.sqlite3'));
+    await button('Product').press('Enter');
+    await button('Open product features').press('Enter');
+    await button('Define a feature').press('Enter');
+    await page.getByLabel('Feature name',{exact:true}).fill('Guest commenting feature');
+    await page.getByLabel('General accepted case',{exact:true}).selectOption(cases[0].id);
+    await page.getByLabel('Narrower accepted exception',{exact:true}).selectOption(cases[1].id);
+    for(const [label,value] of [['Customer cohort','pilot-guests'],['Window start (UTC ISO)','2025-01-01T00:00:00Z'],['Window end (UTC ISO)','2025-01-02T00:00:00Z'],['Observed predicate','comment-persisted'],['Measurement unit','boolean']])
+      await page.getByLabel(label,{exact:true}).fill(value);
+    for(let i=1;i<=2;i++){
+      await page.getByLabel('Original report '+i,{exact:true}).selectOption(refs[i+1]);
+      await page.getByLabel('Reported observation '+i,{exact:true}).fill(i===1?'Comment succeeded':'Comment failed');
+    }
+    await button('Review feature membership').press('Enter');
+    await visible(page.getByRole('heading',{name:'Review feature membership',exact:true}));
+    const confirm=button('Confirm feature membership');
+    await visible(confirm);await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Confirm feature membership')?.disabled);
+    await assert.rejects(readFile(join(workspace,'local-features-v1.sqlite3')),{code:'ENOENT'});
+    await confirm.press('Enter');
+    await visible(page.getByRole('heading',{name:'Guest commenting feature',exact:true}));
+    await visible(page.getByText('Guests may comment',{exact:true}));await visible(page.getByText('Enterprise approval is required',{exact:true}));
+    await visible(page.getByText('Existing editor stays.',{exact:true}));await visible(page.getByText('Comment succeeded',{exact:true}));await visible(page.getByText('Comment failed',{exact:true}));
+    await page.locator('.feature-detail').getByText('Versions',{exact:true}).press('Enter');
+    assert.equal(await page.locator('.feature-detail').getByText(/Accepted case version 1, recorded/).count(),2);
+    const reports=page.locator('.feature-detail').getByRole('heading',{name:'Reported behavior',exact:true}).locator('..');
+    for(let i=0;i<2;i++){
+      await reports.getByRole('button',{name:/Open original source/}).nth(i).press('Enter');
+      const quote=page.locator('pre[aria-label="Exact original feature citation"]');
+      await visible(quote);assert.equal(await quote.textContent(),texts[i+2]);
+      await button('Back to feature').press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Open original source 1');
+    }
+    await button('Back to features').press('Enter');
+    await button('Guest commenting feature').press('Enter');
+    await visible(page.getByRole('heading',{name:'Guest commenting feature',exact:true}));
+    await page.reload(); await page.locator('[data-pb-onboarding="open"]').click(); await visible(button('Product')); await button('Product').press('Enter');
+    await button('Open product features').press('Enter');await button('Guest commenting feature').press('Enter');
+    await visible(page.getByText('Comment succeeded',{exact:true}));
+    assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),prior);
+    const durableFeature=await readFile(join(workspace,'local-features-v1.sqlite3'));
+    const catalog=engine('list_features',{product:current.product});
+    assert.equal(catalog.features.length,1);
+    const membership=engine('read_current_feature',{product:current.product,feature:catalog.features[0].feature,receipt:catalog.features[0].receipt});
+    assert.equal(membership.conflict.policy_changed,false);
+    assert.equal(membership.report_locators.length,2);
+    const correction=engine('add_evidence',{caption:'Observed A corrected.md',bytes:Buffer.from('A revised observation.').toString('base64'),replaces:refs[2]});
+    assert.equal(correction.state,'added');
+    await button('Back to features').press('Enter');
+    await button('Guest commenting feature').press('Enter');
+    await visible(page.getByText('This feature needs review or is unavailable. No other record was opened.',{exact:true}));
+    assert.equal(await page.getByText('Guests may comment',{exact:true}).count(),0);
+    assert.deepEqual(await readFile(join(workspace,'local-features-v1.sqlite3')),durableFeature);
+    assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),prior);
+    console.log('Ordinary product feature membership: two independently approved cases, report conflict, exact source reads, review and cold renderer re-entry without replacing approval.');
   } else if(discoveryRecovery){
     await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
     const choose=button('Choose a folder to preview');
@@ -519,6 +596,7 @@ for line in sys.stdin:
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
     console.log('Ordinary discovery: exact distinct retained source receipts and bytes survived same-root retry; no approved product knowledge.');
   } else await openHome();
+  if(!featureMembership){
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -2321,9 +2399,10 @@ for line in sys.stdin:
     if(priorApproval)assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),priorApproval);
     console.log('Ordinary Settings archive inspection: exact historical source and receipt, separate authority, stale selection refused, cancellation and keyboard return, 320px, no writes.');
   }
+  }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!featureMembership)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,

@@ -100,6 +100,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
     <section aria-labelledby={jump('recovery')}><h3 id={jump('recovery')} tabIndex={-1}>Backups and recovery</h3>
       <p role="status">{checking?'Checking the selected copy…':backupCopy[backup].label}</p>
       <p>{backupCopy[backup].next}</p>
+      {inspectLegacyArchive&&<p>Keep any current feature membership journal with its workspace. Historical archive inspection does not recover current feature membership or authorize imported knowledge.</p>}
       {checkBackup&&<button type="button" onClick={()=>void verify()} disabled={checking}>{backup==='denied'||backup==='unavailable'?'Try backup check again':'Check backup integrity'}</button>}
       {inspectLegacyArchive&&<LegacyArchiveInspection />}
     </section>

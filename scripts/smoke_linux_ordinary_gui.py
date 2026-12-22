@@ -2526,6 +2526,123 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
 
+    # Ordinary feature membership: independent accepted general and narrower
+    # case, two exact conflicting reports, owner review via real packaged
+    # authenticated transport, then actual normal Product experience.
+    feature_cases=[{"id":uuid4().hex,"name":"General guest comments","condition":"Guest","outcome":"Guests may comment"},
+                   {"id":uuid4().hex,"name":"Enterprise exception","condition":"Enterprise guest","outcome":"Enterprise approval is required"}]
+    feature_raw=[b"General guest comment policy.\r\nExisting editor stays.\r\n",
+                 b"Enterprise approval is required.\n",
+                 b"Guest comment persisted in pilot.\r\n",
+                 b"Guest comment did not persist in pilot.\n"]
+    with owner(workspace,runtime) as send:
+        prior_draft=send("read_draft",None)["record"]
+        feature_body=deepcopy(prior_draft["body"]);feature_body["cases"].extend(feature_cases)
+        if send("save_draft",{"revision":prior_draft["revision"],"body":feature_body}).get("state")!="saved":
+            raise Failed("Could not save exact ordinary feature case identities.")
+        feature_draft=send("read_draft",None)["record"]
+        refs=[send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":None})["reference"]
+              for caption,raw in zip(("General guest.md","Enterprise rule.md","Pilot report A.md","Pilot report B.md"),feature_raw)]
+        endpoints=[]
+        for idx,case in enumerate(feature_cases):
+            req={"product":feature_draft["product"],"case_id":case["id"],"draft":feature_draft["draft"],
+                 "draft_revision":feature_draft["revision"],"draft_receipt":feature_draft["receipt"],
+                 "locators":[{"reference":refs[idx],"start_line":None,"end_line":None}],
+                 "metadata":{"conditions":[{"role":"guest"} if idx==0 else {"role":"guest","plan":"enterprise"}],
+                 "outcome":case["outcome"],"protections":{"state":"recorded","items":["Existing editor stays."]} if idx==0 else {"state":"none","items":[]},
+                 "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                 "effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}}
+            reviewed=send("prepare_baseline",req)
+            if reviewed.get("state")!="review_required":raise Failed("Feature case exact preparation failed.")
+            receipt=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":reviewed["review_digest"]})
+            if receipt.get("state")!="recorded":raise Failed("Feature case explicit owner approval failed.")
+            endpoints.append({"case_id":case["id"],"baseline_receipt":receipt["receipt"]})
+        membership={"product":feature_draft["product"],"title":"Guest commenting feature",
+          "general":endpoints[0],"exception":endpoints[1],
+          "reports":[{"citation":{"reference":refs[idx],"start_line":1,"end_line":1},
+                      "statement":wording,"cohort":["pilot-guests"],"start":"2020-01-01T00:00:00Z",
+                      "end":"2020-01-02T00:00:00Z","predicate":"comment-persisted","unit":"boolean","polarity":idx==2}
+                     for idx,wording in ((2,"Comment succeeded"),(3,"Comment failed"))]}
+        feature_path=workspace/"local-features-v1.sqlite3"
+        feature_before=tuple(path.read_bytes() for path in history_paths)
+        prepared_feature=send("prepare_feature",membership)
+        if (prepared_feature.get("state")!="review_required" or feature_path.exists() or
+                prepared_feature["selection"]["comparison"].get("state")!="open_question"):
+            raise Failed("Ordinary feature review did not preserve explicit conflict and pre-write boundary.")
+        feature_receipt=send("approve_feature",{**membership,"choice":"approve_feature_membership",
+              "attempt":uuid4().hex,"review_digest":prepared_feature["review_digest"]})
+        if feature_receipt.get("state")!="recorded":raise Failed("Owner feature membership was not recorded.")
+        feature_scope={"product":feature_draft["product"],"feature":feature_receipt["feature"],"receipt":feature_receipt["receipt"]}
+        view=send("read_current_feature",feature_scope)
+        if view.get("state")!="feature" or view.get("conflict",{}).get("policy_changed") is not False:
+            raise Failed("Current ordinary feature projection did not preserve policy.")
+        if tuple(path.read_bytes() for path in history_paths)!=feature_before:
+            raise Failed("Feature membership changed already approved behavior or evidence.")
+    feature_bytes=feature_path.read_bytes()
+    def open_feature():
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Open product features")
+        ui.activate(process,window,keyboard,"Guest commenting feature")
+        ui.wait(process,lambda:text_node("Guest commenting feature",{"heading"}),"Actual ordinary feature did not open.")
+        for text in ("Guests may comment","Enterprise approval is required","Existing editor stays.","Comment succeeded","Comment failed",
+                     "Reports are observations. They do not change accepted behavior."):
+            require_text(text)
+        def versions_disclosure():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)=="Versions" and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        ui.tab_to(process,window,keyboard,versions_disclosure,"Versions",required=True)
+        keyboard.key("Return")
+        for row_view in view["view"]["rows"]:
+            if row_view["kind"]=="version":
+                require_text(row_view["statement"])
+
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_feature()
+        for wording,raw in (("Comment succeeded",feature_raw[2]),("Comment failed",feature_raw[3])):
+            opener="Open original source 1 for "+wording
+            ui.activate(process,window,keyboard,opener)
+            ui.wait(process,lambda:text_node("Original source",{"heading"}),"Exact feature source did not open.")
+            def exact_source():
+                root=doc()
+                expected=raw.decode("utf-8").strip()
+                regions=[node for node in ui.nodes(root) if ui.label(node)=="Exact original feature citation"
+                         and ui.has(node,api.STATE_VISIBLE)] if root else []
+                if len(regions)!=1:return None
+                region=regions[0]
+                leaves=(quote_words(node) for node in ui.nodes(region) if node!=region and
+                        node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+                return region if expected in (quote_words(region)," ".join(" ".join(leaves).split())) else None
+            ui.wait(process,exact_source,"Exact opposing report wording unavailable.")
+            ui.activate(process,window,keyboard,"Back to feature")
+            def source_focus():
+                node=ui.button(window,opener,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):return node
+                return None
+            ui.wait(process,source_focus,"Feature source return lost its exact keyboard opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after ordinary feature review failed.")
+    with owner(workspace,runtime) as send:
+        cold=send("read_current_feature",feature_scope)
+        if (cold.get("state")!="feature" or cold["view"]["rows"]!=view["view"]["rows"]
+                or cold["report_locators"]!=view["report_locators"]):
+            raise Failed("Cold feature receipt did not preserve exact accepted and observed rows.")
+        for idx,proof in enumerate(cold["report_locators"]):
+            passage=send("read_evidence",{"reference":proof["reference"],"start_line":proof["start_line"],"end_line":proof["end_line"]})
+            if passage.get("passage",{}).get("bytes")!=b64encode(feature_raw[idx+2]).decode("ascii"):
+                raise Failed("Cold opposing observation did not preserve exact original bytes.")
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_feature()
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after cold feature reopen failed.")
+    if feature_path.read_bytes()!=feature_bytes or tuple(path.read_bytes() for path in history_paths)!=feature_before:
+        raise Failed("Ordinary feature open changed durable state.")
+    print("PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS",flush=True)
+
 
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
