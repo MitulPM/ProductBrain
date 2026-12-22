@@ -1785,6 +1785,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         dates={item["receipt"]:item["recorded_at"] for item in journal["versions"]}
         if set(dates)!={visible,second["receipt"]} or dates[visible]>=dates[second["receipt"]]:
             raise Failed("Exact distinct recorded cutoffs are required.")
+        # The packaged authority must independently prove the exact same cutoffs
+        # before asking native AT-SPI to observe the rendered projection.
+        for receipt in (visible,second["receipt"]):
+            query={**scope,"recorded_at":dates[receipt],"effective_at":metadata["effective_from"]}
+            projected=send("read_baseline_history",query)
+            rows=projected.get("versions",[])
+            if (projected.get("state")!="approval_history" or len(rows)!=1
+                    or rows[0].get("receipt")!=receipt
+                    or projected.get("historical_applicability")!="recorded_interval"):
+                raise Failed("The packaged owner did not resolve the exact historical cutoff.")
+        if send("read_baseline_history",{**scope,"recorded_at":dates[second["receipt"]],
+                    "effective_at":"1900-01-01T00:00:00Z"})!={"state":"unavailable"}:
+            raise Failed("The packaged owner substituted a historical selection before the first effective date.")
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -1808,32 +1821,52 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             if ui.value(field)!=value:
                 raise Failed("The exact cutoff input did not retain its UTC value.")
         def cutoff_contains(*expected, absent=()):
+            # Native WebKit exposes aria-live status as status bar rather than
+            # the generic comparison text roles. Require exact text in the
+            # same visible region, including status nodes; no fallback labels.
+            state_texts={"Reading exact historical interval…","Recorded interval includes the effective cutoff.",
+                "Applicability at this cutoff is unknown.","The recorded interval had ended at this cutoff.",
+                "No matching recorded approval is available for these cutoffs."}
+            diagnosis={"region":False,"known_states":set(),"expected_texts":0,"unexpected_texts":0}
             def matching():
                 root=doc()
                 if root is None:
                     return None
-                region=next((node for node in ui.nodes(root)
-                    if ui.label(node)=="Historical cutoffs" and ui.has(node,api.STATE_VISIBLE)),None)
-                if region is None:
+                regions=[node for node in ui.nodes(root)
+                    if ui.label(node)=="Historical cutoffs" and node.getRoleName() in {"landmark","panel","section","region"}
+                    and ui.has(node,api.STATE_VISIBLE)]
+                if len(regions)!=1:
                     return None
+                region=regions[0]
                 words=set()
+                diagnosis["region"]=True
                 for node in ui.nodes(region):
+                    node.clearCache()
                     if ui.has(node,api.STATE_VISIBLE):
                         words.add(ui.label(node).strip())
                         try:
                             words.add(ui.value(node).strip())
                         except Unsupported:
                             pass
+                diagnosis.update(known_states=words&state_texts,expected_texts=len(words&set(expected)),
+                                 unexpected_texts=len(words&set(absent)))
                 return region if set(expected)<=words and not set(absent)&words else None
-            ui.wait(process,matching,"The cutoff region did not show the exact expected historic selection.")
+            try:
+                ui.wait(process,matching,"The cutoff region did not show the exact expected historic selection.")
+            except Failed:
+                print(f"History cutoff diagnostic: region={diagnosis['region']}; "
+                      f"states={sorted(diagnosis['known_states'])}; expected_count={diagnosis['expected_texts']}; "
+                      f"unexpected_count={diagnosis['unexpected_texts']}",flush=True)
+                raise
         enter_cutoff("Recorded cutoff (UTC)",dates[visible])
         enter_cutoff("Effective cutoff (UTC)",metadata["effective_from"])
         ui.activate(process,window,keyboard,"Read historical cutoff")
-        require_text("Recorded interval includes the effective cutoff.")
-        cutoff_contains(visible,row["outcome"],absent=(second["receipt"],next_case["outcome"]))
+        cutoff_contains("Recorded interval includes the effective cutoff.",visible,row["outcome"],
+                        absent=(second["receipt"],next_case["outcome"]))
         enter_cutoff("Recorded cutoff (UTC)",dates[second["receipt"]])
         ui.activate(process,window,keyboard,"Read historical cutoff")
-        cutoff_contains(second["receipt"],next_case["outcome"],absent=(visible,row["outcome"]))
+        cutoff_contains("Recorded interval includes the effective cutoff.",second["receipt"],next_case["outcome"],
+                        absent=(visible,row["outcome"]))
         enter_cutoff("Effective cutoff (UTC)","1900-01-01T00:00:00Z")
         ui.activate(process,window,keyboard,"Read historical cutoff")
         cutoff_contains("No matching recorded approval is available for these cutoffs.",
