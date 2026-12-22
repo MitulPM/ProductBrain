@@ -632,8 +632,26 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             keyboard.key("Return")
         activate_editor_mode("Read-first view")
         ui.activate(process,window,keyboard,"Open full editor")
+        ui.wait(process,lambda:ui.button(window,"Read draft",enabled=True),
+                "Read First did not enter the full editor.")
         def replace_canvas_field(label,value):
-            ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            try:
+                ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            except (Failed,Unsupported):
+                root=doc()
+                if root is not None:
+                    exact_roles={}
+                    text_roles={}
+                    for node in ui.nodes(root):
+                        role=node.getRoleName()
+                        if ui.label(node)==label:
+                            exact_roles[role]=exact_roles.get(role,0)+1
+                        if role in {"entry","text","paragraph"}:
+                            name="exact" if ui.label(node)==label else "empty" if not ui.label(node) else "other"
+                            token=role+":"+name
+                            text_roles[token]=text_roles.get(token,0)+1
+                    print(f"Known read-first field {label!r}: exact-name roles={exact_roles}; text role counts={text_roles}",flush=True)
+                raise
             keyboard.key("ctrl+a")
             keyboard.key("BackSpace")
             ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
