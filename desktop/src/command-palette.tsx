@@ -12,7 +12,7 @@ type Props = {
   enhanced?: boolean;
   pinned?: readonly ScopedSearchItem[];
   links?: readonly { label: string; href: string }[];
-  inspect: (item: SearchItem, close: (navigated: boolean) => void) => React.ReactNode;
+  inspect: (item: SearchItem, close: (navigated: boolean) => void, launcher?:HTMLButtonElement|null) => React.ReactNode;
   prepare: (text: string) => void;
 };
 
@@ -139,7 +139,7 @@ function ScopedPalette({ scope, scopeLabel, lookup, enhanced = true, pinned = []
       </div>
       {selected && <section><h3 ref={details} tabIndex={-1}>{selected.label}</h3>{inspect(selected,(moved)=>{
         closedForRoute.current=moved;close();
-      })}
+      },launcher.current)}
         <button type="button" onClick={back}>Back to results</button></section>}
     </FixedDialog>
   </FixedDialogRoot>;

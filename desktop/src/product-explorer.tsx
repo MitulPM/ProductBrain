@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { functionalUpdate, useReactTable } from '@tanstack/react-table';
 import { ProductCorrection } from './product-explorer-correction';
 import { productTableOptions, readProductSort, readProductFilters, controlledProductSort, controlledProductFilters } from './product-explorer-table';
@@ -6,6 +6,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { createProductIndex, emptyFilters, perspectives, productSummary, rowsFromDimensions } from './product-explorer-index';
 import type { Dimensions, Filters, IndexedRow, ProductRecord, Proof, Sort } from './product-explorer-index';
 import './product-explorer.css';
+import type {SavedDecisionSnapshot} from './saved-decision-route';
+import {savedDecisionRoute,type WorkspaceRoute} from './workspace-navigation';
 import { FeatureDetail } from './feature-detail';
 import { exactScopedFeature, fromScopedOverview } from './feature-detail-model';
 
@@ -23,6 +25,9 @@ type Props = {
   initialFeature?: { id:string; revision?:string };
   useFeatureView?: boolean;
   visible?: boolean;
+  returning?: boolean;
+  loadSavedCases?:()=>Promise<SavedDecisionSnapshot|undefined>;
+  openSavedCase?:(route:WorkspaceRoute)=>boolean;
 };
 const basisLabels = { observed:'Observed', intended:'Approved intent', implemented:'Implemented', verified:'Verified', measured:'Measured' };
 const proofStates: Record<string,string> = { stale:'Out of date', conflicting:'Conflicting', inapplicable:'Not applicable' };
@@ -48,8 +53,13 @@ export function ProductExplorer(props: Props) {
 }
 
 function ProductWorkspace({
-  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, useNativeList = false, initialFilters, initialFeature, useFeatureView = true, visible = true,
+  scope = 'current', expectedProduct, load = loadOverview, onClose, onSource, useNativeList = false, initialFilters, initialFeature, useFeatureView = true, visible = true, returning=false, loadSavedCases,openSavedCase,
 }: Props) {
+  const [savedCases,setSavedCases]=useState<SavedDecisionSnapshot>();
+  const [checkingCases,setCheckingCases]=useState(false);
+  const savedButtons=useRef(new Map<string,HTMLButtonElement>());
+  const casesPending=useRef(false);
+  const savedReturn=useRef<{caseId:string;revision:number}|undefined>(undefined);
   const [snapshot, setSnapshot] = useState<Candidate | null>(null);
   const [waiting, setWaiting] = useState<Candidate | null>(null);
   const [unavailable, setUnavailable] = useState(false);
@@ -90,7 +100,50 @@ function ProductWorkspace({
     }).catch(() => { if (active) setUnavailable(true); });
     return () => { active = false; mounted.current = false; };
   }, [scope, expectedProduct, load, retry, initialFeature?.id, initialFeature?.revision]);
-  useEffect(() => { if(visible) heading.current?.focus(); }, [mode, selected, visible]);
+  useEffect(() => { if(visible&&(!returning||!savedReturn.current)) heading.current?.focus(); }, [mode, selected, visible]);
+  useLayoutEffect(()=>{
+    let current=true;
+    if(visible&&loadSavedCases){
+      casesPending.current=true;setCheckingCases(true);setSavedCases(undefined);
+      void loadSavedCases().then(result=>{
+        if(current){casesPending.current=false;setSavedCases(result?.product===expectedProduct?result:undefined);setCheckingCases(false);}
+      }).catch(()=>{if(current){casesPending.current=false;setSavedCases(undefined);setCheckingCases(false);}});
+    }
+    return()=>{current=false;};
+  },[visible,loadSavedCases,expectedProduct]);
+  useLayoutEffect(()=>{
+    if(!visible||casesPending.current||checkingCases||!savedReturn.current)return;
+    const target=savedReturn.current;savedReturn.current=undefined;
+    if(returning&&savedCases?.revision===target.revision){
+      (savedButtons.current.get(target.caseId)??heading.current)?.focus();
+    }
+  },[visible,checkingCases,savedCases,returning]);
+  const caseRows=(savedCases?.body.cases??[]).map((row,index)=>({row,index})).filter(({row})=>
+    mode==='overview'||((!filters.type||filters.type==='decision')&&!filters.cohort&&
+      (!filters.query.trim()||row.name.normalize('NFKC').toLowerCase().includes(filters.query.normalize('NFKC').trim().toLowerCase())||
+        row.id===filters.query.trim()))).sort((a,b)=>{
+    const order=a.row.name.localeCompare(b.row.name)||a.row.id.localeCompare(b.row.id);return sort==='name-z-a'?-order:order;
+  });
+  function savedCaseList(){
+    if(!loadSavedCases||!openSavedCase)return null;
+    return <section className="explorer-saved-cases" aria-label="Saved draft cases">
+      <h3>Saved cases</h3>
+      <p>Unapproved draft wording, separate from accepted product knowledge.</p>
+      {checkingCases?<p role="status">Checking saved cases…</p>:!savedCases?<p>No saved revision is available.</p>:
+        !caseRows.length?<p>No saved cases match these filters.</p>:
+        <ul className="explorer-records">{caseRows.map(({row,index})=>{
+          const route=savedDecisionRoute(savedCases.product,{kind:'decision',id:row.id,savedRevision:savedCases.revision});
+          if(!route)return null;
+          const duplicate=savedCases.body.cases.some(other=>other.id!==row.id&&other.name===row.name);
+          const title=row.name.trim()?row.name:'Unnamed case';
+          return <li key={row.id}><button type="button" className="quiet explorer-record-title"
+            ref={node=>{if(node)savedButtons.current.set(row.id,node);else savedButtons.current.delete(row.id);}}
+            onClick={()=>{savedReturn.current={caseId:row.id,revision:savedCases.revision};if(!openSavedCase(route))savedReturn.current=undefined;}}>
+            {duplicate||!row.name.trim()?title+' · Case '+(index+1):title}</button>
+            <small>Saved draft · Revision {savedCases.revision}</small></li>;
+        })}</ul>}
+    </section>;
+  }
 
   const index = useMemo(() => snapshot ? createProductIndex(rowsFromDimensions(snapshot.dimensions), candidateKey(snapshot)) : null, [snapshot]);
   const summary = useMemo(() => snapshot ? productSummary(snapshot.dimensions) : [], [snapshot]);
@@ -230,14 +283,15 @@ function ProductWorkspace({
       </article>)}
     </div>}
 
+    {snapshot && mode === 'overview' && !selected&&!sourcePanel&&savedCaseList()}
     {snapshot && mode === 'index' && !selected && <>
       <form className="explorer-filter" onSubmit={event => {
         event.preventDefault(); table.setColumnFilters(controlledProductFilters(draftFilters));
       }}>
-        <label>Search<input value={draftFilters.query} onChange={e => setDraftFilters({...draftFilters, query:e.target.value})}
+        <label>Search<input aria-label="Search" value={draftFilters.query} onChange={e => setDraftFilters({...draftFilters, query:e.target.value})}
           placeholder="Name or alias" maxLength={160} /></label>
         <label>Type<select value={draftFilters.type} onChange={e => setDraftFilters({...draftFilters, type:e.target.value})}>
-          <option value="">All types</option>{[...new Set([...(index?.facets.types ?? []), ...(draftFilters.type ? [draftFilters.type] : [])])]
+          <option value="">All types</option>{[...new Set([...(index?.facets.types ?? []), ...(draftFilters.type ? [draftFilters.type] : []),...(loadSavedCases?['decision']:[])])]
             .map(type => <option key={type} value={type}>{kind(type)}</option>)}
         </select></label>
         {!!(index?.facets.cohorts.length || draftFilters.cohort) && <label>Cohort<select value={draftFilters.cohort}
@@ -266,8 +320,9 @@ function ProductWorkspace({
         <button type="button" className="quiet" onClick={rebase}>Refresh results</button></p>}
       {page?.state === 'stale' && !waiting && <p role="alert">This page is no longer available.
         <button type="button" className="quiet" onClick={() => { setPages([null]); setLast(null); }}>Return to page one with these filters</button></p>}
+      {savedCaseList()}
       <div ref={results} tabIndex={-1} aria-label="Product search results" className="explorer-results">
-        <p role="status">{busy ? 'Checking for changed records…' : !activeRows.length ? 'No records match these filters.'
+        <p role="status">{busy ? 'Checking for changed records…' : !activeRows.length ? (loadSavedCases?'No reviewed product records match these filters.':'No records match these filters.')
           : `Page ${pages.length} · ${activeRows.length} records${next ? ' · more results available' : ''}`}</p>
         <ul className="explorer-records" data-product-renderer={useNativeList ? 'native-list' : 'tanstack-table'}>
           {renderedRows.map(({record, match}) => <li key={record.id}>

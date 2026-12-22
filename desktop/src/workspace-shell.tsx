@@ -33,7 +33,7 @@ export type WorkspaceSurface = {
   visible: boolean;
   restored?: ReturnFrame;
   remember: (patch: Pick<ReturnFrame, 'selectedCase' | 'revision' | 'evidenceAnchor' | 'filter'>) => void;
-  navigate: (next: WorkspaceRoute) => boolean;
+  navigate: (next: WorkspaceRoute, opener?:HTMLElement|null) => boolean;
   goBack: () => void;
 };
 type Props = {
@@ -73,6 +73,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
   const [restored, setRestored] = useState<ReturnFrame>();
   const heading = useRef<HTMLHeadingElement>(null);
   const outlet = useRef<HTMLDivElement>(null);
+  const toolbar = useRef<HTMLDivElement>(null);
   const history = useRef<Map<string, ReturnFrame[]>>(new Map());
   const memory = useRef<Map<string, Partial<ReturnFrame>>>(new Map());
   const focusOwners = useRef<Map<string, HTMLElement>>(new Map());
@@ -127,20 +128,22 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
     setActive(old => ({ route, epoch: old.epoch + Number(route.product !== old.route.product) }));
   }
 
-  function saveReturn() {
-    const owner = document.activeElement;
+  function saveReturn(opener?:HTMLElement|null) {
+    const searchOpener=opener instanceof HTMLElement&&opener.isConnected&&toolbar.current?.contains(opener)&&
+      opener.getAttribute('aria-label')==='Search'?opener:null;
+    const owner = searchOpener??document.activeElement;
     const path = currentPath;
     const frame = { route: active.route, selectedCase: active.route.caseId,
       evidenceAnchor: active.route.locator, revision: mountedProduct?.revision, filter: active.route.filter,
       ...memory.current.get(path), ...captureWorkspaceScroll(outlet.current),
-      focusOwner: owner instanceof HTMLElement && outlet.current?.contains(owner) ? path : undefined };
+      focusOwner: owner instanceof HTMLElement && (outlet.current?.contains(owner)||owner===searchOpener) ? path : undefined };
     if (frame.focusOwner && owner instanceof HTMLElement) focusOwners.current.set(frame.focusOwner, owner);
     history.current.set(active.route.product, [...(history.current.get(active.route.product) ?? []).slice(-49), frame]);
   }
 
-  function navigate(next: WorkspaceRoute) {
+  function navigate(next: WorkspaceRoute,opener?:HTMLElement|null) {
     if (!permitted.has(next.product) || workspacePath(next) === currentPath) return false;
-    if (next.product === active.route.product) saveReturn();
+    if (next.product === active.route.product) saveReturn(opener);
     window.history.pushState(null, '', '#' + workspacePath(next));
     activate(next);
     return true;
@@ -185,7 +188,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
     if (!container || !mountedProduct) return;
     if (restored) {
       const owner = restored.focusOwner ? focusOwners.current.get(restored.focusOwner) : undefined;
-      if (owner?.isConnected && container.contains(owner) && !owner.closest('[hidden]')) owner.focus({ preventScroll: true });
+      if (owner?.isConnected && (container.contains(owner)||toolbar.current?.contains(owner)) && !owner.closest('[hidden]')) owner.focus({ preventScroll: true });
       if (!owner || document.activeElement !== owner) heading.current?.focus({ preventScroll: true });
       restoreWorkspaceScroll(container, restored, document.activeElement instanceof HTMLElement ? document.activeElement : heading.current);
     } else {
@@ -237,7 +240,7 @@ function EnabledWorkspaceShell({ products, initialProduct, readProduct, render, 
       <header className="pb-workspace__heading">
         {canReturn && <button type="button" className="pb-workspace__toolbar-action" onClick={back}>Back</button>}
         <h1 ref={heading} tabIndex={-1}>{titleText}</h1>
-        <div className="pb-workspace__toolbar">
+        <div className="pb-workspace__toolbar" ref={toolbar}>
           {mountedProduct && <button type="button" className="pb-workspace__toolbar-action" aria-pressed={isPinned} onClick={() => setPins(old => isPinned
             ? old.filter(item => workspacePath(item.route) !== currentPath)
             : [...old, { route: active.route, label: [currentTitle, active.route.object ? 'saved view' : undefined].filter(Boolean).join(' · ') }])}>{isPinned ? 'Unpin this view' : 'Pin this view'}</button>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, keptEvidenceRoute, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
+import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, exactSavedDecisionRequest,savedDecisionRoute,keptEvidenceRoute, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
 
 test('legacy review, decisions and reader map explicitly to three routes', () => {
   for (const [input, expected] of [
@@ -57,4 +57,16 @@ test('evidence target binds exact source, revision and bounded locator without a
   assert.equal(exactEvidenceRequest({ ...route, revision: 'latest' }), null);
   assert.deepEqual(exactEvidenceRequest(parseWorkspacePath('/p/a/reader/' + version)),
     { reference: version + '#text', source: undefined, start: null, end: null });
+});
+
+test('saved decision links carry only stable case id and exact numbered revision, never a receipt',()=>{
+  const product='a'.repeat(32),id='b'.repeat(32);
+  const route=savedDecisionRoute(product,{kind:'decision',id,savedRevision:2});
+  assert.equal(workspacePath(route),'/p/'+product+'/product/decision/'+id+'?revision=2');
+  assert.deepEqual(exactSavedDecisionRequest(parseWorkspacePath(workspacePath(route))),{product,case_id:id,revision:2});
+  assert.deepEqual(exactSavedDecisionRequest(parseWorkspacePath('/p/'+product+'/decisions/'+id)),{product,case_id:id,revision:undefined});
+  for(const bad of [{...route,revision:'latest'},{...route,revision:'0'},{...route,revision:'01'},{...route,object:'name'},{...route,caseId:'c'.repeat(32)},{...route,locator:'x'}])
+    assert.equal(exactSavedDecisionRequest(bad),null);
+  assert.equal(savedDecisionRoute(product,{kind:'decision',id}),null);
+  assert.equal(parseWorkspacePath(workspacePath(route)+'&revision=3'),null);
 });

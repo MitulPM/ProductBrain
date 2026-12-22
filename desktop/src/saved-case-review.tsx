@@ -147,13 +147,14 @@ export type PendingOutcomeHandoff = {
   onUseInDraft?:(scope:PendingOutcomeScope,choice:PendingOutcomeChoice)=>void;
 };
 
-export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome,onUsePastedOutcome}:{
+export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pendingOutcome,onUsePastedOutcome,lockedCaseId,availableSources=[],readOnlyRoute=false}:{
+  lockedCaseId?:string;availableSources?:readonly {reference:string;source_id:string;caption:string}[];readOnlyRoute?:boolean;
   basis:SavedCaseReviewBasis;transferred?:PinnedEvidence;visible:boolean;pendingOutcome?:PendingOutcomeHandoff;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void;
   onClose:()=>void;onReload:(saved:SavedCaseReviewBasis)=>boolean;
 }) {
   const id=useId();
   const heading=useRef<HTMLHeadingElement>(null), previewHeading=useRef<HTMLHeadingElement>(null);
-  const error=useRef<HTMLParagraphElement>(null), selector=useRef<HTMLSelectElement>(null);
+  const error=useRef<HTMLParagraphElement>(null), selector=useRef<HTMLSelectElement>(null),citationInput=useRef<HTMLInputElement>(null);
   const inputReturn=useRef(false);
   const previousHeading=useRef<HTMLHeadingElement>(null), previousButton=useRef<HTMLButtonElement>(null);
   const previousReturn=useRef(false);
@@ -179,7 +180,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   },[openedProposal]);
   const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
   const request=useRef(0);
-  const [selected,setSelected]=useState(()=>transferred?.sourceId&&basis.body.cases.length===1?basis.body.cases[0].id:'');
+  const [selected,setSelected]=useState(()=>lockedCaseId&&basis.body.cases.some(row=>row.id===lockedCaseId)?lockedCaseId:transferred?.sourceId&&basis.body.cases.length===1?basis.body.cases[0].id:'');
   const [citation,setCitation]=useState(transferred?.reference??'');
   const [start,setStart]=useState(transferred?.start?.toString()??'');
   const [end,setEnd]=useState(transferred?.end?.toString()??'');
@@ -204,7 +205,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
     else if(message)error.current?.focus();
-    else if(inputReturn.current){inputReturn.current=false;selector.current?.focus();}
+    else if(inputReturn.current){inputReturn.current=false;(selector.current??citationInput.current)?.focus();}
   },[preview,message]);
 
   useLayoutEffect(()=>{
@@ -342,7 +343,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   }
 
   const scope=pendingOutcome?.scope;
-  const matched=visible&&!stale&&preview&&scope&&basis.receipt&&
+  const matched=!readOnlyRoute&&visible&&!stale&&preview&&scope&&basis.receipt&&
     scope.product===basis.product&&scope.draft===basis.draft&&scope.revision===basis.revision&&
     scope.receipt===basis.receipt&&scope.case_id===preview.saved.id ? pendingOutcome : undefined;
   const openMatch=openedProposal&&matched?.result===openedProposal?matched:undefined;
@@ -354,16 +355,30 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     <header className="draft-heading">
       <h2 ref={heading} tabIndex={-1} id={id}>Review saved case</h2>
       <span>Unapproved draft · Revision {basis.revision}</span>
+      {readOnlyRoute&&<p>Reviewing the exact saved wording only. Any unsaved draft edits remain separate.</p>}
     </header>
-    {!preview&&!stale&&<p>{transferred?.sourceId&&selectedCase?'Read the saved case alongside this citation.':'Choose a case and citation to compare.'}</p>}
+    {!preview&&!stale&&<p>{lockedCaseId?'Read the saved case alongside a citation you choose.':transferred?.sourceId&&selectedCase?'Read the saved case alongside this citation.':'Choose a case and citation to compare.'}</p>}
+    {lockedCaseId&&!preview&&!stale&&selectedCase&&<section aria-label="Exact saved wording">
+      <h3>{selectedCase.name||'Unnamed case'}</h3>
+      <dl><dt>When it applies</dt><dd>{selectedCase.condition.trim()||'Not recorded'}</dd>
+        <dt>Expected outcome</dt><dd>{selectedCase.outcome?.trim()||'Not recorded'}</dd></dl>
+      <p>Saved draft wording is not approved product knowledge.</p>
+    </section>}
     {!preview&&!stale&&<form onSubmit={event=>{event.preventDefault();void review();}}>
       <fieldset disabled={pending}>
         <legend>Case and evidence</legend>
-        <label>Saved case<select aria-label="Saved case" ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
+        {!lockedCaseId&&<label>Saved case<select aria-label="Saved case" ref={selector} value={selected} onChange={event=>{clear();setSelected(event.target.value);}}>
           <option value="" disabled>Choose a case</option>
           {basis.body.cases.map((row,index)=><option key={row.id} value={row.id}>{row.name ? (basis.body.cases.some(other=>other.id!==row.id&&other.name===row.name) ? `${row.name} · Case ${index+1}` : row.name) : `Case ${index+1}`}</option>)}
-        </select></label>
-        <label>Exact citation<input aria-label="Exact citation" maxLength={37} value={citation}
+        </select></label>}
+        {lockedCaseId&&availableSources.length>0&&<label>Choose kept evidence (not linked to this case)
+          <select aria-label="Choose kept evidence" value={sourceId&&availableSources.some(row=>row.reference===citation&&row.source_id===sourceId)?citation:''}
+            onChange={event=>{clear();const row=availableSources.find(item=>item.reference===event.target.value);
+              setCitation(row?.reference??'');setSourceId(row?.source_id);setStart('');setEnd('');}}>
+            <option value="">Choose an exact source</option>
+            {availableSources.map((row,index)=><option key={row.reference} value={row.reference}>{row.caption||'Untitled source'} · source {index+1}</option>)}
+          </select></label>}
+        <label>Exact citation<input ref={citationInput} aria-label="Exact citation"  maxLength={37} value={citation}
           onChange={event=>{clear();setSourceId(undefined);setCitation(event.target.value);}} placeholder="version#text" /></label>
         {sourceId&&<p>Editing the citation or range starts a fresh exact lookup.</p>}
         <div className="evidence-range">
@@ -412,19 +427,19 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
           </div>}
         </article>
       </div>
-      {baselineOpen && preview.saved.outcome?.trim() && basis.receipt ? <BaselineReviewContexts basis={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
+      {!readOnlyRoute&&baselineOpen && preview.saved.outcome?.trim() && basis.receipt ? <BaselineReviewContexts basis={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
           saved:preview.saved,evidence:{...preview.locator,sourceId:preview.sourceId,caption:preview.caption,quote:preview.quote}}}
           onClose={closeBaseline} busy={baselineBusy} onBusy={setBaselineBusy} />
-      : openedProposal ? (openMatch?.result.state==='draft-review-required'
+      : !readOnlyRoute&&openedProposal ? (openMatch?.result.state==='draft-review-required'
         ? <PendingOutcomeComparison name={preview.saved.name} result={openMatch.result} saving={openMatch.saving} onClose={closeProposal}
           onUseInDraft={useProposal?choice=>useProposal(openMatch.scope,choice):undefined}/>
         : <PendingOutcomeComparison name={preview.saved.name} result={openMatch?.result??{state:'unavailable'}} onClose={closeProposal}/>)
-      : diffOpen && basis.receipt ? <ApprovedProductDiff onUsePastedOutcome={onUsePastedOutcome} name={preview.saved.name}
+      : diffOpen && basis.receipt ? <ApprovedProductDiff readOnlyRoute={readOnlyRoute} onUsePastedOutcome={readOnlyRoute?undefined:onUsePastedOutcome} name={preview.saved.name}
         citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}} scope={{product:basis.product,draft:basis.draft,revision:basis.revision,
         receipt:basis.receipt,case_id:preview.saved.id}} onClose={()=>{diffReturn.current=true;setDiffOpen(false);}}/>
-      : historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}
+      : !readOnlyRoute&&historyOpen ? <BaselineHistory product={basis.product} caseId={preview.saved.id}
         onClose={()=>{historyReturn.current=true;setHistoryOpen(false);}}/>
-      : buildOpen ? <ReviewBuildExpectations scope={{product:basis.product,case_id:preview.saved.id}}
+      : !readOnlyRoute&&buildOpen ? <ReviewBuildExpectations scope={{product:basis.product,case_id:preview.saved.id}}
         onClose={()=>{buildReturn.current=true;setBuildOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
@@ -436,11 +451,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setOpenedProposal(matched.result);}}>Review proposed outcome</button>}
           <button type="button" className="quiet" ref={diffButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setDiffOpen(true);}}>Compare with approved baseline</button>
-          <button type="button" className="quiet" ref={historyButton} disabled={previousPending}
-            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setHistoryOpen(true);}}>Approval history</button>
-          <button type="button" className="quiet" ref={buildButton} disabled={previousPending}
-            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBuildOpen(true);}}>Review build expectations</button>
-          {!!(preview.saved.name.trim() && preview.saved.condition.trim() && preview.saved.outcome?.trim())&&
+          {!readOnlyRoute&&<button type="button" className="quiet" ref={historyButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setHistoryOpen(true);}}>Approval history</button>}
+          {!readOnlyRoute&&<button type="button" className="quiet" ref={buildButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBuildOpen(true);}}>Review build expectations</button>}
+          {!readOnlyRoute&&!!(preview.saved.name.trim() && preview.saved.condition.trim() && preview.saved.outcome?.trim())&&
             <button type="button" className="quiet" ref={baselineButton} disabled={previousPending}
               onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBaselineOpen(true);}}>Prepare a baseline</button>}
           <button type="button" className="quiet" ref={checkButton} disabled={previousPending}
@@ -452,9 +467,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     {reloadError&&<p role="alert">{reloadError}</p>}
     {reloading&&<p role="status">Loading the saved draft…</p>}
     <div className="saved-case-review__actions">
-      {stale&&<button type="button" aria-disabled={reloading} onClick={()=>void reload()}>Load latest saved draft</button>}
-      {preview&&<button type="button" className="quiet" disabled={previousPending||toolOpen} onClick={()=>{inputReturn.current=true;clear();}}>Choose another case or citation</button>}
-      <button type="button" className="quiet" disabled={baselineBusy||openMatch?.saving} onClick={close}>Return to draft</button>
+      {stale&&!readOnlyRoute&&<button type="button" aria-disabled={reloading} onClick={()=>void reload()}>Load latest saved draft</button>}
+      {preview&&<button type="button" className="quiet" disabled={previousPending||toolOpen} onClick={()=>{inputReturn.current=true;clear();}}>{lockedCaseId?'Choose another citation':'Choose another case or citation'}</button>}
+      <button type="button" className="quiet" disabled={baselineBusy||openMatch?.saving} onClick={close}>{readOnlyRoute?'Return to previous view':'Return to draft'}</button>
     </div>
   </section>;
 }
