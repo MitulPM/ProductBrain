@@ -235,7 +235,8 @@ export function EvidenceWordComparison({ original, correction }: { original: Com
       {([[original, comparison.original, 'Earlier wording', 'Removed'], [correction, comparison.correction, 'Revised wording', 'Added']] as const)
         .map(([version, runs, title, change]) => <article className="passage" aria-label={title} key={version.reference}>
           <h4>{title}</h4><p>{evidenceCaption(version.caption,version.reference)}</p>
-          <EvidenceCitationDetails key={version.reference} reference={version.reference} />
+          <EvidenceCitationDetails key={version.reference} reference={version.reference}
+            label={change === 'Removed' ? 'Earlier exact citation' : 'Revised exact citation'} />
           <p>{change} text is marked.</p>
           <pre tabIndex={0}>{runs.map((run, i) => !run.changed ? <React.Fragment key={i}>{run.text}</React.Fragment> :
             change === 'Removed' ? <del key={i} title="Removed" aria-label={'Removed: ' + run.text}>{run.text}</del> :

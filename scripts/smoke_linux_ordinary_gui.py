@@ -224,8 +224,9 @@ class Desktop:
                     lambda: self.button(window, label, prefix=prefix, enabled=True), label)
         keyboard.key("Return")
 
-    def fill(self, process, window, keyboard, label, content, *, authorized_values=None):
-        field = self.tab_to(process, window, keyboard, lambda: self.field(window, label), label)
+    def fill(self, process, window, keyboard, label, content, *, authorized_values=None, locate=None, required=False):
+        locate = locate or (lambda: self.field(window, label))
+        field = self.tab_to(process, window, keyboard, locate, label, required=required)
         if self.value(field):
             raise Failed(f"Fresh editor unexpectedly had a value: {label}")
         role = field.getRoleName()
@@ -237,7 +238,7 @@ class Desktop:
             current = self.focused_same_field(window, field, role)
             if current is None or self.value(current) != content:
                 return None
-            named = self.field(window, label)
+            named = locate()
             if named != current:
                 print(f"ACCESSIBILITY GAP: {label} no longer resolves by name during native edit; "
                       "exact text read only from the original still-focused control.", flush=True)
@@ -247,7 +248,7 @@ class Desktop:
             self.wait(process, complete, f"Managed native keyboard did not establish exact content: {label}", seconds=5)
         except Failed:
             current = self.focused_same_field(window, field, role)
-            named = self.field(window, label)
+            named = locate()
             count = len(self.value(current)) if current is not None else None
             dirty = self.has_status(window, "Unsaved changes") is True
             print(f"Native input diagnostic for {label}: exact same focused editable={current is not None}; "
@@ -1431,9 +1432,145 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
                 "The Home review action did not return to the scoped Product decision.")
         print("PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS",flush=True)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Open decision draft")
+        # Navigation preserves the mounted saved-case review. Explicitly
+        # return to the working copy before locating its editable condition.
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),
+                "Returning from Home did not restore the saved-case review.")
+        ui.tab_to(process,window,keyboard,
+                  lambda:ui.button(window,"Return to draft",enabled=True),
+                  "Return to draft",required=True)
+        keyboard.key("Return")
+        condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        temporary="Keep this unsaved edit while checking the source."
+        ui.fill(process,window,keyboard,"When",temporary,authorized_values={"When":temporary})
+        ui.activate(process,window,keyboard,"Inspect evidence")
+        ui.activate(process,window,keyboard,"Open a citation or attach a file")
+        ui.wait(process,lambda:text_node("Read the original evidence",{"heading"}),
+                "Manual evidence reader did not open.")
+        def citation_control():
+            node=ui.field(window,"Citation")
+            return node if node is not None and all(ui.has(node,state) for state in
+                    (api.STATE_SHOWING,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)) else None
+        try:
+            ui.fill(process,window,keyboard,"Citation",reference,
+                    authorized_values={"Citation":reference},locate=citation_control,required=True)
+        except Failed:
+            root=doc()
+            roles={"entry","text","spin button","input"}
+            counts={role:0 for role in sorted(roles)}
+            exact=[]
+            for node in ui.nodes(root) if root is not None else ():
+                role=node.getRoleName()
+                if role in roles:
+                    counts[role]+=1
+                if ui.label(node)=="Citation" and len(exact)<8:
+                    exact.append((role if role in roles|{"label","static","paragraph"} else "other",
+                                  *(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))))
+            print(f"Native Citation diagnostics (role, visible, focusable, sensitive): {exact}; role counts: {counts}",flush=True)
+            raise
+        ui.activate(process,window,keyboard,"Open citation")
+        selected_text=" ".join(corrected.decode("ascii").split())
+        def corrected_passage():
+            heading=text_node("Owner review.txt",{"heading"})
+            if heading is None or heading.parent is None:
+                return None
+            for node in ui.nodes(heading.parent):
+                if node==heading or not all(ui.has(node,state) for state in
+                                            (api.STATE_SHOWING,api.STATE_FOCUSABLE)):
+                    continue
+                words=quote_words(node)
+                leaves=(quote_words(leaf) for leaf in ui.nodes(node) if leaf!=node and
+                        leaf.getChildCount()==0 and ui.has(leaf,api.STATE_VISIBLE))
+                if words==selected_text or " ".join(" ".join(leaves).split())==selected_text:
+                    return node
+            return None
+        ui.wait(process,corrected_passage,"The selected reader did not expose the corrected passage.")
+        ui.activate(process,window,keyboard,"Compare with previous revision")
+        ui.wait(process,lambda:text_node("Compare revisions",{"heading"}),"The same-name revisions did not compare.")
+        ui.wait(process,lambda:text_node("Earlier wording",{"heading"}),"Earlier passage column missing.")
+        ui.wait(process,lambda:text_node("Revised wording",{"heading"}),"Revised passage column missing.")
+        # The split reader can keep the evidence list and its disclosures
+        # showing. Compare only the individually named version disclosures.
+        for title,label,target in (
+                ("Earlier wording","Earlier exact citation",request["citation"]["reference"]),
+                ("Revised wording","Revised exact citation",reference)):
+            def disclosure():
+                root=doc()
+                # The revised column may start below the viewport. Tab must
+                # reach a visible, enabled focusable control even before it
+                # is showing; tab_to still proves actual native focus.
+                matches=[node for node in ui.nodes(root) if ui.label(node)==label and
+                         all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,
+                                                            api.STATE_SENSITIVE))] if root else []
+                return matches[0] if len(matches)==1 else None
+            try:
+                ui.tab_to(process,window,keyboard,disclosure,label,required=True)
+            except Failed:
+                root=doc()
+                allowed={"toggle button","push button","summary","section","panel","static","label"}
+                exact=[]
+                for node in ui.nodes(root) if root else ():
+                    if ui.label(node)==label and len(exact)<8:
+                        role=node.getRoleName()
+                        exact.append((role if role in allowed else "other",
+                                      *(ui.has(node,state) for state in
+                                        (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))))
+                print(f"Native {label} diagnostics (role, visible, showing, focusable, sensitive): {exact}",flush=True)
+                raise
+            keyboard.key("Return")
+            def exact_reference():
+                heading=text_node(title,{"heading"})
+                if heading is None or heading.parent is None:
+                    return None
+                return next((node for node in ui.nodes(heading.parent) if ui.has(node,api.STATE_SHOWING)
+                             and (ui.label(node)==target or quote_words(node)==target)),None)
+            ui.wait(process,exact_reference,f"{label} did not expose its exact version reference.")
+        keyboard.key("Escape")
+        def selected_reader_focused():
+            node=text_node("Owner review.txt",{"heading"})
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,selected_reader_focused,"The first Escape skipped the selected corrected citation.")
+        ui.wait(process,corrected_passage,"Returning from comparison did not restore the exact corrected wording.")
+        keyboard.key("Escape")
+        ui.activate(process,window,keyboard,"Return to draft")
+        def unsaved_condition_focused():
+            node=ui.field(window,"When")
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) and ui.value(node)==temporary else None
+            return None
+        try:
+            ui.wait(process,unsaved_condition_focused,"Evidence return lost the exact unsaved condition or its focus.")
+        except Failed:
+            root=doc()
+            names={"When","Expected outcome","Inspect evidence","Return to draft","Case name","Decision title"}
+            roles={"entry","text","push button","heading"}
+            focused={(ui.label(node) if ui.label(node) in names else "other",
+                      node.getRoleName() if node.getRoleName() in roles else "other")
+                     for node in (ui.nodes(root) if root else ()) if ui.has(node,api.STATE_FOCUSED)}
+            named=ui.field(window,"When")
+            try:
+                value_matches=named is not None and ui.value(named)==temporary
+            except Unsupported:
+                value_matches=None
+            print(f"Native evidence return: focus={sorted(focused)}, condition named={named is not None}, "
+                  f"condition value matches={value_matches}",flush=True)
+            raise
+        ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Evidence return unexpectedly saved the draft.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")
+    with owner(workspace,runtime) as send:
+        if send("read_draft",None)["record"]!=latest:
+            raise Failed("The same-name evidence comparison changed the saved draft or receipt.")
+    print("PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
