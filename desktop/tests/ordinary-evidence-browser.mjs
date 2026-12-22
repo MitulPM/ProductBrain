@@ -20,6 +20,7 @@ const contentType={'.html':'text/html','.js':'application/javascript','.css':'te
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
 const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
+const renameRecovery=process.argv.includes('--rename-storage-recovery');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
@@ -662,7 +663,7 @@ for line in sys.stdin:
     assert.equal(await textbox.getAttribute('id'),id);
     assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
   }
-  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval?'Guest comments without a paid editor seat.':'');
+  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval||renameRecovery?'Guest comments without a paid editor seat.':'');
   if(process.argv.includes('--other-saved-cases')){
     await button('Add a case').click();
     await page.getByRole('textbox',{name:'Case name',exact:true}).fill('Unreviewed editor');
@@ -1360,7 +1361,7 @@ for line in sys.stdin:
         assert.match(rendered,/There is no approved change/);
         assert.match(rendered,/Protected outcomes have not been checked/);
         assert.ok(rendered.includes(condition));
-        assert.equal(await section.getByRole('button').count(),2,'preview cannot save, run or send');
+        assert.equal(await section.getByRole('button').count(),3,'preview cannot save, run or send');
         assert.equal(await section.locator('a').count(),0);
         assert.ok(rendered.includes(original+' · Lines 2–2'));
         if (quote) {
@@ -1406,6 +1407,10 @@ for line in sys.stdin:
         assert.equal(actions.length,before);
         await doPreview('qa','QA brief · unapproved draft',true);
       }
+      const localApprove=section.getByRole('button',{name:'Approve this local preview',exact:true});
+      const localApproval=section.getByText('Local preview approved · not product approval or release',{exact:true});
+      await localApprove.click();
+      await localApproval.waitFor();
       const investorStart=actions.length;
       await role.selectOption('investor');
       assert.equal(await packet.count(),0,'switching to investor removes the previous private payload');
@@ -1420,7 +1425,9 @@ for line in sys.stdin:
       assert.ok(!publicSurface.includes(priorLine.trim()));
       assert.ok(!publicSurface.includes(condition));
       assert.equal(actions.length,investorStart,'unavailable public wording must not trigger another data read or write');
+      assert.equal(await localApproval.count(),0,'QA preview approval invalidated');
       await role.selectOption('qa');
+      assert.equal(await localApproval.count(),0,'investor approval invalidated');
       assert.equal(await inclusion.isChecked(),false,'returning to QA requires a new explicit quotation choice');
       assert.equal(await packet.count(),0,'previous QA payload must not resurrect');
       await doPreview('qa','QA brief · unapproved draft',true);
@@ -1713,6 +1720,66 @@ for line in sys.stdin:
     assert.equal(read.selection.basis.pins[0].reference,correction);
     assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
     await button('Back to comparison').click();
+    const audienceFiles=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3'];
+    const beforeAudience=await Promise.all(audienceFiles.map(name=>readFile(join(workspace,name))));
+    await button('Preview a brief').click();
+    const artifact=page.getByRole('region',{name:'Preview a brief',exact:true});
+    const audience=artifact.getByRole('combobox',{name:'Audience',exact:true});
+    const localApproval=artifact.getByText('Local preview approved · not product approval or release',{exact:true});
+    const payload=artifact.getByRole('textbox',{name:'Prepared brief',exact:true});
+    await audience.selectOption('qa');
+    await artifact.getByRole('button',{name:'Load exact approved decision'}).click();
+    await artifact.getByRole('button',{name:'Load exact approved decision'}).waitFor({state:'hidden'});
+    await artifact.getByRole('checkbox',{name:'Include the exact source quotation'}).check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('heading',{name:'QA brief · local artifact'}));
+    const privateQA=await payload.inputValue();
+    assert.ok(privateQA.includes(result.answer.receipt));
+    assert.match(privateQA,/Existing paid editors keep access/);
+    assert.ok(privateQA.includes('Guest comments without a paid editor seat.'));
+    assert.match(privateQA,/Recorded approved intent · private QA context only/);
+    assert.match(privateQA,/Fulfillment of protections.*remain unverified/);
+    assert.match(privateQA,/Exclusion · none: Coverage: none/);
+    assert.match(privateQA,/Open question · unknown: Coverage: unknown/);
+    assert.ok(privateQA.includes(condition));
+    assert.equal(JSON.parse(privateQA.split('Source quotation (JSON string; line endings preserved): ').at(-1)),'Corrected rules\n'+changed);
+    await artifact.getByRole('button',{name:'Approve this local preview'}).click();await visible(localApproval);
+    await audience.selectOption('investor');
+    assert.equal(await localApproval.count(),0);
+    assert.equal(await payload.count(),0);
+    const literals={title:'Invitation policy review',outcome:'Invitees may comment without adding a paid seat',
+      condition:'Guests admitted under an earlier invitation',protection0:'Existing users on paid editing plans retain their editing access',
+      exclusion:'Owner identifies no exclusions for this selected decision; effects outside described cohort remain unverified',unknown:'Unresolved questions have not been recorded; other eligibility remains unknown'};
+    for(const [field,value] of Object.entries(literals)){
+      const input=artifact.getByRole('textbox',{name:'Investor '+field,exact:true});
+      assert.equal(await input.inputValue(),'');await input.fill(value);
+    }
+    const mapping=artifact.getByRole('checkbox',{name:'All material wording preserves this exact decision'});
+    assert.equal(await artifact.getByRole('button',{name:'Prepare brief'}).isDisabled(),true);
+    await mapping.check();
+    // The normalized identifier and verbatim private source may not be used.
+    const title=artifact.getByRole('textbox',{name:'Investor title',exact:true});
+    await title.fill(result.answer.receipt.toUpperCase());await mapping.check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('alert'));assert.equal(await payload.count(),0);
+    await title.fill(literals.title);await mapping.check();
+    await artifact.getByRole('button',{name:'Prepare brief'}).click();
+    await visible(artifact.getByRole('heading',{name:'Investor brief · local artifact'}));
+    const investor=await payload.inputValue();
+    for(const value of Object.values(literals))assert.ok(investor.includes(value));
+    const publicMetadata=await artifact.textContent();
+    for(const value of [result.answer.receipt,saved.receipt,saved.product,saved.draft,correction,condition,'Existing paid editors keep access.'])
+      assert.ok(!investor.includes(value)&&!publicMetadata.includes(value));
+    assert.match(investor,/other customer outcomes remain unknown/);
+    assert.match(investor,/fulfillment of recorded protections remain unverified/);
+    assert.equal(await localApproval.count(),0);
+    assert.equal(await artifact.getByRole('textbox',{name:'Investor title'}).count(),0,'private mapping hidden from public output');
+    await artifact.getByRole('button',{name:'Approve this local preview'}).click();await visible(localApproval);
+    await audience.selectOption('qa');
+    assert.equal(await localApproval.count(),0);assert.equal(await payload.count(),0);
+    await audience.focus();await page.keyboard.press('Escape');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Preview a brief');
+    assert.deepEqual(await Promise.all(audienceFiles.map(name=>readFile(join(workspace,name)))),beforeAudience);
     if(process.argv.includes('--parallel-owner-reviews')){
       // This scenario uses only the ordinary rendered owner actions. The engine
       // receives independent prepare/approve requests from the two review forms.
@@ -2391,6 +2458,74 @@ for line in sys.stdin:
     await obButton('Close owner review').press('Enter');
     assert.equal(await obButton('Inspect evidence: Review changed exception').evaluate(el=>el===document.activeElement),true);
     console.log('Ordinary owner observation groups: 3 distinct receipts, 2 groups, explicit formatting and material reviews, earlier deferral reopened; exact old/new evidence.');
+  }
+  if(renameRecovery){
+    const before=engine('read_draft',null).record;
+    const old=before.body.cases.find(row=>row.id===before.body.active_case);
+    const currentName='Renamed guest case',currentOutcome='Guests can comment, react, and view history.';
+    assert.ok(old.name&&old.condition&&old.outcome);
+    const expected=structuredClone(before.body);
+    Object.assign(expected.cases.find(row=>row.id===old.id),{name:currentName,outcome:currentOutcome});
+    const draftPath=join(workspace,'drafts-v1.sqlite3');
+    const dbBytes=await readFile(draftPath);
+    const evidenceBytes=await readFile(join(workspace,'evidence-v1.sqlite3'));
+    const history=()=>{
+      const child=spawnSync(process.env.PYTHON??'python',['-c',
+        'import sqlite3,sys,json; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=ro",uri=True); print(json.dumps(c.execute("SELECT revision,receipt,body FROM draft_revisions ORDER BY revision").fetchall())); c.close()',draftPath],
+        {encoding:'utf8',timeout:5000});
+      assert.equal(child.status,0);return JSON.parse(child.stdout);
+    };
+    const earlier=history();
+    const caseName=page.getByRole('textbox',{name:'Case name',exact:true});
+    const outcome=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+    await visible(caseName);
+    await caseName.fill(currentName);await outcome.fill(currentOutcome);
+    // Separate real SQLite connection holds a write lock without modifying
+    // rows. The regular engine save must fail; no mocked owner reply.
+    const locker=spawn(process.env.PYTHON??'python',['-u','-c',
+      'import sqlite3,sys; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=rw",uri=True,isolation_level=None); c.execute("BEGIN IMMEDIATE"); print("LOCKED",flush=True); sys.stdin.read(); c.rollback(); c.close()',draftPath],
+      {stdio:['pipe','pipe','pipe']});
+    const released=new Promise((resolve,reject)=>{locker.once('error',reject);locker.once('exit',resolve);});
+    try{
+      await new Promise((resolve,reject)=>{
+        const line=createInterface({input:locker.stdout});line.once('line',text=>{line.close();text==='LOCKED'?resolve():reject(Error('No exact owned writer lock'));});
+        locker.once('error',reject);locker.once('exit',()=>reject(Error('Writer lock exited before denial')));
+      });
+      await button('Save draft').click();
+      await visible(page.getByRole('alert').filter({hasText:'Couldn’t save the draft. Your edits are still here.'}));
+      assert.equal(actions.findLast(item=>item.operation==='save_draft').answer.state,'unavailable');
+      assert.deepEqual(await readFile(draftPath),dbBytes);
+      assert.deepEqual(history(),earlier);
+      assert.equal(await caseName.inputValue(),currentName);
+      assert.equal(await outcome.inputValue(),currentOutcome);
+      await button('Show portable copy').press('Enter');
+      assert.deepEqual(JSON.parse(await page.getByRole('textbox',{name:'Portable copy',exact:true}).inputValue()),
+        {format:'productbrain-draft-copy-v1',based_on_revision:before.revision,body:expected});
+    }finally{locker.stdin.end();await released;}
+    assert.deepEqual(await readFile(draftPath),dbBytes);
+    await button('Hide portable copy').press('Enter');
+    await button('Save draft').press('Enter');
+    await visible(page.getByText('Revision '+(before.revision+1),{exact:true}));
+    const after=engine('read_draft',null).record;
+    assert.equal(after.revision,before.revision+1);assert.notEqual(after.receipt,before.receipt);assert.deepEqual(after.body,expected);
+    await button('Review saved case').press('Enter');
+    await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption(old.id);
+    await button('Read previous saved draft').press('Enter');
+    const region=page.getByRole('region',{name:'Saved draft revision '+before.revision,exact:true});
+    await visible(region);
+    for(const text of [old.name,currentName,old.outcome,currentOutcome,'Renamed','Wording differs','1 recorded behavior wording change · Renames are not behavior changes.']){
+      await visible(region.getByText(text,{exact:true}));
+    }
+    await button('Hide previous saved draft').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Read previous saved draft');
+    assert.equal(await region.count(),0);
+    const persisted=history();
+    assert.deepEqual(persisted.slice(0,-1),earlier);
+    assert.equal(persisted.length,earlier.length+1);assert.equal(persisted.at(-1)[1],after.receipt);
+    assert.deepEqual(JSON.parse(persisted.at(-1)[2]),expected);
+    assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),evidenceBytes);
+    assert.equal((await readdir(workspace)).includes('local-approvals-v1.sqlite3'),false);
+    console.log('Ordinary rename and recovery: one behavior wording change, exact previous same ID, real SQLite write denial, portable edits recovered, one retry commit, earlier bytes intact.');
   }
   if(legacyInspection){
     const before=engine('read_draft',null).record,archiveBytes=await readFile(archivePath);
