@@ -528,6 +528,32 @@ try{
   await button('Return to evidence list').click();
   await button('Return to draft').click();
   assert.equal(await conditionInput.inputValue(),condition);
+  if(process.argv.includes('--same-name-evidence-dirty-return')){
+    const unsaved=condition+' This change remains unsaved.';
+    await conditionInput.fill(unsaved);
+    await openEvidence();
+    await read(correction,2);
+    const reader=page.locator('.evidence-reader');
+    await visible(reader.getByText('Lines 2–2',{exact:true}));
+    assert.equal(await reader.locator('pre').textContent(),changed);
+    await button('Compare with previous revision').press('Enter');
+    const compareHeading=reader.getByRole('heading',{name:'Compare revisions',exact:true});
+    await visible(compareHeading);
+    assert(await compareHeading.evaluate(el=>el===document.activeElement));
+    assert.equal(await reader.getByRole('article',{name:'Earlier wording'}).locator('pre').textContent(),'Original rules\r\n'+priorLine);
+    assert.equal(await reader.getByRole('article',{name:'Revised wording'}).locator('pre').textContent(),'Corrected rules\n'+changed);
+    await page.keyboard.press('Escape');
+    await visible(reader.getByText('Lines 2–2',{exact:true}));
+    assert.equal(await reader.locator('pre').textContent(),changed,'first Escape restores the exact selected passage and span');
+    assert(await reader.getByRole('heading',{name:'Invitations.md',exact:true}).evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Escape');
+    await button('Return to draft').press('Enter');
+    await visible(conditionInput);
+    assert.equal(await conditionInput.inputValue(),unsaved);
+    assert(await conditionInput.evaluate(el=>el===document.activeElement));
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    await conditionInput.fill(condition);
+  }
 
   await page.reload();
   await openDraft();

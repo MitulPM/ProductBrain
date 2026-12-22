@@ -1431,9 +1431,76 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
                 "The Home review action did not return to the scoped Product decision.")
         print("PRODUCTBRAIN_ORDINARY_ATTENTION_DECISION_PASS",flush=True)
+        ui.activate(process,window,keyboard,"Home")
+        ui.activate(process,window,keyboard,"Open decision draft")
+        condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        temporary="Keep this unsaved edit while checking the source."
+        ui.fill(process,window,keyboard,"When",temporary,authorized_values={"When":temporary})
+        ui.activate(process,window,keyboard,"Inspect evidence")
+        ui.activate(process,window,keyboard,"Open a citation or attach a file")
+        ui.fill(process,window,keyboard,"Citation",reference,authorized_values={"Citation":reference})
+        ui.activate(process,window,keyboard,"Open citation")
+        selected_text=" ".join(corrected.decode("ascii").split())
+        def corrected_passage():
+            heading=text_node("Owner review.txt",{"heading"})
+            if heading is None or heading.parent is None:
+                return None
+            for node in ui.nodes(heading.parent):
+                if node==heading or not all(ui.has(node,state) for state in
+                                            (api.STATE_SHOWING,api.STATE_FOCUSABLE)):
+                    continue
+                words=quote_words(node)
+                leaves=(quote_words(leaf) for leaf in ui.nodes(node) if leaf!=node and
+                        leaf.getChildCount()==0 and ui.has(leaf,api.STATE_VISIBLE))
+                if words==selected_text or " ".join(" ".join(leaves).split())==selected_text:
+                    return node
+            return None
+        ui.wait(process,corrected_passage,"The selected reader did not expose the corrected passage.")
+        ui.activate(process,window,keyboard,"Compare with previous revision")
+        ui.wait(process,lambda:text_node("Compare revisions",{"heading"}),"The same-name revisions did not compare.")
+        ui.wait(process,lambda:text_node("Earlier wording",{"heading"}),"Earlier passage column missing.")
+        ui.wait(process,lambda:text_node("Revised wording",{"heading"}),"Revised passage column missing.")
+        # Open both exact locator disclosures for identity; body wording
+        # may be represented as multiple accessible insertion/deletion runs.
+        def exact_disclosures():
+            root=doc()
+            return [node for node in ui.nodes(root) if ui.label(node)=="Exact citation" and
+                    ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)] if root else []
+        def disclosure(index):
+            matches=exact_disclosures()
+            return matches[index] if len(matches)==2 else None
+        for index,target in enumerate((request["citation"]["reference"],reference)):
+            ui.tab_to(process,window,keyboard,lambda:disclosure(index),"Exact citation",required=True)
+            keyboard.key("Return")
+            require_text(target)
+        keyboard.key("Escape")
+        def selected_reader_focused():
+            node=text_node("Owner review.txt",{"heading"})
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,selected_reader_focused,"The first Escape skipped the selected corrected citation.")
+        ui.wait(process,corrected_passage,"Returning from comparison did not restore the exact corrected wording.")
+        keyboard.key("Escape")
+        ui.activate(process,window,keyboard,"Return to draft")
+        def unsaved_condition_focused():
+            node=ui.field(window,"When")
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) and ui.value(node)==temporary else None
+            return None
+        ui.wait(process,unsaved_condition_focused,"Evidence return lost the exact unsaved condition or its focus.")
+        ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Evidence return unexpectedly saved the draft.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after checking the corrected source returned an error.")
+    with owner(workspace,runtime) as send:
+        if send("read_draft",None)["record"]!=latest:
+            raise Failed("The same-name evidence comparison changed the saved draft or receipt.")
+    print("PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)

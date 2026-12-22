@@ -170,7 +170,11 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
     setPending(false);
   }
 
-  return <section className="evidence-reader" aria-labelledby={headingId}>
+  return <section className="evidence-reader" aria-labelledby={headingId} onKeyDown={event=>{
+    if(comparison&&event.key==='Escape'&&!event.defaultPrevented){
+      event.preventDefault();event.stopPropagation();setComparison(null);
+    }
+  }}>
     <h2 id={headingId} ref={readerHeading} tabIndex={-1}>Read the original evidence</h2>
     {!readOnly && <fieldset disabled={pending}>
       <legend>Open an exact citation</legend>
