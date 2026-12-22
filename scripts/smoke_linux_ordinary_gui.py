@@ -3916,6 +3916,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 drain_reads() # Explicit staged review was allowed.
                 ui.activate(process,window,keyboard,"Settings")
                 ui.wait(process,lambda:exact_review_text("B/Plan.md"),"Fresh local connector selection was not exposed.")
+                short_started=time.monotonic()
                 ui.activate(process,window,keyboard,"Authorize for one minute")
                 ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Explicit one-minute authorization failed.")
                 probe_reads=drain_reads()
@@ -3938,9 +3939,46 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                     from datetime import datetime
                     dates=sorted(datetime.fromisoformat(value) for value in values)
                     return tuple(sorted(values)) if 59<=(dates[1]-dates[0]).total_seconds()<=60 else None
-                stamps=ui.wait(process,timestamps,"Last successful probe and real one-minute UTC expiry were not exposed.")
-                ui.wait(process,lambda:exact_review_text("Last local check succeeded · not live monitoring"),
+                # WebKit exposes HTML <dd> as definition / description
+                # value rather than paragraph. Read that exact semantic node
+                # (or exact leaf text), not an unrelated status, and do it
+                # before scanning all timestamps within the short live grant.
+                def local_health(expected):
+                    doc=ui.document(window)
+                    if doc is None:return None
+                    roles={"definition","description value","paragraph","text","static","label"}
+                    for node in ui.nodes(doc):
+                        role=node.getRoleName()
+                        if role not in roles:continue
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return node
+                        try:value=ui.value(node).strip()
+                        except Unsupported:value=""
+                        if value==expected:return node
+                        if role in {"definition","description value"}:
+                            words=[]
+                            for leaf in ui.nodes(node):
+                                if leaf==node or leaf.getChildCount()!=0 or not ui.has(leaf,api.STATE_VISIBLE):continue
+                                try:words.append(ui.value(leaf))
+                                except Unsupported:words.append(ui.label(leaf))
+                            if " ".join(" ".join(words).split())==expected:return node
+                    return None
+                try:
+                    current_health=ui.wait(process,lambda:local_health("Last local check succeeded · not live monitoring"),
                         "Local health did not separate a successful check from live monitoring.")
+                except Failed:
+                    print("Short grant health diagnostic: elapsed_ms="
+                          +str(int((time.monotonic()-short_started)*1000))
+                          +"; queue_enabled="+str(ui.button(window,"Queue local refresh",enabled=True) is not None)
+                          +"; expired="+str(bool(ui.has_status(window,"Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.")))
+                          +"; not_current="+str(local_health("Not current") is not None),flush=True)
+                    raise
+                print("Short grant health: role="+current_health.getRoleName()
+                      +"; visible="+str(ui.has(current_health,api.STATE_VISIBLE))
+                      +"; showing="+str(ui.has(current_health,api.STATE_SHOWING))
+                      +"; elapsed_ms="+str(int((time.monotonic()-short_started)*1000)),flush=True)
+                stamps=ui.wait(process,timestamps,"Last successful probe and real one-minute UTC expiry were not exposed.")
                 ui.activate(process,window,keyboard,"Queue local refresh")
                 ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Expiring local refresh was not queued.")
                 if any(drain_reads().values()):raise Failed("Queue opened a source before expiry.")
@@ -3950,7 +3988,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 # deadline recheck must remove health and action before any tick.
                 expiry_message="Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read."
                 ui.wait(process,lambda:ui.has_status(window,expiry_message),"Ordinary short grant did not expire in real time.",seconds=72)
-                ui.wait(process,lambda:exact_review_text("Not current"),"Expired source still displayed current health.")
+                ui.wait(process,lambda:local_health("Not current"),"Expired source still displayed current health.")
                 if (timestamps()!=stamps or any(drain_reads().values()) or
                     ui.button(window,"Run queued refresh",enabled=True) is not None or
                     ui.button(window,"Authorize for one minute",enabled=True) is not None):
