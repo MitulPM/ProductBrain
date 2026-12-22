@@ -192,5 +192,5 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
     notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
     render={renderLocalSurface} settings={openEvidence=>
-      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} />} />;
+      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} inspectLegacyArchive />} />;
 }

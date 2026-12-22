@@ -25,6 +25,34 @@ HOUSEKEEPING = {"Hello", "AddMatch", "RemoveMatch", "ListNames", "GetNameOwner",
                 "GetConnectionCredentials", "GetId", "ListActivatableNames"}
 
 
+# Exact static header tuples are diagnostic labels only, never permitted
+# traffic. Bodies, dynamic peer identifiers and unrecognized strings never
+# leave category(). See GLib 2.80 GNetworkMonitorNM/GDBusProxy and UPower docs.
+PROPERTIES = "org.freedesktop.DBus.Properties"
+NM = "org.freedesktop.NetworkManager"
+NM_PATH = "/org/freedesktop/NetworkManager"
+POWER = "org.freedesktop.UPower"
+POWER_PATH = "/org/freedesktop/UPower"
+STATIC_METHODS = {
+    (DBUS, BUS_PATH, DBUS, "StartServiceByName"): "broker_activation",
+    (DBUS, BUS_PATH, DBUS, "UpdateActivationEnvironment"): "broker_activation",
+    (DBUS, BUS_PATH, DBUS, "RequestName"): "broker_ownership",
+    (DBUS, BUS_PATH, DBUS, "ReleaseName"): "broker_ownership",
+    (DBUS, BUS_PATH, "org.freedesktop.DBus.Monitoring", "BecomeMonitor"): "broker_monitor",
+    (DBUS, BUS_PATH, "org.freedesktop.DBus.Introspectable", "Introspect"): "broker_introspection",
+    (DBUS, BUS_PATH, "org.freedesktop.DBus.Peer", "Ping"): "broker_peer",
+    (DBUS, BUS_PATH, "org.freedesktop.DBus.Peer", "GetMachineId"): "broker_peer",
+}
+for method in ("Get", "GetAll"):
+    STATIC_METHODS[(DBUS, BUS_PATH, PROPERTIES, method)] = "broker_properties"
+    STATIC_METHODS[(NM, NM_PATH, PROPERTIES, method)] = "network_manager_properties"
+    STATIC_METHODS[(POWER, POWER_PATH, PROPERTIES, method)] = "upower_properties"
+    STATIC_METHODS[(POWER, POWER_PATH + "/devices/DisplayDevice", PROPERTIES, method)] = "upower_properties"
+for method in ("EnumerateDevices", "GetDisplayDevice"):
+    STATIC_METHODS[(POWER, POWER_PATH, POWER, method)] = "upower_enumeration"
+DIAGNOSTIC_CATEGORIES = tuple(sorted(set(STATIC_METHODS.values())))
+
+
 def configuration(socket):
     """No included system config, service dirs, service helper, or TCP address."""
     return f"""<busconfig>
@@ -55,7 +83,7 @@ def category(line):
     if destination == DBUS and path == BUS_PATH and interface == DBUS and member in HOUSEKEEPING:
         return "bus_housekeeping"
     # Never infer a platform service from a generic Properties/Introspect call.
-    return "other_method"
+    return STATIC_METHODS.get((destination,path,interface,member), "other_method")
 
 
 def _stop(process):
@@ -122,7 +150,7 @@ def bus(scratch):
             if result.returncode == 0 or "org.freedesktop.DBus.Error.ServiceUnknown" not in result.stderr:
                 raise ValueError("no-forwarding positive control did not reject")
             # No timing guess: wait for exact probe event.
-            counts={"bus_housekeeping":0,"other_method":0}
+            counts={"bus_housekeeping":0,"other_method":0, **dict.fromkeys(DIAGNOSTIC_CATEGORIES, 0)}
             deadline=time.monotonic()+5
             while time.monotonic()<deadline:
                 if overflow.is_set() or monitor.poll() is not None:
@@ -134,6 +162,9 @@ def bus(scratch):
                 if kind == "control":
                     return counts
                 counts[kind]+=1
+                if kind in DIAGNOSTIC_CATEGORIES:
+                    # Preserve the prior total and strict failure condition.
+                    counts["other_method"]+=1
             raise ValueError("positive control not observed")
 
         # Monitor readiness: positive control must be observable. A failed

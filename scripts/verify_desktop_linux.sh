@@ -121,7 +121,7 @@ python_bin="$(command -v python)"
 # Opt-in qualification; an absent desktop accessibility capability is not a pass.
 smoke_ordinary_gui() {
 local mode="${1:-ordinary}"
-case "$mode" in ordinary|strict|contained) ;; *) return 1 ;; esac
+case "$mode" in ordinary|strict|contained|legacy) ;; *) return 1 ;; esac
 local work="$RUNNER_TEMP/PB ordinary GUI"
 if [[ "$mode" != ordinary ]]; then work="$RUNNER_TEMP/PB sample $mode"; fi
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
@@ -134,6 +134,7 @@ if [[ "$mode" == strict ]]; then sample_trace=1; fi
 if [[ "$mode" == contained ]]; then contained=1; fi
 [[ "$sample_trace" != 1 || ( "${GITHUB_ACTIONS:-}" == true && -x /usr/bin/strace ) ]] || return 1
 if [[ "$mode" != ordinary ]]; then packet_chain=0; first_attach=0; capture_dir=; fi
+if [[ "$mode" == legacy ]]; then gui_timeout=140; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
 fi
@@ -192,6 +193,12 @@ chmod 700 "$work/run"
         if [[ "$available" != true ]]; then
           echo "UNVERIFIED: private X11 window manager never became ready."
           exit 77
+        fi
+        if [[ "${14}" == legacy ]]; then
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+            /usr/bin/python3 -u "$2" "$3" --legacy-picker-only | tee "$1/ordinary-legacy.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LEGACY_ARCHIVE_PICKER_PASS "$1/ordinary-legacy.log"
+          exit
         fi
         if [[ "${13}" == 1 ]]; then
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
@@ -267,7 +274,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
           if [[ "${12}" == 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS "$1/ordinary-sample.log"; fi
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$sample_trace" "$contained"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$sample_trace" "$contained" "$mode"
 )
 }
 
@@ -399,6 +406,13 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
   printf '::endgroup::\n'
 fi
 
+legacy_status=0
+if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
+  test "${GITHUB_ACTIONS:-}" = true
+  printf '::group::Ordinary installed sealed archive picker qualification\n'
+  time smoke_ordinary_gui legacy || legacy_status=$?
+  printf '::endgroup::\n'
+fi
 contained_status=0
 strict_status=0
 if [[ "${PB_SAMPLE_CONTAINED_SYSTEM_BUS:-0}" == 1 ]]; then
@@ -430,6 +444,9 @@ fi
 
 # Owner approval requires an exact packaged round trip when requested.
 test "$approval_status" -eq 0
+
+# An opted-in native picker witness is required.
+test "$legacy_status" -eq 0
 # Characterization never substitutes for an independently strict gate.
 test "$contained_status" -eq 0
 test "$strict_status" -eq 0
