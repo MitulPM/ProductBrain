@@ -774,6 +774,128 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
             raise Failed("Returning to the saved-case review changed the saved case or receipt.")
         print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS",flush=True)
+        # Ordinary Artifact Studio: exact selected saved case + private source,
+        # no new recipient or policy authority. Closed native select uses the
+        # already-qualified keyboard sequence; headings/status verify effects.
+        import json
+        artifact_paths=[workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3")]
+        artifact_before=[path.read_bytes() for path in artifact_paths]
+        ui.activate(process,window,keyboard,"Preview a brief")
+        def artifact_audience():
+            candidates=combos("Audience")
+            return candidates[0] if len(candidates)==1 else None
+        def switch_audience(steps):
+            try:
+                ui.tab_to(process,window,keyboard,artifact_audience,"Audience",required=True)
+            except (Failed,Unsupported):
+                # Fixed-name, role/state only diagnostic; never emit any
+                # private prepared text or other control labels.
+                root=doc()
+                if root is not None:
+                    named={}
+                    summary={"empty":0,"exact":0,"other":0}
+                    for node in ui.nodes(root):
+                        role,caption=node.getRoleName(),ui.label(node)
+                        if caption=="Audience":
+                            named[role]=named.get(role,0)+1
+                        if role in combo_roles:
+                            summary["empty" if not caption else "exact" if caption=="Audience" else "other"]+=1
+                    print(f"Artifact Audience diagnostic: exact-name roles={named}; combo-name counts={summary}",flush=True)
+                raise
+            for _ in range(abs(steps)):
+                keyboard.key("Down" if steps>0 else "Up")
+            keyboard.key("Tab")
+        def quote_checkbox():
+            return text_node("Include the exact source quotation",{"check box"})
+        def brief_payload():
+            return ui.field(window,"Prepared brief")
+        def prepare_artifact(audience,required):
+            ui.activate(process,window,keyboard,"Prepare brief")
+            heading=audience+" brief · unapproved draft"
+            def focused_heading():
+                node=text_node(heading,{"heading"})
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,focused_heading,"Prepared brief heading did not receive native focus.")
+            field=ui.wait(process,brief_payload,"Exact prepared brief text is unavailable.")
+            body=ui.value(field)
+            if any(value not in body for value in (
+                    "Unapproved · context only","Protected outcomes have not been checked.",
+                    row["condition"],reference,*required)):
+                raise Failed("The ordinary private artifact lost exact context or a limitation.")
+            return body
+        def expect_blocked_artifact(reason):
+            ui.wait(process,lambda:ui.has_status(window,reason),"Blocked audience reason was not exposed.")
+            if brief_payload() is not None or quote_checkbox() is not None or ui.button(window,"Prepare brief",enabled=True) is not None:
+                raise Failed("An unavailable audience retained a private payload or preparation action.")
+        switch_audience(4) # blank → Coding agent → Engineering → Design → QA
+        checkbox=ui.tab_to(process,window,keyboard,quote_checkbox,"Include the exact source quotation",required=True)
+        if ui.has(checkbox,api.STATE_CHECKED):
+            raise Failed("An exact quotation was included without explicit selection.")
+        # X11's case-sensitive keysym is "space" (0x20), not "Space"
+        # (NoSymbol). Prove the deliberate opt-in on the same live control
+        # before proceeding; do not infer it from a successful key command.
+        keyboard.key("space")
+        def opted_in():
+            current=quote_checkbox()
+            if current is None or current!=checkbox:
+                return None
+            current.clearCache()
+            return current if ui.has(current,api.STATE_CHECKED) and ui.has(current,api.STATE_FOCUSED) else None
+        ui.wait(process,opted_in,"Exact native quotation selection did not become checked and focused.")
+        private_qa=prepare_artifact("QA",["Build and proof: No build or proof was selected."])
+        prefix="Source quotation (JSON string; line endings preserved): "
+        exact_encoded=json.dumps(raw.decode("ascii"))
+        encoded=private_qa.rpartition(prefix)[2] if private_qa.count(prefix)==1 else ""
+        try:
+            decoded=json.loads(encoded)
+        except ValueError:
+            decoded=None
+        if (exact_encoded not in private_qa or not isinstance(decoded,str)
+                or decoded.encode("utf-8")!=raw):
+            # Shape only, never emit private payload/quote. No whitespace
+            # or CRLF normalization is allowed to satisfy the exact bytes.
+            print(f"Private QA quote diagnostic: prefix_present={prefix in private_qa}; "
+                  f"omitted={'Source quotation omitted.' in private_qa}; "
+                  f"encoded_length={len(encoded)}; expected_length={len(exact_encoded)}; "
+                  f"decoded_exact={isinstance(decoded,str) and decoded.encode('utf-8')==raw}",flush=True)
+            raise Failed("The private QA artifact did not preserve exact quoted source bytes.")
+        switch_audience(1) # QA → Investor
+        public_reason="No separately reviewed public wording is available for this revision. Material caveats, protections and unknowns must be reviewed for this audience; private draft text and source citations cannot be used as public copy. Nothing has been prepared or authorized for this audience."
+        expect_blocked_artifact(public_reason)
+        switch_audience(-2) # Investor → Design
+        checkbox=ui.wait(process,quote_checkbox,"Design quotation choice did not return.")
+        if ui.has(checkbox,api.STATE_CHECKED) or brief_payload() is not None:
+            raise Failed("Design inherited the previous private quotation or output.")
+        prepare_artifact("Design",["Actor and journey: Saved case:",
+            "Access states: Access and denial states outside this saved case were not reviewed.",
+            "Accessibility: No accessibility requirements or verification were selected.",
+            "Source quotation omitted."])
+        switch_audience(4) # Design → Leadership
+        prepare_artifact("Leadership",["Trade-off: No alternative or trade-off was reviewed.",
+            "Evidence gap: The inspected citation is context only.",
+            "Source quotation omitted."])
+        switch_audience(1) # Leadership → Marketing
+        expect_blocked_artifact(public_reason)
+        switch_audience(-7) # Marketing → Coding agent
+        expect_blocked_artifact("An unapproved saved draft does not establish an allowed action or a reviewed implementation packet. No agent request or task has been prepared.")
+        keyboard.key("Escape")
+        def focused_brief_opener():
+            node=ui.button(window,"Preview a brief",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_brief_opener,"Artifact Escape did not restore its exact opener.")
+        unchanged=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if unchanged!=received or artifact_before!=[path.read_bytes() for path in artifact_paths]:
+            raise Failed("The local artifact preview unexpectedly changed the saved draft or evidence bytes.")
+        print("PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
             select_item("What is recorded: "+label,steps)
@@ -1781,6 +1903,23 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 or current_archive.get("protections")!={"state":"recorded","items":[second_protection]}
                 or previous.get("protections")!={"state":"recorded","items":[protection]}):
             raise Failed("The two exact archived owner records were not distinguishable.")
+        journal=send("read_baseline_history",scope)
+        dates={item["receipt"]:item["recorded_at"] for item in journal["versions"]}
+        if set(dates)!={visible,second["receipt"]} or dates[visible]>=dates[second["receipt"]]:
+            raise Failed("Exact distinct recorded cutoffs are required.")
+        # The packaged authority must independently prove the exact same cutoffs
+        # before asking native AT-SPI to observe the rendered projection.
+        for receipt in (visible,second["receipt"]):
+            query={**scope,"recorded_at":dates[receipt],"effective_at":metadata["effective_from"]}
+            projected=send("read_baseline_history",query)
+            rows=projected.get("versions",[])
+            if (projected.get("state")!="approval_history" or len(rows)!=1
+                    or rows[0].get("receipt")!=receipt
+                    or projected.get("historical_applicability")!="recorded_interval"):
+                raise Failed("The packaged owner did not resolve the exact historical cutoff.")
+        if send("read_baseline_history",{**scope,"recorded_at":dates[second["receipt"]],
+                    "effective_at":"1900-01-01T00:00:00Z"})!={"state":"unavailable"}:
+            raise Failed("The packaged owner substituted a historical selection before the first effective date.")
     history_bytes=tuple(path.read_bytes() for path in history_paths)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -1794,6 +1933,76 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,f"Hide receipt for baseline {version}")
             ui.wait(process,lambda:ui.button(window,f"Show receipt for baseline {version}",enabled=True),
                     "The receipt disclosure did not collapse before the next history action.")
+        ui.activate(process,window,keyboard,"Select historical cutoffs")
+        def enter_cutoff(label,value):
+            node=ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
+            field=ui.wait(process,lambda:ui.field(window,label),"Exact cutoff input is unavailable.")
+            if ui.value(field)!=value:
+                raise Failed("The exact cutoff input did not retain its UTC value.")
+        def cutoff_contains(*expected, absent=()):
+            # Native WebKit exposes aria-live status as status bar rather than
+            # the generic comparison text roles. Require exact text in the
+            # same visible region, including status nodes; no fallback labels.
+            state_texts={"Reading exact historical interval…","Recorded interval includes the effective cutoff.",
+                "Applicability at this cutoff is unknown.","The recorded interval had ended at this cutoff.",
+                "No matching recorded approval is available for these cutoffs."}
+            diagnosis={"region":False,"known_states":set(),"expected_texts":0,"unexpected_texts":0}
+            def matching():
+                root=doc()
+                if root is None:
+                    return None
+                regions=[node for node in ui.nodes(root)
+                    if ui.label(node)=="Historical cutoffs" and node.getRoleName() in {"landmark","panel","section","region"}
+                    and ui.has(node,api.STATE_VISIBLE)]
+                if len(regions)!=1:
+                    return None
+                region=regions[0]
+                words=set()
+                diagnosis["region"]=True
+                for node in ui.nodes(region):
+                    node.clearCache()
+                    if ui.has(node,api.STATE_VISIBLE):
+                        words.add(ui.label(node).strip())
+                        try:
+                            words.add(ui.value(node).strip())
+                        except Unsupported:
+                            pass
+                diagnosis.update(known_states=words&state_texts,expected_texts=len(words&set(expected)),
+                                 unexpected_texts=len(words&set(absent)))
+                return region if set(expected)<=words and not set(absent)&words else None
+            try:
+                ui.wait(process,matching,"The cutoff region did not show the exact expected historic selection.")
+            except Failed:
+                print(f"History cutoff diagnostic: region={diagnosis['region']}; "
+                      f"states={sorted(diagnosis['known_states'])}; expected_count={diagnosis['expected_texts']}; "
+                      f"unexpected_count={diagnosis['unexpected_texts']}",flush=True)
+                raise
+        enter_cutoff("Recorded cutoff (UTC)",dates[visible])
+        enter_cutoff("Effective cutoff (UTC)",metadata["effective_from"])
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        cutoff_contains("Recorded interval includes the effective cutoff.",visible,row["outcome"],
+                        absent=(second["receipt"],next_case["outcome"]))
+        enter_cutoff("Recorded cutoff (UTC)",dates[second["receipt"]])
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        cutoff_contains("Recorded interval includes the effective cutoff.",second["receipt"],next_case["outcome"],
+                        absent=(visible,row["outcome"]))
+        enter_cutoff("Effective cutoff (UTC)","1900-01-01T00:00:00Z")
+        ui.activate(process,window,keyboard,"Read historical cutoff")
+        cutoff_contains("No matching recorded approval is available for these cutoffs.",
+                        absent=(visible,second["receipt"],row["outcome"],next_case["outcome"]))
+        ui.activate(process,window,keyboard,"Return to approval history")
+        def cutoff_return():
+            node=ui.button(window,"Select historical cutoffs",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,cutoff_return,"Returning from cutoffs did not restore the exact opener.")
+        ui.wait(process,lambda:text_node("Approved baseline 2",{"heading"}),"History list was not restored.")
         ui.activate(process,window,keyboard,"Read decision for baseline 2")
         compare_label="Compare with previous recorded baseline"
         # The disclosure can be below the fold; require visible semantics,
@@ -1854,6 +2063,63 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=history_bytes:
         raise Failed("The ordinary history comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
+
+    # A distinct late-stage saved-case scenario does not change the prior
+    # single-case tests. Create a second ordinary saved case through the
+    # authenticated packaged owner, not the fixture or approval store.
+    from uuid import uuid4
+    sibling={"id":uuid4().hex,"name":"Unreviewed editor","condition":"Other paid editor","outcome":"Retain access"}
+    extended_body=deepcopy(latest["body"])
+    extended_body["cases"].append(sibling)
+    with owner(workspace,runtime) as send:
+        extension=send("save_draft",{"revision":latest["revision"],"body":extended_body})
+        if extension.get("state")!="saved":
+            raise Failed("Could not save an ordinary distinct sibling case.")
+        extended=send("read_draft",None)["record"]
+        if extended["body"]!=extended_body or extended["receipt"]!=extension["receipt"]:
+            raise Failed("Saved sibling identity was not exact.")
+        sibling_query={**{k:extended[k] for k in ("product","draft","revision","receipt")},
+                       "case_id":scope["case_id"],"baseline_receipt":second["receipt"]}
+        comparison=send("read_other_saved_cases",sibling_query)
+        if comparison.get("rows")!=[{"case_id":sibling["id"],"name":sibling["name"],"state":"unknown"}]:
+            raise Failed("Unknown sibling was not retained separately.")
+        if send("read_other_saved_cases",{**sibling_query,"baseline_receipt":visible})!={"state":"unavailable"}:
+            raise Failed("Other case comparison accepted a stale selected approval.")
+    extended_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_review()
+        ui.activate(process,window,keyboard,"Compare with approved baseline")
+        ui.activate(process,window,keyboard,"Compare other saved cases")
+        ui.wait(process,lambda:text_node("Unreviewed editor",{"heading"}),"Saved sibling was not visible.")
+        require_text("No verified matching approval. Effects unknown.")
+        require_text("1 of 1 other saved cases. Matching wording does not verify unaffected customers or fulfilled protections.")
+        ui.activate(process,window,keyboard,"Hide other saved cases")
+        def sibling_focus():
+            node=ui.button(window,"Compare other saved cases",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,sibling_focus,"Closing sibling comparison lost its keyboard opener.")
+        if text_node("Unreviewed editor",{"heading"}) is not None:
+            raise Failed("Closed sibling comparison retained old content.")
+        keyboard.key("Escape")
+        ui.wait(process,lambda:ui.button(window,"Compare with approved baseline",enabled=True),"Product Diff did not return to review.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after sibling comparison failed.")
+    with owner(workspace,runtime) as send:
+        if (send("read_draft",None)["record"]!=extended
+                or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
+                or send("read_other_saved_cases",sibling_query)!=comparison):
+            raise Failed("Sibling comparison changed a durable record.")
+    if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
+        raise Failed("Sibling comparison changed a persisted database.")
+    print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+
     print("PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_OVERVIEW_OWNER_PASS",flush=True)
     print("PASS: ordinary installed keyboard approval; accepted receipt and reviewed wording survived the draft edit.",flush=True)
@@ -2301,6 +2567,12 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
             ui.wait(process,lambda:visible_content("Original archived receipt",receipt),"Exact archived receipt was not displayed.")
             ui.wait(process,lambda:ui.has_status(window,"Historical proposal receipt · not a current approval"),
                     "Historical receipt was not distinguished from current approval.")
+            ui.activate(process,window,keyboard,"Recheck copy integrity")
+            ui.wait(process,lambda:ui.has_status(window,"The same selected historical copy passed its integrity recheck. No restore was performed."),
+                    "Read-only integrity recheck did not pass.")
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Recheck did not restore historical heading.")
+            if visible_content("Original archived receipt",receipt) is not None:
+                raise Failed("Recheck retained earlier record preview.")
             # Replace the selected file with identical bytes but a new inode.
             replacement=fixture/"replacement"
             replacement.write_bytes(raw);replacement.chmod(0o600);replacement.replace(selected)
@@ -2309,6 +2581,13 @@ def qualify_legacy_picker(api,bus_error,binary,cwd):
                     "Replaced selected archive did not invalidate its token.")
             if visible_content("Original archived source text",text) is not None:
                 raise Failed("Replaced archive retained stale content.")
+            ui.activate(process,window,keyboard,"Recheck copy integrity")
+            ui.wait(process,lambda:ui.has_status(window,"Integrity recheck failed or the selection expired. Inspect the sealed copy again. Nothing was restored."),
+                    "Recheck of invalidated selection did not fail closed.")
+            ui.wait(process,lambda:focused(choose,{"push button"}),"Failed recheck did not restore launcher.")
+            if summary() is not None: raise Failed("Failed recheck retained stale summary.")
+            pick(choose)
+            ui.wait(process,lambda:focused(archive,{"heading"}),"Fresh selection failed before replacement cancel.")
             pick("Inspect another backup",cancel=True)
             ui.wait(process,lambda:focused(choose,{"push button"}),"Replacement cancel did not restore exact launcher.")
             if summary() is not None: raise Failed("Cancel retained the prior archive.")

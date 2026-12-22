@@ -175,6 +175,15 @@ class OwnerApprovalTests(TestCase):
                 "recorded_at":approved["recorded_at"],"draft_revision":saved["revision"],
                 "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}])
             self.assertFalse(history["more"])
+            as_of=fresh("read_baseline_history",view)
+            self.assertEqual(as_of["versions"],history["versions"])
+            self.assertEqual(as_of["historical_applicability"],"recorded_interval")
+            self.assertEqual(as_of["cutoffs"],{"recorded_at":"2026-12-20T17:00:00.000000Z",
+                                               "effective_at":"2026-12-20T17:00:00.000000Z"})
+            for cutoff in ({"recorded_at":"2026-12-20T16:59:59Z"},{"effective_at":"2026-12-20T15:59:59Z"},
+                           {"effective_at":"not UTC"},{"product":"d"*32}):
+                self.assertEqual(fresh("read_baseline_history",{**view,**cutoff}),{"state":"unavailable"})
+            self.assertEqual(fresh("read_baseline_history",{**fields,"effective_at":view["effective_at"]}),{"state":"unavailable"})
             selected={**fields,"receipt":approved["receipt"]}
             old=fresh("read_historical_decision",selected)
             self.assertEqual(old,{"state":"historical_decision",**selected,"version":1,

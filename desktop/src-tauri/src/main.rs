@@ -825,14 +825,14 @@ struct DraftPeer {
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
-    ReadLegacyArchiveRecord, CloseLegacyArchive,
+    ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, SearchEvidenceAttachments, ReadOverview, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
-    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, PreviewDiffSourceCorrection, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
+    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadOtherSavedCases, PreviewDiffSourceCorrection, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -945,6 +945,7 @@ fn draft_request(
     let op = match operation {
         DraftOperation::SelectLegacyArchive => "select_legacy_archive",
         DraftOperation::ReadLegacyArchiveRecord => "read_legacy_archive_record",
+        DraftOperation::RecheckLegacyArchive => "recheck_legacy_archive",
         DraftOperation::CloseLegacyArchive => "close_legacy_archive",
         DraftOperation::ReadDraft => "read_draft",
         DraftOperation::PrepareBuildChecks => "prepare_build_checks",
@@ -960,6 +961,7 @@ fn draft_request(
         DraftOperation::ApproveBaseline => "approve_baseline",
         DraftOperation::ReadBaseline => "read_baseline",
         DraftOperation::ReadLocalProductDiff => "read_local_product_diff",
+        DraftOperation::ReadOtherSavedCases => "read_other_saved_cases",
         DraftOperation::PreviewDiffSourceCorrection => "preview_diff_source_correction",
         DraftOperation::RecoverBaselineReceipt => "recover_baseline_receipt",
         DraftOperation::ReadBaselineHistory => "read_baseline_history",

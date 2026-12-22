@@ -32,3 +32,9 @@ export function readArchiveRecord(value:unknown,summary:ArchiveSummary,kind:Arch
       ...(typeof x.product_id==='string'?{product_id:x.product_id}:{})};
   return null;
 }
+
+export function isArchiveRechecked(value:unknown,summary:ArchiveSummary):boolean {
+  const r=object(value);
+  return !!r&&r.state==='historical_archive_rechecked'&&r.current_authority==='none'
+    &&r.selection===summary.selection&&r.archive_sha256===summary.archive_sha256;
+}

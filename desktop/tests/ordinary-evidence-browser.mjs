@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
-const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -31,7 +31,7 @@ from engine.python.evidence_api import action as evidence
 from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.approval_owner import ApprovalOwner
-from engine.python.local_product_diff import read_local_product_diff
+from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
 from engine.python.check_review_owner import CheckReviewOwner
@@ -63,6 +63,8 @@ elif operation in ('prepare_baseline','approve_baseline','recover_baseline_recei
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation=='read_other_saved_cases':
+    result=read_other_saved_cases(root,ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_local_product_diff','preview_diff_source_correction'):
     result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data,
         correction_preview=operation=='preview_diff_source_correction')
@@ -159,7 +161,7 @@ for line in sys.stdin:
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence;
   let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
@@ -171,7 +173,7 @@ for line in sys.stdin:
       cancelArchive=false;
       return archiveCall('select_legacy_archive',selection);
     }
-    if(legacyInspection&&command==='edit_draft'&&['read_legacy_archive_record','close_legacy_archive'].includes(args?.operation)){
+    if(legacyInspection&&command==='edit_draft'&&['read_legacy_archive_record','recheck_legacy_archive','close_legacy_archive'].includes(args?.operation)){
       assert.ok(!Object.hasOwn(args.value,'path'),'record operations must not allow a path');
       return archiveCall(args.operation,args.value);
     }
@@ -187,6 +189,7 @@ for line in sys.stdin:
       loseApprovalReply=false;
       throw Error('Synthetic lost reply after real disposable SQLite commit');
     }
+    if(args.operation==='read_evidence'&&holdArtifactEvidence){const hold=holdArtifactEvidence;holdArtifactEvidence=undefined;await hold();}
     if(args.operation==='read_evidence'&&afterNextEvidence){
       const between=afterNextEvidence;
       afterNextEvidence=undefined;
@@ -402,6 +405,13 @@ for line in sys.stdin:
     assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
   }
   await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval?'Guest comments without a paid editor seat.':'');
+  if(process.argv.includes('--other-saved-cases')){
+    await button('Add a case').click();
+    await page.getByRole('textbox',{name:'Case name',exact:true}).fill('Unreviewed editor');
+    await page.getByRole('textbox',{name:'When',exact:true}).fill('Paid editor');
+    await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Retain access');
+    await page.getByRole('combobox',{name:'Case',exact:true}).selectOption({label:'Earlier invitations'});
+  }
   await button('Save draft').click();
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
@@ -1072,7 +1082,7 @@ for line in sys.stdin:
       await focus(role);
       assert.equal(await role.inputValue(),'');
       assert.equal(await prepare.isDisabled(),true);
-      assert.deepEqual(await role.locator('option:not(:disabled)').allTextContents(),['Engineering','QA']);
+      assert.deepEqual(await role.locator('option:not(:disabled)').allTextContents(),['Coding agent','Engineering','Design','QA','Investor','Support','Leadership','Marketing']);
       assert.equal(await section.locator('article').count(),0);
       assert.equal(actions.length,initialCalls,'opening does not read or mutate data');
       const inclusion=section.getByRole('checkbox',{name:'Include the exact source quotation'});
@@ -1118,9 +1128,65 @@ for line in sys.stdin:
       assert.match(qa,/Build and proof: No build or proof was selected/);
       assert.doesNotMatch(qa,/Rollout:/);
       assert.notEqual(qa,engineering);
+      const design=await doPreview('design','Design brief · unapproved draft');
+      assert.match(design,/Actor and journey: Saved case:/);
+      assert.match(design,/Access states: Access and denial states outside this saved case were not reviewed/);
+      assert.match(design,/Accessibility: No accessibility requirements or verification were selected/);
+      const leadership=await doPreview('leadership','Leadership brief · unapproved draft');
+      assert.match(leadership,/Trade-off: No alternative or trade-off was reviewed/);
+      assert.match(leadership,/Evidence gap: The inspected citation is context only/);
+      assert.notEqual(design,leadership);
+      await doPreview('qa','QA brief · unapproved draft',true);
+      for(const blocked of ['coding-agent','support','marketing']){
+        const before=actions.length;
+        await role.selectOption(blocked);
+        assert.equal(await packet.count(),0);
+        assert.equal(await inclusion.count(),0);
+        assert.equal(await prepare.isDisabled(),true);
+        const surface=await section.textContent();
+        assert.ok(!surface.includes(original)&&!surface.includes(priorLine.trim())&&!surface.includes(condition));
+        assert.equal(actions.length,before);
+        await doPreview('qa','QA brief · unapproved draft',true);
+      }
+      const investorStart=actions.length;
+      await role.selectOption('investor');
+      assert.equal(await packet.count(),0,'switching to investor removes the previous private payload');
+      assert.equal(await inclusion.count(),0,'public preview cannot inherit a private quote option');
+      assert.equal(await prepare.isDisabled(),true);
+      const status=await section.getByRole('status').textContent();
+      assert.match(status,/No separately reviewed public wording/);
+      assert.match(status,/Material caveats, protections and unknowns/);
+      assert.match(status,/Nothing has been prepared or authorized/);
+      const publicSurface=await section.textContent();
+      assert.ok(!publicSurface.includes(original));
+      assert.ok(!publicSurface.includes(priorLine.trim()));
+      assert.ok(!publicSurface.includes(condition));
+      assert.equal(actions.length,investorStart,'unavailable public wording must not trigger another data read or write');
+      await role.selectOption('qa');
+      assert.equal(await inclusion.isChecked(),false,'returning to QA requires a new explicit quotation choice');
+      assert.equal(await packet.count(),0,'previous QA payload must not resurrect');
       await doPreview('qa','QA brief · unapproved draft',true);
       await inclusion.uncheck();
       assert.equal(await packet.count(),0,'removing the quote choice immediately removes the prior payload');
+      let releaseRead;
+      const readStarted=new Promise(resolve=>{
+        holdArtifactEvidence=()=>new Promise(release=>{releaseRead=release;resolve();});
+      });
+      await inclusion.check();
+      await prepare.click();
+      await readStarted;
+      await role.selectOption('investor');
+      const cancelledAt=actions.length;
+      releaseRead();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.equal(await packet.count(),0,'a delayed QA result cannot reappear under investor');
+      assert.equal(await prepare.isDisabled(),true);
+      assert.equal(actions.length,cancelledAt,'an invalidated QA preparation cannot continue reading');
+      await role.selectOption('qa');
+      assert.equal(await inclusion.isChecked(),false);
+      await role.focus();
+      await page.keyboard.press('Tab');
+      await focus(inclusion);
       const closing=actions.length;
       await page.keyboard.press('Escape');
       await focus(open);
@@ -1610,6 +1676,14 @@ for line in sys.stdin:
     await visible(diff.getByText('Existing paid editors keep access.',{exact:true}));
     await visible(diff.getByText('Whether the proposal preserves these outcomes is unverified.',{exact:true}));
     await visible(diff.getByText('Other customer outcomes have not been classified.',{exact:true}));
+    if(process.argv.includes('--other-saved-cases')){
+      const beforeCases=engine('read_draft',null).record;
+      await button('Compare other saved cases').press('Enter');
+      await visible(diff.getByRole('heading',{name:'Unreviewed editor',exact:true}));
+      await visible(diff.getByText('No verified matching approval. Effects unknown.',{exact:true}));
+      await button('Hide other saved cases').press('Enter');
+      assert.deepEqual(engine('read_draft',null).record,beforeCases);
+    }
     const previewPacket=button('Preview approved implementation packet');
     await previewPacket.press('Enter');
     const packet=page.getByRole('region',{name:'Implementation packet',exact:true});
@@ -1748,6 +1822,25 @@ for line in sys.stdin:
       const beforeHistoryCompare=await Promise.all(readOnlyPaths.map(path=>readFile(path)));
       await page.keyboard.press('Escape');
       await button('Approval history').press('Enter');
+      await button('Select historical cutoffs').press('Enter');
+      await page.getByLabel('Recorded cutoff (UTC)',{exact:true}).fill(result.answer.recorded_at);
+      await page.getByLabel('Effective cutoff (UTC)',{exact:true}).fill(result.value.metadata.effective_from);
+      await button('Read historical cutoff').press('Enter');
+      const cutoffView=page.getByRole('region',{name:'Historical cutoffs',exact:true});
+      await visible(cutoffView.getByText('Recorded interval includes the effective cutoff.',{exact:true}));
+      await visible(cutoffView.getByText(result.answer.receipt,{exact:true}));
+      await visible(cutoffView.getByText('Guest comments without a paid editor seat.',{exact:true}));
+      assert.equal(await cutoffView.getByText(approval2.receipt,{exact:true}).count(),0);
+      await page.getByLabel('Recorded cutoff (UTC)',{exact:true}).fill(approval2.recorded_at);
+      await button('Read historical cutoff').press('Enter');
+      await visible(cutoffView.getByText(approval2.receipt,{exact:true}));
+      await visible(cutoffView.getByText('Guests can comment and react without a paid editor seat.',{exact:true}));
+      await page.getByLabel('Effective cutoff (UTC)',{exact:true}).fill('1900-01-01T00:00:00Z');
+      await button('Read historical cutoff').press('Enter');
+      await visible(cutoffView.getByText('No matching recorded approval is available for these cutoffs.',{exact:true}));
+      await button('Return to approval history').press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Select historical cutoffs');
+      assert.deepEqual(await Promise.all(readOnlyPaths.map(path=>readFile(path))),beforeHistoryCompare);
       await button('Read decision for baseline 2').press('Enter');
       const pairOpener=button('Compare with previous recorded baseline');
       await visible(pairOpener);
@@ -1843,6 +1936,13 @@ for line in sys.stdin:
     const receipt=page.getByLabel('Original archived receipt',{exact:true});
     await visible(receipt);
     assert.equal(await receipt.textContent(),'{"historical": true}');
+    await button('Recheck copy integrity').press('Enter');
+    await visible(page.getByText('The same selected historical copy passed its integrity recheck. No restore was performed.',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Historical backup · v0.0.1');
+    assert.equal(await receipt.count(),0);
+    await button('Receipts (1)').press('Enter');
+    await visible(receipt);
+
     await visible(page.getByText('Historical proposal receipt · not a current approval',{exact:true}));
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
@@ -1860,7 +1960,10 @@ for line in sys.stdin:
     await button('Sources (1)').press('Enter');
     await visible(page.getByText('This record could not be read. The backup may have changed or the selection may have expired. Inspect the copy again.',{exact:true}));
     assert.equal(await quote.count(),0);
-    await button('Close backup').press('Enter');
+    await button('Recheck copy integrity').press('Enter');
+    await visible(page.getByText('Integrity recheck failed or the selection expired. Inspect the sealed copy again. Nothing was restored.',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Inspect an older backup');
+    assert.equal(await heading.count(),0);
     await page.keyboard.press('Escape');
     assert.deepEqual(engine('read_draft',null).record,before);
     assert.deepEqual(await readFile(archivePath),archiveBytes);
@@ -1874,7 +1977,7 @@ for line in sys.stdin:
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
+      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,design_leadership_private_previews:true,unreviewed_public_and_agent_roles_blocked:true,exact_brief_citation:true,brief_wrote_nothing:true,investor_missing_public_wording_blocked:true,prior_private_payload_invalidated:true,delayed_qa_result_discarded:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   archiveWorker?.stdin.end();
