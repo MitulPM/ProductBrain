@@ -71,7 +71,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
     <h4 id={id} ref={heading} tabIndex={-1}>Investigate build mismatch</h4>
     {run==='pending'?<p role="status">Checking the original result…</p>:
       run==='unavailable'?<p role="status">The exact result is no longer available for these checks. Reopen build results.</p>:<>
-      <p>Recorded in {run.environment} · <time dateTime={new Date(run.recorded_at).toISOString()}>{date.format(run.recorded_at)} UTC</time></p>
+      <p>{run.environment} · Report recorded <time dateTime={new Date(run.recorded_at).toISOString()}>{date.format(run.recorded_at)} UTC</time></p>
       {run.checks.filter(check=>check.status==='mismatch').map(check=><div key={check.id} className="observed-build-reports__run">
         <h5>{FEEDBACK[check.id]}</h5>
         <p>Expected {display(check.expected)} · Observed {[...new Set(check.observations.map(row=>display(row.value)))].join(', ')}</p>
@@ -99,6 +99,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
             <dt>{caption} · {record.environment}</dt>
             <dd>Run <code>{record.run}</code> · Receipt <code>{record.receipt}</code></dd>
             <dd>Build digest <code>{record.artifact_digest}</code></dd>
+            <dd>Report recorded <time dateTime={new Date(record.recorded_at).toISOString()}>{date.format(record.recorded_at)} UTC</time> · Build time not reported</dd>
             {record.checks.map(check=><dd key={check.id}>
               <strong>{FEEDBACK[check.id]}:</strong> {LABEL[check.status]} · Expected {display(check.expected)}
               {check.id===compared.assertion&&check.observations.map((row,i)=><p key={i}>
@@ -112,6 +113,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
       <details><summary>Original build and receipt</summary><dl>
         <dt>Exact build digest</dt><dd><code>{run.artifact_digest}</code></dd>
         <dt>Verification receipt</dt><dd><code>{run.receipt}</code></dd>
+              <dt>Build time</dt><dd>Not reported</dd>
       </dl></details>
     </>}
     <button type="button" className="quiet" onClick={()=>onBack(typeof run==='string')}>Back to observed builds</button>
@@ -167,7 +169,7 @@ function ScopedObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>voi
           const title=id+'-run-'+index,details=title+'-details',isOpen=expanded===run.run;
           return <section className="observed-build-reports__run" key={run.run} aria-labelledby={title}>
             <h5 id={title}>{summary}</h5>
-            <p>{run.environment} · <time dateTime={new Date(run.recorded_at).toISOString()}>{date.format(run.recorded_at)} UTC</time></p>
+            <p>{run.environment} · Report recorded <time dateTime={new Date(run.recorded_at).toISOString()}>{date.format(run.recorded_at)} UTC</time></p>
             <dl>
               {[...run.checks].sort((a,b)=>a.id==='comment'?-1:b.id==='comment'?1:0).map(check=><div key={check.id}>
                 <dt>{FEEDBACK[check.id]}</dt>
@@ -184,6 +186,7 @@ function ScopedObservedBuildReports({scope,onClose}:{scope:Scope;onClose:()=>voi
             <dl hidden={!isOpen} id={details}>
               <dt>Exact build digest</dt><dd><code>{run.artifact_digest}</code></dd>
               <dt>Verification receipt</dt><dd><code>{run.receipt}</code></dd>
+              <dt>Build time</dt><dd>Not reported</dd>
               {run.checks.map(check=><React.Fragment key={check.id}><dt>{FEEDBACK[check.id]} proof</dt>
                 {check.observations.length?check.observations.map((observation,i)=><dd key={i}>Observed {display(observation.value)} · <time dateTime={new Date(observation.observed_at).toISOString()}>
                   {new Date(observation.observed_at).toISOString()}</time> · Source <code>{observation.source}</code></dd>):
