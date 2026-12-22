@@ -443,6 +443,32 @@ try{
     assert.deepEqual(engine('read_draft',null).record,saved);
   }
 
+  if(process.argv.includes('--investigation-pending-focus')){
+    const prepare=button('Prepare investigation');
+    const pane=page.getByRole('complementary',{name:'Investigation preview'});
+    let release,started;
+    const pending=new Promise(resolve=>{started=resolve;});
+    holdInvestigation=()=>new Promise(resolve=>{release=resolve;started();});
+    const before=actions.filter(row=>row.operation==='prepare_investigation').length;
+    await prepare.press('Enter');
+    await pending;
+    const busy=button('Preparing…');
+    await visible(busy);
+    assert(await busy.evaluate(el=>el===document.activeElement),'waiting must not discard the initiating keyboard focus');
+    await page.keyboard.press('Enter');
+    assert.equal(actions.filter(row=>row.operation==='prepare_investigation').length,before+1);
+    const copy=button('Show portable copy');
+    for(let step=0;step<16&&!await copy.evaluate(el=>el===document.activeElement);step++)
+      await page.keyboard.press('Shift+Tab');
+    assert(await copy.evaluate(el=>el===document.activeElement),'keyboard user moved to another available draft action');
+    release();
+    await visible(pane);
+    assert(await copy.evaluate(el=>el===document.activeElement),'late packet must not steal focus from the draft');
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    await pane.getByRole('button',{name:'Close preview',exact:true}).press('Enter');
+    assert(await prepare.evaluate(el=>el===document.activeElement));
+  }
+
   if(fixedSearch){
     const launcher=page.locator('.command-palette__launcher');
     const modal=page.getByRole('dialog',{name:'Find in ProductBrain',exact:true});

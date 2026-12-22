@@ -516,6 +516,14 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         def select_investigation_packet():
             ui.activate(process,window,keyboard,"Prepare investigation")
             ui.wait(process,lambda:text_node(row["name"],{"heading"}),"Saved-case investigation did not open.")
+            def packet_heading_focused():
+                node=text_node(row["name"],{"heading"})
+                if node is not None:
+                    node.clearCache()
+                    return node if ui.has(node,api.STATE_FOCUSED) else None
+                return None
+            ui.wait(process,packet_heading_focused,
+                    "Ordinary investigation preparation did not focus its local packet heading.")
             for expected in (
                 "Saved case only. No linked evidence.",
                 "Local preview. No agent is connected for this handoff.",
