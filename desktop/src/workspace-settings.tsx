@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { grantStatus, ordinarySettings, redactDiagnostics, safeDate, type BackupStatus, type Diagnostics, type SettingsState } from './workspace-settings-model';
 import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
+import { LocalSourceAccess } from './local-source-access';
 
 type Theme = 'system'|'light'|'dark';
 type Props = {
@@ -96,7 +97,8 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
     </section>
     <section aria-labelledby={jump('sources')}><h3 id={jump('sources')} tabIndex={-1}>Sources</h3>
       <p>Use Evidence to open an exact citation or attach a local text file. Checking settings does not send anything.</p>
-      {onOpenEvidence&&<button type="button" className="quiet" onClick={onOpenEvidence}>Open Evidence</button>}</section>
+      {onOpenEvidence&&<button type="button" className="quiet" onClick={onOpenEvidence}>Open Evidence</button>}
+      {inspectLegacyArchive&&<LocalSourceAccess/>}</section>
     <section aria-labelledby={jump('recovery')}><h3 id={jump('recovery')} tabIndex={-1}>Backups and recovery</h3>
       <p role="status">{checking?'Checking the selected copy…':backupCopy[backup].label}</p>
       <p>{backupCopy[backup].next}</p>

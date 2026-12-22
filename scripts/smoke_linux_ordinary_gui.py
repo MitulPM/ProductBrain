@@ -3750,6 +3750,92 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             keep("B/Plan.md")
             if retained_snapshot()!=receipts or staged_snapshot(4,retained=True)!=complete:
                 raise Failed("Same-root retry duplicated kept sources or changed staged bytes.")
+            # The exact B/Plan.md selection just came from the real native
+            # picker and the real kept-evidence control, not an injected path.
+            # Observe kernel open/access counts on B and unrelated A only.
+            import ctypes,struct
+            libc=ctypes.CDLL(None,use_errno=True)
+            watch_fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            if watch_fd<0:raise Unsupported("Local connector file-open observation unavailable.")
+            try:
+                source=selected/"B/Plan.md"
+                other=selected/"A/Plan.md"
+                watched_b=libc.inotify_add_watch(watch_fd,os.fsencode(source),0x20|0x1)
+                watched_a=libc.inotify_add_watch(watch_fd,os.fsencode(other),0x20|0x1)
+                if watched_b<0 or watched_a<0 or watched_b==watched_a:
+                    raise Unsupported("Exact selected and unrelated file-open observation unavailable.")
+                def drain_reads():
+                    counts={watched_a:0,watched_b:0}
+                    while True:
+                        try:data=os.read(watch_fd,64*1024)
+                        except BlockingIOError:return counts
+                        offset=0
+                        while offset<len(data):
+                            wd,mask,cookie,length=struct.unpack_from("iIII",data,offset)
+                            if wd not in counts or not mask&0x21:
+                                raise Failed("Kernel watch lost its exact disposable source.")
+                            counts[wd]+=1
+                            offset+=16+length
+                ui.activate(process,window,keyboard,"Settings")
+                ui.wait(process,lambda:ui.find(ui.document(window),"Workspace settings",{"heading"}),
+                        "Ordinary Settings did not open from selected sources.")
+                ui.wait(process,lambda:exact_review_text("B/Plan.md"),
+                        "Settings did not identify the exact selected relative source.")
+                ui.activate(process,window,keyboard,"Authorize this local source")
+                ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Explicit local authorization failed.")
+                grant_reads=drain_reads()
+                if grant_reads[watched_b]==0 or grant_reads[watched_a]!=0:
+                    raise Failed("Authorization did not open only its exact selected baseline.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Queue itself opened a file.")
+                ui.activate(process,window,keyboard,"Run queued refresh")
+                ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Positive real refresh count missing.")
+                read_counts=drain_reads()
+                if read_counts[watched_b]==0 or read_counts[watched_a]!=0:
+                    raise Failed("Queued refresh failed exact positive local-read control.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Second local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Second queue itself opened a file.")
+                source.write_bytes(b"Changed selected source after queue.\r\n")
+                drain_reads() # Test fixture edit is not an application fetch.
+                saved_evidence=(workspace/"evidence-v1.sqlite3").read_bytes()
+                ui.activate(process,window,keyboard,"Revoke local source access")
+                recovery="Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here."
+                ui.wait(process,lambda:ui.has_status(window,recovery),"Clear recovery instructions were not exposed.")
+                ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 1"),"Revocation changed the actual fetch counter.")
+                if (ui.button(window,"Run queued refresh",enabled=True) is not None
+                    or ui.button(window,"Authorize this local source",enabled=True) is not None
+                    or any(drain_reads().values())):
+                    raise Failed("Revocation retained queue, grant or actually reopened a source.")
+                def focused_access():
+                    node=ui.find(ui.document(window),"Local source access",{"heading"})
+                    if node is not None:
+                        node.clearCache()
+                        if ui.has(node,api.STATE_FOCUSED):return node
+                    return None
+                ui.wait(process,focused_access,"Revocation did not restore native heading focus.")
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Home")
+                ui.activate(process,window,keyboard,"Open decision draft")
+                for label,value in FIELDS.items():
+                    ui.fill(process,window,keyboard,label,value)
+                ui.activate(process,window,keyboard,"Save draft")
+                ui.wait(process,lambda:ui.button(window,"Review saved case",enabled=True),
+                        "Unrelated ordinary draft could not save after revocation.")
+                if any(drain_reads().values()) or (workspace/"evidence-v1.sqlite3").read_bytes()!=saved_evidence:
+                    raise Failed("Unrelated local save reopened revoked sources or changed evidence.")
+                import sqlite3,json
+                from contextlib import closing
+                with closing(sqlite3.connect((workspace/"drafts-v1.sqlite3").as_uri()+"?mode=ro",uri=True)) as db:
+                    row=db.execute("SELECT r.body FROM draft_heads h JOIN draft_revisions r ON r.product=h.product AND r.draft=h.draft AND r.revision=h.revision").fetchone()
+                if row is None or json.loads(row[0])["title"]!=FIELDS["Decision title"]:
+                    raise Failed("The unrelated draft save was not durably recorded.")
+            finally:
+                os.close(watch_fd)
+            if retained_snapshot()!=receipts:
+                raise Failed("Revocation or unrelated save changed retained historical wording.")
+            print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS",flush=True)
             evidence_read_both(process,window,keyboard,receipts)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
