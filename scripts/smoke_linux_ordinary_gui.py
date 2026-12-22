@@ -1733,6 +1733,37 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
 
 
+def gtk_location_field(ui, dialog):
+    """Exact same-dialog GTK3 location control, not an arbitrary editable.
+
+    GtkFileChooserWidget (OPEN/SELECT_FOLDER) sets the placeholder
+    "Location" rather than a mnemonic label. GtkEntryAccessible exports
+    that through its ATK object attribute "placeholder-text".
+    Sources: GNOME/gtk gtk-3-24 gtkfilechooserwidget.c/location_entry_setup
+    and gtk/a11y/gtkentryaccessible.c/gtk_entry_accessible_get_attributes.
+    """
+    if dialog is None:
+        return None
+    api = ui.api
+    hits = []
+    for node in ui.nodes(dialog):
+        if node.getRoleName() not in {"entry", "text"}:
+            continue
+        node.clearCache()
+        if not all(ui.has(node, state) for state in (
+                api.STATE_VISIBLE, api.STATE_SHOWING, api.STATE_FOCUSED,
+                api.STATE_EDITABLE)):
+            continue
+        name = ui.label(node).rstrip(":")
+        placeholders = [attr.partition(":")[2] for attr in node.getAttributes()
+                        if attr.startswith("placeholder-text:")]
+        if (name in {"Location", "Location field"} and
+                placeholders in ([], ["Location"])) or (
+                name == "" and placeholders == ["Location"]):
+            hits.append(node)
+    return hits[0] if len(hits) == 1 else None
+
+
 def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     """Real WebKit picker and ordinary evidence workflow; no data writes via owner IPC."""
     import stat
@@ -1814,11 +1845,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 except Unsupported:
                     return None
             def picker_field():
-                d=dialog()
-                hits=[n for n in ui.nodes(d) if ui.label(n).rstrip(":") in {"Location","Location field"}
-                      and n.getRoleName() in {"entry","text"} and all(ui.has(n,s) for s in
-                      (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED,api.STATE_EDITABLE))] if d else []
-                return hits[0] if len(hits)==1 else None
+                return gtk_location_field(ui,dialog())
             def source_file():
                 # An ordinary named button invokes the HTML file input's
                 # native chooser. Require a unique accessible button; never
@@ -1844,15 +1871,23 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 def guarded_key(key):
                     if picker_window()!=picker: raise Failed("Native file picker identity changed; no input sent.")
                     x11("key","--clearmodifiers","--delay","16",key)
-                guarded_key("ctrl+l")
-                ui.wait(process,picker_field,"No unique editable Location control in file chooser.",unsupported=True)
+                # Ctrl+L toggles the location prompt when it is already
+                # focused. Do not hide a currently proven field.
+                if picker_field() is None:
+                    guarded_key("ctrl+l")
+                field=ui.wait(process,picker_field,
+                              "No unique editable Location control in file chooser.",unsupported=True)
+                def owns_field():
+                    return picker_window()==picker and picker_field()==field
+                if not owns_field():
+                    raise Failed("Native file picker no longer owns the focused location.")
                 guarded_key("ctrl+a")
-                if picker_window()!=picker or picker_field() is None:
+                if not owns_field():
                     raise Failed("Native file picker no longer owns the focused location.")
                 x11("type","--clearmodifiers","--delay","18","--",str(path))
-                ui.wait(process,lambda:True if picker_field() is not None and ui.value(picker_field())==str(path) else None,
+                ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(path) else None,
                         "Native file location was not the exact fixed path.")
-                if picker_field() is None or ui.value(picker_field())!=str(path):
+                if not owns_field() or ui.value(field)!=str(path):
                     raise Failed("Native file location changed before acceptance.")
                 guarded_key("Return")
                 ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,

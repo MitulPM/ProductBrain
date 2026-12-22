@@ -200,7 +200,7 @@ try{
     if(!await chooseFile.isVisible()) await attachPanel.click();
     await chooseFile.focus();
     assert.equal(await chooseFile.evaluate(el=>document.activeElement===el),true);
-    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.keyboard.press('Enter')]);
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),chooseFile.press('Enter')]);
     await chooser.setFiles({name:'Invitations.md',mimeType:'text/markdown',buffer:bytes});
     await visible(page.getByText('Invitations.md',{exact:true}).and(page.getByRole('status')));
     await page.getByLabel('Previous citation, only if this is a revision').fill(prior??'');
