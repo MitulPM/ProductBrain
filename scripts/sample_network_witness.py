@@ -10,22 +10,43 @@ import time
 _PREFIX = ("/usr/bin/strace", "-D", "-f", "-s", "256", "-e",
            "trace=%network,io_uring_setup,io_uring_enter", "-o")
 _ALLOWED = {"AF_UNIX", "AF_LOCAL", "AF_NETLINK", "AF_UNSPEC"}
+# Hosted trace from the real WebKit sample exceeded the former 8 MiB
+# whole-file limit. Read every record with bounded memory instead, while
+# preserving a finite evidence budget. No truncated trace can qualify.
+_MAX_TRACE_BYTES = 128 * 1024 * 1024
+_MAX_RECORD_BYTES = 128 * 1024
+_MAX_PROCESSES = 4096
+
+
+class _TraceLimit(ValueError):
+    pass
+
+
+def _lines(stream):
+    total = 0
+    while True:
+        raw = stream.readline(_MAX_RECORD_BYTES + 1)
+        if not raw:
+            return
+        total += len(raw)
+        if total > _MAX_TRACE_BYTES or len(raw) > _MAX_RECORD_BYTES:
+            raise _TraceLimit
+        if not raw.endswith(b"\n"):
+            raise _TraceLimit
+        yield raw[:-1].decode("ascii", errors="strict")
 
 
 def wrapped(trace: Path, command):
     return [*_PREFIX, str(trace), *command]
 
 
-def _records(log, root_pid):
+def _records(lines, root_pid, visit):
     """Parse the narrow strace text format; incomplete processes fail closed."""
     pending = {}
     observed = set()
     exits = {}
-    calls = []
     root_observed = False
-    if not log.endswith("\n"):
-        return None
-    for entry in log.splitlines():
+    for entry in lines:
         line = re.fullmatch(r"\s*(\d+)\s+(.+)", entry)
         if line is None:
             return None
@@ -33,6 +54,8 @@ def _records(log, root_pid):
         if pid in exits:
             return None
         observed.add(pid)
+        if len(observed) > _MAX_PROCESSES:
+            raise _TraceLimit
         if re.fullmatch(r"--- SIG[A-Z0-9]+ \{.*\} ---", body):
             continue
         exit_line = re.fullmatch(r"\+\+\+ (exited with (\d+)|killed by SIG[A-Z0-9]+(?: \(core dumped\))?) \+\+\+",body)
@@ -58,11 +81,11 @@ def _records(log, root_pid):
         call = re.fullmatch(r"(\w+)\((.*)\)\s+=\s+[^?].*",body)
         if call is None:
             return None
-        calls.append((call[1],call[2]))
+        visit(call[1],call[2])
         root_observed |= pid==root_pid
     if pending or not root_observed or root_pid not in exits or exits[root_pid]!="0" or observed!=set(exits):
         return None
-    return calls
+    return True
 
 
 def _families(name, args):
@@ -160,33 +183,50 @@ def _local_unix_only(name,args,destinations):
 
 def failure_category(trace: Path, pid: int, *, positive=False, destinations=None):
     """Bounded reason only; never expose any raw syscall arguments or path."""
+    families = set()
+    first_failure = None
+    control_seen = False
+
+    def visit(name,args):
+        nonlocal first_failure, control_seen
+        if positive:
+            control_seen |= (name=="connect" and _families(name,args)==["AF_INET"]
+                             and 'inet_addr("127.0.0.1")' in args)
+            return
+        if first_failure is not None:
+            return
+        if name.startswith("io_uring_"):
+            first_failure = "io_uring_attempt"
+            return
+        decoded = _families(name,args)
+        if decoded is None:
+            first_failure = "opaque_address"
+            return
+        if not set(decoded)<=_ALLOWED:
+            kind = "direct_ip_family" if set(decoded)&{"AF_INET","AF_INET6"} else "unapproved_family"
+            phase = name if name in {"socket","socketpair","bind","connect","sendto","sendmsg","sendmmsg"} else "other"
+            first_failure = kind+":"+phase
+            return
+        if destinations is not None and not _local_unix_only(name,args,destinations):
+            first_failure = "unapproved_or_opaque_local_destination"
+            return
+        families.update(decoded)
+
     try:
-        if trace.stat().st_size > 8 * 1024 * 1024:
+        if trace.stat().st_size > _MAX_TRACE_BYTES:
             return "trace_too_large"
-        log = trace.read_text("ascii", errors="strict")
+        with trace.open("rb") as stream:
+            complete = _records(_lines(stream),pid,visit)
+    except _TraceLimit:
+        return "trace_incomplete_or_exceeds_limits"
     except (OSError, UnicodeError):
         return "trace_missing_or_unreadable"
-    calls = _records(log,pid)
-    if calls is None:
+    if not complete:
         return "incomplete_or_unrecognized_process_records"
     if positive:
-        return "positive_control_not_observed" if not any(
-            name=="connect" and _families(name,args)==["AF_INET"]
-            and 'inet_addr("127.0.0.1")' in args for name,args in calls) else "pass"
-    families=set()
-    for name,args in calls:
-        if name.startswith("io_uring_"):
-            return "io_uring_attempt"
-        decoded=_families(name,args)
-        if decoded is None:
-            return "opaque_address"
-        if not set(decoded)<=_ALLOWED:
-            kind="direct_ip_family" if set(decoded)&{"AF_INET","AF_INET6"} else "unapproved_family"
-            phase=name if name in {"socket","socketpair","bind","connect","sendto","sendmsg","sendmmsg"} else "other"
-            return kind+":"+phase
-        if destinations is not None and not _local_unix_only(name,args,destinations):
-            return "unapproved_or_opaque_local_destination"
-        families.update(decoded)
+        return "pass" if control_seen else "positive_control_not_observed"
+    if first_failure is not None:
+        return first_failure
     return "pass" if "AF_UNIX" in families else "private_unix_not_observed"
 
 

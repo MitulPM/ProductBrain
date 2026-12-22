@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from scripts.sample_network_witness import inspect, _private_bus, failure_category
 
@@ -112,3 +113,37 @@ class SampleTraceParserTest(unittest.TestCase):
         self.assertFalse(inspect(self.trace,19,destinations=scope))
         self.trace.write_text('19 socket(AF_INET, SOCK_STREAM, 0) = 3\n19 +++ exited with 0 +++\n',encoding="ascii")
         self.assertEqual(failure_category(self.trace,19),"direct_ip_family:socket")
+
+    def test_streaming_crosses_previous_whole_file_limit_and_checks_tail(self):
+        prefix = b'19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+        record = b'19 sendto(3, "' + b'x'*256 + b'", 256, 0, NULL, 0) = 256\n'
+        tail = b'19 +++ exited with 0 +++\n'
+        with self.trace.open("wb") as stream:
+            stream.write(prefix)
+            for _ in range((9*1024*1024)//len(record)+1):
+                stream.write(record)
+            stream.write(tail)
+        self.assertGreater(self.trace.stat().st_size, 8*1024*1024)
+        self.assertTrue(inspect(self.trace,19))
+        with self.trace.open("r+b") as stream:
+            stream.seek(-len(tail),2)
+            stream.write(b'19 socket(AF_INET6, SOCK_STREAM, 0) = 5\n'+tail)
+        self.assertEqual(failure_category(self.trace,19),"direct_ip_family:socket")
+        with self.trace.open("r+b") as stream:
+            stream.seek(-1,2)
+            stream.truncate()
+        self.assertFalse(inspect(self.trace,19))
+
+    def test_stream_limits_fail_closed(self):
+        with patch("scripts.sample_network_witness._MAX_TRACE_BYTES",100):
+            self.check('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+                       '19 sendto(3, "'+'x'*100+'", 100, 0, NULL, 0) = 100\n'
+                       '19 +++ exited with 0 +++\n')
+        with patch("scripts.sample_network_witness._MAX_RECORD_BYTES",40):
+            self.check('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+                       '19 sendto(3, "'+'x'*100+'", 100, 0, NULL, 0) = 100\n'
+                       '19 +++ exited with 0 +++\n')
+        with patch("scripts.sample_network_witness._MAX_PROCESSES",1):
+            self.check('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+                       '20 socket(AF_UNIX, SOCK_STREAM, 0) = 4\n'
+                       '20 +++ exited with 0 +++\n19 +++ exited with 0 +++\n')
