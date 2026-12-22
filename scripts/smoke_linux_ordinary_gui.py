@@ -2131,6 +2131,165 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
 
 
+def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
+    """Real native editor save denial/retry; no product failure injection hook."""
+    import sqlite3,stat,json
+    from contextlib import closing
+    from test_approval_owner_ipc import owner
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"])
+    runtime=Path(os.environ["XDG_RUNTIME_DIR"])/"productbrain"
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data"
+            or runtime!=cwd/"run"/"productbrain" or (profile/".productbrain-draft-smoke").exists()
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or os.geteuid()==0):
+        raise Failed("Rename recovery requires the existing unmarked non-root hosted disposable profile.")
+    for directory in (cwd,profile,runtime,workspace):
+        info=directory.lstat()
+        if directory.resolve(strict=True)!=directory or info.st_uid!=os.geteuid() or not stat.S_ISDIR(info.st_mode):
+            raise Failed("Rename recovery directories are not canonical and owned.")
+    db=workspace/"drafts-v1.sqlite3"
+    def identity():
+        info=db.lstat()
+        if db.resolve(strict=True)!=db or not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1:
+            raise Failed("Rename recovery database is not the exact owned private file.")
+        return info.st_dev,info.st_ino
+    original_identity=identity()
+    with owner(workspace,runtime) as send:
+        before=send("read_draft",None)["record"]
+    case_id=before["body"]["active_case"]
+    index=next(i for i,case in enumerate(before["body"]["cases"]) if case["id"]==case_id)
+    old=before["body"]["cases"][index]
+    if not old["name"] or not old["condition"] or not old["outcome"]:
+        raise Failed("Rename recovery needs a complete saved case.")
+    title="Renamed guest case"
+    outcome="Guests can comment, react, and view history."
+    if title==old["name"] or outcome==old["outcome"]:
+        raise Failed("Rename recovery needs distinct name and outcome.")
+    expected=json.loads(json.dumps(before["body"]))
+    expected["cases"][index].update(name=title,outcome=outcome)
+    def rows():
+        with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,isolation_level=None,timeout=2)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            return conn.execute("SELECT revision,receipt,body FROM draft_revisions WHERE product=? AND draft=? ORDER BY revision",
+                                (before["product"],before["draft"])).fetchall()
+    earlier=rows()
+    db_bytes=db.read_bytes()
+    if not earlier or earlier[-1][0]!=before["revision"] or earlier[-1][1]!=before["receipt"]:
+        raise Failed("The exact earlier draft receipt is unavailable.")
+    protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3")}
+    ui=Desktop(api,bus_error)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        def field(label):
+            return ui.field(window,label)
+        def replace(label,value):
+            ui.tab_to(process,window,keyboard,lambda:field(label),label,required=True)
+            keyboard.key("ctrl+a");keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value},required=True)
+        for label,value in (("Case name",old["name"]),("When",old["condition"]),("Expected outcome",old["outcome"])):
+            ui.wait(process,lambda:True if field(label) is not None and ui.value(field(label))==value else None,
+                    "The saved case did not reopen exactly.")
+        replace("Case name",title)
+        replace("Expected outcome",outcome)
+        # A genuine independent SQLite writer lock on only the exact owned
+        # disposable DB blocks BEGIN IMMEDIATE. It performs no row changes.
+        if identity()!=original_identity:
+            raise Failed("The disposable database changed identity before denial.")
+        with closing(sqlite3.connect(db.as_uri()+"?mode=rw",uri=True,isolation_level=None,timeout=2)) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            try:
+                ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Save draft",enabled=True),"Save draft",required=True)
+                keyboard.key("Return")
+                def failed_save():
+                    document=ui.document(window)
+                    for node in ui.nodes(document) if document else ():
+                        if ui.has(node,api.STATE_VISIBLE) and ui.label(node)=="Couldn’t save the draft. Your edits are still here.":
+                            return node
+                        if ui.has(node,api.STATE_VISIBLE):
+                            try:
+                                if ui.value(node).strip()=="Couldn’t save the draft. Your edits are still here.":
+                                    return node
+                            except Unsupported:
+                                pass
+                    return None
+                ui.wait(process,failed_save,"SQLite denial did not surface an ordinary failed-save message.",seconds=16)
+                if identity()!=original_identity or db.read_bytes()!=db_bytes or rows()!=earlier:
+                    raise Failed("A denied save changed an earlier record or the database bytes.")
+                if ui.value(field("Case name"))!=title or ui.value(field("Expected outcome"))!=outcome or ui.value(field("When"))!=old["condition"]:
+                    raise Failed("The failed save discarded or changed the unsaved edits.")
+                ui.activate(process,window,keyboard,"Show portable copy")
+                copy=ui.wait(process,lambda:field("Portable copy"),"No accessible portable edit recovery copy.")
+                if json.loads(ui.value(copy))!={"format":"productbrain-draft-copy-v1","based_on_revision":before["revision"],"body":expected}:
+                    raise Failed("The recovery copy did not preserve exact unsaved edits and base revision.")
+            finally:
+                lock.rollback()
+        if identity()!=original_identity or db.read_bytes()!=db_bytes or rows()!=earlier:
+            raise Failed("Releasing the denial changed saved history.")
+        ui.activate(process,window,keyboard,"Hide portable copy")
+        # Explicitly retry once after release, then read the earlier revision.
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,"Save draft",enabled=True),"Save draft",required=True)
+        keyboard.key("Return")
+        ui.wait(process,lambda:ui.has_status(window,f"Saved locally · revision {before['revision']+1}"),
+                "The explicit recovery save did not commit exactly one revision.")
+        ui.activate(process,window,keyboard,"Review saved case")
+        def selection():
+            document=ui.document(window)
+            matches=[node for node in ui.nodes(document) if ui.label(node)=="Saved case" and
+                     node.getRoleName() in {"combo box","popup button"} and all(ui.has(node,state) for state in
+                     (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if document else []
+            return matches[0] if len(matches)==1 else None
+        ui.tab_to(process,window,keyboard,selection,"Saved case",required=True)
+        for _ in range(index+1):
+            keyboard.key("Down")
+        keyboard.key("Tab")
+        opener="Read previous saved draft"
+        ui.tab_to(process,window,keyboard,lambda:ui.button(window,opener,enabled=True),opener,required=True)
+        keyboard.key("Return")
+        def previous_scope():
+            document=ui.document(window)
+            label=f"Saved draft revision {before['revision']}"
+            regions=[node for node in ui.nodes(document) if ui.label(node)==label and node.getRoleName() in
+                     {"landmark","panel","section","region"} and ui.has(node,api.STATE_VISIBLE)] if document else []
+            if len(regions)!=1:
+                return None
+            words=set()
+            for node in ui.nodes(regions[0]):
+                if not ui.has(node,api.STATE_VISIBLE): continue
+                words.add(ui.label(node).strip())
+                try: words.add(ui.value(node).strip())
+                except Unsupported: pass
+            required={old["name"],title,old["outcome"],outcome,old["condition"],"Renamed","Wording differs",
+                      "1 recorded behavior wording change · Renames are not behavior changes."}
+            return regions[0] if required<=words else None
+        ui.wait(process,previous_scope,"The earlier exact case did not expose distinct rename and one behavior wording change.")
+        ui.activate(process,window,keyboard,"Hide previous saved draft")
+        def returned():
+            node=ui.button(window,opener,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED): return node
+            return None
+        ui.wait(process,returned,"Hiding the earlier version did not return to its opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after rename recovery failed.")
+    with owner(workspace,runtime) as send:
+        after=send("read_draft",None)["record"]
+        query={k:after[k] for k in ("product","draft","revision","receipt")}
+        previous=send("read_draft",{**query,"case_id":case_id,"mode":"previous_saved_case"})
+        if (after["revision"]!=before["revision"]+1 or after["receipt"]==before["receipt"]
+                or after["body"]!=expected or previous.get("state")!="previous_saved_case"
+                or previous["previous"]["case"]!=old or previous["current"]["case"]!=expected["cases"][index]):
+            raise Failed("Cold recovery did not preserve a single exact same-ID edit and earlier case.")
+    after_rows=rows()
+    if (identity()!=original_identity or after_rows[:-1]!=earlier or len(after_rows)!=len(earlier)+1
+            or after_rows[-1][1]!=after["receipt"] or json.loads(after_rows[-1][2])!=expected
+            or any((workspace/name).read_bytes()!=raw for name,raw in protected.items())):
+        raise Failed("Recovery changed earlier revision bytes or approval/evidence.")
+    print("PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS",flush=True)
+
+
 def gtk_location_field(ui, dialog):
     """Exact same-dialog GTK3 location control, not an arbitrary editable.
 
@@ -2662,6 +2821,8 @@ def main():
                              args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
         if args.native_first_attachment:
             qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+        if args.baseline_engine:
+            qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

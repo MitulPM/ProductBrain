@@ -14,7 +14,7 @@ import { BaselineApprovalAction, type BaselineReceipt } from './baseline-approva
 import type { PinnedEvidence } from './read-first-canvas-model';
 import type { EvidenceLocator } from './evidence-library';
 import './saved-case-review.css';
-import { compareSavedDraftText } from './saved-draft-comparison';
+import { compareSavedDraftText, recordedBehaviorChanges } from './saved-draft-comparison';
 
 type SavedCase = { id: string; name: string; condition: string; outcome: string | null };
 export type SavedCaseReviewBasis = {
@@ -123,6 +123,7 @@ function SavedRevision({basis, row, blocked, onStale}: {
         <h3 id={id} tabIndex={-1} ref={revisionHeading}>Saved draft revision {older.revision}</h3>
         <p>Unapproved draft · Save date not recorded</p>
         <p>Compare wording only. Customer impact and protections haven’t been checked.</p>
+        {rows&&<p>{recordedBehaviorChanges(rows)} recorded behavior wording {recordedBehaviorChanges(rows)===1?'change':'changes'} · Renames are not behavior changes.</p>}
         {rows?.map(({field,earlier,latest,status})=><div key={field}>
           <h4>{field==='name'?'Case name':field==='condition'?'Condition':'Expected outcome'}</h4>
           <div className="saved-case-review__comparison">

@@ -20,6 +20,7 @@ const contentType={'.html':'text/html','.js':'application/javascript','.css':'te
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation']);
 const baselineOps=new Set(['prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
+const renameRecovery=process.argv.includes('--rename-storage-recovery');
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
@@ -404,7 +405,7 @@ for line in sys.stdin:
     assert.equal(await textbox.getAttribute('id'),id);
     assert.equal(await textbox.evaluate(node=>document.activeElement===node),true);
   }
-  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval?'Guest comments without a paid editor seat.':'');
+  await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(baselineApproval||renameRecovery?'Guest comments without a paid editor seat.':'');
   if(process.argv.includes('--other-saved-cases')){
     await button('Add a case').click();
     await page.getByRole('textbox',{name:'Case name',exact:true}).fill('Unreviewed editor');
@@ -1913,6 +1914,74 @@ for line in sys.stdin:
       assert.deepEqual(await Promise.all(stateFiles.map(path=>readFile(path))),beforeCorrectionReview);
     }
     console.log('Ordinary Product Diff: inactive without approved baseline, exact current vs saved proposal, protections unverified, 320px and Escape, active receipt unchanged.');
+  }
+  if(renameRecovery){
+    const before=engine('read_draft',null).record;
+    const old=before.body.cases.find(row=>row.id===before.body.active_case);
+    const currentName='Renamed guest case',currentOutcome='Guests can comment, react, and view history.';
+    assert.ok(old.name&&old.condition&&old.outcome);
+    const expected=structuredClone(before.body);
+    Object.assign(expected.cases.find(row=>row.id===old.id),{name:currentName,outcome:currentOutcome});
+    const draftPath=join(workspace,'drafts-v1.sqlite3');
+    const dbBytes=await readFile(draftPath);
+    const evidenceBytes=await readFile(join(workspace,'evidence-v1.sqlite3'));
+    const history=()=>{
+      const child=spawnSync(process.env.PYTHON??'python',['-c',
+        'import sqlite3,sys,json; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=ro",uri=True); print(json.dumps(c.execute("SELECT revision,receipt,body FROM draft_revisions ORDER BY revision").fetchall())); c.close()',draftPath],
+        {encoding:'utf8',timeout:5000});
+      assert.equal(child.status,0);return JSON.parse(child.stdout);
+    };
+    const earlier=history();
+    const caseName=page.getByRole('textbox',{name:'Case name',exact:true});
+    const outcome=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+    await visible(caseName);
+    await caseName.fill(currentName);await outcome.fill(currentOutcome);
+    // Separate real SQLite connection holds a write lock without modifying
+    // rows. The regular engine save must fail; no mocked owner reply.
+    const locker=spawn(process.env.PYTHON??'python',['-u','-c',
+      'import sqlite3,sys; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).as_uri()+"?mode=rw",uri=True,isolation_level=None); c.execute("BEGIN IMMEDIATE"); print("LOCKED",flush=True); sys.stdin.read(); c.rollback(); c.close()',draftPath],
+      {stdio:['pipe','pipe','pipe']});
+    const released=new Promise((resolve,reject)=>{locker.once('error',reject);locker.once('exit',resolve);});
+    try{
+      await new Promise((resolve,reject)=>{
+        const line=createInterface({input:locker.stdout});line.once('line',text=>{line.close();text==='LOCKED'?resolve():reject(Error('No exact owned writer lock'));});
+        locker.once('error',reject);locker.once('exit',()=>reject(Error('Writer lock exited before denial')));
+      });
+      await button('Save draft').click();
+      await visible(page.getByRole('alert').filter({hasText:'Couldn’t save the draft. Your edits are still here.'}));
+      assert.equal(actions.findLast(item=>item.operation==='save_draft').answer.state,'unavailable');
+      assert.deepEqual(await readFile(draftPath),dbBytes);
+      assert.deepEqual(history(),earlier);
+      assert.equal(await caseName.inputValue(),currentName);
+      assert.equal(await outcome.inputValue(),currentOutcome);
+      await button('Show portable copy').press('Enter');
+      assert.deepEqual(JSON.parse(await page.getByRole('textbox',{name:'Portable copy',exact:true}).inputValue()),
+        {format:'productbrain-draft-copy-v1',based_on_revision:before.revision,body:expected});
+    }finally{locker.stdin.end();await released;}
+    assert.deepEqual(await readFile(draftPath),dbBytes);
+    await button('Hide portable copy').press('Enter');
+    await button('Save draft').press('Enter');
+    await visible(page.getByText('Revision '+(before.revision+1),{exact:true}));
+    const after=engine('read_draft',null).record;
+    assert.equal(after.revision,before.revision+1);assert.notEqual(after.receipt,before.receipt);assert.deepEqual(after.body,expected);
+    await button('Review saved case').press('Enter');
+    await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption(old.id);
+    await button('Read previous saved draft').press('Enter');
+    const region=page.getByRole('region',{name:'Saved draft revision '+before.revision,exact:true});
+    await visible(region);
+    for(const text of [old.name,currentName,old.outcome,currentOutcome,'Renamed','Wording differs','1 recorded behavior wording change · Renames are not behavior changes.']){
+      await visible(region.getByText(text,{exact:true}));
+    }
+    await button('Hide previous saved draft').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Read previous saved draft');
+    assert.equal(await region.count(),0);
+    const persisted=history();
+    assert.deepEqual(persisted.slice(0,-1),earlier);
+    assert.equal(persisted.length,earlier.length+1);assert.equal(persisted.at(-1)[1],after.receipt);
+    assert.deepEqual(JSON.parse(persisted.at(-1)[2]),expected);
+    assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),evidenceBytes);
+    assert.equal((await readdir(workspace)).includes('local-approvals-v1.sqlite3'),false);
+    console.log('Ordinary rename and recovery: one behavior wording change, exact previous same ID, real SQLite write denial, portable edits recovered, one retry commit, earlier bytes intact.');
   }
   if(legacyInspection){
     const before=engine('read_draft',null).record,archiveBytes=await readFile(archivePath);
