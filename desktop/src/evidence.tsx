@@ -70,6 +70,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
   onOpened, confirmExact, readOnly = false, onPin, onCompareSavedCase, compareUnavailable }: ReaderProps) {
   const headingId = useId(), comparisonId = useId(), fieldId = useId();
   const citationInput = useRef<HTMLInputElement>(null);
+  const sourceInput = useRef<HTMLInputElement>(null);
   const readerHeading = useRef<HTMLHeadingElement>(null);
   const passageHeading = useRef<HTMLHeadingElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -232,7 +233,11 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
       <summary>Attach a text or Markdown source</summary>
       <fieldset disabled={pending}>
         <legend>Explicit file selection · up to 128 KB</legend>
-        <label>Source file<input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={ev => setFile(ev.target.files?.[0] ?? null)} /></label>
+        <input ref={sourceInput} hidden type="file" accept=".txt,.md,text/plain,text/markdown"
+          onChange={ev => setFile(ev.target.files?.[0] ?? null)} />
+        <button type="button" aria-describedby={fieldId+'-file-status'}
+          onClick={() => sourceInput.current?.click()}>Choose source file</button>
+        <p id={fieldId+'-file-status'} role="status">{file?.name ?? 'No file selected'}</p>
         <label>Previous citation, only if this is a revision<input value={prior} onChange={ev => setPrior(ev.target.value)} /></label>
         <button disabled={!file} onClick={() => void attach()}>Attach selected file</button>
       </fieldset>
