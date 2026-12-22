@@ -1888,12 +1888,18 @@ class DiscoveryPicker(ManagedWindow):
         self.check()
         if not editable() or not self.root.is_dir() or self.root.is_symlink() or self.root.resolve()!=self.root:
             raise Failed("A verified focused picker destination and the exact disposable folder are required.")
-        for index,symbol in enumerate(str(self.root)):
-            self.check()
-            if index%8==0 and not editable():
-                raise Failed("Picker destination lost editable focus while typing.")
-            x11("type","--clearmodifiers","--delay","18","--",symbol)
+        # Match the installedly-qualified GTK Select File input: one
+        # xdotool typing operation, not a process per character. Between
+        # individual commands GTK location completion can update the entry's
+        # selection. The hosted display is private; scope this operation to
+        # the exact active chooser and focused field on both sides.
         self.check()
+        if not editable():
+            raise Failed("Picker destination lost editable focus before typing.")
+        x11("type","--clearmodifiers","--delay","18","--",str(self.root))
+        self.check()
+        if not editable():
+            raise Failed("Picker destination lost editable focus after typing.")
 
 
 def qualify_discovery_picker(api,bus_error,binary,cwd):
@@ -1974,8 +1980,21 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                         raise Failed("Native chooser lost the exact focused location.")
                     picker.key("ctrl+a")
                     picker.type_root(owns_field)
-                    ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
-                            "The native Location field did not contain the exact disposable path")
+                    # Observe only exact equality for acceptance. On failure
+                    # record bounded shape information, not the path or value.
+                    try:
+                        ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
+                                "The native Location field did not contain the exact disposable path")
+                    except Failed:
+                        if owns_field():
+                            observed=ui.value(field)
+                            expected=str(selected)
+                            print("Discovery location diagnostic:"
+                                  f" empty={not observed} length={min(len(observed),4096)}"
+                                  f" expected_length={min(len(expected),4096)}"
+                                  f" prefix={bool(observed) and expected.startswith(observed)}"
+                                  f" trailing_separator={observed==expected+os.sep}",flush=True)
+                        raise
                     if not owns_field() or ui.value(field)!=str(selected):
                         raise Failed("Native chooser location changed before acceptance.")
                     picker.key("Return")

@@ -28,7 +28,7 @@ class NativePickerGuards(TestCase):
                     DiscoveryPicker(process,"9",path)
                 self.assertFalse(any(call.args[0]=="type" for call in input.call_args_list))
 
-    def test_a_focus_change_blocks_remaining_path_characters(self):
+    def test_a_focus_change_after_typing_fails_before_acceptance(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp).resolve()
             typed=[]
@@ -42,4 +42,30 @@ class NativePickerGuards(TestCase):
                 picker=DiscoveryPicker(SimpleNamespace(pid=30,poll=lambda:None),"9",path)
                 with self.assertRaises(Failed):
                     picker.type_root(lambda:True)
-            self.assertEqual(typed,[str(path)[0]])
+            self.assertEqual(typed,[str(path)])
+
+    def test_exact_root_is_one_guarded_type_call(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp).resolve()/"Owner-selected notes"
+            path.mkdir()
+            process=SimpleNamespace(pid=30,poll=lambda:None)
+            def seat(*args):
+                return "" if args[0]=="type" else {"getwindowpid":"30",
+                    "getwindowname":PICKER_TITLE,"getactivewindow":"9"}[args[0]]
+            with mock.patch("smoke_linux_ordinary_gui.x11",side_effect=seat) as x:
+                picker=DiscoveryPicker(process,"9",path)
+                picker.type_root(lambda:True)
+                typed=[c.args for c in x.call_args_list if c.args[0]=="type"]
+                self.assertEqual(typed,[("type","--clearmodifiers","--delay","18","--",str(path))])
+
+    def test_lost_field_before_typing_blocks_all_input(self):
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp).resolve()
+            def seat(*args):
+                return {"getwindowpid":"30","getwindowname":PICKER_TITLE,
+                        "getactivewindow":"9"}[args[0]]
+            with mock.patch("smoke_linux_ordinary_gui.x11",side_effect=seat) as x:
+                picker=DiscoveryPicker(SimpleNamespace(pid=30,poll=lambda:None),"9",path)
+                with self.assertRaises(Failed):
+                    picker.type_root(mock.Mock(side_effect=[True,False]))
+                self.assertFalse(any(c.args[0]=="type" for c in x.call_args_list))
