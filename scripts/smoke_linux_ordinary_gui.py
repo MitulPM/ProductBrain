@@ -371,7 +371,12 @@ def qualify(api, bus_error, binary, cwd):
         try:
             destinations=private_unix_destinations(runtime)
         except (ValueError,SyntaxError,OSError,subprocess.SubprocessError) as error:
-            raise Unsupported("Could not establish exact private UI bus and X11 destinations.") from error
+            category = str(error)
+            if category not in {"Not a local X11 test display", "private-session-address",
+                               "private-accessibility-query", "private-accessibility-response",
+                               "private-accessibility-address"}:
+                category = "unknown"
+            raise Unsupported(f"Could not establish exact private UI bus and X11 destinations ({category}).") from None
         qualify_sample_start(ui,binary,cwd,workspace,sample_paths,Path(scratch)/"sample.trace",destinations)
 
 
@@ -414,8 +419,9 @@ def qualify_sample_start(ui,binary,cwd,workspace,sample_paths,trace,destinations
         if first.wait(timeout=9) != 0:
             raise Failed("Normal Quit returned an error.")
     if trace is not None:
-        from sample_network_witness import wait_trace
+        from sample_network_witness import wait_trace, failure_category
         if not wait_trace(trace,first.pid,destinations=destinations):
+            print("Sample trace diagnostic: "+failure_category(trace,first.pid,destinations=destinations),flush=True)
             raise Failed("Sample direct-egress trace incomplete or included out-of-contract network activity.")
         print("PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS",flush=True)
     with launched(binary, cwd) as second:
@@ -1023,6 +1029,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
                 "Product Overview reused the empty result from before approval.")
         require_text(row["outcome"])
+        require_text("1 cited source passage verified for this approval.")
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
         # Product Overview hid the same mounted review, just like Settings.
@@ -1314,6 +1321,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                         statement=f"Observed {label} · {stamp} · Source {observation['source']}"
                         ui.wait(process,lambda:row_label(statement),
                                 "An observed value, UTC time, and exact source were not presented together.")
+                require_text("Not reported")
                 if seats is None:
                     ui.wait(process,lambda:row_label("No qualifying proof"),
                             "The missing billing run displayed a proof source.")
@@ -1392,8 +1400,44 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.wait(process,explorer_heading_focused,
                     f"Product Explorer visit {visit} did not focus its heading.")
             ui.activate(process,window,keyboard,"Return to workspace")
-            ui.wait(process,browse_launcher_focused,
-                    f"Return from Product Explorer visit {visit} did not restore its launcher focus.")
+            try:
+                ui.wait(process,browse_launcher_focused,
+                        f"Return from Product Explorer visit {visit} did not restore its launcher focus.")
+            except Failed:
+                # A logical DOM focus can still fail accessible SHOWING when
+                # an async Overview refresh moves the launcher out of view.
+                # Report only bounded role/state tuples and known labels in
+                # this same qualified app; no content, IDs or field values.
+                try:
+                    keyboard.check()
+                    root=doc()
+                    allowed={"Browse product items","Return to workspace",
+                             "Product overview","Sources kept for this product"}
+                    focused=[];launchers=[]
+                    for candidate in ui.nodes(root) if root is not None else ():
+                        try:
+                            candidate.clearCache()
+                            name=ui.label(candidate)
+                            role=candidate.getRoleName()
+                            role=role if role in {"push button","heading","toggle button",
+                                "document web","document frame","panel","section","entry",
+                                "text","link","other","combo box","frame"} else "other"
+                            states=tuple(ui.has(candidate,state) for state in (
+                                api.STATE_FOCUSED,api.STATE_VISIBLE,api.STATE_SHOWING,
+                                api.STATE_FOCUSABLE,api.STATE_SENSITIVE))
+                            detail=(name if name in allowed else "<other>",role,states)
+                            if name=="Browse product items" and len(launchers)<8:
+                                launchers.append(detail)
+                            if states[0] and len(focused)<8:
+                                focused.append(detail)
+                            if len(launchers)>=8 and len(focused)>=8: break
+                        except (LookupError,RuntimeError,bus_error):
+                            continue
+                    print("Product Explorer return diagnostic (focused,visible,showing,focusable,sensitive): "
+                          f"launcher={launchers!r}, focused={focused!r}",flush=True)
+                except (Failed,Unsupported,LookupError,RuntimeError,bus_error):
+                    print("Product Explorer return diagnostic unavailable.",flush=True)
+                raise
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS",flush=True)
         ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
         keyboard.key("Return")
@@ -1440,6 +1484,34 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Approved decision",{"heading"}),
                 "Closing the exact evidence search result did not return to Product.")
         print("PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS",flush=True)
+        # Exact same kept source, reached from the disclosure on Product
+        # rather than the Search result or Evidence destination.
+        disclosure_label="Sources kept for this product"
+        def kept_product_disclosure():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.label(node)==disclosure_label and
+                         ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
+        ui.tab_to(process,window,keyboard,kept_product_disclosure,disclosure_label,required=True)
+        keyboard.key("Return")
+        require_text("Kept as evidence, not approved product knowledge.")
+        ui.activate(process,window,keyboard,term)
+        ui.wait(process,lambda:text_node(term,{"heading"}),
+                "Product disclosure did not open the kept source.")
+        reopened_quote=ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
+        reopened_leaves=(quote_words(node) for node in ui.nodes(reopened_quote) if node!=reopened_quote and
+                        node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if quote_words(reopened_quote)!=expected and " ".join(" ".join(reopened_leaves).split())!=expected:
+            raise Failed("Product opened text other than the exact retained source.")
+        keyboard.key("Escape")
+        def returned_product_source():
+            node=ui.button(window,term,enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,returned_product_source,"Rechecked Product source did not restore its exact launcher focus.")
+        require_text("Kept as evidence, not approved product knowledge.")
+        print("PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS",flush=True)
         ui.activate(process,window,keyboard,"Evidence")
         label="Discovery exercise.txt"
         ui.activate(process,window,keyboard,label)

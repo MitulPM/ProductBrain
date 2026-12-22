@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from scripts.sample_network_witness import inspect, _private_bus
+from scripts.sample_network_witness import inspect, _private_bus, failure_category
 
 
 class SampleTraceParserTest(unittest.TestCase):
@@ -89,3 +89,26 @@ class SampleTraceParserTest(unittest.TestCase):
                         'unix:path=/tmp/one,other=ignored','unix:path=/tmp/one%20two'):
             with self.assertRaises(ValueError):
                 _private_bus(address)
+
+    def test_encoded_space_accessibility_is_bound_to_exact_runtime(self):
+        runtime = Path("/tmp/PB ordinary GUI/run")
+        address = "unix:path=/tmp/PB%20ordinary%20GUI/run/at-spi/bus_0,guid=" + "a"*32
+        self.assertEqual(_private_bus(address, accessibility_runtime=runtime),
+                         "/tmp/PB ordinary GUI/run/at-spi/bus_0")
+        for changed in (address.replace("bus_0", "proxy"), address.replace("run/at-spi", "run/other"),
+                        address.replace("%20", "%2f"), address.replace("unix:path", "unix:abstract"),
+                        address.replace("PB%20ordinary", "outside%20ordinary"),
+                        address.replace("bus_0", "bus_0;unix:path=/tmp/outside"),
+                        address.replace("bus_0", "../bus_0")):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                _private_bus(changed, accessibility_runtime=runtime)
+        with self.assertRaises(ValueError):
+            _private_bus(address)
+
+    def test_failure_diagnostic_is_category_only(self):
+        self.trace.write_text('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n19 connect(3, {sa_family=AF_UNIX, sun_path="/tmp/private-name"}, 99) = 0\n19 +++ exited with 0 +++\n',encoding="ascii")
+        scope=(frozenset(("/tmp/dbus-test",)),"/tmp/test-run/productbrain")
+        self.assertEqual(failure_category(self.trace,19,destinations=scope),"unapproved_or_opaque_local_destination")
+        self.assertFalse(inspect(self.trace,19,destinations=scope))
+        self.trace.write_text('19 socket(AF_INET, SOCK_STREAM, 0) = 3\n19 +++ exited with 0 +++\n',encoding="ascii")
+        self.assertEqual(failure_category(self.trace,19),"direct_ip_family:socket")

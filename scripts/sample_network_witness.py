@@ -94,13 +94,25 @@ def _families(name, args):
     return result
 
 
-def _private_bus(address):
+def _private_bus(address, *, accessibility_runtime=None):
     # The disposable dbus-run-session and accessibility bus each expose one
     # local endpoint, not an address list, outside broker, or TCP tunnel.
-    match = re.fullmatch(r"unix:(path|abstract)=([/][A-Za-z0-9_./-]+)(?:,guid=[a-f0-9]{32})?", address)
+    match = re.fullmatch(r"unix:(path|abstract)=(/[^,;]+)(?:,guid=[a-f0-9]{32})?", address)
     if match is None:
         raise ValueError("Not a single local test bus")
-    return ("@" if match[1]=="abstract" else "")+match[2]
+    path = match[2]
+    if re.fullmatch(r"[/][A-Za-z0-9_./-]+", path) is None:
+        # dbus escapes spaces in the intentionally space-bearing disposable
+        # runtime. Permit only this encoding and the exact accessibility bus
+        # location under that runtime; never decode arbitrary URI escapes.
+        if (accessibility_runtime is None or match[1] != "path" or
+                re.fullmatch(r"/(?:[A-Za-z0-9_./-]|%20)+", path) is None):
+            raise ValueError("Not a single local test bus")
+        path = path.replace("%20", " ")
+        scope = str(accessibility_runtime / "at-spi")
+        if re.fullmatch(re.escape(scope) + r"/bus(?:_[0-9]+)?", path) is None:
+            raise ValueError("Not the private accessibility runtime endpoint")
+    return ("@" if match[1]=="abstract" else "")+path
 
 
 def private_unix_destinations(runtime):
@@ -108,14 +120,27 @@ def private_unix_destinations(runtime):
     if display is None:
         raise ValueError("Not a local X11 test display")
     x11 = "/tmp/.X11-unix/X"+display[1]
-    session = _private_bus(os.environ.get("DBUS_SESSION_BUS_ADDRESS",""))
-    reply = subprocess.run(("/usr/bin/gdbus","call","--session","--dest","org.a11y.Bus",
+    try:
+        session = _private_bus(os.environ.get("DBUS_SESSION_BUS_ADDRESS",""))
+    except ValueError:
+        raise ValueError("private-session-address") from None
+    try:
+        reply = subprocess.run(("/usr/bin/gdbus","call","--session","--dest","org.a11y.Bus",
                             "--object-path","/org/a11y/bus","--method","org.a11y.Bus.GetAddress"),
                            check=True,capture_output=True,text=True,timeout=5).stdout.strip()
-    bus = ast.literal_eval(reply)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("private-accessibility-query") from None
+    try:
+        bus = ast.literal_eval(reply)
+    except (ValueError, SyntaxError):
+        raise ValueError("private-accessibility-response") from None
     if not isinstance(bus,tuple) or len(bus)!=1 or not isinstance(bus[0],str):
-        raise ValueError("No exact local accessibility bus")
-    return frozenset((x11,"@"+x11,session,_private_bus(bus[0]))),str(runtime/"productbrain")
+        raise ValueError("private-accessibility-response")
+    try:
+        accessibility = _private_bus(bus[0], accessibility_runtime=runtime)
+    except ValueError:
+        raise ValueError("private-accessibility-address") from None
+    return frozenset((x11,"@"+x11,session,accessibility)),str(runtime/"productbrain")
 
 
 def _local_unix_only(name,args,destinations):
@@ -133,34 +158,41 @@ def _local_unix_only(name,args,destinations):
     return True
 
 
-def inspect(trace: Path, pid: int, *, positive=False, destinations=None):
-    """Require complete process records; missing or unclassified is no pass."""
+def failure_category(trace: Path, pid: int, *, positive=False, destinations=None):
+    """Bounded reason only; never expose any raw syscall arguments or path."""
     try:
         if trace.stat().st_size > 8 * 1024 * 1024:
-            return False
+            return "trace_too_large"
         log = trace.read_text("ascii", errors="strict")
-    except (OSError,UnicodeError):
-        return False
+    except (OSError, UnicodeError):
+        return "trace_missing_or_unreadable"
     calls = _records(log,pid)
     if calls is None:
-        return False
+        return "incomplete_or_unrecognized_process_records"
     if positive:
-        # Deliberately disconnected, isolated loopback only. Confirm an
-        # actual attempted connect was recorded even if it was refused.
-        return any(name=="connect" and _families(name,args)==["AF_INET"]
-                   and 'inet_addr("127.0.0.1")' in args for name,args in calls)
+        return "positive_control_not_observed" if not any(
+            name=="connect" and _families(name,args)==["AF_INET"]
+            and 'inet_addr("127.0.0.1")' in args for name,args in calls) else "pass"
     families=set()
     for name,args in calls:
         if name.startswith("io_uring_"):
-            return False
-        decoded = _families(name,args)
-        if decoded is None or not set(decoded)<=_ALLOWED:
-            return False
+            return "io_uring_attempt"
+        decoded=_families(name,args)
+        if decoded is None:
+            return "opaque_address"
+        if not set(decoded)<=_ALLOWED:
+            kind="direct_ip_family" if set(decoded)&{"AF_INET","AF_INET6"} else "unapproved_family"
+            phase=name if name in {"socket","socketpair","bind","connect","sendto","sendmsg","sendmmsg"} else "other"
+            return kind+":"+phase
         if destinations is not None and not _local_unix_only(name,args,destinations):
-            return False
+            return "unapproved_or_opaque_local_destination"
         families.update(decoded)
-    return "AF_UNIX" in families
+    return "pass" if "AF_UNIX" in families else "private_unix_not_observed"
 
+
+def inspect(trace: Path, pid: int, *, positive=False, destinations=None):
+    """Require complete process records; missing or unclassified is no pass."""
+    return failure_category(trace,pid,positive=positive,destinations=destinations)=="pass"
 
 def wait_trace(trace, pid, *, positive=False, destinations=None):
     until = time.monotonic() + 3

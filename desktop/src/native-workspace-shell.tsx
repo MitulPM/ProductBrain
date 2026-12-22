@@ -1,10 +1,11 @@
-import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceSettings, readLocalDiagnostics } from './workspace-settings';
 import { invoke } from '@tauri-apps/api/core';
 import { DraftEditor } from './draft';
 import { listRetained, WorkspaceEvidence } from './workspace-evidence';
 import { AttentionHome } from './attention-home';
 import { ProductOverview } from './overview';
+import { ProductKeptContext } from './product-kept-context';
 import { ProductExplorer } from './product-explorer';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
@@ -62,18 +63,30 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
   const [exploring, setExploring] = useState(false);
   const [visited, setVisited] = useState(false);
   const browseButton = useRef<HTMLButtonElement>(null);
+  const returnBrowse = useRef(false);
+  // The two views remain mounted. Wait until React has committed the visible
+  // overview and hidden the explorer; a callback scheduled from onClose can
+  // otherwise run while WebKit still sees its destination as hidden.
+  useLayoutEffect(() => {
+    if (exploring || !surface.visible || !returnBrowse.current) return;
+    returnBrowse.current = false;
+    browseButton.current?.focus();
+  }, [exploring, surface.visible]);
   return <>
     <div hidden={exploring}>
-      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={
+      <ProductOverview visible={surface.visible&&!exploring} expectedProduct={surface.product.product} actions={<React.Fragment>
         <button type="button" className="quiet pb-workspace__text-action" ref={browseButton} onClick={() => {
+          returnBrowse.current = false;
           setVisited(true); setExploring(true);
         }}>Browse product items</button>
-      } />
+        <ProductKeptContext key={surface.product.product} product={surface.product.product}
+          visible={surface.visible&&!exploring} returning={Boolean(surface.restored)} navigate={surface.navigate} />
+      </React.Fragment>} />
     </div>
     {visited && <div hidden={!exploring}>
       <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
+        returnBrowse.current = true;
         setExploring(false);
-        requestAnimationFrame(() => browseButton.current?.focus());
       }} />
     </div>}
   </>;
