@@ -120,7 +120,10 @@ python_bin="$(command -v python)"
 
 # Opt-in qualification; an absent desktop accessibility capability is not a pass.
 smoke_ordinary_gui() {
-local mode="${1:-ordinary}"
+local mode="${1:-ordinary}" display_start="${2:-99}"
+[[ "$display_start" =~ ^(99|199|299)$ ]] || return 1
+local -a display_args=(-a -n "$display_start")
+if [[ "$#" -eq 2 ]]; then display_args=(-n "$display_start"); fi
 local work="$RUNNER_TEMP/PB ordinary GUI"
 if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
 if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; fi
@@ -167,7 +170,7 @@ chmod 700 "$work/run"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
+    dbus-run-session -- xvfb-run "${display_args[@]}" -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
       bash -c '
         set -euo pipefail
         openbox --sm-disable &
@@ -353,6 +356,26 @@ fi
 grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
 }
 
+# Eligible hosted develop jobs use independent GUI lanes. Each keeps its
+# existing hard timeout; exit cleanup waits rather than orphaning a
+# privileged timeout/Xvfb wrapper by killing its shell.
+declare -A gui_pids=() gui_results=()
+start_gui_lane() {
+  local mode="$1" display_start="$2"
+  ( time smoke_ordinary_gui "$mode" "$display_start" ) >"$root/gui-$mode.log" 2>&1 &
+  gui_pids[$mode]=$!
+}
+
+join_gui_lanes() {
+  local mode
+  for mode in ordinary legacy discovery; do
+    [[ -v 'gui_pids[$mode]' ]] || continue
+    gui_results[$mode]=0
+    wait "${gui_pids[$mode]}" || gui_results[$mode]=$?
+    unset 'gui_pids[$mode]'
+  done
+}
+
 # Start the pinned rollback package while the current package is exercised.
 # This job never runs more than one package-manager installation at a time.
 printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u +%FT%TZ)"
@@ -362,7 +385,7 @@ printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u 
 ) >"$root/baseline-build.log" 2>&1 &
 baseline_pid=$!
 # On a smoke failure reap the baseline job before handing back the runner.
-trap 'kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
+trap 'join_gui_lanes; kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
 
 printf '::group::Installed offline first launch\n'
 time smoke_first_launch
@@ -380,6 +403,26 @@ printf '::endgroup::\n'
 
 approval_status=0
 ordinary_status=0
+parallel_gui=0
+if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then
+  echo 'Native GUI lanes: sequential (not an eligible develop workflow).'
+elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/develop ) &&
+        ! ( "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop &&
+            "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ) ]]; then
+  echo 'Native GUI lanes: sequential (unexpected event or ref).'
+elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" != 1 ]]; then
+  # An opted-in rollout must still prove all three lanes; fail after the
+  # other gated checks and rollback rather than treating a missing lane
+  # as a successful sequential run.
+  echo 'Native GUI lanes: sequential; required rollout proof lane missing.'
+  approval_status=1
+elif [[ "$(nproc)" -lt 4 ]]; then
+  echo 'Native GUI lanes: sequential (fewer than four available CPUs; all required checks still run).'
+else
+  parallel_gui=1
+fi
 if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" == 1 ) &&
       "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 ]]; then
   echo 'Hosted receipt chains require the ordinary installed GUI gate.' >&2
@@ -413,28 +456,49 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
     approval_status=1
   fi
   printf '::endgroup::\n'
-  printf '::group::Optional ordinary installed GUI qualification\n'
-  time smoke_ordinary_gui || ordinary_status=$?
-  if [[ "$ordinary_status" == 77 ]]; then
-    echo '::warning::Ordinary GUI qualification unverified: required managed X11 or AT-SPI capability is absent.'
-  fi
-  printf '::endgroup::\n'
 fi
 
 legacy_status=0
-if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
-  test "${GITHUB_ACTIONS:-}" = true
-  printf '::group::Ordinary installed sealed archive picker qualification\n'
-  time smoke_ordinary_gui legacy || legacy_status=$?
-  printf '::endgroup::\n'
-fi
-
 discovery_status=0
-if [[ "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" == 1 ]]; then
-  test "${GITHUB_ACTIONS:-}" = true
-  printf '::group::Ordinary installed GTK discovery picker qualification\n'
-  time smoke_ordinary_gui discovery || discovery_status=$?
-  printf '::endgroup::\n'
+if [[ "$parallel_gui" == 1 ]]; then
+  printf 'Timing: parallel native GUI lanes started at %s\n' "$(date -u +%FT%TZ)"
+  start_gui_lane ordinary 99
+  start_gui_lane legacy 199
+  start_gui_lane discovery 299
+  join_gui_lanes
+  printf 'Timing: parallel native GUI lanes joined at %s\n' "$(date -u +%FT%TZ)"
+  for mode in ordinary legacy discovery; do
+    printf '::group::Parallel installed GUI %s (exit %s)\n' "$mode" "${gui_results[$mode]}"
+    cat "$root/gui-$mode.log"
+    printf '::endgroup::\n'
+  done
+  ordinary_status="${gui_results[ordinary]}"
+  legacy_status="${gui_results[legacy]}"
+  discovery_status="${gui_results[discovery]}"
+else
+  if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+    printf '::group::Optional ordinary installed GUI qualification\n'
+    time smoke_ordinary_gui || ordinary_status=$?
+    if [[ "$ordinary_status" == 77 ]]; then
+      echo '::warning::Ordinary GUI qualification unverified: required managed X11 or AT-SPI capability is absent.'
+    fi
+    printf '::endgroup::\n'
+  fi
+
+  if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    printf '::group::Ordinary installed sealed archive picker qualification\n'
+    time smoke_ordinary_gui legacy || legacy_status=$?
+    printf '::endgroup::\n'
+  fi
+
+  if [[ "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" == 1 ]]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    printf '::group::Ordinary installed GTK discovery picker qualification\n'
+    time smoke_ordinary_gui discovery || discovery_status=$?
+    printf '::endgroup::\n'
+  fi
+
 fi
 
 baseline_status=0
