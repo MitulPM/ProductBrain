@@ -1,53 +1,81 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 
-type Result={state:string;source?:string;selection?:string;fetch_attempts?:number};
+type Result={state:string;source?:string;selection?:string;fetch_attempts?:number;health?:'checked_local'|'not_current';expires_at_utc?:string|null;last_success_utc?:string|null;remaining_ms?:number};
 const messages:Record<string,string>={
   unselected:'No local source has been selected for refresh. Discover and keep a copy, then return here.',
-  eligible:'This kept source is available for a separate, ten-minute local read permission. No background reads.',
+  eligible:'This kept source is available for a separate local read permission. Choose the duration. No background reads.',
   active:'Local read permission active. Queue a refresh when needed; earlier evidence is retained.',
   queued:'One local refresh is queued. It has not read the file yet. You can revoke access before running it.',
   revoked:'Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',
-  expired:'Permission expired. Select and keep the source again before granting another local read.',
+  expired:'Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.',
   unavailable:'Local source access unavailable. Review and keep the source again; earlier evidence is unchanged.',
 };
+function utc(value:unknown):value is string{
+  return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value));
+}
 function result(value:unknown):Result{
   if(!value||typeof value!=='object'||!('state'in value)||typeof value.state!=='string'||!Object.hasOwn(messages,value.state))return {state:'unavailable'};
   const row=value as Result;
   if(['eligible','active','queued'].includes(row.state)&&(!/^[a-f0-9]{32}$/.test(row.selection??'')||typeof row.source!=='string'||!row.source||row.source.length>512))return {state:'unavailable'};
+  if(['active','queued'].includes(row.state)&&(row.health!=='checked_local'||!utc(row.expires_at_utc)||!utc(row.last_success_utc)
+      ||!Number.isSafeInteger(row.remaining_ms)||row.remaining_ms!<=0||row.remaining_ms!>600000))return {state:'unavailable'};
   return row;
 }
 export function LocalSourceAccess(){
   const [status,setStatus]=useState<Result>({state:'unselected'});
   const [busy,setBusy]=useState(false);
+  const [rechecking,setRechecking]=useState(false);
   const heading=useRef<HTMLHeadingElement>(null);
   const epoch=useRef(0);
-  async function refresh(operation='read_local_connector',value:Record<string,string>={}){
+  const pending=useRef(false);
+  async function refresh(operation='read_local_connector',value:Record<string,string|number>={},expiry=false){
+    // One authoritative status recheck at the known expiry; no source read,
+    // watcher polling, timers to run work, or automatic grant renewal.
+    if(expiry&&pending.current)return;
     const generation=++epoch.current;
-    setBusy(true);
+    pending.current=true;setBusy(true);setRechecking(expiry);
     try{
       const reply=result(await invoke('edit_draft',{operation,value}));
       if(epoch.current!==generation)return;
       setStatus(reply);
     }catch{if(epoch.current===generation)setStatus({state:'unavailable'});}
     finally{
-      if(epoch.current===generation){setBusy(false);if(operation!=='read_local_connector')heading.current?.focus();}
+      if(epoch.current===generation){pending.current=false;setBusy(false);setRechecking(false);if(operation!=='read_local_connector')heading.current?.focus();}
     }
   }
   useEffect(()=>{void refresh();return()=>{epoch.current++;};},[]);
+  useEffect(()=>{
+    if(!['active','queued'].includes(status.state)||!status.remaining_ms)return;
+    const timer=window.setTimeout(()=>void refresh('read_local_connector',{},true),Math.max(1,status.remaining_ms));
+    const visible=()=>{if(document.visibilityState==='visible')void refresh('read_local_connector',{},true);};
+    document.addEventListener('visibilitychange',visible);
+    window.addEventListener('focus',visible);
+    return()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',visible);window.removeEventListener('focus',visible);};
+  },[status]);
   const selection=status.selection;
-  function command(operation:string){
+  function command(operation:string,duration?:60|600){
     if(!selection||busy)return;
-    void refresh(operation,operation==='authorize_local_connector'?{selection,choice:'authorize_one_local_source'}:{selection});
+    void refresh(operation,operation==='authorize_local_connector'?{selection,choice:'authorize_one_local_source',duration_seconds:duration??600}:{selection});
   }
   return <div className="pb-local-source-access">
     <h4 ref={heading} tabIndex={-1}>Local source access</h4>
     {status.source&&<p>{status.source}</p>}
     <p role="status">{busy?'Checking local source access…':messages[status.state]}</p>
+    <dl>
+      <div><dt>Read health</dt><dd>{!busy&&!rechecking&&status.health==='checked_local'?'Last local check succeeded · not live monitoring':'Not current'}</dd></div>
+      <div><dt>Permission expiry (UTC)</dt><dd>{utc(status.expires_at_utc)?<time dateTime={status.expires_at_utc}>{status.expires_at_utc}</time>:'No active expiry'}</dd></div>
+      <div><dt>Last successful local check (UTC)</dt><dd>{utc(status.last_success_utc)?<time dateTime={status.last_success_utc}>{status.last_success_utc}</time>:'No successful check in this session'}</dd></div>
+    </dl>
     {typeof status.fetch_attempts==='number'&&<p>Refresh reads attempted: {status.fetch_attempts}</p>}
-    {status.state==='eligible'&&<button type="button" disabled={busy} onClick={()=>command('authorize_local_connector')}>Authorize this local source</button>}
+    {status.state==='eligible'&&<>
+      <button type="button" disabled={busy} onClick={()=>command('authorize_local_connector',600)}>Authorize this local source</button>
+      <button className="quiet" type="button" disabled={busy} onClick={()=>command('authorize_local_connector',60)}>Authorize for one minute</button>
+      <p>First option grants ten minutes. Both require a new review after expiry.</p>
+    </>}
     {status.state==='active'&&<button type="button" disabled={busy} onClick={()=>command('queue_local_connector')}>Queue local refresh</button>}
     {status.state==='queued'&&<button type="button" disabled={busy} onClick={()=>command('run_local_connector')}>Run queued refresh</button>}
     {['active','queued'].includes(status.state)&&<button className="quiet" type="button" disabled={busy} onClick={()=>command('revoke_local_connector')}>Revoke local source access</button>}
+    <button className="quiet" type="button" disabled={busy} onClick={()=>void refresh()}>Check access status</button>
   </div>;
 }

@@ -3698,6 +3698,63 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                         if ui.has(node,api.STATE_FOCUSED):return node
                     return None
                 ui.wait(process,focused_access,"Revocation did not restore native heading focus.")
+                # Fresh explicit reselection after revoke. Restore only the
+                # disposable fixture's original bytes, never the product DB.
+                source.write_bytes(expected_sources["B/Plan.md"])
+                drain_reads()
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Product")
+                trigger="Preview another folder" if ui.button(window,"Preview another folder",enabled=True) else "Preview a source folder"
+                stage_in_product(trigger)
+                keep("B/Plan.md")
+                if retained_snapshot()!=receipts:
+                    raise Failed("Fresh local re-selection changed retained history.")
+                drain_reads() # Explicit staged review was allowed.
+                ui.activate(process,window,keyboard,"Settings")
+                ui.wait(process,lambda:exact_review_text("B/Plan.md"),"Fresh local connector selection was not exposed.")
+                ui.activate(process,window,keyboard,"Authorize for one minute")
+                ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Explicit one-minute authorization failed.")
+                probe_reads=drain_reads()
+                if probe_reads[watched_b]==0 or probe_reads[watched_a]!=0:
+                    raise Failed("Short grant did not probe only the exact selected source.")
+                def timestamps():
+                    doc=ui.document(window)
+                    values=set()
+                    if doc is None:return None
+                    for node in ui.nodes(doc):
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        for value in (ui.label(node),):
+                            if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",value):
+                                values.add(value)
+                        try:
+                            value=ui.value(node).strip()
+                            if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",value):values.add(value)
+                        except Unsupported:pass
+                    if len(values)!=2:return None
+                    from datetime import datetime
+                    dates=sorted(datetime.fromisoformat(value) for value in values)
+                    return tuple(sorted(values)) if 59<=(dates[1]-dates[0]).total_seconds()<=60 else None
+                stamps=ui.wait(process,timestamps,"Last successful probe and real one-minute UTC expiry were not exposed.")
+                ui.wait(process,lambda:exact_review_text("Last local check succeeded · not live monitoring"),
+                        "Local health did not separate a successful check from live monitoring.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Expiring local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Queue opened a source before expiry.")
+                source.write_bytes(b"Changed in expiring queued source.\r\n");drain_reads()
+                expiry_evidence=(workspace/"evidence-v1.sqlite3").read_bytes()
+                # Actual elapsed time, no clock hook. The UI's one status-only
+                # deadline recheck must remove health and action before any tick.
+                expiry_message="Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read."
+                ui.wait(process,lambda:ui.has_status(window,expiry_message),"Ordinary short grant did not expire in real time.",seconds=72)
+                ui.wait(process,lambda:exact_review_text("Not current"),"Expired source still displayed current health.")
+                if (timestamps()!=stamps or any(drain_reads().values()) or
+                    ui.button(window,"Run queued refresh",enabled=True) is not None or
+                    ui.button(window,"Authorize for one minute",enabled=True) is not None):
+                    raise Failed("Expired source changed its historical timestamp, reopened or retained grant actions.")
+                ui.activate(process,window,keyboard,"Check access status")
+                ui.wait(process,lambda:ui.has_status(window,expiry_message),"Explicit expiry status recheck failed.")
+                if any(drain_reads().values()) or (workspace/"evidence-v1.sqlite3").read_bytes()!=expiry_evidence:
+                    raise Failed("Expiry status recheck reopened source or changed evidence.")
                 keyboard.key("Escape")
                 ui.activate(process,window,keyboard,"Home")
                 ui.activate(process,window,keyboard,"Open decision draft")
@@ -3727,12 +3784,19 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             raise Failed("Cold staged and retained stores did not preserve exact sources after normal Quit.")
         with launched(binary,cwd) as process:
             window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Settings")
+            ui.wait(process,lambda:ui.has_status(window,"No local source has been selected for refresh. Discover and keep a copy, then return here."),
+                    "Cold restart resurrected prior local connector authority.")
+            if ui.button(window,"Run queued refresh",enabled=True) is not None or ui.button(window,"Authorize for one minute",enabled=True) is not None:
+                raise Failed("Cold restart exposed prior source grant or queue.")
+            keyboard.key("Escape")
             evidence_read_both(process,window,keyboard,receipts)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold retained source reads returned an error.")
         if retained_snapshot()!=receipts:
             raise Failed("Cold reading changed retained source identities or receipt bytes.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
 

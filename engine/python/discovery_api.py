@@ -6,6 +6,8 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 from time import monotonic
+from datetime import datetime, timezone, timedelta
+from math import ceil
 
 if __package__:
     from .draft_store import DraftStore, _readonly
@@ -32,6 +34,24 @@ class Discovery:
         self._revoked_selection = None
         self._session = uuid4().hex
         self._fetch_attempts = 0
+        self._expires_utc = None
+        self._last_success_utc = None
+
+    @staticmethod
+    def _utc(value):
+        return value.isoformat(timespec="seconds").replace("+00:00","Z")
+
+    def _connector_status(self):
+        state=self._connector_state
+        result={"state":state,"fetch_attempts":self._fetch_attempts,
+                "health":"checked_local" if state in {"active","queued"} and self._last_success_utc else "not_current",
+                "expires_at_utc":self._expires_utc,"last_success_utc":self._last_success_utc}
+        if self._eligible and state in {"eligible","active","queued"}:
+            result["source"]=self._eligible["target"].selected.path
+            result["selection"]=self._eligible["selection"]
+        if state in {"active","queued"} and self._grant:
+            result["remaining_ms"]=max(0,ceil((self._grant.expires_at-monotonic())*1000))
+        return result
 
     def _stop_connector(self,state="revoked"):
         self._grant=None
@@ -42,6 +62,9 @@ class Discovery:
         self._revoked_selection=self._eligible["selection"] if self._eligible else None
         self._eligible=None
         self._connector_state=state
+        if state=="unselected":
+            self._expires_utc=None
+            self._last_success_utc=None
 
     def _local_connector(self,name,value):
         eligible=self._eligible
@@ -58,10 +81,12 @@ class Discovery:
         elif eligible is None:
             if (name=="run_local_connector" and self._connector_state in {"revoked","expired"}
                 and self._revoked_selection is not None and value=={"selection":self._revoked_selection}):
-                return {"state":self._connector_state,"fetch_attempts":self._fetch_attempts}
+                return self._connector_status()
             return {"state":"unavailable"}
         elif name=="authorize_local_connector":
-            if value!={"selection":eligible["selection"],"choice":"authorize_one_local_source"}:
+            if (set(value) not in ({"selection","choice"},{"selection","choice","duration_seconds"})
+                    or value.get("selection")!=eligible["selection"] or value.get("choice")!="authorize_one_local_source"
+                    or type(value.get("duration_seconds",600)) is not int or value.get("duration_seconds",600) not in (60,600)):
                 return {"state":"unavailable"}
         elif value!={"selection":eligible["selection"]}:
             return {"state":"unavailable"}
@@ -71,8 +96,11 @@ class Discovery:
             if self._connector_state!="eligible" or eligible is None:
                 return {"state":"unavailable"}
             target=eligible["target"]
+            duration=value.get("duration_seconds",600)
             grant=WatchGrant(self._session,eligible["product"],uuid4().hex,1,
-                selection_digest((target,)),eligible["key"],monotonic()+600)
+                selection_digest((target,)),eligible["key"],monotonic()+duration)
+            self._expires_utc=self._utc(datetime.now(timezone.utc)+timedelta(seconds=duration))
+            self._last_success_utc=None
             self._grant=grant
             def stage(observation,raw,allowed):
                 if (not allowed() or self._eligible is not eligible or
@@ -84,33 +112,35 @@ class Discovery:
             try:
                 self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,coalesce=0)
             except (OSError,ValueError):
-                self._stop_connector("unavailable")
+                self._stop_connector("expired" if monotonic()>=grant.expires_at else "unavailable")
             else:
                 self._connector_state="active"
                 self._fetch_attempts=0
+                self._last_success_utc=self._utc(datetime.now(timezone.utc))
         elif name=="queue_local_connector":
             if self._connector_state!="active" or self._watch is None or eligible is None:
                 return {"state":"unavailable"}
             if self._watch.notify(eligible["target"].source_id):
                 self._connector_state="queued"
-            else:self._stop_connector("unavailable")
+            else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
         elif name=="run_local_connector":
             if self._connector_state=="queued" and self._watch is not None:
                 result=self._watch.tick()
                 self._fetch_attempts=self._watch.fetch_attempts
                 if result.state=="checked":
-                    self._connector_state="active"
-                else:self._stop_connector("unavailable")
+                    if monotonic()>=self._grant.expires_at:self._stop_connector("expired")
+                    else:
+                        self._connector_state="active"
+                        self._last_success_utc=self._utc(datetime.now(timezone.utc))
+                else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
             elif self._connector_state not in {"expired","revoked"}:
                 return {"state":"unavailable"}
         elif name!="read_local_connector":
             return {"state":"unavailable"}
-        state=self._connector_state
-        result={"state":state,"fetch_attempts":self._fetch_attempts}
-        if self._eligible and state in {"eligible","active","queued"}:
-            result["source"]=self._eligible["target"].selected.path
-            result["selection"]=self._eligible["selection"]
-        return result
+        # A status response can arrive just as the real grant expires.
+        if self._grant is not None and monotonic()>=self._grant.expires_at:
+            self._stop_connector("expired")
+        return self._connector_status()
 
     def __call__(self, name, value):
         try:

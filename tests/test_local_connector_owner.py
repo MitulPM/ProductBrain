@@ -42,7 +42,8 @@ class LocalConnector(TestCase):
             stored=(workspace/"evidence-v1.sqlite3").read_bytes()
             with patch.object(watch,"_read",side_effect=AssertionError("Revoked read attempted")) as read:
                 revoked=owner("revoke_local_connector",key)
-                self.assertEqual(revoked,{"state":"revoked","fetch_attempts":before})
+                self.assertEqual((revoked["state"],revoked["fetch_attempts"],revoked["health"]),("revoked",before,"not_current"))
+                self.assertNotIn("selection",revoked)
                 self.assertEqual(owner("run_local_connector",key),revoked)
                 self.assertEqual(owner("run_local_connector",key),revoked)
                 read.assert_not_called()
@@ -60,6 +61,49 @@ class LocalConnector(TestCase):
             newer,newkey=select()
             self.assertNotEqual(newer,retained);self.assertNotEqual(newkey,key)
             self.assertEqual(owner("authorize_local_connector",{**newkey,"choice":"authorize_one_local_source"})["state"],"active")
+
+
+    def test_short_authorization_status_expiry_fences_old_queue_without_read(self):
+        from datetime import datetime
+        from time import monotonic
+        with TemporaryDirectory() as temp:
+            base=Path(temp);workspace=base/"workspace";workspace.mkdir()
+            selected=base/"selected";selected.mkdir();source=selected/"policy.md"
+            source.write_bytes(b"Original local evidence.\r\n")
+            action(workspace,"read_draft",None)
+            owner=Discovery(workspace)
+            folder=owner("discover_preview",{"path":str(selected)})["selection"]
+            staged=owner("discover_step",{"selection":folder})["files"][0]["staged"]
+            request={"selection":folder,"staged":staged}
+            owner("inspect_staged_source",{**request,"start_line":None,"end_line":None})
+            owner("retain_staged_source",{**request,"choice":"keep_as_evidence"})
+            key={"selection":owner("read_local_connector",{})["selection"]}
+            grant={**key,"choice":"authorize_one_local_source","duration_seconds":60}
+            for invalid in (0,59,601,True,"60"):
+                self.assertEqual(owner("authorize_local_connector",{**grant,"duration_seconds":invalid}),{"state":"unavailable"})
+            active=owner("authorize_local_connector",grant)
+            self.assertEqual((active["state"],active["health"]),("active","checked_local"))
+            self.assertGreater(active["remaining_ms"],0);self.assertLessEqual(active["remaining_ms"],60000)
+            expiry=datetime.fromisoformat(active["expires_at_utc"]);probe=datetime.fromisoformat(active["last_success_utc"])
+            self.assertGreaterEqual((expiry-probe).total_seconds(),59)
+            self.assertLessEqual((expiry-probe).total_seconds(),60)
+            queued=owner("queue_local_connector",key)
+            self.assertEqual(queued["state"],"queued")
+            watch=owner._watch
+            with patch.object(watch,"_read",side_effect=AssertionError("Expired read attempted")) as read:
+                self.assertEqual(owner("read_local_connector",{})["fetch_attempts"],0)
+                # This is a source-level boundary/clock challenge. The actual
+                # installed native witness waits a real owner-authorized minute.
+                with patch("engine.python.discovery_api.monotonic",return_value=monotonic()+61):
+                    expired=owner("read_local_connector",{})
+                    self.assertEqual((expired["state"],expired["health"]),("expired","not_current"))
+                    self.assertEqual(expired["last_success_utc"],active["last_success_utc"])
+                    self.assertNotIn("selection",expired);self.assertNotIn("remaining_ms",expired)
+                    self.assertEqual(owner("run_local_connector",key),expired)
+                    self.assertEqual(owner("queue_local_connector",key),{"state":"unavailable"})
+                    self.assertEqual(owner("authorize_local_connector",grant),{"state":"unavailable"})
+                read.assert_not_called()
+            self.assertEqual(Discovery(workspace)("read_local_connector",{})["health"],"not_current")
 
 
 import os
@@ -113,7 +157,8 @@ class InstalledLocalConnector(TestCase):
                     source.write_bytes(b"Changed after queue.\r\n");drain()
                     before=(workspace/"evidence-v1.sqlite3").read_bytes()
                     revoked=send("revoke_local_connector",key)
-                    self.assertEqual(revoked,{"state":"revoked","fetch_attempts":1})
+                    self.assertEqual((revoked["state"],revoked["fetch_attempts"],revoked["health"]),("revoked",1,"not_current"))
+                    self.assertNotIn("selection",revoked)
                     for _ in range(2):self.assertEqual(send("run_local_connector",key),revoked)
                     self.assertEqual(drain(),0,"Revoked queued file was actually opened/read.")
                     self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),before)
@@ -130,3 +175,72 @@ class InstalledLocalConnector(TestCase):
                 self.assertEqual(send("run_local_connector",key),{"state":"unavailable"})
             self.assertFalse((workspace/"local-approvals-v1.sqlite3").exists())
             print("PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_REVOKE_OWNER_PASS",flush=True)
+
+
+    def test_packaged_owner_real_expiry_denies_old_tick_and_restart(self):
+        from test_approval_owner_ipc import owner
+        from base64 import b64decode
+        import ctypes,time
+        with TemporaryDirectory(prefix="pb-expiry-") as temp:
+            base=Path(temp);workspace=base/"workspace";workspace.mkdir(mode=0o700)
+            runtime=base/"run";runtime.mkdir(mode=0o700)
+            selected=base/"selected";selected.mkdir(mode=0o700)
+            source=selected/"policy.md";original=b"Original local source.\r\n"
+            source.write_bytes(original);source.chmod(0o600)
+            with owner(workspace,runtime) as send:
+                initial=send("read_draft",None)["record"]
+                folder=send("discover_preview",{"path":str(selected)})["selection"]
+                token=send("discover_step",{"selection":folder})["files"][0]["staged"]
+                request={"selection":folder,"staged":token}
+                send("inspect_staged_source",{**request,"start_line":None,"end_line":None})
+                retained=send("retain_staged_source",{**request,"choice":"keep_as_evidence"})["reference"]
+                key={"selection":send("read_local_connector",{})["selection"]}
+                grant={**key,"choice":"authorize_one_local_source","duration_seconds":60}
+                libc=ctypes.CDLL(None,use_errno=True)
+                fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+                self.assertGreaterEqual(fd,0)
+                def drain():
+                    size=0
+                    while True:
+                        try:size+=len(os.read(fd,64*1024))
+                        except BlockingIOError:return size
+                try:
+                    self.assertGreaterEqual(libc.inotify_add_watch(fd,os.fsencode(source),0x20|0x1),0)
+                    active=send("authorize_local_connector",grant)
+                    self.assertEqual((active["state"],active["health"]),("active","checked_local"))
+                    self.assertGreater(drain(),0)
+                    self.assertGreater(active["remaining_ms"],0);self.assertLessEqual(active["remaining_ms"],60000)
+                    self.assertEqual(send("queue_local_connector",key)["state"],"queued")
+                    self.assertEqual(send("run_local_connector",key)["fetch_attempts"],1)
+                    self.assertGreater(drain(),0)
+                    queued=send("queue_local_connector",key)
+                    self.assertEqual(queued["state"],"queued")
+                    self.assertEqual(drain(),0)
+                    before=(workspace/"evidence-v1.sqlite3").read_bytes()
+                    source.write_bytes(b"Changed after queue.\r\n");drain()
+                    # The real installed grant expires with monotonic time.
+                    # No time hook or fixture override; wait past its reported remaining bound.
+                    time.sleep(queued["remaining_ms"]/1000+1.0)
+                    expired=send("read_local_connector",{})
+                    self.assertEqual((expired["state"],expired["health"],expired["fetch_attempts"]),("expired","not_current",1))
+                    self.assertNotIn("selection",expired);self.assertNotIn("remaining_ms",expired)
+                    self.assertEqual(expired["expires_at_utc"],active["expires_at_utc"])
+                    self.assertEqual(expired["last_success_utc"],queued["last_success_utc"])
+                    self.assertEqual(send("run_local_connector",key),expired)
+                    self.assertEqual(send("queue_local_connector",key),{"state":"unavailable"})
+                    self.assertEqual(send("authorize_local_connector",grant),{"state":"unavailable"})
+                    self.assertEqual(drain(),0,"Expired queued source was actually reopened.")
+                    body=initial["body"];body["title"]="Unrelated after expiry"
+                    self.assertEqual(send("save_draft",{"revision":initial["revision"],"body":body})["state"],"saved")
+                    self.assertEqual(drain(),0)
+                    self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),before)
+                finally:os.close(fd)
+                passage=send("read_evidence",{"reference":retained,"start_line":None,"end_line":None})["passage"]
+                self.assertEqual(b64decode(passage["bytes"]),original)
+            with owner(workspace,runtime) as send:
+                self.assertEqual(send("read_draft",None)["record"]["body"]["title"],"Unrelated after expiry")
+                self.assertEqual(send("read_local_connector",{})["state"],"unselected")
+                self.assertEqual(send("read_local_connector",{})["health"],"not_current")
+                self.assertEqual(send("run_local_connector",key),{"state":"unavailable"})
+                self.assertEqual(send("authorize_local_connector",grant),{"state":"unavailable"})
+            print("PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_EXPIRY_OWNER_PASS",flush=True)

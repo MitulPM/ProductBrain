@@ -122,7 +122,8 @@ function engine(operation,value) {
 
 let browser;
 const legacyInspection=process.argv.includes('--legacy-archive-inspection');
-const localConnector=process.argv.includes('--local-source-connector');
+const localConnectorExpiry=process.argv.includes('--local-source-expiry');
+const localConnector=localConnectorExpiry||process.argv.includes('--local-source-connector');
 const selectedRoot=join(temp,'selected-notes');
 const localSource=join(selectedRoot,'policy.md');
 let connectorWorker, connectorPending=[];
@@ -2390,7 +2391,9 @@ for line in sys.stdin:
     await visible(page.getByText('Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',{exact:true}));
     await page.waitForFunction(()=>document.activeElement?.textContent==='Local source access');
     assert.equal(await button('Run queued refresh').count(),0);
-    assert.deepEqual(await connectorCall('run_local_connector',{selection:queued.selection}),{state:'revoked',fetch_attempts:1});
+    const revoked=await connectorCall('run_local_connector',{selection:queued.selection});
+    assert.equal(revoked.state,'revoked');assert.equal(revoked.fetch_attempts,1);assert.equal(revoked.health,'not_current');
+    assert.equal(revoked.selection,undefined);
     assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),before);
     await page.keyboard.press('Escape');
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
@@ -2403,6 +2406,49 @@ for line in sys.stdin:
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     console.log('Ordinary Settings local connector: source retained, explicit scoped grant, real queued fetch positive control, revoke and old tick denied, exact evidence unchanged, unrelated local save.');
+    if(localConnectorExpiry){
+      await writeFile(localSource,'Guest can comment.\r\nNo extra seat.\r\n');
+      await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
+      const otherFolder=button('Preview another folder');
+      if(await otherFolder.count())await otherFolder.press('Enter');else await button('Preview a source folder').press('Enter');
+      await button('Stage reviewed files').press('Enter');
+      await visible(button('Review staged wording: policy.md'));
+      await button('Review staged wording: policy.md').press('Enter');
+      await button('Keep as evidence').press('Enter');
+      await visible(page.getByText('Source is in Evidence. Its claims are not approved.',{exact:true}));
+      await button('Settings').press('Enter');
+      await visible(button('Authorize for one minute'));
+      await button('Authorize for one minute').press('Enter');
+      await visible(button('Queue local refresh'));
+      await visible(page.getByText('Last local check succeeded · not live monitoring',{exact:true}));
+      const active=await connectorCall('read_local_connector',{});
+      assert.equal(active.health,'checked_local');
+      assert.ok(active.remaining_ms>0&&active.remaining_ms<=60000);
+      assert.ok((Date.parse(active.expires_at_utc)-Date.parse(active.last_success_utc)>=59000));
+      await button('Queue local refresh').press('Enter');
+      await visible(button('Run queued refresh'));
+      const expiring=await connectorCall('read_local_connector',{});
+      assert.equal(expiring.state,'queued');
+      const evidenceBefore=await readFile(join(workspace,'evidence-v1.sqlite3'));
+      await writeFile(localSource,'Changed during queued expiry.\r\n');
+      const expiry=page.getByText('Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.',{exact:true});
+      await expiry.waitFor({state:'visible',timeout:75000});
+      await visible(page.getByText('Not current',{exact:true}));
+      assert.equal(await button('Run queued refresh').count(),0);
+      await button('Check access status').press('Enter');await visible(expiry);
+      const denied=await connectorCall('run_local_connector',{selection:expiring.selection});
+      assert.equal(denied.state,'expired');assert.equal(denied.health,'not_current');
+      assert.equal(denied.fetch_attempts,0);assert.equal(denied.expires_at_utc,active.expires_at_utc);
+      assert.equal(denied.last_success_utc,active.last_success_utc);
+      assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),evidenceBefore);
+      await page.keyboard.press('Escape');
+      await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+      await button('Open decision draft').press('Enter');
+      await page.getByLabel('Decision title').fill('Unrelated local save after expiry');
+      await button('Save draft').press('Enter');
+      assert.equal(engine('read_draft',null).record.body.title,'Unrelated local save after expiry');
+      console.log('Ordinary local grant actual one-minute expiry: visible UTC last probe and expiry, authoritative idle status recheck, queue denial, exact evidence preserved, unrelated ordinary save.');
+    }
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
