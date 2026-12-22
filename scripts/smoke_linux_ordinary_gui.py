@@ -6742,11 +6742,79 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                 utc=ui.value(effective)
                 try:
                     aware=datetime.fromisoformat(utc.replace("Z","+00:00"))
-                    if aware.tzinfo is None:raise ValueError("Missing UTC")
+                    if not utc.endswith("Z") or aware.tzinfo is None or aware.utcoffset()!=timezone.utc.utcoffset(aware):
+                        raise ValueError("Missing UTC")
                 except ValueError:raise Failed("Correction effective time is not explicit UTC.")
                 ui.activate(process,window,keyboard,"Review exact statement")
-                for expected in (revised_raw.decode("ascii").strip(),reason,utc.replace("T"," · ").replace("Z"," UTC"),"Goal · not a measured result"):
-                    ui.wait(process,lambda:text(expected),"Inline corrected goal proposal omitted exact wording, reason, effective date, or measurement boundary.")
+                phase="decline" if decline else "confirm"
+                def review_region():
+                    doc=ui.document(window);matches=[]
+                    for node in ui.nodes(doc) if doc else ():
+                        node.clearCache()
+                        if (ui.label(node)=="Review product statement" and node.getRoleName() in
+                                {"region","section","panel","landmark","grouping","article"} and ui.has(node,api.STATE_VISIBLE)):
+                            matches.append(node)
+                    return matches[0] if len(matches)==1 else None
+                def scoped_matches(label,roles=None):
+                    area=review_region();matches=[]
+                    for node in ui.nodes(area) if area else ():
+                        node.clearCache()
+                        if (ui.label(node)==label and ui.has(node,api.STATE_VISIBLE) and (roles is None or node.getRoleName() in roles)):
+                            matches.append(node)
+                    return matches
+                def exact_content(node,expected):
+                    # Respect the actual semantic group/region and visibly
+                    # rendered independent text; never substitute the label.
+                    normalized=" ".join(expected.split())
+                    try:
+                        if " ".join(ui.value(node).split())==normalized:return node
+                    except Unsupported:pass
+                    leaves=[]
+                    for leaf in ui.nodes(node):
+                        leaf.clearCache()
+                        if leaf==node or leaf.getChildCount()!=0 or not ui.has(leaf,api.STATE_VISIBLE):continue
+                        try:value=ui.value(leaf).strip()
+                        except Unsupported:value=ui.label(leaf).strip()
+                        if not value:value=ui.label(leaf).strip()
+                        if value:leaves.append(value)
+                    return node if " ".join(" ".join(leaves).split())==normalized else None
+                def named_value(label,expected,roles):
+                    matches=scoped_matches(label,roles)
+                    return exact_content(matches[0],expected) if len(matches)==1 else None
+                def exact_review_heading():
+                    matches=scoped_matches("Review goal",{"heading"})
+                    return matches[0] if len(matches)==1 and all(ui.has(matches[0],state) for state in
+                        (api.STATE_FOCUSED,api.STATE_SHOWING)) else None
+                def boundary(expected):
+                    area=review_region()
+                    for node in ui.nodes(area) if area else ():
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return node
+                        try:
+                            if ui.value(node).strip()==expected:return node
+                        except Unsupported:pass
+                    return None
+                ui.wait(process,review_region,"Corrected goal review region missing: "+phase)
+                ui.wait(process,exact_review_heading,"Corrected goal review heading focus missing: "+phase)
+                def proposed_quote():
+                    target=named_value("Proposed exact source wording",revised_raw.decode("ascii").strip(),
+                        {"region","section","panel","landmark","grouping","article"})
+                    if target is not None and all(ui.has(target,state) for state in (api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                        return target
+                    return None
+                ui.wait(process,proposed_quote,"Corrected goal exact visible proposed quote missing: "+phase)
+                ui.wait(process,lambda:named_value("Reviewed statement reason",reason,{"grouping","group","panel","section","region"}),
+                        "Corrected goal exact visible owner reason missing: "+phase)
+                ui.wait(process,lambda:named_value("Reviewed effective UTC",utc.replace("T"," · ").replace("Z"," UTC"),
+                        {"grouping","group","panel","section","region"}),"Corrected goal exact visible effective UTC missing: "+phase)
+                ui.wait(process,lambda:boundary("Goal · not a measured result"),"Corrected goal measurement boundary missing: "+phase)
+                ui.wait(process,lambda:boundary("Does not change case approvals or establish an observed outcome."),
+                        "Corrected goal case-approval boundary missing: "+phase)
+                quote_node=ui.tab_to(process,window,keyboard,proposed_quote,"Proposed exact source wording",required=True)
+                ui.wait(process,lambda:quote_node if proposed_quote()==quote_node and all(ui.has(quote_node,state) for state in
+                    (api.STATE_FOCUSED,api.STATE_SHOWING)) else None,"Corrected goal proposed quote focus missing: "+phase)
+                print("Native corrected goal review exact visible fields and focus: "+phase,flush=True)
                 if statement_path.read_bytes()!=statement_bytes:
                     raise Failed("Preparing corrected goal changed prior authority before owner choice.")
                 ui.activate(process,window,keyboard,"Decline review" if decline else "Confirm product statement")

@@ -134,8 +134,9 @@ export function ProductStatements({product}:{product:string}){
     <h4 ref={detail} tabIndex={-1}>{review?'Review '+title(edit.category).toLowerCase():edit.operation==='revoke'?'Withdraw '+title(edit.category).toLowerCase():'Record '+title(edit.category).toLowerCase()}</h4>
     {review?<><p>{review.decision.category==='goal'?'Goal · not a measured result':'Purpose · approved wording only'}</p>
       {review.decision.citation?<><p>{review.decision.citation.caption} · lines {review.decision.citation.start_line}–{review.decision.citation.end_line}</p>
-       <pre aria-label="Proposed exact source wording">{review.decision.citation.quote}</pre></>:<p>Withdraw this exact recorded statement from current product intent. Its original history is kept.</p>}
-      <dl><dt>Reason</dt><dd>{review.decision.reason}</dd><dt>Effective from (UTC)</dt><dd><time dateTime={review.decision.effective_from}>{displayUtc(review.decision.effective_from)}</time></dd></dl>
+       <pre role="region" tabIndex={0} aria-label="Proposed exact source wording">{review.decision.citation.quote}</pre></>:<p>Withdraw this exact recorded statement from current product intent. Its original history is kept.</p>}
+      <dl><dt>Reason</dt><dd><span role="group" aria-label="Reviewed statement reason">{review.decision.reason}</span></dd>
+        <dt>Effective from (UTC)</dt><dd><span role="group" aria-label="Reviewed effective UTC"><time dateTime={review.decision.effective_from}>{displayUtc(review.decision.effective_from)}</time></span></dd></dl>
       <p>Does not change case approvals or establish an observed outcome.</p>
       <div className="product-statements__actions product-statements__review-actions"><button type="button" disabled={busy} onClick={()=>void confirm()}>Confirm {review.decision.operation==='revoke'?'withdrawal':'product statement'}</button>
       <button type="button" className="quiet" disabled={busy} onClick={()=>void leave()}>Decline review</button></div>
