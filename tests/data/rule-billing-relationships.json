@@ -1,0 +1,39 @@
+{
+  "condition": "New guest invitation",
+  "protection": "Existing paid editors retain access; comment-only invitations add no paid editor seat.",
+  "cases": [
+    ["Guest comment eligibility","New guests may comment, not edit, without adding a paid editor seat"],
+    ["Guest billing exclusion","Comment-only guests are excluded from billable editor seats"],
+    ["Guest seat allocation","Comment-only invitations allocate no paid editor seat"],
+    ["Invitation validity","Only valid invitations grant comment eligibility"],
+    ["Guest membership","Invited guests are recognized in the workspace"],
+    ["Comment access","Guest role may access the comment composer"],
+    ["Authenticated comment write","Comment writes require an authenticated guest"],
+    ["Editor restriction","Guest comment permission never grants edit permission"],
+    ["Revoked invitation","Revoked invitations cannot grant comment access"],
+    ["Invitation expiry","Expired invitations cannot grant comment eligibility"],
+    ["Invitation audit","The invitation decision has an audit record"],
+    ["Comment persistence","A successfully posted comment persists"],
+    ["Billing preview","The billing preview reflects the unmodified paid editor count"]
+  ],
+  "reasons": [
+    "billing excludes only the permitted comment-only guest role",
+    "if a comment-only invitation would be billed, the granted rule is not satisfied",
+    "the granted permission requires no paid editor allocation",
+    "eligibility requires a valid invitation",
+    "eligibility requires confirmed guest membership",
+    "comment permission requires the comment access boundary",
+    "comment permission requires an authenticated write",
+    "the granted rule excludes edit permission",
+    "revoked invitations cannot satisfy the rule",
+    "expired invitations cannot satisfy the rule",
+    "the granted rule needs its invitation audit record",
+    "comment permission must permit a persistent comment",
+    "the granted rule requires an unchanged paid editor billing preview"
+  ],
+  "additional": [
+    [2,1,"seat allocation uses the billing exclusion for comment-only guests"],
+    [1,2,"billing uses exact paid-seat allocation, not comment activity"]
+  ],
+  "unrelated": ["Subscription cancellation","Account cancellation","Cancellation preserves the final invoice"]
+}

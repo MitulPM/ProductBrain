@@ -18,11 +18,14 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
-const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_correction_route','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_product_impact','read_other_saved_cases','preview_diff_source_correction','read_correction_route','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
 const featureMembership=process.argv.includes('--feature-membership');
 const featureSummary=process.argv.includes('--product-feature-summary');
 if(featureSummary&&!featureMembership)throw Error('--product-feature-summary requires --feature-membership.');
 const relationshipOwner=process.argv.includes('--relationship-owner');
+const billingRelationships=process.argv.includes('--rule-billing-relationships');
+if(billingRelationships&&!relationshipOwner)throw Error('Billing relationships require the ordinary owner route.');
+if(process.argv.includes('--product-impact')&&(!relationshipOwner||billingRelationships))throw Error('Impact proof requires a separately selected ordinary relationship scenario.');
 const relationshipOps=new Set(['list_relationship_context','prepare_relationship','approve_relationship','read_relationship','recover_relationship_receipt','prepare_relationship_view','read_relationship_page','read_relationship_citation']);
 const featureOps=new Set(['list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
@@ -32,6 +35,7 @@ const watchReview=process.argv.includes('--local-measurement-watch');
 const measurementReview=process.argv.includes('--local-measurements');
 const measurementOps=new Set(['read_local_measurements','prepare_local_measurement','retain_local_measurement','read_measurement_citation','read_measurement_watch','review_measurement_watch','retain_measurement_watch','evaluate_measurement_watch','suspend_measurement_watch']);
 const aliasReview=process.argv.includes('--case-alias');
+const ordinaryCaseBrowse=process.argv.includes('--ordinary-case-browse');
 const aliasOps=new Set(['read_case_aliases','review_case_alias','record_case_alias','review_case_alias_withdrawal','withdraw_case_alias']);
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
@@ -108,6 +112,9 @@ elif operation=='read_other_saved_cases':
 elif operation == 'read_correction_route':
     from engine.python.local_correction_route import action as correction_route
     result=correction_route(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation=='read_product_impact':
+    from engine.python.local_product_impact import action as impact
+    result=impact(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_local_product_diff','preview_diff_source_correction'):
     result = read_local_product_diff(root,ApprovalOwner(root, workspace_identity='1:1',session='a'*32),data,
         correction_preview=operation=='preview_diff_source_correction')
@@ -124,7 +131,7 @@ elif operation == 'qualification_canary_runs':
 elif operation == 'prepare_investigation':
     result = prepare_investigation(root, data)
 elif operation == 'read_overview':
-    if data.get('scope')=='current-case-understanding':
+    if data.get('scope') in ('current-case-understanding','current-case-browse','current-case-browse-detail'):
         import os
         fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
         try:
@@ -169,7 +176,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, hol
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(operation==='read_case_aliases'||(aliasReview&&aliasOps.has(operation))||(featureMembership&&(featureOps.has(operation)||baselineOps.has(operation)))||(relationshipOwner&&(relationshipOps.has(operation)||baselineOps.has(operation)))||((measurementReview||watchReview)&&measurementOps.has(operation))||draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||((baselineApproval||linkedLocalWatcher)&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok((ordinaryCaseBrowse&&(baselineOps.has(operation)||aliasOps.has(operation)))||operation==='read_case_aliases'||(aliasReview&&aliasOps.has(operation))||(featureMembership&&(featureOps.has(operation)||baselineOps.has(operation)))||(relationshipOwner&&(relationshipOps.has(operation)||baselineOps.has(operation)))||((measurementReview||watchReview)&&measurementOps.has(operation))||draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||((baselineApproval||linkedLocalWatcher)&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -540,24 +547,39 @@ for line in sys.stdin:
   } else if(relationshipOwner){
     await openHome();
     const initial=engine('read_draft',null).record;
-    const hub={id:initial.body.cases[0].id,name:'Commenting hub',condition:'New guest invitation',outcome:'Comment persists'};
-    const peers=Array.from({length:12},(_,i)=>({id:(i+17).toString(16).padStart(32,'0'),name:'Dependency '+String(i+1).padStart(2,'0'),condition:hub.condition,outcome:'Protect outcome '+(i+1)}));
-    const cases=[hub,...peers];
+    const literal=billingRelationships?JSON.parse(await readFile(join(project,'tests/data/rule-billing-relationships.json'),'utf8')):null;
+    const hub={id:initial.body.cases[0].id,name:literal?.cases[0][0]??'Commenting hub',condition:literal?.condition??'New guest invitation',outcome:literal?.cases[0][1]??'Comment persists'};
+    const peers=Array.from({length:12},(_,i)=>({id:(i+17).toString(16).padStart(32,'0'),name:literal?.cases[i+1][0]??'Dependency '+String(i+1).padStart(2,'0'),condition:hub.condition,outcome:literal?.cases[i+1][1]??'Protect outcome '+(i+1)}));
+    const unrelated=literal?{id:'e'.repeat(32),name:literal.unrelated[0],condition:literal.unrelated[1],outcome:literal.unrelated[2]}:null;
+    const cases=[hub,...peers,...(unrelated?[unrelated]:[])];
     assert.equal(engine('save_draft',{revision:initial.revision,body:{...initial.body,title:'Guest commenting',cases,active_case:hub.id}}).state,'saved');
     const current=engine('read_draft',null).record;
-    const policy=engine('add_evidence',{caption:'Guest policy.md',bytes:Buffer.from(cases.map(row=>row.outcome).join(String.fromCharCode(10))+String.fromCharCode(10)).toString('base64'),replaces:null}).reference;
+    const policy=engine('add_evidence',{caption:'Guest policy.md',bytes:Buffer.from(cases.map(row=>row.outcome+(literal&&row!==unrelated?' '+literal.protection:'')).join(String.fromCharCode(10))+String.fromCharCode(10)).toString('base64'),replaces:null}).reference;
     const endpoints=[];
     for(const [i,row] of cases.entries()){
       const request={product:current.product,case_id:row.id,draft:current.draft,draft_revision:current.revision,draft_receipt:current.receipt,
-        locators:[{reference:policy,start_line:i+1,end_line:i+1}],metadata:{conditions:[{condition:hub.condition}],outcome:row.outcome,
-        protections:{state:'none',items:[]}, exclusions:{state:'none',items:[]}, questions:{state:'unknown',items:[]},
+        locators:[{reference:policy,start_line:i+1,end_line:i+1}],metadata:{conditions:[{condition:row.condition}],outcome:row.outcome,
+        protections:literal&&row!==unrelated?{state:'recorded',items:[literal.protection]}:i===0&&process.argv.includes('--product-impact')?{state:'recorded',items:['Paid editors keep editing.']}:{state:'none',items:[]},
+        exclusions:i===0&&process.argv.includes('--product-impact')?{state:'recorded',items:['Earlier invitations']}:{state:'none',items:[]},
+        questions:i===0&&process.argv.includes('--product-impact')?{state:'recorded',items:['Earlier invitation treatment is unresolved.']}:{state:'unknown',items:[]},
         effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}}};
       const reviewed=engine('prepare_baseline',request);assert.equal(reviewed.state,'review_required');
       const receipt=engine('approve_baseline',{...request,choice:'approve_selected',attempt:(i+51).toString(16).padStart(32,'0'),review_digest:reviewed.review_digest});
       assert.equal(receipt.state,'recorded');endpoints.push({case_id:row.id,baseline_receipt:receipt.receipt});
     }
-    const links=[peers[0].name+' depends on '+hub.name+'.',...peers.map(peer=>hub.name+' depends on '+peer.name+'.')];
-    const edgeText=links.join(String.fromCharCode(13,10))+String.fromCharCode(13,10);
+    if(literal){
+      const now=new Date().toISOString();
+      for(let i=0;i<3;i++){
+        const approval=engine('read_baseline',{product:current.product,case_id:cases[i].id,recorded_at:now,effective_at:now});
+        assert.equal(approval.receipt,endpoints[i].baseline_receipt);
+        assert.deepEqual(approval.selection.metadata.conditions,[{condition:literal.condition}]);
+        assert.deepEqual(approval.selection.metadata.protections,{state:'recorded',items:[literal.protection]});
+      }
+    }
+    const edge=(a,b,reason)=>a.name+' depends on '+b.name+(reason?': '+reason:'.');
+    const links=[edge(peers[0],hub,literal?.reasons[0]),...peers.map((peer,i)=>edge(hub,peer,literal?.reasons[i+1]))];
+    const additional=literal?.additional.map(([i,j,reason])=>({source:endpoints[i],target:endpoints[j],line:edge(cases[i],cases[j],reason)}))??[];
+    const edgeText=[...links,...additional.map(row=>row.line)].join(String.fromCharCode(13,10))+String.fromCharCode(13,10);
     const relationshipSource=engine('add_evidence',{caption:'Reviewed dependencies.md',bytes:Buffer.from(edgeText).toString('base64'),replaces:null}).reference;
     const prior=await Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
     for(const [i,line] of links.slice(0,-1).entries()){
@@ -565,6 +587,11 @@ for line in sys.stdin:
         kind:'DEPENDS_ON',wording:line,citation:{reference:relationshipSource,start_line:i+1,end_line:i+1},effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}};
       const reviewed=engine('prepare_relationship',request);assert.equal(reviewed.state,'review_required');
       assert.equal(engine('approve_relationship',{...request,choice:'approve_dependency',attempt:(i+81).toString(16).padStart(32,'0'),review_digest:reviewed.review_digest}).state,'recorded');
+    }
+    for(const [i,row] of additional.entries()){
+      const request={product:current.product,source:row.source,target:row.target,kind:'DEPENDS_ON',wording:row.line,citation:{reference:relationshipSource,start_line:14+i,end_line:14+i},effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}};
+      const prepared=engine('prepare_relationship',request);assert.equal(prepared.state,'review_required');
+      assert.equal(engine('approve_relationship',{...request,choice:'approve_dependency',attempt:(100+i).toString(16).padStart(32,'0'),review_digest:prepared.review_digest}).state,'recorded');
     }
     const admitted=await readFile(join(workspace,'local-relationships-v1.sqlite3'));
     await button('Product').press('Enter');await button('Open product relationships').press('Enter');
@@ -612,6 +639,15 @@ for line in sys.stdin:
     console.log('Actual relationship list accessibility: 4 complete rows, 8 pressed-state endpoint buttons and 4 ordinary citation buttons; exact owner order and wording.');
     const listBefore=await ordered.innerText();
 
+    if(literal)await visible(page.getByText('Selected: '+hub.name+' · Accepted behavior',{exact:true}));
+    if(literal){
+      const view=engine('prepare_relationship_view',{product:current.product,...endpoints[0]});
+      const query={scope:view.scope,root:view.root,cursor:null,limit:4};
+      assert.equal(engine('read_relationship_page',query).paths.length,4);
+      assert.deepEqual(engine('read_relationship_page',{...query,cursor:'4.'+'a'.repeat(64)}),{state:'unavailable'});
+      assert.deepEqual(engine('read_relationship_page',{...query,scope:{...view.scope,product:'f'.repeat(32)}}),{state:'unavailable'});
+    }
+
     await button('Show graph with paths').press('Enter');
     await visible(page.getByText('Graph: 4 records · 4 directed connections.',{exact:true}));
     assert.equal(await ordered.innerText(),listBefore);
@@ -627,7 +663,8 @@ for line in sys.stdin:
       assert.equal(await graph.getAttribute('data-loaded-nodes'),String(nodes));
       assert.equal(await graph.getAttribute('data-loaded-edges'),String(paths));
     }
-    const expandedList=await ordered.innerText();assert.match(expandedList,/Dependency 01 depends on Commenting hub/);
+    const expandedList=await ordered.innerText();assert.ok(expandedList.includes(peers[0].name+' depends on '+hub.name));
+    if(literal){assert.ok(expandedList.includes(links[0]));assert.ok(expandedList.includes(links[1]));assert.ok(expandedList.includes(links[2]));assert.ok(!expandedList.includes(unrelated.name));}
     await button('Hide graph').press('Enter');
     assert.equal(await ordered.innerText(),expandedList);
     await exactRows(12);
@@ -638,6 +675,34 @@ for line in sys.stdin:
     await page.waitForFunction(()=>document.activeElement?.textContent==='Read exact evidence');
     await button('Back to previous view').press('Enter');
     await page.waitForFunction(()=>document.activeElement?.textContent==='Explore relationships');
+    if(literal){
+      await page.getByLabel('Accepted case to explore',{exact:true}).selectOption(peers[1].id);
+      await button('Explore relationships').press('Enter');await visible(ordered);
+      await visible(page.getByText('Selected: '+peers[1].name+' · Accepted behavior',{exact:true}));
+      await visible(page.getByText('3 loaded paths · 3 loaded records · 0 omitted from this page.',{exact:true}));
+      for(const row of additional){
+        const matching=ordered.locator(':scope > li').filter({hasText:row.line});
+        await visible(matching);await matching.getByRole('button',{name:'Read exact evidence',exact:true}).press('Enter');
+        await visible(quote);assert.equal(await quote.textContent(),row.line+String.fromCharCode(13,10));
+        await button('Back to relationship paths').press('Enter');
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Read exact evidence');
+      }
+      assert.ok((await ordered.innerText()).includes(links[2]));
+      await button('Back to previous view').press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Explore relationships');
+      await page.getByLabel('Accepted case to explore',{exact:true}).selectOption(unrelated.id);
+      await button('Explore relationships').press('Enter');
+      await visible(page.getByText('Selected: '+unrelated.name+' · Accepted behavior',{exact:true}));
+      await visible(page.getByText('0 loaded paths · 1 loaded record · 0 omitted from this page.',{exact:true}));
+      assert.equal(await ordered.count(),0);
+      await button('Back to previous view').press('Enter');
+      await page.getByLabel('Accepted case to explore',{exact:true}).selectOption(hub.id);
+      await button('Explore relationships').press('Enter');await visible(ordered);
+      assert.equal(await ordered.innerText(),listBefore);
+      await visible(page.getByText('Selected: '+hub.name+' · Accepted behavior',{exact:true}));
+      await button('Back to previous view').press('Enter');
+      console.log('Literal owner-approved rule / billing / seat dependencies; independently selected seat root with both exact source lines; unrelated cancellation has no recorded link.');
+    }
     assert.deepEqual(await Promise.all(['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3'].map(name=>readFile(join(workspace,name)))),prior);
     const durable=await readFile(join(workspace,'local-relationships-v1.sqlite3'));
     await page.reload();await page.locator('[data-pb-onboarding="open"]').click();await visible(button('Product'));await button('Product').press('Enter');
@@ -646,6 +711,63 @@ for line in sys.stdin:
     await visible(ordered);
     assert.equal(await ordered.innerText(),listBefore);
     await exactRows(4);
+    if(process.argv.includes('--product-impact')){
+      await button('Home').press('Enter');
+      await button('Open decision draft').press('Enter');
+      const outcome=page.getByRole('textbox',{name:'Expected outcome',exact:true});
+      await outcome.fill('Comment and reaction are saved.');
+      await button('Save draft').press('Enter');
+      await visible(page.getByText('Revision 2',{exact:true}));
+      const proposal=engine('read_draft',null).record;
+      const exact={product:proposal.product,draft:proposal.draft,case_id:hub.id,revision:proposal.revision,
+                   receipt:proposal.receipt,baseline_receipt:endpoints[0].baseline_receipt};
+      const files=['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3','local-relationships-v1.sqlite3'];
+      const impactBefore=await Promise.all(files.map(name=>readFile(join(workspace,name))));
+      const impact=engine('read_product_impact',exact);
+      assert.equal(impact.proposal.status,'outcome_changed');
+      assert.equal(impact.link_coverage,'bounded_partial');
+      assert.equal(impact.direct_links.length,4);
+      assert.equal(impact.unaffected,'not_established');
+      assert.deepEqual(engine('read_product_impact',{...exact,baseline_receipt:endpoints[1].baseline_receipt}),{state:'unavailable'});
+      assert.deepEqual(engine('read_product_impact',{...exact,receipt:current.receipt}),{state:'unavailable'});
+      await button('Review saved case').press('Enter');
+      await page.getByRole('combobox',{name:'Saved case',exact:true}).selectOption(hub.id);
+      await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(policy);
+      await button('Read case and citation').press('Enter');
+      await button('Compare with approved baseline').press('Enter');
+      await button('Review impact basis').press('Enter');
+      const view=page.getByRole('region',{name:'Product Diff impact review',exact:true});
+      await visible(view.getByText('Saved outcome wording changes under the same recorded condition. Customer effects are not verified.',{exact:true}));
+      await visible(view.getByText('Not established for any customer group.',{exact:true}));
+      assert.ok((await view.ariaSnapshot()).includes('Fulfillment by this proposal is not verified.'));
+      await visible(view.getByText('Paid editors keep editing.',{exact:true}));
+      await visible(view.getByText('Earlier invitation treatment is unresolved.',{exact:true}));
+      await view.getByRole('button',{name:'Read approved source 1',exact:true}).press('Enter');
+      const impactQuote=view.getByRole('region',{name:'Exact impact source text',exact:true});
+      await visible(impactQuote);assert.equal(await impactQuote.textContent(),hub.outcome+'\n');
+      await button('Return to impact review').press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Read approved source 1');
+      await page.setViewportSize({width:320,height:800});
+      await view.getByRole('button',{name:'Read reviewed link 1 source',exact:true}).press('Enter');
+      await visible(impactQuote);assert.equal(await impactQuote.textContent(),links[0]+'\r\n');
+      assert.ok(await view.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Read reviewed link 1 source');
+      assert.deepEqual(await Promise.all(files.map(name=>readFile(join(workspace,name)))),impactBefore);
+      const replacement=engine('add_evidence',{caption:'Reviewed dependency revision.md',bytes:Buffer.from('Reconsider relationships.').toString('base64'),replaces:relationshipSource});
+      assert.equal(replacement.state,'added');
+      await view.getByRole('button',{name:'Read reviewed link 1 source',exact:true}).press('Enter');
+      await visible(view.getByText('The exact source or review basis changed. No other source was shown.',{exact:true}));
+      assert.equal(await impactQuote.count(),0);
+      await page.keyboard.press('Escape');
+      await visible(view.getByText('The exact impact basis could not be checked. No effects have been classified.',{exact:true}));
+      assert.equal(await view.getByRole('button',{name:'Read reviewed link 1 source',exact:true}).count(),0);
+      const withheld=engine('read_product_impact',exact);
+      assert.deepEqual(withheld.direct_links,[]);assert.equal(withheld.link_coverage,'bounded_partial');
+      assert.equal(withheld.unaffected,'not_established');
+      assert.deepEqual(await readFile(join(workspace,'local-relationships-v1.sqlite3')),durable);
+      console.log('Ordinary Product Diff impact basis: exact condition, changed proposal not approved, recorded protections and exclusions, neither unaffected nor fulfillment inferred, direct citations and stale correction denial.');
+    }else{
     const correction=engine('add_evidence',{caption:'Reviewed relationships correction.md',bytes:Buffer.from('Reconsider relationships.').toString('base64'),replaces:relationshipSource});
     assert.equal(correction.state,'added');
     await button('Load more paths').press('Enter');
@@ -653,6 +775,7 @@ for line in sys.stdin:
     assert.equal(await ordered.count(),0);
     assert.deepEqual(await readFile(join(workspace,'local-relationships-v1.sqlite3')),durable);
     console.log('Ordinary relationships: explicit owner write, high-degree cycle, two expansions, deduplicated canvas and identical ordered paths, keyboard return, recovery and stale-source denial.');
+    }
   } else if(featureMembership){
     await openHome();
     const empty=engine('read_draft',null).record;
@@ -4215,6 +4338,65 @@ with own_workspace(sys.argv[1]) as fd:
     }
     console.log('Cold partial Evidence accessibility: '+(await partial.ariaSnapshot()).replaceAll('\n',' '));
     console.log('Ordinary Evidence lineage: five exact source revisions, two independent origins, unknown independence, exact CRLF parent, scoped sibling and partial corruption.');
+  }
+  if(process.argv.includes('--ordinary-case-browse')){
+    // Real saved draft store, bounded at 50. Not fabricated catalogue objects.
+    const start=engine('read_draft',null).record;
+    const ids=Array.from({length:50},()=>crypto.randomUUID().replaceAll('-',''));
+    const cases=ids.map((id,i)=>({id,name:i===0?'Noise':i<=26?`Noise ${String(i).padStart(2,'0')}`:`Unrelated ${i}`,condition:i===0?'New guest invitation':'Unknown eligibility',outcome:i===0?'Comment without another paid seat':'Draft only'}));
+    const body={title:'Disposable invitation cases',active_case:ids[0],cases};
+    let saved=engine('save_draft',{revision:start.revision,body});assert.equal(saved.state,'saved');
+    cases[0].name='AAA reviewed guest';saved=engine('save_draft',{revision:saved.revision,body});assert.equal(saved.state,'saved');
+    const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt};
+    const reference=engine('add_evidence',{caption:'Browse evidence.md',bytes:Buffer.from('Unselected line.\r\nGuest can comment without another paid seat.\r\n').toString('base64'),replaces:null}).reference;
+    const citation={reference,start_line:2,end_line:2};
+    const proposal={product:saved.product,draft:saved.draft,case_id:ids[0],draft_revision:saved.revision,draft_receipt:saved.receipt,locators:[citation],metadata:{conditions:[{condition:cases[0].condition}],outcome:cases[0].outcome,protections:{state:'recorded',items:['No paid-seat increase']},exclusions:{state:'none',items:[]},questions:{state:'unknown',items:[]},effective_from:'2026-12-20T16:00:00Z',effective_end:{state:'open'}}};
+    const reviewed=engine('prepare_baseline',proposal);assert.equal(reviewed.state,'review_required');
+    assert.equal(engine('approve_baseline',{...proposal,choice:'approve_selected',attempt:crypto.randomUUID().replaceAll('-',''),review_digest:reviewed.review_digest}).state,'recorded');
+    const alias={...scope,case_id:ids[0],citation,reason:'Reviewed preceding exact name'};
+    const preview=engine('review_case_alias',alias);assert.equal(preview.state,'alias_review');
+    assert.equal(engine('record_case_alias',{...alias,choice:'retain_alias',attempt:crypto.randomUUID().replaceAll('-',''),review_digest:preview.review_digest}).state,'alias_recorded');
+    const request={scope:'current-case-browse',request:'f'.repeat(32),product:saved.product,query:'NOISE'};
+    const actual=engine('read_overview',request);assert.equal(actual.state,'saved_case_browse');assert.equal(actual.rows.length,27);assert.deepEqual(actual.rows.find(r=>r.id===ids[0]),{id:ids[0],name:'AAA reviewed guest',alias:'Noise'});
+    assert.equal(engine('read_overview',{...request,product:'f'.repeat(32)}).state,'unavailable');
+    const files=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3','case-search-aliases-v1.sqlite3'];const before=await Promise.all(files.map(name=>readFile(join(workspace,name))));
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
+    await button('Browse product items').press('Enter');const browse=page.locator('.local-case-browse');
+    await visible(browse);const field=browse.getByRole('textbox',{name:'Search saved cases',exact:true});
+    await field.fill('NOISE');await browse.getByRole('button',{name:'Apply filters',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 1 · 24 saved cases · more results available',{exact:true}));
+    await browse.getByRole('combobox',{name:'Sort',exact:true}).selectOption('name-z-a');
+    await browse.getByRole('button',{name:'Next page',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 2 · 3 saved cases',{exact:true}));
+    const target=browse.locator('[data-identity="'+ids[0]+'"]');await visible(target);
+    assert.match(await target.innerText(),/Reviewed alias: Noise/);await target.press('Enter');
+    const reviewedRegion=page.getByRole('region',{name:'AAA reviewed guest',exact:true});
+    await visible(reviewedRegion.getByRole('heading',{name:'Approved baseline',exact:true}));
+    await visible(reviewedRegion.getByText('Saved draft · not an approval',{exact:true}));
+    await visible(reviewedRegion.getByText('No paid-seat increase',{exact:true}));
+
+    const sourceButton=browse.getByRole('button',{name:'Read source: Browse evidence.md',exact:true});await sourceButton.press('Enter');
+    const quote=browse.locator('pre');await visible(quote);assert.equal(await quote.textContent(),'Guest can comment without another paid seat.\r\n');
+    assert.equal(actions.findLast(r=>r.operation==='read_evidence').value.reference,reference);
+    await browse.getByRole('button',{name:'Back to product record',exact:true}).press('Enter');await visible(sourceButton);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Read source: Browse evidence.md');
+    await browse.getByRole('button',{name:'Back to results',exact:true}).press('Enter');await visible(target);
+    await page.waitForFunction(id=>document.activeElement?.dataset.identity===id,ids[0]);
+    assert.equal(await target.getAttribute('aria-current'),'true');assert.equal(await field.inputValue(),'NOISE');
+    assert.equal(await browse.getByRole('combobox',{name:'Sort',exact:true}).inputValue(),'name-z-a');
+    await visible(browse.getByText('Page 2 · 3 saved cases',{exact:true}));
+    const unreviewed=browse.locator('[data-identity="'+ids[1]+'"]');await unreviewed.press('Enter');
+    await visible(browse.getByText('No current approved baseline was established for this case.',{exact:true}));assert.equal(await browse.getByRole('heading',{name:'Approved baseline',exact:true}).count(),0);
+    await browse.getByRole('button',{name:'Back to results',exact:true}).press('Enter');await visible(unreviewed);
+    assert.deepEqual(await Promise.all(files.map(name=>readFile(join(workspace,name)))),before);
+    await target.press('Enter');await visible(sourceButton);
+    assert.equal(engine('add_evidence',{caption:'Browse evidence.md',bytes:Buffer.from('Material correction.\r\n').toString('base64'),replaces:reference}).state,'added');
+    await sourceButton.press('Enter');await visible(browse.getByText('Saved results changed. Showing the first page of the current search.',{exact:true}));
+    assert.equal(await quote.count(),0);assert.equal(await target.count(),0);
+    await field.fill('AAA reviewed guest');await browse.getByRole('button',{name:'Apply filters',exact:true}).press('Enter');await visible(target);await target.press('Enter');
+    await visible(browse.getByText('Earlier approval needs review. Old intent and citations withheld.',{exact:true}));assert.equal(await sourceButton.count(),0);
+    console.log('Ordinary bounded saved-case Browse: 50 real saved cases, exact reviewed alias among 27 names, page two sort and focus restoration, exact CRLF citation, unknown/stale approval withheld and unchanged protected stores. No typed cohort or scalable catalogue claim.');
   }
   if(process.argv.includes('--product-understanding')){
     const current=engine('read_draft',null).record;

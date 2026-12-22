@@ -10,6 +10,7 @@ import { LocalRelationshipOwner } from './local-relationship-owner';
 import { LocalFeatureMembership } from './local-feature-membership';
 import { featureKey,type FeatureSelection } from './product-feature-summary';
 import { ProductExplorer } from './product-explorer';
+import { LocalCaseBrowse } from './local-case-browse';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
 import { matchScoped, type Lookup } from './command-search';
@@ -114,7 +115,7 @@ function LocalProduct({ surface }: { surface: WorkspaceSurface }) {
     {features&&<div><button type="button" className="quiet" ref={featureBack} onClick={closeFeatures}>Return to Product overview</button>
       <LocalFeatureMembership product={surface.product.product} visible={surface.visible} initialSelection={featureSelection} onReturnSelected={closeFeatures}/></div>}
     {visited && <div hidden={!exploring}>
-      <ProductExplorer expectedProduct={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
+      <LocalCaseBrowse product={surface.product.product} visible={surface.visible&&exploring} onClose={() => {
         returnBrowse.current = true;
         setExploring(false);
       }} />

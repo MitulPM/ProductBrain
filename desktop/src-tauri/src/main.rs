@@ -852,7 +852,7 @@ enum DraftOperation {
     ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
-    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadOtherSavedCases, ReadCaseAliases, ReviewCaseAlias, RecordCaseAlias, ReviewCaseAliasWithdrawal, WithdrawCaseAlias, PreviewDiffSourceCorrection, ReadCorrectionRoute, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
+    PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadProductImpact, ReadOtherSavedCases, ReadCaseAliases, ReviewCaseAlias, RecordCaseAlias, ReviewCaseAliasWithdrawal, WithdrawCaseAlias, PreviewDiffSourceCorrection, ReadCorrectionRoute, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -981,6 +981,7 @@ fn draft_request(
         DraftOperation::ApproveBaseline => "approve_baseline",
         DraftOperation::ReadBaseline => "read_baseline",
         DraftOperation::ReadLocalProductDiff => "read_local_product_diff",
+        DraftOperation::ReadProductImpact => "read_product_impact",
         DraftOperation::ReadOtherSavedCases => "read_other_saved_cases",
         DraftOperation::ReadProductStatements => "read_product_statements",
         DraftOperation::ReadProductStatementHistory => "read_product_statement_history",

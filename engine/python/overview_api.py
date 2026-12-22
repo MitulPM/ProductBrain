@@ -13,6 +13,7 @@ if __package__:
     from .product_case_understanding import read_product_cases
     from .product_statement_preflight import read_statement_candidate
     from .product_feature_understanding import read_feature_summary
+    from .local_case_browse import browse as case_browse, detail as case_detail
 else:
     from draft_store import DraftStore
     from evidence_api import _private_file
@@ -22,6 +23,7 @@ else:
     from product_case_understanding import read_product_cases
     from product_statement_preflight import read_statement_candidate
     from product_feature_understanding import read_feature_summary
+    from local_case_browse import browse as case_browse, detail as case_detail
 
 _REQUEST = re.compile(r"[0-9a-f]{16,64}\Z")
 
@@ -42,6 +44,10 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None, include_a
             or not _REQUEST.fullmatch(value["request"])):
         return {"state":"unavailable"}
     scope = value.get("scope")
+    if scope=="current-case-browse":
+        return case_browse(approval_owner,value)
+    if scope=="current-case-browse-detail":
+        return case_detail(approval_owner,value)
     if scope=="product-statement-candidate":
         return read_statement_candidate(workspace,value,approval_owner)
     if value.keys() != {"scope","request"}:

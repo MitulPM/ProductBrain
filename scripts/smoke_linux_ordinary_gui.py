@@ -300,6 +300,7 @@ class Desktop:
     OWNER_FIELD_NAMES = frozenset({
         "What must stay true", "Who or what is excluded", "Unresolved questions",
         "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
+        "Search saved cases",
     })
 
     def owner_named_field(self, window, label):
@@ -1117,6 +1118,31 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 return None
             ui.wait(process,present,f"Installed comparison did not expose: {text}")
 
+        def require_surface_text(scope,label,phase):
+            roles={"paragraph","static","text","label","description term","description value","term","definition","list item"}
+            containers={"section","panel","landmark","grouping","region","article","filler"}
+            normalized=" ".join(label.split())
+            def words(node):
+                try:return " ".join(ui.value(node).split())
+                except Unsupported:return ui.label(node)
+            def present():
+                root=doc()
+                areas=[]
+                for node in ui.nodes(root) if root else ():
+                    if node.getRoleName() not in containers:continue
+                    node.clearCache()
+                    if ui.label(node)==scope and ui.has(node,api.STATE_VISIBLE):areas.append(node)
+                for area in areas:
+                    for node in ui.nodes(area):
+                        if node.getRoleName() not in roles:continue
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if normalized in (ui.label(node),words(node)):return node
+                        leaves=(words(item) for item in ui.nodes(node) if item!=node and item.getChildCount()==0 and ui.has(item,api.STATE_VISIBLE))
+                        if " ".join(" ".join(leaves).split())==normalized:return node
+                return None
+            ui.wait(process,present,"Exact named surface text missing: "+phase)
+
         def check_history(*,read_decision=False):
             ui.activate(process,window,keyboard,"Approval history")
             ui.wait(process,lambda:text_node("Approved baseline 1",{"heading"}),"Approval history omitted baseline 1")
@@ -1249,6 +1275,40 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 if tuple(path.read_bytes() for path in raw_paths)!=raw_before:
                     raise Failed("Raw comparison mutated an exact ordinary owner store.")
                 print("PRODUCTBRAIN_ORDINARY_PRODUCT_DIFF_RAW_PASS",flush=True)
+                ui.activate(process,window,keyboard,"Review impact basis")
+                for label,value in (("exact changed wording","Saved outcome wording changes under the same recorded condition. Customer effects are not verified."),
+                                    ("unaffected unknown","Not established for any customer group."),
+                                    ("fulfillment unknown","Fulfillment by this proposal is not verified."),
+                                    ("recorded protection",protection)):
+                    require_surface_text("Product Diff impact review",value,label)
+                source_button="Read approved source 1"
+                ui.activate(process,window,keyboard,source_button)
+                def original_impact_source():
+                    root=doc()
+                    if root is None:return None
+                    region=next((node for node in ui.nodes(root) if ui.label(node)=="Exact impact source text"
+                                 and ui.has(node,api.STATE_VISIBLE)),None)
+                    if region is None:return None
+                    def exact_words(node):
+                        try:return " ".join(ui.value(node).split())
+                        except Unsupported:return ui.label(node)
+                    expected_words=" ".join(raw.decode().split())
+                    leaves=(exact_words(node) for node in ui.nodes(region) if node!=region and node.getChildCount()==0
+                            and ui.has(node,api.STATE_VISIBLE))
+                    return region if expected_words in (exact_words(region)," ".join(" ".join(leaves).split())) else None
+                ui.wait(process,original_impact_source,"Impact review did not reopen its exact approved source.")
+                keyboard.key("Escape")
+                def impact_focus(label):
+                    node=ui.button(window,label,enabled=True)
+                    if node is not None:
+                        node.clearCache()
+                        if ui.has(node,api.STATE_FOCUSED):return node
+                    return None
+                ui.wait(process,lambda:impact_focus(source_button),"Impact evidence did not return to its exact opener.")
+                ui.activate(process,window,keyboard,"Close impact review")
+                ui.wait(process,lambda:impact_focus("Review impact basis"),"Impact review did not return to Product Diff.")
+                if tuple(path.read_bytes() for path in raw_paths)!=raw_before:
+                    raise Failed("Impact review mutated saved draft, approval or evidence.")
                 private_capture(capture_dir,keyboard,"02-product-diff")
                 check_packet()
                 # Ordinary Escape has already restored the exact packet
@@ -1768,6 +1828,71 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     print("Product Explorer return diagnostic unavailable.",flush=True)
                 raise
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS",flush=True)
+        # Same installed ordinary workspace: the real current saved case is
+        # reachable through Browse, not a synthetic catalogue or an empty
+        # viewport. The proposal changed at revision two; only the original
+        # approved baseline may be displayed as intent.
+        browse_before={name:(workspace/name).read_bytes() for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3")}
+        ui.activate(process,window,keyboard,"Browse product items")
+        ui.wait(process,explorer_heading_focused,"Saved-case Browse heading did not focus.")
+        search_label="Search saved cases"
+        ui.owner_field_edit(process,window,keyboard,search_label,row["name"],
+            authorized_values={search_label:row["name"]})
+        ui.activate(process,window,keyboard,"Apply filters")
+        record_label=row["name"]+" · Saved case"
+        ui.wait(process,lambda:ui.button(window,record_label,enabled=True),
+            "Exact current saved-case search result is missing.")
+        ui.activate(process,window,keyboard,record_label)
+        ui.wait(process,lambda:text_node("Approved baseline",{"heading"}),
+            "Installed Browse did not show the distinct approved baseline.")
+        ui.wait(process,lambda:text_node("Saved draft · not an approval",{"heading"}),
+            "Installed Browse did not distinguish saved draft from approved intent.")
+        for label,value in (("saved draft outcome",replacement),("approved outcome",row["outcome"]),
+                            ("recorded protection",protection),("distinct saved and approved wording","The saved outcome differs from the approved baseline.")):
+            require_surface_text(row["name"],value,"saved-case Browse "+label)
+        citation_label="Read source: Owner review.txt"
+        ui.activate(process,window,keyboard,citation_label)
+        ui.wait(process,lambda:text_node("Owner review.txt",{"heading"}),
+            "Installed Browse did not open the exact approved source.")
+        def browse_quote():
+            root=doc()
+            if root is None:return None
+            return next((node for node in ui.nodes(root) if ui.label(node)=="Exact approved source text"
+                         and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_FOCUSABLE)),None)
+        quote=ui.tab_to(process,window,keyboard,browse_quote,"Exact approved source text",required=True)
+        def browse_quote_words(node):
+            try:return " ".join(ui.value(node).split())
+            except Unsupported:return ui.label(node)
+        expected_quote=" ".join(raw.decode("ascii").split())
+        def exact_browse_quote():
+            current=browse_quote()
+            if current is None or current!=quote:return None
+            current.clearCache()
+            if not (ui.has(current,api.STATE_FOCUSED) and ui.has(current,api.STATE_SHOWING)):return None
+            leaves=(browse_quote_words(node) for node in ui.nodes(current) if node!=current and
+                    node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+            if expected_quote in (browse_quote_words(current)," ".join(" ".join(leaves).split())):return current
+            return None
+        ui.wait(process,exact_browse_quote,"Installed Browse exact approved citation or focus unavailable.")
+        def exact_browse_focus(label):
+            node=ui.button(window,label,enabled=True)
+            if node is None:return None
+            node.clearCache()
+            return node if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING) else None
+        ui.activate(process,window,keyboard,"Back to product record")
+        ui.wait(process,lambda:exact_browse_focus(citation_label),
+            "Back from exact citation did not focus the same source opener.")
+        ui.activate(process,window,keyboard,"Back to results")
+        ui.wait(process,lambda:exact_browse_focus(record_label),
+            "Back from case detail did not focus the same saved-case search result.")
+        field=ui.owner_named_field(window,search_label)
+        if field is None or ui.value(field)!=row["name"]:
+            raise Failed("Returned saved-case search text changed.")
+        ui.activate(process,window,keyboard,"Return to workspace")
+        ui.wait(process,browse_launcher_focused,"Saved-case Browse did not return to its launcher.")
+        if {name:(workspace/name).read_bytes() for name in browse_before}!=browse_before:
+            raise Failed("Installed saved-case Browse changed protected workspace stores.")
+        print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS",flush=True)
         ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
         keyboard.key("Return")
         ui.activate(process,window,keyboard,"Use standard search form")
@@ -3916,6 +4041,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         cold_view=send("prepare_relationship_view",graph_selector)
         cold_page=send("read_relationship_page",{"scope":cold_view["scope"],"root":cold_view["root"],"cursor":None,"limit":4})
         if cold_page.get("paths")!=pages[0]["paths"]:raise Failed("Cold exact relationship receipts changed.")
+        impact_scope={**{key:relation_draft[key] for key in ("product","draft","revision","receipt")},
+                      "case_id":relation_hub["id"],"baseline_receipt":endpoints[0]["baseline_receipt"]}
+        impact=send("read_product_impact",impact_scope)
+        expected_receipts=[row["hops"][0]["id"] for row in cold_page["paths"]]
+        if (impact.get("state")!="product_impact_basis" or impact.get("scope")!=impact_scope
+                or impact.get("unaffected")!="not_established" or impact.get("link_coverage")!="bounded_partial"
+                or [link["receipt"] for link in impact.get("direct_links",[])]!=expected_receipts):
+            raise Failed("Cold impact review did not retain exact direct reviewed links and unknown effects.")
+        if send("read_product_impact",{**impact_scope,"baseline_receipt":endpoints[1]["baseline_receipt"]})!={"state":"unavailable"}:
+            raise Failed("Impact review accepted a different exact approved case receipt.")
+
         for edge in edges:
             query={"scope":cold_view["scope"],"root":cold_view["root"],"receipt":edge["id"]}
             pin=send("read_relationship_citation",query)
@@ -3941,6 +4077,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if correction.get("state")!="added":raise Failed("Explicit relationship source correction failed.")
         if send("read_relationship_page",{**old_query,"cursor":old_page["next"]})!={"state":"unavailable"}:
             raise Failed("Changed evidence allowed an old relationship continuation.")
+        impact=send("read_product_impact",impact_scope)
+        if (impact.get("state")!="product_impact_basis" or impact.get("direct_links")!=[]
+                or impact.get("link_coverage")!="bounded_partial" or impact.get("unaffected")!="not_established"):
+            raise Failed("Impact review exposed corrected relationship wording or invented a no-effect result.")
         updated=send("prepare_relationship_view",graph_selector)
         if updated.get("state")!="relationship_view":raise Failed("Could not reopen the same accepted root after correction.")
         withheld=send("read_relationship_page",{"scope":updated["scope"],"root":updated["root"],"cursor":None,"limit":4})
@@ -3967,6 +4107,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if lineage_metadata_rows()!=protected_lineage_rows:
         raise Failed("Relationship graph changed prior owner lineage metadata.")
     print("PRODUCTBRAIN_ORDINARY_RELATIONSHIP_GRAPH_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_PRODUCT_IMPACT_BASIS_PASS",flush=True)
 
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
@@ -7422,6 +7563,292 @@ def qualify_measurement_watch(api,bus_error,binary,cwd,engine):
         raise Failed("Independent measurement watch changed the parent native profile.")
     print("PRODUCTBRAIN_ORDINARY_MEASUREMENT_WATCH_PASS",flush=True)
 
+def qualify_rule_billing_relationships(api,bus_error,binary,cwd,engine):
+    """Literal approved guest/billing/seat rule tracing through ordinary installed controls."""
+    import json
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or os.geteuid()==0):
+        raise Failed("Billing trace requires the exact hosted ordinary owner profile.")
+    def snapshot(path):
+        paths=tuple(sorted(path.glob("*.sqlite3")))
+        if not {"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}<={p.name for p in paths} or any(p.is_symlink() for p in paths):
+            raise Failed("Billing trace lacks exact private journals.")
+        return {p.name:p.read_bytes() for p in paths}
+    parent_before=snapshot(parent_workspace)
+    fixture=json.loads((Path(__file__).resolve().parents[1]/"tests/data/rule-billing-relationships.json").read_text())
+    with TemporaryDirectory(prefix="pbr-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Billing trace private owner socket too long.")
+        env={**os.environ,**xdg}
+        condition=fixture["condition"];protection=fixture["protection"]
+        start="2025-01-01T00:00:00Z"
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Billing trace not a fresh product.")
+            cases=[{"id":initial["body"]["active_case"] if i==0 else uuid4().hex,"name":name,"condition":condition,"outcome":outcome}
+                   for i,(name,outcome) in enumerate(fixture["cases"])]
+            n,c,o=fixture["unrelated"];cases.append({"id":uuid4().hex,"name":n,"condition":c,"outcome":o})
+            saved=send("save_draft",{"revision":0,"body":{"title":"Guest comment billing policy","active_case":cases[0]["id"],"cases":cases}})
+            if saved.get("state")!="saved":raise Failed("Literal billing policy cases not retained.")
+            policy_lines=[row["outcome"]+(" "+protection if i<13 else "") for i,row in enumerate(cases)]
+            policy=send("add_evidence",{"caption":"Reviewed guest billing policy.md","bytes":b64encode(("\r\n".join(policy_lines)+"\r\n").encode()).decode(),"replaces":None})["reference"]
+            endpoints=[]
+            for i,row in enumerate(cases):
+                req={"product":saved["product"],"case_id":row["id"],"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                     "locators":[{"reference":policy,"start_line":i+1,"end_line":i+1}],
+                     "metadata":{"conditions":[{"condition":row["condition"]}],"outcome":row["outcome"],
+                                 "protections":{"state":"recorded","items":[protection]} if i<13 else {"state":"none","items":[]},
+                                 "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},"effective_from":start,"effective_end":{"state":"open"}}}
+                reviewed=send("prepare_baseline",req)
+                if reviewed.get("state")!="review_required":raise Failed("Exact case baseline review missing.")
+                accepted=send("approve_baseline",{**req,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":reviewed["review_digest"]})
+                if accepted.get("state")!="recorded":raise Failed("Literal reviewed case was not approved.")
+                endpoints.append({"case_id":row["id"],"baseline_receipt":accepted["receipt"]})
+            now=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
+            for i in range(3):
+                approved=send("read_baseline",{"product":saved["product"],"case_id":cases[i]["id"],"recorded_at":now,"effective_at":now})
+                metadata=approved.get("selection",{}).get("metadata",{})
+                if (approved.get("receipt")!=endpoints[i]["baseline_receipt"] or metadata.get("conditions")!=[{"condition":condition}]
+                        or metadata.get("protections")!={"state":"recorded","items":[protection]} or metadata.get("outcome")!=cases[i]["outcome"]):
+                    raise Failed("Rule, billing and seat protections were not independently approved.")
+            edge_defs=[(1,0,fixture["reasons"][0]),*((0,i,fixture["reasons"][i]) for i in range(1,13)),*fixture["additional"]]
+            lines=[cases[a]["name"]+" depends on "+cases[b]["name"]+": "+reason for a,b,reason in edge_defs]
+            ref=send("add_evidence",{"caption":"Reviewed rule and billing dependencies.md","bytes":b64encode(("\r\n".join(lines)+"\r\n").encode()).decode(),"replaces":None})["reference"]
+            before_edges=snapshot(workspace)
+            receipt_ids=[]
+            for i,(a,b,reason) in enumerate(edge_defs):
+                req={"product":saved["product"],"source":endpoints[a],"target":endpoints[b],"kind":"DEPENDS_ON","wording":lines[i],
+                     "citation":{"reference":ref,"start_line":i+1,"end_line":i+1},"effective_from":start,"effective_end":{"state":"open"}}
+                reviewed=send("prepare_relationship",req)
+                if reviewed.get("state")!="review_required":raise Failed("Exact directed dependency not reviewable.")
+                accepted=send("approve_relationship",{**req,"choice":"approve_dependency","attempt":uuid4().hex,"review_digest":reviewed["review_digest"]})
+                if accepted.get("state")!="recorded":raise Failed("Explicit owner dependency was not recorded.")
+                receipt_ids.append(accepted["receipt"])
+            if any(snapshot(workspace)[key]!=value for key,value in before_edges.items()):raise Failed("Directed admission modified case policy or original evidence.")
+            incompatible={**req,"source":endpoints[0],"target":endpoints[13]}
+            if send("prepare_relationship",incompatible)!={"state":"unavailable"}:
+                raise Failed("Unrelated account cancellation was admitted despite conflicting customer conditions.")
+            context=send("list_relationship_context",{"product":saved["product"]})
+            choices={r["case_id"]:i+1 for i,r in enumerate(context.get("cases",[]))}
+            if not all(row["id"] in choices for row in cases):raise Failed("Exact case selector omitted an approved case.")
+            def graph(index):
+                result=send("prepare_relationship_view",{"product":saved["product"],**endpoints[index]})
+                if result.get("state")!="relationship_view":raise Failed("Exact owner graph scope unavailable.")
+                return {"scope":result["scope"],"root":result["root"],"cursor":None,"limit":4}
+            rule_query=graph(0)
+            pages=[send("read_relationship_page",rule_query)]
+            for _ in range(3):pages.append(send("read_relationship_page",{**rule_query,"cursor":pages[-1]["next"]}))
+            assert_edges=[p["hops"][0]["id"] for page in pages for p in page["paths"]]
+            if (assert_edges!=receipt_ids[:13] or [p["omitted"] for p in pages]!=[9,5,1,0]
+                    or len({n["id"] for p in pages for n in p["nodes"]})!=13 or any(p["mode"]!="direct_only" for p in pages)):
+                raise Failed("Literal rule graph did not contain exactly its declared high-degree direct cycle.")
+            seat_query=graph(2);seat_page=send("read_relationship_page",seat_query)
+            if [p["hops"][0]["id"] for p in seat_page["paths"]]!=[receipt_ids[i] for i in (2,13,14)]:
+                raise Failed("Seat root lacked the exact rule and explicit billing links.")
+            if (send("read_relationship_page",{**rule_query,"root":seat_query["root"]})!={"state":"unavailable"}
+                    or send("read_relationship_page",{**rule_query,"scope":{**rule_query["scope"],"product":"f"*32}})!={"state":"unavailable"}):
+                raise Failed("Foreign product or mismatched root token was accepted.")
+            if send("read_relationship_page",{**rule_query,"cursor":"4."+"a"*64})!={"state":"unavailable"}:
+                raise Failed("Foreign continuation was accepted.")
+            if send("read_relationship_page",graph(13)).get("paths")!=[]:
+                raise Failed("Unrelated cancellation was inferred into billing dependency.")
+        def expected_controls(owner_pages):
+            names={node["id"]:node["label"] for page in owner_pages for node in page["nodes"]}
+            return tuple(label for page in owner_pages for path in page["paths"] for edge in path["hops"]
+                         for label in (names[edge["from"]],names[edge["to"]],"Read exact evidence"))
+        rule_expected=expected_controls(pages)
+        seat_expected=expected_controls([seat_page])
+        rule_cycle=(cases[1]["name"],cases[0]["name"],"Read exact evidence",cases[0]["name"],cases[1]["name"],"Read exact evidence",cases[0]["name"],cases[2]["name"],"Read exact evidence")
+        literal_seat=(cases[0]["name"],cases[2]["name"],"Read exact evidence",cases[2]["name"],cases[1]["name"],"Read exact evidence",cases[1]["name"],cases[2]["name"],"Read exact evidence")
+        if rule_expected[:9]!=rule_cycle or seat_expected!=literal_seat:
+            raise Failed("Authenticated exact owner pages omitted literal rule/billing/seat semantics.")
+        protected=snapshot(workspace)
+        ui=Desktop(api,bus_error)
+        def doc():return ui.document(window)
+        def words(node):
+            try:return " ".join(ui.value(node).split())
+            except Unsupported:return ui.label(node)
+        def show(label):
+            def locate():
+                document=doc()
+                for node in ui.nodes(document) if document else ():
+                    node.clearCache()
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    if ui.label(node)==label or words(node)==label:return node
+                    if node.getRoleName() in {"paragraph","static","text","label","status bar","heading"}:
+                        parts=[words(item) for item in ui.nodes(node) if item!=node and item.getChildCount()==0 and ui.has(item,api.STATE_VISIBLE)]
+                        if " ".join(" ".join(parts).split())==label:return node
+                return None
+            return ui.wait(process,locate,"Exact rule billing display missing: "+label)
+        def focus(label):
+            def locate():
+                node=ui.button(window,label,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
+                return None
+            return ui.wait(process,locate,"Rule billing keyboard focus did not return: "+label)
+        def choose(index):
+            def control():
+                root=doc()
+                nodes=[]
+                for node in ui.nodes(root) if root else ():
+                    if node.getRoleName() not in {"combo box","popup button"}:continue
+                    node.clearCache()
+                    if ui.label(node)=="Accepted case to explore" and all(ui.has(node,state) for state in
+                            (api.STATE_FOCUSABLE,api.STATE_VISIBLE,api.STATE_SENSITIVE)):nodes.append(node)
+                return nodes[0] if len(nodes)==1 else None
+            ui.tab_to(process,window,keyboard,control,"Accepted case to explore",required=True)
+            keyboard.key("End")
+            for _ in range(len(choices)-choices[cases[index]["id"]]):keyboard.key("Up")
+            keyboard.key("Tab")
+            ui.activate(process,window,keyboard,"Explore relationships")
+            show("Relationship paths")
+            # The closed native select may preserve an earlier choice. Prove
+            # the actual resulting root by the complete visible paragraph,
+            # including the nested strong label, not merely a matching count.
+            show("Selected: "+cases[index]["name"]+" · Accepted behavior")
+        def ordered():
+            root=doc()
+            return ui.find(root,"Ordered relationship paths",{"list"}) if root else None
+        def controls():
+            region=ordered()
+            if region is None:return None
+            labels=[]
+            for node in ui.nodes(region):
+                if node.getRoleName() not in {"push button","toggle button"}:continue
+                node.clearCache()
+                if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                    labels.append(ui.label(node))
+            return tuple(labels)
+        def exact_controls(expected,phase):
+            def exact():
+                current=controls()
+                return current if current==expected else None
+            try:return ui.wait(process,exact,"Literal billing exact ordered controls missing: "+phase)
+            except Failed:
+                current=controls();counts={"push button":0,"toggle button":0};region=ordered()
+                for node in ui.nodes(region) if region else ():
+                    role=node.getRoleName()
+                    if role in counts:
+                        node.clearCache()
+                        if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):counts[role]+=1
+                print("Literal billing controls diagnostic: phase="+phase+"; roles="+str(counts)+
+                      "; expected="+str(len(expected))+"; observed="+str(len(current) if current is not None else None)+
+                      "; exact-prefix="+str(current is not None and current==expected[:len(current)]),flush=True)
+                raise
+        def citation(position,line,expected):
+            exact_controls(expected,"before citation")
+            def target():
+                region=ordered()
+                hits=[]
+                for node in ui.nodes(region) if region else ():
+                    if node.getRoleName() not in {"push button","toggle button"}:continue
+                    node.clearCache()
+                    if ui.label(node)=="Read exact evidence" and all(ui.has(node,state) for state in
+                            (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):hits.append(node)
+                return hits[position] if len(hits)==len(expected)//3 else None
+            opener=ui.tab_to(process,window,keyboard,target,"exact directed path citation",required=True)
+            def focused():
+                current=target()
+                if current is not None:
+                    current.clearCache()
+                    if current==opener and ui.has(current,api.STATE_FOCUSED) and ui.has(current,api.STATE_SHOWING):return current
+                return None
+            ui.wait(process,focused,"Exact billing citation did not receive showing focus.")
+            keyboard.key("Return")
+            show("Reviewed rule and billing dependencies.md")
+            def quote():
+                root=doc()
+                regions=[node for node in ui.nodes(root) if ui.label(node)=="Exact original dependency citation" and ui.has(node,api.STATE_VISIBLE)] if root else []
+                if len(regions)!=1:return None
+                node=regions[0]
+                leaves=(words(item) for item in ui.nodes(node) if item!=node and item.getChildCount()==0 and ui.has(item,api.STATE_VISIBLE))
+                return node if line in (words(node)," ".join(" ".join(leaves).split())) else None
+            ui.wait(process,quote,"Exact original billing dependency source wording missing.")
+            ui.activate(process,window,keyboard,"Back to relationship paths")
+            def returned():
+                current=target()
+                if current is not None:
+                    current.clearCache()
+                    if ui.has(current,api.STATE_FOCUSED) and ui.has(current,api.STATE_SHOWING):return current
+                return None
+            ui.wait(process,returned,"Exact billing citation opener did not regain keyboard focus.")
+            exact_controls(expected,"after citation return")
+        with launched(binary,cwd,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product");ui.activate(process,window,keyboard,"Open product relationships")
+            choose(0);show("4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.")
+            show("Inferred paths are disabled. This view does not infer downstream impact.")
+            baseline=exact_controls(rule_expected[:12],"initial exact cycle and seat branch")
+            citation(0,lines[0],baseline);citation(1,lines[1],baseline)
+            ui.activate(process,window,keyboard,"Show graph with paths");show("Graph: 4 records · 4 directed connections.")
+            exact_controls(baseline,"graph/list parity")
+            for count,omitted in ((8,5),(12,1)):
+                ui.activate(process,window,keyboard,"Load more paths")
+                show(f"{count} loaded paths · {count} loaded records · Incomplete view · {omitted} omitted from this page.")
+                show(f"Graph: {count} records · {count} directed connections.")
+                focus("Load more paths")
+                current=exact_controls(rule_expected[:count*3],f"exact expansion to {count}")
+                if current[:12]!=baseline:raise Failed("Rule expansion duplicated or lost ordered paths.")
+            expanded=exact_controls(rule_expected[:36],"final twelve exact paths")
+            ui.activate(process,window,keyboard,"Hide graph");focus("Show graph with paths")
+            exact_controls(expanded,"list parity after graph hide")
+            ui.activate(process,window,keyboard,"Back to previous view");focus("Explore relationships")
+            choose(2);show("3 loaded paths · 3 loaded records · 0 omitted from this page.")
+            seat=exact_controls(seat_expected,"selected seat and both billing links")
+            citation(1,lines[13],seat);citation(2,lines[14],seat)
+            ui.activate(process,window,keyboard,"Back to previous view");focus("Explore relationships")
+            choose(13);show("0 loaded paths · 1 loaded record · 0 omitted from this page.")
+            show("No paths are recorded in this scope.")
+            if ordered() is not None:raise Failed("Unrelated cancellation retained prior exact path list.")
+            ui.activate(process,window,keyboard,"Back to previous view");choose(0)
+            show("4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.")
+            exact_controls(baseline,"return to exact rule")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Rule trace quit failed.")
+        if snapshot(workspace)!=protected:raise Failed("Rule trace modified approved policy or source journals.")
+        with owner(workspace,runtime) as send:
+            cold=graph(0)
+            if send("read_relationship_page",cold)["paths"]!=pages[0]["paths"]:raise Failed("Cold rule path identity changed.")
+            for i,receipt in enumerate(receipt_ids):
+                scope=cold if i<13 else graph(2)
+                pin=send("read_relationship_citation",{"scope":scope["scope"],"root":scope["root"],"receipt":receipt})
+                proof=pin.get("proof",{})
+                if (proof.get("reference"),proof.get("start_line"),proof.get("end_line"))!=(ref,i+1,i+1):raise Failed("Cold billing exact source locator changed.")
+                raw=send("read_evidence",{"reference":ref,"start_line":i+1,"end_line":i+1})
+                if raw.get("passage",{}).get("bytes")!=b64encode((lines[i]+"\r\n").encode()).decode():raise Failed("Cold original billing quote bytes changed.")
+            old=send("read_relationship_page",cold)
+            corrected=send("add_evidence",{"caption":"Reviewed correction of billing dependencies.md","bytes":b64encode(b"Reconsider the declared dependencies.").decode(),"replaces":ref})
+            if corrected.get("state")!="added" or send("read_relationship_page",{**cold,"cursor":old["next"]})!={"state":"unavailable"}:raise Failed("Corrected billing source permitted prior continuation.")
+            withheld=send("read_relationship_page",graph(0))
+            if withheld.get("paths")!=[] or withheld.get("omitted")!=13 or not withheld.get("incomplete"):raise Failed("Corrected billing relation remained current.")
+        corrected=snapshot(workspace)
+        if any(corrected[key]!=value for key,value in protected.items() if key!="evidence-v1.sqlite3"):raise Failed("Billing correction altered approved policy or edge history.")
+        with launched(binary,cwd,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product");ui.activate(process,window,keyboard,"Open product relationships")
+            choose(0);show("0 loaded paths · 1 loaded record · Incomplete view · 13 omitted from this page.")
+            show("No paths are visible in this incomplete result.")
+            if ordered() is not None:raise Failed("Stale billing paths remain visible.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Corrected rule trace quit failed.")
+        if snapshot(workspace)!=corrected:raise Failed("Cold corrected rule trace altered exact journals.")
+    if snapshot(parent_workspace)!=parent_before:raise Failed("Literal billing witness modified its ordinary parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_RULE_BILLING_RELATIONSHIPS_PASS",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -7500,6 +7927,7 @@ def main():
             if args.build_results:
                 qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             qualify_measurement_watch(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            qualify_rule_billing_relationships(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

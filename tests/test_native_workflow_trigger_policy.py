@@ -5,7 +5,7 @@ from unittest import TestCase
 
 ROOT=Path(__file__).resolve().parents[1]
 FILE=ROOT/".github/workflows/desktop-linux.yml"
-NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, .github/workflows/desktop-linux.yml"
+NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml"
 
 
 class NativeWorkflowTriggerPolicy(TestCase):
@@ -51,6 +51,7 @@ class NativeWorkflowTriggerPolicy(TestCase):
                 self.assertIn("github.head_ref == 'feat/ordinary-linked-local-watch'",expr)
                 self.assertIn("github.head_ref == 'feat/ordinary-measurement-watch'",expr)
                 self.assertIn("github.head_ref == 'test/correction-routing-full72'",expr)
+                self.assertIn("github.head_ref == 'test/product-impact-full75'",expr)
                 self.assertIn("github.base_ref == 'develop'",expr)
                 self.assertIn("github.event.pull_request.head.repo.full_name == github.repository",expr)
         for name in ("PB_ORDINARY_GUI_SMOKE","PB_ORDINARY_BASELINE_GUI_SMOKE"):
@@ -66,7 +67,7 @@ class NativeWorkflowTriggerPolicy(TestCase):
         self.assertEqual(workflow_branches,shell_branches)
         self.assertEqual(workflow_branches,{"chore/qualify-parallel-native","feat/pcr001-rename-audience",
                                            "feat/ordinary-full-page-reader","feat/ordinary-retained-pagination",
-                                           "feat/ordinary-product-understanding","test/relationship-on-actual87","test/purpose-goal-history-after69","test/product-diff-repaired63","feat/ordinary-linked-local-watch","feat/ordinary-measurement-watch","test/correction-routing-full72"})
+                                           "feat/ordinary-product-understanding","test/relationship-on-actual87","test/purpose-goal-history-after69","test/product-diff-repaired63","feat/ordinary-linked-local-watch","feat/ordinary-measurement-watch","test/correction-routing-full72","test/product-impact-full75"})
         self.assertIn('"${GITHUB_BASE_REF:-}" == develop',gate)
         self.assertIn('"$(nproc)" -lt 4',gate)
         required=("PB_ORDINARY_GUI_SMOKE","PB_ORDINARY_BASELINE_GUI_SMOKE","PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE",
@@ -82,7 +83,7 @@ class NativeWorkflowTriggerPolicy(TestCase):
                   "GITHUB_HEAD_REF":"feat/ordinary-retained-pagination","MOCK_CPU":"4"}
             script='approval_status=0; parallel_gui=0; nproc(){ printf "%s\\n" "$MOCK_CPU"; };\n'+gate+'\nprintf "RESULT:%s:%s\\n" "$parallel_gui" "$approval_status"'
             for edits,expected in (({},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-product-understanding"},"1:0"),
-                 ({"GITHUB_HEAD_REF":"test/relationship-on-actual87"},"1:0"),({"GITHUB_HEAD_REF":"test/purpose-goal-history-after69"},"1:0"),({"GITHUB_HEAD_REF":"test/product-diff-repaired63"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-linked-local-watch"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-measurement-watch"},"1:0"),({"GITHUB_HEAD_REF":"test/correction-routing-full72"},"1:0"),({"GITHUB_HEAD_REF":"feat/unregistered"},"0:0"),
+                 ({"GITHUB_HEAD_REF":"test/relationship-on-actual87"},"1:0"),({"GITHUB_HEAD_REF":"test/purpose-goal-history-after69"},"1:0"),({"GITHUB_HEAD_REF":"test/product-diff-repaired63"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-linked-local-watch"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-measurement-watch"},"1:0"),({"GITHUB_HEAD_REF":"test/correction-routing-full72"},"1:0"),({"GITHUB_HEAD_REF":"test/product-impact-full75"},"1:0"),({"GITHUB_HEAD_REF":"feat/unregistered"},"0:0"),
                  ({"GITHUB_BASE_REF":"main"},"0:0"),({"PB_PARALLEL_GUI_REQUESTED":"0"},"0:0"),
                  ({"PB_ORDINARY_DISCOVERY_PICKER_SMOKE":"0"},"0:1"),({"MOCK_CPU":"3"},"0:0"),
                  ({"GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/heads/develop"},"1:0"),

@@ -307,6 +307,12 @@ def run(stream=None, report=None):
                         return paired_entrances_fixture(workspace_root, identity.incarnation) if is_fixture and payload is None else {"state":"unavailable"}
                     if name == "agent_reply_fixture":
                         return agent_reply_fixture(workspace_root) if is_fixture and payload is None else {"state":"unavailable"}
+                    if name == "read_product_impact":
+                        if __package__:
+                            from .local_product_impact import action as product_impact
+                        else:
+                            from local_product_impact import action as product_impact
+                        return product_impact(approvals,payload)
                     if name == "read_correction_route":
                         if __package__:
                             from .local_correction_route import action as correction_route
