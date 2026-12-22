@@ -1544,6 +1544,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The cold Product overview showed stale approved wording after correction.")
         attention=send("read_attention",None)
         if (attention!=send("read_attention",None) or attention.get("current_decision")!="review_needed"
+                or attention.get("current_reason")!="linked_source_correction"
                 or attention.get("view",{}).get("quiet") is not False
                 or attention.get("view",{}).get("coverage")!="not_checked"):
             raise Failed("The cold owner did not preserve one scoped attention prompt with unknown scan coverage.")
@@ -1597,6 +1598,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.wait(process,lambda:text_node("An approved decision needs review",{"heading"}),
                 "Home did not flag the current decision requiring review.")
+        ui.wait(process,lambda:ui.has_status(window,"A cited source has a linked correction. Review whether it changes this decision."),"Home omitted the verified correction reason.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"Exact correction deferral was unavailable.")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Owner-confirmed correction deferral was not read back.")
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Deferring one exact correction lost the generic review or did not survive navigation.")
+        print("PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS",flush=True)
         ui.activate(process,window,keyboard,"Review in Product")
         ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
                 "The Home review action did not return to the scoped Product decision.")

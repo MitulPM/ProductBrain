@@ -132,3 +132,45 @@ class InstalledOwnerApproval(TestCase):
                 self.assertEqual(diff["outcomes"][0]["status"],"outcome_changed")
                 self.assertEqual(diff["accepted"]["receipt"],recorded["receipt"])
                 self.assertEqual(reopened("read_local_product_diff",{**query,"case_id":"0"*32}), {"state":"unavailable"})
+
+    def test_ordinary_correction_deferral_requires_authenticated_owner(self):
+        from base64 import b64encode
+        with tempfile.TemporaryDirectory(prefix="pbd-") as temp:
+            workspace,runtime=Path(temp)/"workspace",Path(temp)/"run"
+            workspace.mkdir(mode=0o700);runtime.mkdir(mode=0o700)
+            with owner(workspace,runtime) as send:
+                original=send("read_draft",None)["record"]
+                case={"id":original["body"]["active_case"],"name":"Next invitation",
+                      "condition":"Next guest invite.","outcome":"Guest comments without a paid seat."}
+                draft=send("save_draft",{"revision":0,"body":{**original["body"],"cases":[case]}})
+                source=send("add_evidence",{"caption":"Invitations.md","bytes":b64encode(b"No new paid seat.\n").decode("ascii"),"replaces":None})
+                data={"product":original["product"],"case_id":case["id"],"draft":draft["draft"],
+                      "draft_revision":draft["revision"],"draft_receipt":draft["receipt"],
+                      "locators":[{"reference":source["reference"],"start_line":1,"end_line":1}],
+                      "metadata":{"conditions":[{"condition":case["condition"]}],"outcome":case["outcome"],
+                      "protections":{"state":"recorded","items":["Existing paid editors keep access."]},
+                      "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                      "effective_from":datetime.now(timezone.utc).isoformat().replace("+00:00","Z"),"effective_end":{"state":"open"}}}
+                prepare=send("prepare_baseline",data)
+                approved=send("approve_baseline",{**data,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":prepare["review_digest"]})
+                self.assertEqual(approved["state"],"recorded")
+                send("add_evidence",{"caption":"Invitations.md","bytes":b64encode(b"Correction.\n").decode("ascii"),"replaces":source["reference"]})
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("read_current_correction_deferral",None,authenticated=False)
+                view=send("read_current_correction_deferral",None)
+                self.assertEqual(view["correction"],"linked_source_correction")
+                path=workspace/"correction-attention-v1.sqlite3"
+                self.assertFalse(path.exists())
+                command={"choice":"defer","event":view["event"],"pin":view["pin"],"attempt":uuid4().hex,"until":None}
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("defer_current_correction",command,authenticated=False)
+                self.assertFalse(path.exists())
+                proof={p:p.read_bytes() for p in workspace.glob("*.sqlite3")}
+                record=send("defer_current_correction",command)
+                self.assertEqual(record["state"],"recorded")
+                self.assertEqual(send("defer_current_correction",command),record)
+                self.assertEqual({p:p.read_bytes() for p in proof},proof)
+            with owner(workspace,runtime) as reopened:
+                self.assertTrue(reopened("read_current_correction_deferral",None)["deferred"])
+                self.assertEqual(reopened("read_attention",None)["current_decision"],"review_needed")
+                self.assertEqual({p:p.read_bytes() for p in proof},proof)
