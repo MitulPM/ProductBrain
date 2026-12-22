@@ -97,7 +97,11 @@ export function LocalSourceAccess(){
       <p role="status">A changed source revision was kept as evidence. No product knowledge was approved.</p>
       {status.staged_change.cases.length?<>
         <p>Exact linked decisions that need review:</p>
-        <ul>{status.staged_change.cases.map((item,index)=><li key={index}><strong>{item.name}</strong><p>{item.condition}</p></li>)}</ul>
+        <ul>{status.staged_change.cases.map((item,index)=><li key={index}>
+          <div role="group" aria-label={item.name+' · '+item.condition}>
+            <h5>{item.name}</h5><p>{item.condition}</p>
+          </div>
+        </li>)}</ul>
         {status.staged_change.cases.some(item=>item.active)&&<p>Home shows the selected decision's review.</p>}
       </>:<p>No linked decision was verified for this revision.</p>}
     </section>}

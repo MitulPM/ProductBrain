@@ -209,7 +209,11 @@ const legacyInspection=process.argv.includes('--legacy-archive-inspection');
 const localConnectorExpiry=process.argv.includes('--local-source-expiry');
 const localConnector=linkedLocalWatcher||localConnectorExpiry||process.argv.includes('--local-source-connector');
 const selectedRoot=join(temp,'selected-notes');
-const localSource=join(selectedRoot,'policy.md');
+const localSource=join(selectedRoot,linkedLocalWatcher?'B/Plan.md':'policy.md');
+const linkedSibling=join(selectedRoot,'A/Plan.md');
+const linkedOriginal='# Second plan\r\nDisposable second product notes.\r\n';
+const linkedSiblingOriginal='# First plan\nDisposable first product notes.\n';
+const linkedCorrected='Final selected change requires review.\r\n';
 let connectorWorker, connectorPending=[];
 const connectorOps=new Set(['read_local_connector','authorize_local_connector','queue_local_connector','run_local_connector','revoke_local_connector']);
 function connectorCall(operation,value){
@@ -248,15 +252,26 @@ try{
   await mkdir(workspace,{mode:0o700});
   if(localConnector){
     await mkdir(selectedRoot,{mode:0o700});
-    await writeFile(localSource,'Guest can comment.\r\nNo extra seat.\r\n',{mode:0o600});
+    if(linkedLocalWatcher){
+      await mkdir(join(selectedRoot,'A'),{mode:0o700});
+      await mkdir(join(selectedRoot,'B'),{mode:0o700});
+      await writeFile(linkedSibling,linkedSiblingOriginal,{mode:0o600});
+      await writeFile(localSource,linkedOriginal,{mode:0o600});
+    }else await writeFile(localSource,'Guest can comment.\r\nNo extra seat.\r\n',{mode:0o600});
     connectorWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
-import json,sys
+import json,sys,os
 from engine.python.discovery_api import Discovery
 from engine.python.approval_owner import ApprovalOwner
-owner=Discovery(sys.argv[1],approval_owner=ApprovalOwner(sys.argv[1],workspace_identity='1:1',session='a'*32))
-for line in sys.stdin:
-    request=json.loads(line)
-    print(json.dumps(owner(request['operation'],request['value'])))
+# Mirror installed owner descriptor rather than a pre-resolved path.
+fd=os.open(sys.argv[1],os.O_RDONLY|os.O_DIRECTORY)
+try:
+    root=f'/proc/self/fd/{fd}'
+    owner=Discovery(root,approval_owner=ApprovalOwner(root,workspace_identity='1:1',session='a'*32))
+    for line in sys.stdin:
+        request=json.loads(line)
+        print(json.dumps(owner(request['operation'],request['value'])))
+finally:
+    os.close(fd)
 `,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
     connectorWorker.on('exit',()=>{for(const request of connectorPending.splice(0))request.reject(Error('Disposable connector owner exited'));});
     createInterface({input:connectorWorker.stdout}).on('line',line=>connectorPending.shift()?.resolve(JSON.parse(line)));
@@ -570,7 +585,33 @@ for line in sys.stdin:
     const ordered=page.getByRole('list',{name:'Ordered relationship paths',exact:true});
     await visible(ordered);
     await visible(page.getByText('4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.',{exact:true}));
+    // Exact owner pages are independent of the rendered accessibility tree.
+    // Both endpoint controls are real pressed-state buttons; the citation is
+    // a plain button. Compare every ordered row across the full expansions.
+    const graphView=engine('prepare_relationship_view',{product:current.product,...endpoints[0]});
+    const graphQuery={scope:graphView.scope,root:graphView.root,cursor:null,limit:4};
+    const ownerPages=[engine('read_relationship_page',graphQuery)];
+    for(let i=0;i<3;i++)ownerPages.push(engine('read_relationship_page',{...graphQuery,cursor:ownerPages.at(-1).next}));
+    const names=new Map(ownerPages.flatMap(p=>p.nodes.map(n=>[n.id,n.label])));
+    const exactEdges=ownerPages.flatMap(p=>p.paths.map(path=>path.hops[0]));
+    assert.equal(exactEdges.length,13);
+    const exactRows=async count=>{
+      const rendered=ordered.locator(':scope > li');
+      assert.equal(await rendered.count(),count);
+      for(let i=0;i<count;i++){
+        const row=rendered.nth(i),edge=exactEdges[i],controls=row.getByRole('button');
+        assert.deepEqual(await controls.allTextContents(),[names.get(edge.from),names.get(edge.to),'Read exact evidence']);
+        assert.ok(['true','false'].includes(await controls.nth(0).getAttribute('aria-pressed')));
+        assert.ok(['true','false'].includes(await controls.nth(1).getAttribute('aria-pressed')));
+        assert.equal(await controls.nth(2).getAttribute('aria-pressed'),null);
+        assert.ok((await row.innerText()).includes(edge.wording));
+        for(const control of await controls.all()){assert.equal(await control.isVisible(),true);assert.equal(await control.isEnabled(),true);}
+      }
+    };
+    await exactRows(4);
+    console.log('Actual relationship list accessibility: 4 complete rows, 8 pressed-state endpoint buttons and 4 ordinary citation buttons; exact owner order and wording.');
     const listBefore=await ordered.innerText();
+
     await button('Show graph with paths').press('Enter');
     await visible(page.getByText('Graph: 4 records · 4 directed connections.',{exact:true}));
     assert.equal(await ordered.innerText(),listBefore);
@@ -581,6 +622,7 @@ for line in sys.stdin:
       await visible(page.getByText('Graph: '+nodes+' records · '+paths+' directed connections.',{exact:true}));
       assert.equal(await more.evaluate(el=>el===document.activeElement),true);
       assert.equal(await ordered.locator(':scope > li').count(),paths);
+      await exactRows(paths);
       const graph=page.locator('.pb-relationship-graph');
       assert.equal(await graph.getAttribute('data-loaded-nodes'),String(nodes));
       assert.equal(await graph.getAttribute('data-loaded-edges'),String(paths));
@@ -588,6 +630,7 @@ for line in sys.stdin:
     const expandedList=await ordered.innerText();assert.match(expandedList,/Dependency 01 depends on Commenting hub/);
     await button('Hide graph').press('Enter');
     assert.equal(await ordered.innerText(),expandedList);
+    await exactRows(12);
     await page.waitForFunction(()=>document.activeElement?.textContent==='Show graph with paths');
     await ordered.getByRole('button',{name:'Read exact evidence',exact:true}).first().press('Enter');
     await visible(quote);assert.equal(await quote.textContent(),links[0]+String.fromCharCode(13,10));
@@ -602,6 +645,7 @@ for line in sys.stdin:
     await page.getByLabel('Accepted case to explore',{exact:true}).selectOption(hub.id);await button('Explore relationships').press('Enter');
     await visible(ordered);
     assert.equal(await ordered.innerText(),listBefore);
+    await exactRows(4);
     const correction=engine('add_evidence',{caption:'Reviewed relationships correction.md',bytes:Buffer.from('Reconsider relationships.').toString('base64'),replaces:relationshipSource});
     assert.equal(correction.state,'added');
     await button('Load more paths').press('Enter');
@@ -3685,18 +3729,31 @@ for line in sys.stdin:
     await button('Preview a source folder').press('Enter');
     await visible(button('Stage reviewed files'));
     await button('Stage reviewed files').press('Enter');
-    await visible(button('Review staged wording: policy.md'));
-    await button('Review staged wording: policy.md').press('Enter');
-    await visible(page.getByLabel('Original staged wording'));
-    assert.equal(await page.getByLabel('Original staged wording').textContent(),'Guest can comment.\r\nNo extra seat.\r\n');
-    await button('Keep as evidence').press('Enter');
-    await visible(page.getByText('Source is in Evidence. Its claims are not approved.',{exact:true}));
+    async function keepLocal(path,raw){
+      await visible(button('Review staged wording: '+path));
+      await button('Review staged wording: '+path).press('Enter');
+      await visible(page.getByLabel('Original staged wording'));
+      assert.equal(await page.getByLabel('Original staged wording').textContent(),raw);
+      await button('Keep as evidence').press('Enter');
+      await visible(page.getByText('Source is in Evidence. Its claims are not approved.',{exact:true}));
+    }
+    if(linkedLocalWatcher){
+      await keepLocal('A/Plan.md',linkedSiblingOriginal);
+      await button('Close staged wording').press('Enter');
+      await keepLocal('B/Plan.md',linkedOriginal);
+    }else await keepLocal('policy.md','Guest can comment.\r\nNo extra seat.\r\n');
     if(linkedLocalWatcher){
       // Real ordinary owner records in this disposable workspace; no mock
       // approvals, fake watcher flags or browser transport overrides.
       const old=engine('read_draft',null).record;
-      const reference=engine('list_retained_sources',{product:old.product}).rows.find(row=>row.caption==='policy.md').reference;
-      const otherRef=engine('add_evidence',{caption:'policy.md',bytes:Buffer.from('Separate paid editor evidence.').toString('base64'),replaces:null}).reference;
+      const retained=engine('list_retained_sources',{product:old.product}).rows;
+      assert.equal(retained.length,2);assert.ok(retained.every(row=>row.caption==='Plan.md'));
+      function exactRef(raw){
+        const rows=retained.filter(row=>Buffer.from(engine('read_evidence',{reference:row.reference,start_line:null,end_line:null}).passage.bytes,'base64').toString()===raw);
+        assert.equal(rows.length,1);return rows[0].reference;
+      }
+      const reference=exactRef(linkedOriginal),otherRef=exactRef(linkedSiblingOriginal);
+      assert.notEqual(reference,otherRef);
       const linked=old.body.cases[0].id,unrelated='c'.repeat(32);
       const linkedCase={id:linked,name:'Guest comment decision',condition:'Next guest invite',outcome:'Guest comments without a paid seat.'};
       const siblingCase={id:unrelated,name:'Paid editor decision',condition:'Existing paid editor',outcome:'Existing editors retain access.'};
@@ -3721,24 +3778,29 @@ for line in sys.stdin:
       await button('Watch this local source for edits').press('Enter');
       await visible(page.getByText('Notifications active for this selected file. After initial verification, content is read only when you run a refresh.',{exact:true}));
       const grant=await probe();assert.equal(grant.mode,'notifications');assert.equal(grant.fetch_attempts,0);
-      await writeFile(join(selectedRoot,'unselected.md'),'Unrelated file.');assert.equal((await probe()).state,'active');
-      await writeFile(localSource,'Guest can comment.\r\nIntermediate change.\r\n');
-      await writeFile(localSource,'Guest can comment.\r\nSeat policy requires review.\r\n');
+      await writeFile(linkedSibling,'Unrelated disposable edit.\n');assert.equal((await probe()).state,'active');
+      await writeFile(localSource,'Intermediate selected change.\r\n');
+      await writeFile(localSource,linkedCorrected);
       const run=button('Run queued refresh');await visible(run);
       await page.waitForFunction(el=>!el.disabled,await run.elementHandle());
       assert.equal((await probe()).fetch_attempts,0);
       assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),beforeEvidence);
       await run.press('Enter');
       await visible(page.getByText('A changed source revision was kept as evidence. No product knowledge was approved.',{exact:true}));
-      const review=page.getByRole('region',{name:'Staged local source change',exact:true});
-      await visible(review.getByText(linkedCase.name,{exact:true}));
-      assert.equal(await review.getByText(siblingCase.name,{exact:true}).count(),0);
       const status=await probe();assert.equal(status.fetch_attempts,1);
       assert.deepEqual(status.staged_change.cases,[{name:linkedCase.name,condition:linkedCase.condition,active:true}]);
+      const review=page.getByRole('region',{name:'Staged local source change',exact:true});
+      const scopedRow=review.getByRole('group',{name:linkedCase.name+' · '+linkedCase.condition,exact:true});
+      await visible(scopedRow);
+      assert.equal(await review.getByRole('listitem').count(),1);
+      await visible(scopedRow.getByRole('heading',{name:linkedCase.name,exact:true}));
+      await visible(scopedRow.getByText(linkedCase.condition,{exact:true}));
+      assert.equal(await review.getByText(siblingCase.name,{exact:true}).count(),0);
+      assert.equal(await review.getByText(siblingCase.condition,{exact:true}).count(),0);
       const revision=status.staged_change.reference;
       const read=engine('read_evidence',{reference:revision,start_line:null,end_line:null,include_prior:true});
       assert.equal(read.passage.prior,reference);
-      assert.equal(Buffer.from(read.passage.bytes,'base64').toString(),'Guest can comment.\r\nSeat policy requires review.\r\n');
+      assert.equal(Buffer.from(read.passage.bytes,'base64').toString(),linkedCorrected);
       const at=new Date().toISOString(),baseline=case_id=>engine('read_baseline',{product:saved.product,case_id,recorded_at:at,effective_at:at});
       assert.deepEqual(baseline(linked),{state:'needs_review'});assert.equal(baseline(unrelated).receipt,other.receipt);
       assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),beforeApproval);
@@ -3762,7 +3824,7 @@ for line in sys.stdin:
       await page.reload();await page.locator('[data-pb-onboarding="open"]').click();
       await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
       await visible(page.getByText('A cited source has a linked correction. Review whether it changes this decision.',{exact:true}));
-      assert.equal(Buffer.from(engine('read_evidence',{reference,start_line:null,end_line:null}).passage.bytes,'base64').toString(),'Guest can comment.\r\nNo extra seat.\r\n');
+      assert.equal(Buffer.from(engine('read_evidence',{reference,start_line:null,end_line:null}).passage.bytes,'base64').toString(),linkedOriginal);
       const revisionCount=()=>{const result=spawnSync(process.env.PYTHON??'python',['-c',
         'import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute("SELECT count(*) FROM evidence_revisions").fetchone()[0])',
         join(workspace,'evidence-v1.sqlite3')],{encoding:'utf8',timeout:5000});assert.equal(result.status,0);return Number(result.stdout);};
@@ -3771,10 +3833,11 @@ for line in sys.stdin:
       // revoke/reload. It reuses the verified source/digest/revision, adding
       // only the owner-reviewed origin mapping, not another revision.
       await writeFile(localSource,Buffer.from(read.passage.bytes,'base64'));
+      await writeFile(linkedSibling,linkedSiblingOriginal);
       await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
       const chooseAgain=button('Preview a source folder');
       await chooseAgain.press('Enter');await button('Stage reviewed files').press('Enter');
-      await button('Review staged wording: policy.md').press('Enter');
+      await button('Review staged wording: B/Plan.md').press('Enter');
       await visible(page.getByLabel('Original staged wording'));
       assert.equal(await page.getByLabel('Original staged wording').textContent(),Buffer.from(read.passage.bytes,'base64').toString());
       await button('Keep as evidence').press('Enter');

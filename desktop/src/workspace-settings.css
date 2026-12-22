@@ -12,3 +12,6 @@
 .pb-legacy-archive__result { margin-block-start: var(--space-3,.75rem); overflow-wrap: anywhere; }
 .pb-legacy-archive__actions { display: flex; gap: var(--space-2,.5rem); flex-wrap: wrap; }
 .pb-legacy-archive pre { white-space: pre-wrap; overflow-wrap: anywhere; max-block-size: 28rem; overflow: auto; padding: var(--space-3,.75rem); border: 1px solid var(--rule); border-radius: .5rem; line-height: 1.5; }
+
+.pb-local-source-access [role="group"] h5 { margin: 0; font: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.pb-local-source-access [role="group"] p { margin-block: var(--space-1,.25rem) var(--space-2,.5rem); overflow-wrap: anywhere; }

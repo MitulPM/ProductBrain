@@ -3757,6 +3757,16 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("Exact owner graph did not preserve bounded distinct cycle paths.")
         if send("read_relationship_page",{**page_query,"cursor":"4."+"a"*64})!={"state":"unavailable"}:
             raise Failed("Foreign continuation was not denied.")
+    # Exact ordered labels come from the current authenticated owner pages,
+    # not the accessibility tree being qualified. Each edge has two endpoint
+    # controls (aria-pressed) and one exact citation action.
+    relation_nodes={node["id"]:node["label"] for page in pages for node in page["nodes"]}
+    expected_labels=tuple(label for edge in edges for label in
+                          (relation_nodes[edge["from"]],relation_nodes[edge["to"]],"Read exact evidence"))
+    expected_cycle=(relation_peers[0]["name"],relation_hub["name"],"Read exact evidence",
+                    relation_hub["name"],relation_peers[0]["name"],"Read exact evidence")
+    if expected_labels[:6]!=expected_cycle:
+        raise Failed("Authenticated ordered relationship data omitted the explicit reverse cycle.")
     relation_bytes=relation_path.read_bytes()
     def graph_status(text):
         def exists():
@@ -3774,19 +3784,56 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     def paths_labels():
         region=ordered_relationship_list()
         if region is None:return None
-        return tuple(ui.label(node) for node in ui.nodes(region) if node.getRoleName()=="push button" and ui.has(node,api.STATE_VISIBLE))
+        labels=[]
+        for node in ui.nodes(region):
+            # WebKit may expose an aria-pressed endpoint as a toggle button.
+            # Visibility, keyboard eligibility and exact owner-bound labels
+            # are required regardless of which native button role is used.
+            if node.getRoleName() not in {"push button","toggle button"}:continue
+            node.clearCache()
+            if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                labels.append(ui.label(node))
+        return tuple(labels)
+    def wait_paths(expected,phase):
+        def exact():
+            observed=paths_labels()
+            # ui.wait regards *any* non-None value as found. A partial/empty
+            # rendered list is never a completed semantic graph.
+            return observed if observed==expected else None
+        try:
+            return ui.wait(process,exact,"Exact ordered relationship paths unavailable: "+phase)
+        except Failed:
+            region=ordered_relationship_list()
+            counts={"push button":0,"toggle button":0}
+            if region is not None:
+                for node in ui.nodes(region):
+                    role=node.getRoleName()
+                    if role in counts:
+                        node.clearCache()
+                        if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                            counts[role]+=1
+            actual=paths_labels()
+            print("Relationship path diagnostic: phase="+phase+"; visible keyboard-eligible controls="+str(counts)+
+                  "; expected="+str(len(expected))+"; observed="+str(len(actual) if actual is not None else None)+
+                  "; exact-prefix="+str(actual is not None and actual==expected[:len(actual)])+
+                  "; reverse-cycle="+str(actual is not None and actual[:6]==expected_cycle),flush=True)
+            raise
     def first_path_citation():
         region=ordered_relationship_list()
         if region is None:return None
         # Exact first row, not any of the identically named citation buttons.
-        return next((node for node in ui.nodes(region) if node.getRoleName()=="push button"
-                     and ui.label(node)=="Read exact evidence" and ui.has(node,api.STATE_VISIBLE)
-                     and ui.has(node,api.STATE_SENSITIVE)),None)
+        for node in ui.nodes(region):
+            if node.getRoleName() not in {"push button","toggle button"}:continue
+            node.clearCache()
+            if ui.label(node)=="Read exact evidence" and all(ui.has(node,state) for state in
+                    (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                return node
+        return None
     def first_path_citation_focused():
         node=first_path_citation()
         if node is not None:
             node.clearCache()
-            if ui.has(node,api.STATE_FOCUSED):return node
+            if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
         return None
     def exact_relation_focus(label):
         def focused():
@@ -3806,9 +3853,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
         open_relation_graph()
-        initial_paths=ui.wait(process,paths_labels,"Exact ordered relationship path list inaccessible.")
-        if len(initial_paths)!=12 or initial_paths[:3]!=(relation_peers[0]["name"],relation_hub["name"],"Read exact evidence") or initial_paths[3:6]!=(relation_hub["name"],relation_peers[0]["name"],"Read exact evidence"):
-            raise Failed("Initial native relationship list omitted explicit reverse cycle.")
+        initial_paths=wait_paths(expected_labels[:12],"initial explicit reverse cycle")
         require_text("Inferred paths are disabled. This view does not infer downstream impact.")
         def one_step_first_path():
             region=ordered_relationship_list()
@@ -3844,27 +3889,27 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                   "Back to relationship paths",required=True)
         keyboard.key("Return")
         ui.wait(process,first_path_citation_focused,"Citation return did not restore the exact first path button.")
-        if paths_labels()!=initial_paths:raise Failed("Returning from a citation changed the initial ordered paths.")
+        wait_paths(initial_paths,"return from exact citation")
         ui.activate(process,window,keyboard,"Show graph with paths")
         graph_status("Graph: 4 records · 4 directed connections.")
-        if paths_labels()!=initial_paths:raise Failed("Graph altered ordered list semantics.")
+        wait_paths(initial_paths,"graph/list parity")
         for edges_count,node_count,omitted in ((8,8,5),(12,12,1)):
             ui.activate(process,window,keyboard,"Load more paths")
             graph_status(f"{edges_count} loaded paths · {node_count} loaded records · Incomplete view · {omitted} omitted from this page.")
             graph_status(f"Graph: {node_count} records · {edges_count} directed connections.")
             exact_relation_focus("Load more paths")
-            expanded=ui.wait(process,paths_labels,"Expanded native list inaccessible.")
-            if len(expanded)!=edges_count*3 or expanded[:len(initial_paths)]!=initial_paths:
+            expanded=wait_paths(expected_labels[:edges_count*3],f"exact expansion to {edges_count} paths")
+            if expanded[:len(initial_paths)]!=initial_paths:
                 raise Failed("Expanded graph lost or duplicated ordered path controls.")
-        expanded_paths=paths_labels()
+        expanded_paths=wait_paths(expected_labels[:36],"final 12-path scope")
         ui.activate(process,window,keyboard,"Hide graph")
         exact_relation_focus("Show graph with paths")
-        if paths_labels()!=expanded_paths:raise Failed("List parity changed when closing graph.")
+        wait_paths(expanded_paths,"list parity after hiding graph")
         ui.activate(process,window,keyboard,"Back to previous view")
         exact_relation_focus("Explore relationships")
         ui.activate(process,window,keyboard,"Explore relationships")
         graph_status("4 loaded paths · 4 loaded records · Incomplete view · 9 omitted from this page.")
-        if paths_labels()!=initial_paths:raise Failed("Returning to the same selected case changed ordered semantics.")
+        wait_paths(initial_paths,"return to exact selected case")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:raise Failed("Quit after ordinary relationship exploration failed.")
     with owner(workspace,runtime) as send:
@@ -6064,30 +6109,62 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
                     if observed[watched_b]==0 or observed[watched_a]:
                         raise Failed("Explicit refresh did not read only the selected leaf.")
                     new_ref=verify_correction(corrected)
+                    review_name="Staged local source change"
+                    group_name=linked["name"]+" · "+linked["condition"]
+                    def named_visible(root,name,roles):
+                        if root is None:return []
+                        return [item for item in ui.nodes(root) if ui.label(item)==name
+                                and item.getRoleName() in roles and ui.has(item,api.STATE_VISIBLE)]
+                    region_roles={"landmark","region","section","panel"}
+                    group_roles={"group","grouping","panel","section","landmark","region"}
                     def scoped_review():
                         doc=ui.document(window)
-                        if doc is None:return None
-                        regions=[item for item in ui.nodes(doc) if ui.label(item)=="Staged local source change"
-                                 and item.getRoleName() in {"landmark","region","section","panel"}
-                                 and ui.has(item,api.STATE_VISIBLE)]
+                        regions=named_visible(doc,review_name,region_roles)
                         if len(regions)!=1:return None
                         region=regions[0]
                         if not exact_review_text("Exact linked decisions that need review:",scope=region):return None
                         rows=[item for item in ui.nodes(region) if item.getRoleName()=="list item"
                               and ui.has(item,api.STATE_VISIBLE)]
                         if len(rows)!=1:return None
-                        words=[]
-                        for leaf in ui.nodes(rows[0]):
-                            if leaf==rows[0] or leaf.getChildCount()!=0 or not ui.has(leaf,api.STATE_VISIBLE):continue
-                            try:words.append(ui.value(leaf))
-                            except Unsupported:words.append(ui.label(leaf))
-                        if " ".join(" ".join(words).split())!=linked["name"]+" "+linked["condition"]:return None
+                        groups=named_visible(rows[0],group_name,group_roles)
+                        if len(groups)!=1:return None
+                        group=groups[0]
+                        # A semantic group alone is insufficient: its actual
+                        # visible heading and condition must both be present.
+                        if len(named_visible(group,linked["name"],{"heading"}))!=1:return None
+                        if not exact_review_text(linked["condition"],scope=group):return None
                         return region
-                    reviewed=ui.wait(process,scoped_review,"Exact linked case name and condition not shown in one scoped review.")
+                    try:
+                        reviewed=ui.wait(process,scoped_review,"Exact linked case name and condition not shown in one scoped review.")
+                    except Failed:
+                        doc=ui.document(window)
+                        def counts(root,name):
+                            result={}
+                            if root is not None:
+                                for item in ui.nodes(root):
+                                    if ui.label(item)==name and ui.has(item,api.STATE_VISIBLE):
+                                        role=item.getRoleName();result[role]=result.get(role,0)+1
+                            return result
+                        regions=named_visible(doc,review_name,region_roles)
+                        region=regions[0] if len(regions)==1 else None
+                        rows=[item for item in ui.nodes(region) if item.getRoleName()=="list item"
+                              and ui.has(item,api.STATE_VISIBLE)] if region is not None else []
+                        print("Linked watch review diagnostic:"
+                              f" region_name_roles={counts(doc,review_name)}"
+                              f" row_count={len(rows)}"
+                              f" group_name_roles={counts(region,group_name)}"
+                              f" case_name_roles={counts(region,linked['name'])}"
+                              f" condition_visible={bool(region is not None and exact_review_text(linked['condition'],scope=region))}"
+                              f" linked_review_visible={bool(region is not None and exact_review_text('Exact linked decisions that need review:',scope=region))}"
+                              f" no_link_visible={bool(region is not None and exact_review_text('No linked decision was verified for this revision.',scope=region))}"
+                              f" unrelated_name_roles={counts(region,sibling['name'])}",flush=True)
+                        raise
                     # Both same-caption sources and independently approved cases
-                    # remain distinct; a condition unique to the other case must
-                    # not appear in this Settings review.
-                    if exact_review_text(sibling["condition"],scope=reviewed) or bytes_of_stores()[:2]!=baseline_bytes[:2]:
+                    # remain distinct; neither unrelated heading nor condition
+                    # may appear in the scoped review.
+                    if (named_visible(reviewed,sibling["name"],{"heading"})
+                            or exact_review_text(sibling["condition"],scope=reviewed)
+                            or bytes_of_stores()[:2]!=baseline_bytes[:2]):
                         raise Failed("Scoped local refresh included unrelated case or changed owner records.")
                     keyboard.key("Escape")
                     ui.activate(process,window,keyboard,"Home")
