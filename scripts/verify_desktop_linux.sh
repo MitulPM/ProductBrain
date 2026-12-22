@@ -378,6 +378,16 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
     timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
       "$(command -v python)" -m unittest discover -s tests -p test_approval_owner_ipc.py || approval_status=$?
+    printf '::group::Installed offline recovery and competing writers
+'
+    recovery_status=0
+    timeout --kill-after=4s 95s sudo unshare --net -- sudo -u "$USER" env \
+      "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" "PB_RECOVERY_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
+      "$(command -v python)" -m unittest discover -s tests -p test_workspace_recovery.py | tee "$root/installed-recovery.log" || recovery_status=$?
+    if ! grep -qx PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS "$root/installed-recovery.log"; then recovery_status=1; fi
+    printf '::endgroup::
+'
+    if [[ "$recovery_status" != 0 ]]; then approval_status=1; fi
   else
     echo 'Exact installed approval engine not found.' >&2
     approval_status=1

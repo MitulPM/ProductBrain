@@ -1,0 +1,205 @@
+import multiprocessing as mp
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import closing
+from unittest.mock import patch
+from engine.python import workspace_recovery as r
+from datetime import datetime,timezone
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.draft_api import action
+from engine.python.evidence_store import EvidenceStore
+from engine.python.workspace_lock import own_workspace, WorkspaceBusy
+from engine.python.workspace_service import _workspace_id
+
+
+def contender(target,queue):
+    try:
+        with own_workspace(target):queue.put("owned")
+    except WorkspaceBusy:queue.put("busy")
+
+
+class Recovery(unittest.TestCase):
+    def test_cli_and_competing_destination_refuse_without_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary).resolve()
+            src=parent/"live";src.mkdir(mode=0o700)
+            with own_workspace(src):
+                action(src,"read_draft",None)
+                (src/r.ACTIVE[0]).chmod(0o600)
+            cli=Path(__file__).resolve().parents[1]/"scripts/recover_native_workspace.py"
+            backup=parent/"backup"
+            created=subprocess.run([sys.executable,str(cli),"backup",str(src),str(backup)],
+                check=True,text=True,capture_output=True)
+            fingerprint=created.stdout.strip().split()[-1]
+            # Also exercise exact source handshake dispatch used by packaging.
+            entry=Path(__file__).resolve().parents[1]/"engine/python/handshake.py"
+            malformed=subprocess.run([sys.executable,str(entry),"--workspace-recovery"],
+                input='{"choice":"create_backup","choice":"restore_backup"}\n',text=True,capture_output=True)
+            self.assertEqual((malformed.returncode,malformed.stdout.strip()),(1,'{"state":"refused"}'))
+            self.assertEqual(fingerprint,r._hash(backup/r.MANIFEST))
+            target=parent/"raced"
+            real_publish=r._publish
+            def competing_publish(stage,destination):
+                destination.mkdir(mode=0o700)
+                with own_workspace(destination):
+                    (destination/"keep").write_bytes(b"other workspace")
+                    with self.assertRaises(OSError):real_publish(stage,destination)
+                    raise OSError("No overwrite")
+            with patch.object(r,"_publish",competing_publish):
+                with self.assertRaises(OSError):r.restore_backup(backup,target,fingerprint)
+            self.assertEqual((target/"keep").read_bytes(),b"other workspace")
+            self.assertEqual(set(p.name for p in target.iterdir()),{".productbrain.writer","keep"})
+            clean=parent/"new"
+            result=subprocess.run([sys.executable,str(entry),"--workspace-recovery"],
+                input=json.dumps({"choice":"restore_backup","source":str(backup),"destination":str(clean),"manifest_sha256":fingerprint})+"\n",
+                check=True,text=True,capture_output=True)
+            self.assertEqual(json.loads(result.stdout),{"state":"recovered_without_authority","current_authority":"none"})
+            self.assertEqual(action(src,"read_draft",None),action(clean,"read_draft",None))
+            # Unknown credentials must not be included silently.
+            (src/"credentials.json").write_bytes(b"synthetic")
+            self.assertRaises(ValueError,r.create_backup,src,parent/"refused")
+            self.assertFalse((parent/"refused").exists())
+
+    def test_restore_two_writers_never_mix_incarnations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary).resolve()
+            src=parent/"live";src.mkdir(mode=0o700)
+            with own_workspace(src) as fd:
+                original_id=_workspace_id(fd)
+                initial=action(src,"read_draft",None)["record"]
+                body=initial["body"];body["title"]="Saved policy"
+                body["cases"][0].update(name="Guest comment",condition="Next invitation",outcome="No extra seat")
+                action(src,"save_draft",{"revision":initial["revision"],"body":body})
+                original=action(src,"read_draft",None)
+                path=src/r.ACTIVE[1]
+                with closing(sqlite3.connect(path,isolation_level=None)) as db:
+                    store=EvidenceStore(db)
+                    ref=store.ingest(original["record"]["product"],"policy",b"guest allowed\r\nno extra seat\r\n")
+                os.chmod(path,0o600);os.chmod(src/r.ACTIVE[0],0o600)
+                clock=lambda:datetime(2026,12,20,17,tzinfo=timezone.utc)
+                owner=ApprovalOwner(src,workspace_identity=original_id,session="9"*32,clock=clock)
+                saved=original["record"]
+                scope={"product":saved["product"],"case_id":saved["body"]["active_case"]}
+                request={**scope,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                    "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
+                    "conditions":[{"condition":"Next invitation"}],"outcome":"No extra seat",
+                    "protections":{"state":"recorded","items":["Existing editors retain access"]},
+                    "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                    "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+                prepared=owner("prepare_baseline",request)
+                intent={**request,"choice":"approve_selected","review_digest":prepared["review_digest"],"attempt":"1"*32}
+                approved=owner("approve_baseline",intent)
+                self.assertEqual(approved["state"],"recorded")
+                with self.assertRaises(WorkspaceBusy):r.create_backup(src,parent/"busy")
+            backup=parent/"backup";self.assertEqual(r.create_backup(src,backup),"backup_created")
+            original_bytes={p.name:p.read_bytes() for p in src.iterdir()}
+            target=parent/"recovered"; fingerprint=r._hash(backup/r.MANIFEST)
+            real_publish=r._publish
+            ctx=mp.get_context("fork")
+            def raced_publish(stage,destination):
+                real_publish(stage,destination)
+                q=ctx.Queue()
+                children=[ctx.Process(target=contender,args=(destination,q)) for _ in range(2)]
+                for child in children:child.start()
+                self.assertEqual([q.get(timeout=5) for _ in children],["busy","busy"])
+                for child in children:child.join(5);self.assertEqual(child.exitcode,0)
+            with patch.object(r,"_publish",raced_publish):
+                self.assertEqual(r.restore_backup(backup,target,fingerprint),"recovered_without_authority")
+            with own_workspace(target) as fd:
+                self.assertNotEqual(_workspace_id(fd),original_id)
+                self.assertEqual(action(target,"read_draft",None),original)
+                fresh=ApprovalOwner(target,workspace_identity=_workspace_id(fd),session="a"*32,clock=clock)
+                self.assertEqual(fresh("approve_baseline",intent),{"state":"review_again"})
+                self.assertFalse((target/r.HISTORICAL[0]).exists())
+                archived=target/"historical-not-authority"/r.HISTORICAL[0]
+                with closing(sqlite3.connect(archived.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                    self.assertEqual(db.execute("SELECT receipt FROM approvals").fetchone(),(approved["receipt"],))
+                with closing(sqlite3.connect(target/r.ACTIVE[1])) as db:
+                    self.assertEqual(EvidenceStore(db).passage(original["record"]["product"],ref)["raw"],b"guest allowed\r\nno extra seat\r\n")
+            self.assertEqual(original_bytes,{p.name:p.read_bytes() for p in src.iterdir()})
+            with self.assertRaises(ValueError):r.restore_backup(backup,target,fingerprint)
+            with self.assertRaises(ValueError):r.restore_backup(backup,parent/"wrong","0"*64)
+            self.assertFalse((parent/"wrong").exists())
+            (backup/r.ACTIVE[0]).write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):r.restore_backup(backup,parent/"bad",fingerprint)
+            self.assertFalse((parent/"bad").exists())
+
+
+@unittest.skipUnless(os.environ.get("PB_RECOVERY_PACKAGED_ENGINE"),"Hosted exact packaged engine only")
+class InstalledRecovery(unittest.TestCase):
+    def test_packaged_two_recovery_writers_one_new_workspace(self):
+        from test_approval_owner_ipc import owner
+        from base64 import b64encode
+        executable=Path(os.environ["PB_RECOVERY_PACKAGED_ENGINE"])
+        self.assertEqual(executable,Path(os.environ["PB_APPROVAL_PACKAGED_ENGINE"]))
+        with tempfile.TemporaryDirectory(prefix="pbr-") as temporary:
+            parent=Path(temporary).resolve()
+            src=parent/"live";src.mkdir(mode=0o700)
+            runtime=parent/"run";runtime.mkdir(mode=0o700)
+            def command(choice,source,destination,**extra):
+                return json.dumps({"choice":choice,"source":str(source),"destination":str(destination),**extra})+"\n"
+            def invoke(choice,source,destination,**extra):
+                return subprocess.run([str(executable),"--workspace-recovery"],
+                    input=command(choice,source,destination,**extra),text=True,capture_output=True,timeout=20)
+            with owner(src,runtime) as send:
+                initial=send("read_draft",None)["record"]
+                body=initial["body"];body["title"]="Guest invitation"
+                body["cases"][0].update(name="Guest comment",condition="Next invitation",outcome="No extra seat")
+                saved=send("save_draft",{"revision":initial["revision"],"body":body})
+                ref=send("add_evidence",{"caption":"Policy.md","bytes":b64encode(b"Guest can comment.\r\nNo extra seat.\r\n").decode(),"replaces":None})["reference"]
+                scope={"product":saved["product"],"case_id":body["active_case"]}
+                request={**scope,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                    "locators":[{"reference":ref,"start_line":2,"end_line":2}],"metadata":{
+                    "conditions":[{"condition":"Next invitation"}],"outcome":"No extra seat",
+                    "protections":{"state":"recorded","items":["Existing editors retain access"]},
+                    "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                    "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+                preview=send("prepare_baseline",request)
+                intent={**request,"choice":"approve_selected","review_digest":preview["review_digest"],"attempt":"1"*32}
+                recorded=send("approve_baseline",intent)
+                self.assertEqual(recorded["state"],"recorded")
+                original=send("read_draft",None)
+                self.assertEqual(invoke("create_backup",src,parent/"busy").returncode,1)
+            backup=parent/"backup";target=parent/"restored"
+            source_bytes={p.name:p.read_bytes() for p in src.iterdir()}
+            created=invoke("create_backup",src,backup)
+            self.assertEqual(created.returncode,0)
+            fingerprint=json.loads(created.stdout)["manifest_sha256"]
+            processes=[subprocess.Popen([str(executable),"--workspace-recovery"],stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) for _ in range(2)]
+            payload=command("restore_backup",backup,target,manifest_sha256=fingerprint)
+            try:
+                for child in processes:
+                    child.stdin.write(payload);child.stdin.close()
+                codes=[child.wait(timeout=30) for child in processes]
+                self.assertEqual(sorted(codes),[0,1])
+                self.assertEqual(sorted(json.loads(child.stdout.read())["state"] for child in processes),
+                    ["recovered_without_authority","refused"])
+            finally:
+                for child in processes:
+                    if child.poll() is None:child.kill();child.wait()
+                    child.stdout.close();child.stderr.close()
+            self.assertEqual(source_bytes,{p.name:p.read_bytes() for p in src.iterdir()})
+            with owner(target,runtime) as send:
+                self.assertEqual(send("read_draft",None),original)
+                self.assertEqual(send("approve_baseline",intent),{"state":"review_again"})
+                self.assertFalse((target/r.HISTORICAL[0]).exists())
+                with own_workspace(src) as a:
+                    # The restored directory has its own lock and identity even while its owner is running.
+                    self.assertNotEqual(_workspace_id(a),f"{target.stat().st_dev:x}:{target.stat().st_ino:x}")
+                with self.assertRaises(WorkspaceBusy):
+                    with own_workspace(target):pass
+            self.assertEqual(invoke("restore_backup",backup,target,manifest_sha256=fingerprint).returncode,1)
+            with closing(sqlite3.connect((target/"historical-not-authority"/r.HISTORICAL[0]).as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                self.assertEqual(db.execute("select receipt from approvals").fetchone(),(recorded["receipt"],))
+            with closing(sqlite3.connect(target/r.ACTIVE[1])) as db:
+                self.assertEqual(EvidenceStore(db).passage(saved["product"],ref)["raw"],b"Guest can comment.\r\nNo extra seat.\r\n")
+            print("PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS",flush=True)
+
+if __name__=="__main__":unittest.main()
