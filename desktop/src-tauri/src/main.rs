@@ -193,10 +193,15 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                       const refBox = () => library.querySelector('.evidence-reader input[placeholder="version#text"]');
                       await need('reader', refBox);
                       const fileInput = await need('reader', () => library.querySelector('.evidence-reader input[type=file]'));
-                      const prior = [...library.querySelectorAll('.evidence-reader label')]
-                        .find(el => el.textContent.startsWith('Previous citation'))?.querySelector('input');
-                      if (!prior) throw Error('Missing provenance inputs.');
-                      fileInput.closest('details').open = true;
+                      const attachDetails = fileInput.closest('details');
+                      const priorLabel = [...library.querySelectorAll('.evidence-reader label')]
+                        .filter(el => el.textContent.trim() === 'Previous citation, only if this is a revision');
+                      const prior = priorLabel.length === 1 ? priorLabel[0].control : null;
+                      if (!(prior instanceof HTMLInputElement) || !attachDetails?.contains(prior)
+                        || prior.id !== priorLabel[0].htmlFor || prior.getAttribute('aria-labelledby') !== priorLabel[0].id)
+                        throw Error('Missing exact associated provenance input.');
+                      attachDetails.open = true;
+                      await need('reader', () => rendered(prior));
                       async function attach(phase,text) {
                         step = phase;
                         const batch = new DataTransfer();
@@ -247,8 +252,16 @@ fn first_launch_rendered(app: AppHandle, state: State<'_, LaunchState>) {
                       await click('cancel-filters','Cancel',library);
                       await need('cancel-filters',() => !library.querySelector('.evidence-library__filters')
                         && document.activeElement === btn('Filter sources',library) && find(oldRef) && find(newRef));
+                      const lastRefreshed = () => library.querySelector('[data-evidence-last-refreshed]')?.getAttribute('datetime');
+                      const beforeRefresh = lastRefreshed();
                       await click('refresh','Refresh sources',library);
-                      await need('refresh',() => library.querySelector('[role=status] time') && find(oldRef) && find(newRef));
+                      await need('refresh',() => {
+                        const afterRefresh = lastRefreshed();
+                        return !!afterRefresh && Number.isFinite(Date.parse(afterRefresh))
+                          && (!beforeRefresh || Date.parse(afterRefresh) > Date.parse(beforeRefresh))
+                          && library.querySelector('[data-evidence-refresh-status]')?.textContent?.trim() === ''
+                          && find(oldRef) && find(newRef);
+                      });
                       const oldRow = await need('read-row',() => rendered(find(oldRef)) && find(oldRef));
                       oldRow.click();
                       await need('read-row',() => library.querySelector('.passage pre')?.textContent === oldWording);
@@ -831,6 +844,7 @@ enum DraftOperation {
     SelectLegacyArchive,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
+    ListEvidenceLineage, ReadEvidenceLineage, RecordEvidenceLineage,
     ReadLocalConnector, AuthorizeLocalConnector, QueueLocalConnector, RunLocalConnector, RevokeLocalConnector,
     ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
@@ -1020,6 +1034,9 @@ fn draft_request(
         DraftOperation::InspectStagedSource => "inspect_staged_source",
         DraftOperation::RetainStagedSource => "retain_staged_source",
         DraftOperation::ListRetainedSources => "list_retained_sources",
+        DraftOperation::ListEvidenceLineage => "list_evidence_lineage",
+        DraftOperation::ReadEvidenceLineage => "read_evidence_lineage",
+        DraftOperation::RecordEvidenceLineage => "record_evidence_lineage",
         DraftOperation::ReadLocalConnector => "read_local_connector",
         DraftOperation::AuthorizeLocalConnector => "authorize_local_connector",
         DraftOperation::QueueLocalConnector => "queue_local_connector",

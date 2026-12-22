@@ -18,7 +18,7 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
-const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
 const featureMembership=process.argv.includes('--feature-membership');
 const featureOps=new Set(['list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
@@ -28,7 +28,7 @@ const measurementOps=new Set(['read_local_measurements','prepare_local_measureme
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
-const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources']);
+const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources','list_evidence_lineage','read_evidence_lineage','record_evidence_lineage']);
 const python=`
 import json, sys
 from engine.python.draft_api import action as draft
@@ -42,6 +42,7 @@ from engine.python.feature_owner import FeatureOwner
 from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
+from engine.python.local_pasted_proposal import owner_proposal_action
 from engine.python.check_review_owner import CheckReviewOwner
 from engine.python.build_report_owner import read_build_reports
 from engine.python.overview_api import action as overview
@@ -53,7 +54,7 @@ if operation == 'seed_retained_test_row':
     from contextlib import closing
     from engine.python.evidence_store import EvidenceStore
     with closing(sqlite3.connect(Path(root) / 'evidence-v1.sqlite3')) as connection:
-        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],data.get('selection_digest','9'*64),'Retained review note',data.get('text','Exact retained evidence.').encode('utf-8'))
+        result = EvidenceStore(connection).retain_selected_snapshot(data['product'],data.get('selection_digest','9'*64),data.get('caption','Retained review note'),data.get('text','Exact retained evidence.').encode('utf-8'))
 elif operation == 'change_retained_test_bytes':
     import sqlite3
     from pathlib import Path
@@ -83,6 +84,8 @@ elif operation in ('list_features','prepare_feature','approve_feature','read_cur
     result=FeatureOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation == 'review_pasted_proposal':
+    result = owner_proposal_action(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
 elif operation=='read_other_saved_cases':
     result=read_other_saved_cases(root,ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation in ('read_local_product_diff','preview_diff_source_correction'):
@@ -104,6 +107,18 @@ elif operation == 'read_overview':
     result = overview(root, data, approval_owner=ApprovalOwner(root, workspace_identity='1:1',session='a'*32))
 elif operation in ('read_draft', 'save_draft'):
     result = draft(root, operation, data)
+elif operation in ('list_evidence_lineage','read_evidence_lineage','record_evidence_lineage'):
+    import os
+    from engine.python.ordinary_evidence_lineage import action as lineage
+    # Match the actual native owner boundary, not a pre-normalized Path.
+    # The browser still simulates transport; SQLite receives the same
+    # descriptor-bound string passed by workspace_service.
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        owner_root=f"/proc/self/fd/{fd}"
+        result=lineage(owner_root,operation,data,approval_owner=ApprovalOwner(owner_root,workspace_identity="1:1",session="a"*32))
+    finally:
+        os.close(fd)
 elif operation in ('add_evidence', 'read_evidence', 'search_evidence_attachments', 'list_retained_sources'):
     result = evidence(root, operation, data)
 else:
@@ -121,7 +136,7 @@ const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
 const paperShell=process.argv.slice(2).includes('--paper-shell');
 const fixedSearch=process.argv.slice(2).includes('--fixed-search');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
-let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
+let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, holdLineageCaseRead;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
@@ -311,6 +326,9 @@ for line in sys.stdin:
       if(overrideNextSearch){const override=overrideNextSearch;overrideNextSearch=undefined;return override(answer);}
     }
     if(args.operation==='prepare_investigation'&&holdInvestigation){const hold=holdInvestigation;holdInvestigation=undefined;await hold();}
+    if(args.operation==='read_evidence_lineage'&&holdLineageCaseRead?.case===args.value.binding.case_id){
+      const {wait}=holdLineageCaseRead;holdLineageCaseRead=undefined;await wait;
+    }
     if(args.operation==='read_build_verification_history'&&holdComparisonHistory){const hold=holdComparisonHistory;holdComparisonHistory=undefined;await hold();}
     if(args.operation==='read_build_verification_history'&&overrideNextBuildHistory){
       const transform=overrideNextBuildHistory;
@@ -357,6 +375,28 @@ for line in sys.stdin:
     await button('Open a citation or attach a file').click();
     await visible(page.getByRole('heading',{name:'Read the original evidence'}));
   }
+  async function explicitField(locator,expectedName) {
+    await locator.waitFor({state:"visible"});
+    assert.equal(await locator.count(),1,'exact accessible field is unique');
+    const association=await locator.evaluate(el=>{
+      const labels=[...document.querySelectorAll('label')].filter(label=>label.htmlFor===el.id);
+      const labelledBy=el.getAttribute('aria-labelledby');
+      return {id:el.id,unique:[...document.querySelectorAll('[id]')].filter(node=>node.id===el.id).length===1,
+        detached:labels.length===1&&!labels[0].contains(el),
+        name:labelledBy?document.getElementById(labelledBy)?.textContent?.trim():el.getAttribute('aria-label')};
+    });
+    assert.ok(association.id&&association.unique&&association.detached,'explicit unique detached label required');
+    assert.equal(association.name,expectedName);
+    return association.id;
+  }
+  async function editNamed(locator,name,value) {
+    const before=await explicitField(locator,name);
+    await locator.fill(value);
+    assert.equal(await explicitField(locator,name),before,'native field identifier must stay stable on edit');
+    assert.equal(await locator.inputValue(),value);
+    assert.equal(await locator.evaluate(el=>el===document.activeElement),true);
+  }
+
   async function attach(bytes,prior) {
     const count=actions.filter(row=>row.operation==='add_evidence').length;
     const attachPanel=page.getByText('Attach a text or Markdown source',{exact:true});
@@ -367,7 +407,13 @@ for line in sys.stdin:
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),chooseFile.press('Enter')]);
     await chooser.setFiles({name:'Invitations.md',mimeType:'text/markdown',buffer:bytes});
     await visible(page.getByText('Invitations.md',{exact:true}).and(page.getByRole('status')));
-    await page.getByLabel('Previous citation, only if this is a revision').fill(prior??'');
+    const priorName='Previous citation, only if this is a revision';
+    const priorInput=page.getByRole('textbox',{name:priorName,exact:true});
+    await editNamed(priorInput,priorName,prior??'');
+    assert.equal(await priorInput.evaluate(node=>node.labels.length===1&&node.labels[0].control===node&&node.labels[0].id===node.getAttribute('aria-labelledby')&&!node.labels[0].contains(node)),true);
+    await attachPanel.click();await attachPanel.click();
+    await visible(priorInput);await explicitField(priorInput,priorName);
+    assert.equal(await priorInput.inputValue(),prior??'');
     await button('Attach selected file').click();
     await visible(page.getByText(prior
       ? 'The new revision was attached. The old citation still points to its original bytes.'
@@ -859,6 +905,90 @@ for line in sys.stdin:
     await button('Open decision draft').click();
   }
 
+  if(process.argv.includes('--retained-page-failure')){
+    const entries=[];
+    for(let i=1;i<=21;i++){
+      const caption='Retained page '+String(i).padStart(2,'0');
+      const text='Exact kept source '+i+'.';
+      entries.push({caption,text,reference:engine('seed_retained_test_row',{product:saved.product,caption,text,selection_digest:i.toString(16).padStart(64,'0')})});
+    }
+    const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
+    await nav.getByRole('button',{name:'Evidence',exact:true}).press('Enter');
+    const library=page.getByRole('region',{name:'Evidence workspace',exact:true});
+    const newest=library.getByRole('button',{name:entries[20].caption,exact:true});
+    await visible(newest);
+    const firstPage=library.locator('.evidence-library__rows li');
+    const timestamp=await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime');
+    assert.ok(Number.isFinite(Date.parse(timestamp)));
+    assert.equal(await firstPage.count(),20);
+    const query=library.getByRole('textbox',{name:'Title or exact citation',exact:true});
+    async function checkQuery(expected){
+      await visible(query);
+      assert.equal(await query.inputValue(),expected);
+      assert(await query.evaluate(el=>{
+        const label=document.getElementById(el.getAttribute('aria-labelledby'));
+        return label instanceof HTMLLabelElement && label.control===el &&
+          label.textContent.trim()==='Title or exact citation' && !label.contains(el) &&
+          document.activeElement===el;
+      }),'exact detached label, accessible name and focus must survive populated filter edits');
+    }
+    async function finishFilter(action){
+      await button(action).press('Enter');
+      assert.equal(await query.count(),0);
+      assert(await button('Filter sources').evaluate(el=>document.activeElement===el));
+    }
+    await button('Filter sources').press('Enter');
+    await checkQuery('');
+    await query.fill(entries[20].caption);
+    await checkQuery(entries[20].caption);
+    await finishFilter('Apply filters');
+    assert.equal(await firstPage.count(),1);
+    await button('Filter sources').press('Enter');
+    await checkQuery(entries[20].caption);
+    await query.fill('No such source');
+    await checkQuery('No such source');
+    await finishFilter('Cancel');
+    await visible(newest);
+    await button('Filter sources').press('Enter');
+    await checkQuery(entries[20].caption);
+    await finishFilter('Cancel');
+    // Actual local provider read failure: damage only a disposable page-two
+    // revision; no mocked response or added production failure switch.
+    assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:entries[0].reference,bytes:'damaged page two'}),1);
+    await button('Load more kept sources').press('Enter');
+    await visible(library.getByText('The next kept source page could not be checked. Previous results retain their original check times; no new results were verified.',{exact:true}));
+    const failed=actions.filter(row=>row.operation==='list_retained_sources').at(-1);
+    assert.ok(failed.value.cursor);
+    assert.equal(failed.answer.state,'damaged');
+    await visible(newest);
+    assert.equal(await firstPage.count(),1);
+    assert.equal(await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime'),timestamp);
+    assert.equal(await library.getByText('No evidence in this view yet.',{exact:true}).count(),0);
+    assert.equal(engine('change_retained_test_bytes',{product:saved.product,reference:entries[0].reference,bytes:entries[0].text}),1);
+    await button('Retry next kept source page').press('Enter');
+    await visible(newest);
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('.evidence-library__listing h2'));
+    await page.keyboard.press('Tab');
+    const focusedReturn=await page.evaluate(()=>document.activeElement?.textContent?.trim());
+    assert.equal(focusedReturn,'Return to previous view');
+    await page.keyboard.press('Tab');
+    assert.equal(await button('Filter sources').evaluate(node=>document.activeElement===node),true);
+    await page.keyboard.press('Enter');
+    await checkQuery(entries[20].caption);
+    await query.fill('');
+    await checkQuery('');
+    await finishFilter('Apply filters');
+    await visible(library.getByRole('button',{name:entries[0].caption,exact:true}));
+    assert.equal(await firstPage.count(),21);
+    assert.equal(await firstPage.filter({has:page.getByRole('button',{name:entries[20].caption,exact:true})}).locator('time').getAttribute('datetime'),timestamp);
+    await library.getByRole('button',{name:entries[0].caption,exact:true}).press('Enter');
+    await visible(page.getByText(entries[0].text,{exact:true}));
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+    await button('Open decision draft').click();
+    console.log('Ordinary kept source pages: filter/cancel/reopen, real SQLite damaged page-two failure preserved earlier timestamp and results, exact retry and source read.');
+  }
+
   if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){
     const retainedReference=engine('seed_retained_test_row',{product:saved.product});
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
@@ -1056,9 +1186,46 @@ for line in sys.stdin:
   assert.notEqual(original,correction);
   assert.equal(actions.findLast(row=>row.operation==='read_evidence').answer.passage.prior,original);
   await button('Return to evidence list').click();
+  const attachmentToolbar=page.locator('.evidence-library__toolbar');
+  const exactAttachment=attachmentToolbar.getByRole('button',{name:'Open a citation or attach a file',exact:true});
+  const exactRefresh=attachmentToolbar.getByRole('button',{name:'Refresh sources',exact:true});
+  const exactFilter=attachmentToolbar.getByRole('button',{name:'Filter sources',exact:true});
+  const proofFocus=async(item)=>{
+    assert.equal(await item.count(),1);
+    await visible(item);
+    assert.equal(await item.evaluate(node=>node===document.activeElement),true);
+    assert.equal(await item.isEnabled(),true);
+  };
+  await page.waitForFunction(()=>document.activeElement?.textContent==='Open a citation or attach a file');
+  await proofFocus(exactAttachment);
+  await page.keyboard.press('Shift+Tab');await proofFocus(exactRefresh);
+  await page.keyboard.press('Shift+Tab');await proofFocus(exactFilter);
+  await page.keyboard.press('Enter');
+  const reverseQuery=page.getByRole('textbox',{name:'Title or exact citation',exact:true});
+  await page.waitForFunction(el=>el===document.activeElement,await reverseQuery.elementHandle());
+  assert.equal(await reverseQuery.inputValue(),'');
+  await page.keyboard.press('Escape');await proofFocus(exactFilter);
   if(originalSelectedXreg){
     const draftPath=join(workspace,'drafts-v1.sqlite3');
     const unchanged=await readFile(draftPath);
+    // Mirror the native provenance contract: visible refreshed timestamp must
+    // advance, remain separate from the live status and keep both exact rows.
+    const library=page.locator('.evidence-library:visible');
+    assert.equal(await library.count(),1,'exactly one ordinary visible Evidence authority');
+    const liveLibrary=await library.elementHandle();
+    const lastRefreshed=library.locator('[data-evidence-last-refreshed]');
+    const before=await lastRefreshed.getAttribute('datetime');
+    await button('Refresh sources').press('Enter');
+    await page.waitForFunction(({previous,library})=>{
+      const date=library.querySelector('[data-evidence-last-refreshed]')?.getAttribute('datetime');
+      return library.isConnected&&!library.closest('[hidden],[inert]')&&!!date&&Number.isFinite(Date.parse(date))&&
+        (!previous||Date.parse(date)>Date.parse(previous))&&
+        library.querySelector('[data-evidence-refresh-status]')?.textContent?.trim()==='';
+    },{previous:before,library:liveLibrary});
+    assert.equal(await library.locator('[role=status] time').count(),0);
+    for(const reference of [original,correction])
+      assert.ok((await library.locator('.evidence-library__rows li code').allTextContents()).includes(reference));
+
     await button('Filter sources').press('Enter');
     await page.getByLabel('Title or exact citation',{exact:true}).fill(original);
     await button('Apply filters').press('Enter');
@@ -1075,20 +1242,21 @@ for line in sys.stdin:
       await button('Cancel').press('Enter');
       assert.equal(await staged.count(),0);
       assert(await button('Filter sources').evaluate(el=>el===document.activeElement));
-      const stamp=page.locator('.evidence-library__listing > p[role=status] time');
+      const stamp=library.locator('[data-evidence-last-refreshed]');
       const before=await stamp.count()?await stamp.getAttribute('datetime'):null;
       const started=Date.now();
       await button('Refresh sources').press('Enter');
-      await page.waitForFunction(({before,started})=>{
-        const time=document.querySelector('.evidence-library__listing > p[role=status] time')?.getAttribute('datetime');
-        return time&&Date.parse(time)>=started&&(!before||Date.parse(time)>Date.parse(before));
-      },{before,started});
-      assert(!await page.locator('.evidence-library__listing > p[role=status]').textContent().then(text=>text.includes('Couldn’t')));
+      await page.waitForFunction(({before,started,library})=>{
+        const time=library.querySelector('[data-evidence-last-refreshed]')?.getAttribute('datetime');
+        return library.isConnected&&!library.closest('[hidden],[inert]')&&time&&Date.parse(time)>=started&&
+          (!before||Date.parse(time)>Date.parse(before))&&library.querySelector('[data-evidence-refresh-status]')?.textContent?.trim()==='';
+      },{before,started,library:liveLibrary});
+      assert.equal(await library.locator('[data-evidence-refresh-status]').textContent(),'');
     }
-    const chosen=page.locator('.evidence-library__rows').getByRole('button',{name:'Invitations.md',exact:true});
+    const chosen=library.locator('.evidence-library__rows').getByRole('button',{name:'Invitations.md',exact:true});
     assert.equal(await chosen.count(),1);
     await chosen.press('Enter');
-    const reader=page.locator('.evidence-reader');
+    const reader=library.locator('.evidence-reader');
     await visible(reader.locator('pre'));
     assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
     const readerNode=fullPageXreg?await reader.elementHandle():null;
@@ -1110,12 +1278,12 @@ for line in sys.stdin:
       assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
       assert.equal(await reader.count(),1);
       assert.equal(await reader.locator('pre').evaluate(el=>getComputedStyle(el).maxHeight),'none');
-      assert.equal(await page.locator('.evidence-library__listing').isVisible(),false);
+      assert.equal(await library.locator('.evidence-library__listing').isVisible(),false);
       assert.equal(actions.filter(row=>row.operation==='read_evidence').length,beforeReads);
       assert.equal(await reader.locator('pre').textContent(),'Original rules\r\n'+priorLine);
       await page.setViewportSize({width:1280,height:840});
       assert.equal(await reader.evaluate((el,before)=>el===before,readerNode),true);
-      assert.equal(await page.locator('.evidence-library__listing').isVisible(),false);
+      assert.equal(await library.locator('.evidence-library__listing').isVisible(),false);
     }
     await reader.getByRole('button',{name:'Exact citation',exact:true}).press('Enter');
     await visible(reader.getByText(original,{exact:true}));
@@ -1623,11 +1791,15 @@ for line in sys.stdin:
       assert.equal(await seats.count(),0);
       assert.equal(await independent.count(),0);
       assert.equal(actions.length,checklistStart,'opening a check must not query or write');
+      await explicitField(preset,'Verification check');
       await preset.selectOption('paid-seat-equality');
       assert.equal(await seats.inputValue(),'');
       assert.equal(await independent.isChecked(),false);
-      await seats.fill('10');
+      await editNamed(seats,'Expected paid seats','1');
+      await editNamed(seats,'Expected paid seats','10');
+      await explicitField(independent,'Require an independent billing-seat record');
       await independent.check();
+      await explicitField(independent,'Require an independent billing-seat record');
       assert.equal(actions.length,checklistStart,'choosing the expected value does not run the check');
       await button('Prepare checklist').click();
       const result=page.getByRole('region',{name:'Draft check · not approved or run',exact:true});
@@ -2009,13 +2181,26 @@ for line in sys.stdin:
     const form=page.locator('.baseline-owner-review');
     const protections=form.getByRole('group',{name:'What must stay true',exact:true});
     await protections.getByRole('combobox').selectOption('recorded');
-    await protections.getByRole('textbox').fill('Existing paid editors keep access.');
-    await form.getByRole('group',{name:'Who or what is excluded',exact:true}).getByRole('combobox').selectOption('none');
-    await form.getByRole('group',{name:'Unresolved questions',exact:true}).getByRole('combobox').selectOption('unknown');
-    await form.getByLabel('Applies from (UTC)',{exact:true}).fill('2026-12-20T00:00:20');
+    await editNamed(protections.getByRole('textbox',{name:'What must stay true',exact:true}),'What must stay true','Existing paid editors keep access.');
+    for(const [name,decision] of [['Who or what is excluded','none'],['Unresolved questions','unknown']]){
+      const group=form.getByRole('group',{name,exact:true});
+      await group.getByRole('combobox').selectOption('recorded');
+      await editNamed(group.getByRole('textbox',{name,exact:true}),name,'Temporary written boundary');
+      await group.getByRole('combobox').selectOption(decision);
+      assert.equal(await group.getByRole('textbox',{name,exact:true}).count(),0);
+    }
+    await editNamed(form.getByRole('textbox',{name:'Applies from (UTC)',exact:true}),'Applies from (UTC)','2026-12-20T00:00:20');
+    await form.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('date');
+    await editNamed(form.getByRole('textbox',{name:'Stops applying from (UTC)',exact:true}),'Stops applying from (UTC)','2027-12-21T00:00:20');
     await form.getByRole('combobox',{name:'Stops applying',exact:true}).selectOption('open');
     await form.getByRole('button',{name:'Review approval',exact:true}).click();
     const approve=button('Approve this baseline');
+    await visible(approve);
+    await form.getByRole('button',{name:'Back to edit',exact:true}).click();
+    const protection=protections.getByRole('textbox',{name:'What must stay true',exact:true});
+    assert.equal(await protection.inputValue(),'Existing paid editors keep access.');
+    await explicitField(protection,'What must stay true');
+    await form.getByRole('button',{name:'Review approval',exact:true}).click();
     await visible(approve);
     assert.equal(actions.filter(row=>row.operation==='approve_baseline').length,0);
     await assert.rejects(readFile(join(workspace,'local-approvals-v1.sqlite3')),{code:'ENOENT'});
@@ -2253,8 +2438,16 @@ for line in sys.stdin:
     await button('Review build expectations').click();
     const checks=page.getByRole('region',{name:'Build expectations',exact:true});
     await visible(checks.getByText('Baseline 1. Expectations do not verify a build.',{exact:true}));
-    await checks.getByRole('combobox',{name:'Guest comment outcome',exact:true}).selectOption('true');
-    await checks.getByRole('textbox',{name:'Expected paid seats',exact:true}).fill('10');
+    const commentOutcome=checks.getByRole('combobox',{name:'Guest comment outcome',exact:true});
+    const paidSeats=checks.getByRole('textbox',{name:'Expected paid seats',exact:true});
+    await explicitField(commentOutcome,'Guest comment outcome');
+    await commentOutcome.selectOption('true');
+    await editNamed(paidSeats,'Expected paid seats','10');
+    await button('Review build checks').click();
+    await visible(checks.getByRole('heading',{name:'Review these two checks',exact:true}));
+    await checks.getByRole('button',{name:'Back to edit',exact:true}).click();
+    assert.equal(await paidSeats.inputValue(),'10');
+    await explicitField(paidSeats,'Expected paid seats');
     await button('Review build checks').click();
     await visible(checks.getByRole('heading',{name:'Review these two checks',exact:true}));
     await assert.rejects(readFile(join(workspace,'reviewed-checks-v1.sqlite3')),{code:'ENOENT'});
@@ -2395,6 +2588,23 @@ for line in sys.stdin:
     await button('Close build expectations').click();
     await button('Compare with approved baseline').click();
     await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
+    await button('Preview approved implementation packet').press('Enter');
+    await visible(page.getByRole('region',{name:'Implementation packet',exact:true}));
+    // Ordinary implementation packet opens the real saved review (no fixture
+    // response or stage/adopt). Type and close twice; verify explicit labels
+    // before and after editing without writing proposal or changing approval.
+    await button('Review pasted wording').press('Enter');
+    const proposed=page.getByRole('textbox',{name:'Proposed outcome',exact:true});
+    await editNamed(proposed,'Proposed outcome','Uncommitted possible outcome');
+    await button('Back to implementation packet').press('Enter');
+    await button('Review pasted wording').press('Enter');
+    await explicitField(proposed,'Proposed outcome');
+    assert.equal(await proposed.inputValue(),'');
+    await editNamed(proposed,'Proposed outcome','Second uncommitted possible outcome');
+    await button('Back to implementation packet').press('Enter');
+    assert.equal(actions.filter(row=>row.operation==='stage_pasted_proposal').length,0);
+    await assert.rejects(readFile(join(workspace,'owner-pasted-proposals-v1.sqlite3')),{code:'ENOENT'});
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await button('Return to draft').click();
     await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill('Guests can comment and react without a paid editor seat.');
@@ -3081,6 +3291,145 @@ for line in sys.stdin:
       assert.equal(engine('read_draft',null).record.body.title,'Unrelated local save after expiry');
       console.log('Ordinary local grant actual one-minute expiry: visible UTC last probe and expiry, authoritative idle status recheck, queue denial, exact evidence preserved, unrelated ordinary save.');
     }
+  }
+  if(process.argv.includes('--evidence-lineage')){
+    const caseRecord=engine('read_draft',null).record;
+    const body=structuredClone(caseRecord.body);
+    const sibling='b'.repeat(32);
+    body.cases.unshift({id:sibling,name:'Lineage sibling',condition:'Unrelated',outcome:'Unchanged'});
+    const saved=engine('save_draft',{revision:caseRecord.revision,body});
+    const bind={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:body.active_case};
+    const add=(raw,prior=null)=>engine('add_evidence',{caption:'Lineage Plan.md',bytes:Buffer.from(raw).toString('base64'),replaces:prior}).reference;
+    const a=add('Original independent A: 14 customer requests.\r\n'),b=add('Independent B\n'),c=add('Derived A\n'),d=add('Unknown D\n'),e=add('Corrected A: 12 customer requests.\n',a);
+    const draftBytes=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    await page.getByRole('navigation',{name:'Workspace destinations',exact:true}).getByRole('button',{name:'Evidence',exact:true}).press('Enter');
+    await button('Evidence origins and coverage').press('Enter');
+    await visible(page.getByLabel('Saved case for evidence lineage',{exact:true}));
+    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(bind.case_id);
+    await visible(page.getByLabel('Source revision',{exact:true}));
+    const relation=page.getByLabel('Origin relationship',{exact:true});
+    for(const [ref,kind,parent] of [[a,'independent',null],[b,'independent',null],[c,'derivation',a],[d,'unknown',null],[e,'correction',a]]){
+      await page.getByLabel('Source revision',{exact:true}).selectOption(ref);
+      await relation.selectOption(kind);
+      if(parent)await page.getByLabel('Prior passage',{exact:true}).selectOption(parent);
+      if(ref===d){
+        await button('Preview selected revision').press('Enter');
+        await visible(page.getByRole('heading',{name:'Lineage Plan.md',exact:true}));
+        await button('Close exact passage').press('Enter');
+        await page.waitForFunction(()=>document.activeElement?.textContent==='Preview selected revision');
+      }
+      const confirm=page.getByRole('checkbox',{name:'I reviewed this exact relationship and the selected saved case.',exact:true});
+      assert.equal(await confirm.evaluate(node=>node.labels.length===1&&node.labels[0].control===node&&node.labels[0].id===node.getAttribute('aria-labelledby')&&!node.labels[0].contains(node)),true);
+      assert.equal(await confirm.isChecked(),false);
+      assert.equal(await button('Record evidence lineage').isEnabled(),false);
+      await confirm.focus();await page.keyboard.press('Space');
+      assert.equal(await confirm.isChecked(),true);
+      assert.equal(await confirm.evaluate(node=>node===document.activeElement),true);
+      await page.keyboard.press('Tab');
+      assert.equal(await button('Record evidence lineage').evaluate(node=>node===document.activeElement),true);
+      await page.keyboard.press('Enter');
+      await visible(page.getByText('Lineage recorded for this saved case. No product decision approved.',{exact:true}));
+    }
+    const checkedBefore=Math.floor(Date.now()/1000);
+    const result=engine('read_evidence_lineage',{binding:bind});
+    assert.deepEqual([result.known_origins,result.revision_count,result.unknown_independence],[2,5,1]);
+    const checkedAfter=Math.floor(Date.now()/1000);
+    assert.equal(result.coverage.objects[0].inputs.length,4);
+    assert.equal(result.quotes.find(q=>q.source.reference===a).revision_state,'stale');
+
+    assert.ok(result.quotes.every(q=>q.reverse_cases.length===1&&q.reverse_cases[0].case_id===bind.case_id));
+    if(process.argv.includes('--parallel-owner-reviews')){
+      assert.deepEqual(result.open_questions,{state:'recorded',items:['Earlier invitation exceptions remain unresolved; review expired invitations separately.']});
+      await visible(page.getByRole('region',{name:'Evidence origins and coverage'}).getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      const region=page.getByRole('region',{name:'Evidence origins and coverage',exact:true});
+      assert.equal(result.coverage.state,'coverage');
+      assert.equal(result.coverage.objects.length,1);
+      const assertionHex=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(Object.fromEntries(Object.entries(bind).sort(([a],[b])=>a.localeCompare(b))))))),v=>v.toString(16).padStart(2,'0')).join('');
+      const scoped=result.coverage.objects[0];assert.equal(scoped.object,assertionHex);
+      const exactIds=new Set(result.quotes.map(q=>q.source.source_id));assert.equal(exactIds.size,4);
+      assert.deepEqual(new Set(scoped.inputs.map(i=>i.source)),exactIds);
+      assert.ok(scoped.inputs.every(i=>i.state==='verified'&&JSON.stringify(i.questions)===JSON.stringify(result.open_questions.items)));
+      assert.deepEqual(new Set(result.coverage.timestamps.map(i=>i.source)),exactIds);
+      assert.equal(result.coverage.timestamps.length,4);
+      assert.ok(result.coverage.timestamps.every(i=>Number.isSafeInteger(i.last_verified)&&i.last_verified>=checkedBefore&&i.last_verified<=checkedAfter));
+      await visible(region.getByText('Open questions: Recorded in the applicable approval',{exact:true}));
+      const freshness=region.locator('p').filter({hasText:'Freshness of any external source is unknown.'});
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('section[aria-label="Evidence origins and coverage"] p')).filter(p=>p.textContent.includes('Freshness of any external source is unknown.')).length===5);
+      assert.equal(await freshness.count(),5);assert.equal(await freshness.locator('time[datetime]').count(),5);
+      assert.ok((await freshness.locator('time[datetime]').evaluateAll(nodes=>nodes.map(n=>Date.parse(n.dateTime)/1000))).every(t=>Number.isSafeInteger(t)&&t<=checkedAfter&&t>=checkedBefore-5));
+      const hasScore=obj=>obj&&typeof obj==='object'&&(Object.entries(obj).some(([k,v])=>/score|completeness|percentage/i.test(k)||hasScore(v)));
+      assert.ok(!hasScore(result));assert.doesNotMatch(await region.innerText(),/completeness score|coverage score|\d+\s*%/i);
+      assert.match(await region.innerText(),/Older exact revision/);assert.match(await region.innerText(),/Independence unknown/);
+      console.log('Exact coverage: one bound saved object, four verified source identities and local checked timestamps, five exact revisions, applicable owner question shown and no completeness score or external freshness claim.');
+    }
+    await visible(page.getByText('Distinct owner-classified origins',{exact:true}));
+    const derived=page.getByRole('listitem').filter({hasText:'derivation'});
+    await derived.getByRole('button',{name:'Read original passage for Lineage Plan.md',exact:true}).press('Enter');
+    await visible(page.getByRole('heading',{name:'Original passage',exact:true}));
+    assert.equal(await page.locator('section[aria-label="Evidence origins and coverage"] pre').textContent(),'Original independent A: 14 customer requests.\r\n');
+    await button('Close exact passage').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Read original passage for Lineage Plan.md');
+    await page.getByRole('button',{name:'Compare original and revised report for Lineage Plan.md',exact:true}).press('Enter');
+    const pair=page.getByRole('region',{name:'Exact report comparison'});
+    await visible(pair);
+    assert.equal(await pair.getByLabel('Original report text',{exact:true}).textContent(),'Original independent A: 14 customer requests.\r\n');
+    assert.equal(await pair.getByLabel('Revised report text',{exact:true}).textContent(),'Corrected A: 12 customer requests.\n');
+    assert.equal(await page.getByLabel('2 distinct owner-classified origins',{exact:true}).textContent(),'2');
+    assert.equal(await page.getByLabel('5 exact revisions',{exact:true}).textContent(),'5');
+    assert.equal(await page.getByLabel('1 with unknown independence',{exact:true}).textContent(),'1');
+    await button('Close report comparison').press('Enter');
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Compare original and revised report for Lineage Plan.md');
+    engine('change_retained_test_bytes',{product:bind.product,reference:a,bytes:'corrupt'});
+    await page.getByRole('button',{name:'Compare original and revised report for Lineage Plan.md',exact:true}).press('Enter');
+    await visible(page.getByText('The exact report comparison is unavailable. No substitute shown.',{exact:true}));
+    assert.equal(await pair.count(),0);
+
+    await page.getByLabel('Saved case for evidence lineage',{exact:true}).selectOption(sibling);
+    await visible(page.getByText('No sources linked to this exact saved case yet.',{exact:true}));
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBytes);
+    assert.equal(engine('read_evidence_lineage',{binding:{...bind,product:'c'.repeat(32)}}).state,'unavailable');
+    const cold=engine('read_evidence_lineage',{binding:bind});
+    assert.equal(cold.state,'lineage'); assert.equal(cold.coverage.state,'partial_unknown');
+    assert.deepEqual([cold.known_origins,cold.revision_count,cold.unknown_independence,cold.unavailable_count],[null,null,null,1]);
+    assert.equal(cold.quotes.length,4);assert.equal(cold.quotes.some(q=>q.source.reference===a),false);
+    // Discard the old rendered view and reopen the ordinary disclosure
+    // against fresh SQLite reads. Native independently restarts the app.
+    await button('Evidence origins and coverage').press('Enter');
+    assert.equal(await button('Evidence origins and coverage').getAttribute('aria-expanded'),'false');
+    await button('Evidence origins and coverage').press('Enter');
+    const caseSelect=page.getByLabel('Saved case for evidence lineage',{exact:true});
+    let releasePrevious;
+    holdLineageCaseRead={case:sibling,wait:new Promise(resolve=>{releasePrevious=resolve;})};
+    await caseSelect.press('ArrowDown');
+    assert.equal(await caseSelect.inputValue(),sibling);
+    assert.ok(await caseSelect.isEnabled(),'exact case selector must not disable while its previous read is pending');
+    await caseSelect.press('ArrowDown');await caseSelect.press('Tab');
+    assert.equal(await caseSelect.inputValue(),bind.case_id);
+    const partial=page.getByRole('region',{name:'Partial evidence coverage',exact:true});
+    await visible(partial);
+    releasePrevious();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await caseSelect.inputValue(),bind.case_id,'late sibling reply changed exact selected case');
+    assert.equal(await page.getByText('No sources linked to this exact saved case yet.',{exact:true}).count(),0,'late sibling reply replaced exact partial coverage');
+    assert.equal(await page.getByLabel('Source revision',{exact:true}).inputValue(),'','previous source choice carried to new case');
+    assert.equal(await page.getByLabel('Origin relationship',{exact:true}).inputValue(),'unknown','previous relation carried to new case');
+    assert.equal(await button('Record evidence lineage').isEnabled(),false);
+    await visible(partial.getByRole('status',{name:'Coverage counts unknown',exact:true}));
+    await visible(partial.getByRole('status',{name:'1 unavailable linked exact input',exact:true}));
+    await visible(partial.getByText('Coverage is partial. Some exact inputs are unavailable; counts are unknown.',{exact:true}));
+    await visible(partial.getByText('1 linked exact input is unavailable. No alternative was substituted.',{exact:true}));
+    assert.equal(await partial.getByLabel('Selected lineage case',{exact:true}).textContent(),body.cases.find(row=>row.id===bind.case_id).name);
+    for(const label of ['Distinct origin count unknown','Revision count unknown','Unknown independence count unavailable']){
+      const value=page.getByLabel(label,{exact:true});await visible(value);assert.equal(await value.textContent(),'Unknown');
+    }
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBytes);
+    if(process.argv.includes('--parallel-owner-reviews')){
+      const region=page.getByRole('region',{name:'Evidence origins and coverage',exact:true});
+      await visible(region.getByText('Earlier invitation exceptions remain unresolved; review expired invitations separately.',{exact:true}));
+      assert.doesNotMatch(await region.innerText(),/completeness score|coverage score|\d+\s*%/i);
+    }
+    console.log('Cold partial Evidence accessibility: '+(await partial.ariaSnapshot()).replaceAll('\n',' '));
+    console.log('Ordinary Evidence lineage: five exact source revisions, two independent origins, unknown independence, exact CRLF parent, scoped sibling and partial corruption.');
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);

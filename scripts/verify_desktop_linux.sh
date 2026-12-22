@@ -161,7 +161,7 @@ if [[ "$first_attach" == 1 ]]; then
   gui_timeout=$((gui_timeout + 180))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 1085))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 1300))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -222,12 +222,16 @@ chmod 700 "$work/run"
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS "$1/ordinary-baseline.log"
+            if [[ "$7" == 1 ]]; then
+              grep -qx PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS "$1/ordinary-baseline.log"
+            fi
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_INVESTOR_PREVIEW_BOUNDARY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
@@ -242,6 +246,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS "$1/ordinary-baseline.log"
@@ -418,7 +423,8 @@ elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/
         ! ( "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop &&
             ( "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ||
               "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ||
-              "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ) ) ]]; then
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-retained-pagination ) ) ]]; then
   echo 'Native GUI lanes: sequential (unexpected event or ref).'
 elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
         "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||

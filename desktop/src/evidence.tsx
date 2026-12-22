@@ -238,7 +238,10 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
         <button type="button" aria-describedby={fieldId+'-file-status'}
           onClick={() => sourceInput.current?.click()}>Choose source file</button>
         <p id={fieldId+'-file-status'} role="status">{file?.name ?? 'No file selected'}</p>
-        <label>Previous citation, only if this is a revision<input value={prior} onChange={ev => setPrior(ev.target.value)} /></label>
+        <div className="evidence-field">
+          <label id={fieldId+'-prior-label'} htmlFor={fieldId+'-prior'}>Previous citation, only if this is a revision</label>
+          <input id={fieldId+'-prior'} aria-labelledby={fieldId+'-prior-label'} value={prior} onChange={ev => setPrior(ev.target.value)} />
+        </div>
         <button disabled={!file} onClick={() => void attach()}>Attach selected file</button>
       </fieldset>
     </details>}

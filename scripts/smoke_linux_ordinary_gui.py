@@ -297,6 +297,63 @@ class Desktop:
                   f"dirty={dirty}.", flush=True)
             raise
 
+    OWNER_FIELD_NAMES = frozenset({
+        "What must stay true", "Who or what is excluded", "Unresolved questions",
+        "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
+    })
+
+    def owner_named_field(self, window, label):
+        if label not in self.OWNER_FIELD_NAMES:
+            raise Failed("Strict owner-field witness only permits its fixed control names.")
+        document = self.document(window)
+        matches = []
+        if document is not None:
+            for node in self.nodes(document):
+                if node.getRoleName() not in {"entry", "text"}:
+                    continue
+                node.clearCache()
+                if (self.label(node) == label
+                        and all(self.has(node, state) for state in (
+                            self.api.STATE_VISIBLE, self.api.STATE_FOCUSABLE,
+                            self.api.STATE_SENSITIVE, self.api.STATE_EDITABLE))):
+                    matches.append(node)
+        return matches[0] if len(matches) == 1 else None
+
+    def owner_field_edit(self, process, window, keyboard, label, content, *, expected="", authorized_values):
+        """Exact named live control before/after clear and re-entry; no role fallback."""
+        if authorized_values.get(label) != content:
+            raise Failed("Strict owner-field witness may only enter authorized fixed values.")
+        locate = lambda: self.owner_named_field(window, label)
+        field = self.tab_to(process, window, keyboard, locate, label, required=True)
+        role = field.getRoleName()
+
+        def exact(value):
+            named = locate()
+            current = self.focused_same_field(window, field, role)
+            if named is not None and named == field and current == field and self.value(current) == value:
+                return True
+            return None
+
+        def verify(value, stage):
+            self.wait(process, lambda: exact(value),
+                      f"Strict native owner field lost its exact name, focus or value: {label} ({stage})",
+                      seconds=5)
+
+        verify(expected, "before edit")
+        if expected:
+            keyboard.key("ctrl+a")
+            verify(expected, "selected for clear")
+            keyboard.key("BackSpace")
+            verify("", "cleared")
+        keyboard.type(label, content, authorized_values=authorized_values)
+        verify(content, "typed")
+        keyboard.key("ctrl+a")
+        verify(content, "selected for repeat")
+        keyboard.key("BackSpace")
+        verify("", "cleared for repeat")
+        keyboard.type(label, content, authorized_values=authorized_values)
+        verify(content, "re-entered")
+
     def has_status(self, window, expected):
         document = self.document(window)
         if document is None:
@@ -989,11 +1046,13 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The local artifact preview unexpectedly changed the saved draft or evidence bytes.")
         print("PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
-        for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
-            select_item("What is recorded: "+label,steps)
-        protection="Paid editors keep existing access."
-        ui.fill(process,window,keyboard,"What must stay true",protection,
-                authorized_values={"What must stay true":protection})
+        owner_fields={"What must stay true":"Paid editors keep existing access.",
+                      "Who or what is excluded":"Disposable exclusion review.",
+                      "Unresolved questions":"Disposable question review."}
+        protection=owner_fields["What must stay true"]
+        for label,content in owner_fields.items():
+            select_item("What is recorded: "+label,1)
+            ui.owner_field_edit(process,window,keyboard,label,content,authorized_values=owner_fields)
         # Enter the fixed UTC fixture in the ordinary accessible text field.
         date="2020-01-02T03:04:05"
         ui.fill(process,window,keyboard,"Applies from (UTC)",date,
@@ -1002,6 +1061,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Review approval")
         ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
                 "Valid baseline never offered deliberate approval")
+        ui.activate(process,window,keyboard,"Back to edit")
+        for label,content in owner_fields.items():
+            ui.owner_field_edit(process,window,keyboard,label,content,expected=content,authorized_values=owner_fields)
+        # Preserve the original accepted receipt's none/unknown boundaries.
+        select_item("What is recorded: Who or what is excluded",1)
+        select_item("What is recorded: Unresolved questions",2)
+        ui.activate(process,window,keyboard,"Review approval")
+        ui.wait(process,lambda:ui.button(window,"Approve this baseline",enabled=True),
+                "Original baseline boundaries did not return")
         if success() is not None or approval_db.exists():
             raise Failed("Approval success or storage observed before deliberate activation.")
         ui.activate(process,window,keyboard,"Approve this baseline")
@@ -1252,7 +1320,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Preview approved implementation packet")
         ui.activate(process,window,keyboard,"Review pasted wording")
         ui.wait(process,lambda:text_node("Review pasted wording",{"heading"}),"Pasted wording review did not open")
-        ui.fill(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
+        ui.owner_field_edit(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
+        ui.activate(process,window,keyboard,"Back to implementation packet")
+        ui.activate(process,window,keyboard,"Review pasted wording")
+        ui.owner_field_edit(process,window,keyboard,"Proposed outcome",pasted,authorized_values={"Proposed outcome":pasted})
         ui.activate(process,window,keyboard,"Stage wording for review")
         ui.wait(process,lambda:text_node("Review proposed outcome",{"heading"}),"Pasted wording did not reach review")
         for value in ("Pasted wording · Not approved","Approved baseline 1",pasted,row["outcome"],protection):
@@ -1296,11 +1367,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.tab_to(process,window,keyboard,comment_control,"Guest comment outcome",required=True)
             keyboard.key("Down")
             keyboard.key("Tab")
-            ui.fill(process,window,keyboard,"Expected paid seats","10",
+            ui.owner_field_edit(process,window,keyboard,"Expected paid seats","10",
                     authorized_values={"Expected paid seats":"10"})
             ui.activate(process,window,keyboard,"Review build checks")
             ui.wait(process,lambda:ui.button(window,"Approve these checks",enabled=True),
                     "Typed checks were not available for deliberate approval.")
+            ui.activate(process,window,keyboard,"Back to edit")
+            ui.owner_field_edit(process,window,keyboard,"Expected paid seats","10",expected="10",
+                    authorized_values={"Expected paid seats":"10"})
+            ui.activate(process,window,keyboard,"Review build checks")
+            ui.wait(process,lambda:ui.button(window,"Approve these checks",enabled=True),
+                    "Reopened typed checks were not available for deliberate approval.")
             if (workspace/"reviewed-checks-v1.sqlite3").exists() or text_node("Checks approved",{"heading"}):
                 raise Failed("The typed checks were recorded before deliberate approval.")
             ui.activate(process,window,keyboard,"Approve these checks")
@@ -2775,6 +2852,227 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if observation_path.read_bytes()!=observation_bytes or tuple(path.read_bytes() for path in history_paths)!=witness_bytes:
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
+    # Explicit local lineage against exact saved case, no imported policy acceptance.
+    import sqlite3
+    from contextlib import closing
+    lineage_evidence_path=workspace/"evidence-v1.sqlite3"
+    with closing(sqlite3.connect(lineage_evidence_path.as_uri()+"?mode=ro",uri=True)) as old_lineage_db:
+        lineage_existing=old_lineage_db.execute("SELECT * FROM evidence_revisions ORDER BY revision").fetchall()
+    with owner(workspace,runtime) as send:
+        saved_lineage=send("read_draft",None)["record"]
+        body=saved_lineage["body"]
+        if len(body["cases"])<2:
+            raise Failed("Expected the earlier verified sibling case without changing the saved draft.")
+        selected=saved_lineage["body"]["active_case"]
+        sibling=next(r["id"] for r in saved_lineage["body"]["cases"] if r["id"]!=selected)
+        binding={k:saved_lineage[k] for k in ("product","draft","revision","receipt")}
+        binding["case_id"]=selected
+        def append_lineage(caption,raw,prior=None):
+            out=send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":prior})
+            if out.get("state")!="added":
+                raise Failed("Exact lineage source could not be retained.")
+            return out["reference"]
+        a=append_lineage("Lineage Plan.md",b"Original independent A: 14 customer requests.\r\n")
+        b=append_lineage("Lineage Plan.md",b"Independent B.\n")
+        c=append_lineage("Derived lineage.md",b"Derived A.\n")
+        d=append_lineage("Unknown lineage.md",b"Unknown D.\n")
+        e=append_lineage("Lineage correction.md",b"Corrected A: 12 customer requests.\n",a)
+        choices=send("list_evidence_lineage",{"product":binding["product"]})
+        state=choices.get("state")
+        if state!="lineage_choices" or not isinstance(choices.get("sources"),list):
+            safe_state=state if state in ("lineage_choices","unavailable","no_saved_case") else "unexpected"
+            raise Failed("Descriptor-scoped lineage choices unavailable through installed owner (state: "+safe_state+").")
+        sources={r["reference"]:{k:r[k] for k in ("reference","source_id","content_sha")} for r in choices["sources"]}
+        for ref,relation,parent in ((a,"independent",None),(b,"independent",None),(c,"derivation",a),(e,"correction",a)):
+            result=send("record_evidence_lineage",{"binding":binding,"source":sources[ref],"relation":relation,
+                                                   "parent":sources[parent] if parent else None})
+            if result.get("state")!="lineage":
+                raise Failed("Exact owner lineage classification failed.")
+        if (result["known_origins"],result["revision_count"],result["unknown_independence"])!=(2,4,0):
+            raise Failed("Derived/corrected passages inflated the origin count.")
+        if send("read_evidence_lineage",{"binding":{**binding,"case_id":sibling}})["quotes"]!=[]:
+            raise Failed("Lineage crossed the selected case.")
+        if send("read_evidence_lineage",{"binding":{**binding,"product":"f"*32}})!={"state":"unavailable"}:
+            raise Failed("Lineage crossed product authority.")
+    exact_lineage_draft=(workspace/"drafts-v1.sqlite3").read_bytes()
+    exact_lineage_approval=approval_db.read_bytes()
+    case_position=1+next(i for i,row_l in enumerate(choices["cases"]) if row_l["id"]==selected)
+    source_position=1+next(i for i,row_l in enumerate(choices["sources"]) if row_l["reference"]==d)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Evidence")
+        ui.activate(process,window,keyboard,"Evidence origins and coverage")
+        select_item("Saved case for evidence lineage",case_position)
+        select_item("Source revision",source_position)
+        ui.activate(process,window,keyboard,"Preview selected revision")
+        ui.wait(process,lambda:text_node("Unknown lineage.md",{"heading"}),"Selected exact unknown source was not previewed.")
+        ui.activate(process,window,keyboard,"Close exact passage")
+        def preview_return():
+            button=ui.button(window,"Preview selected revision",enabled=True)
+            if button is not None:
+                button.clearCache()
+                if all(ui.has(button,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return button
+            return None
+        ui.wait(process,preview_return,"Closing selected revision lost its exact showing preview opener.")
+        confirm_label="I reviewed this exact relationship and the selected saved case."
+        def confirmation():
+            root=doc()
+            if root is None:return None
+            items=[node for node in ui.nodes(root) if node.getRoleName()=="check box" and ui.label(node)==confirm_label and
+                   all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))]
+            return items[0] if len(items)==1 else None
+        def checked_confirmation(checked):
+            item=confirmation()
+            if item is not None:
+                item.clearCache()
+                if (ui.has(item,api.STATE_SHOWING) and ui.has(item,api.STATE_FOCUSED)
+                        and ui.has(item,api.STATE_CHECKED)==checked):return item
+            return None
+        ui.tab_to(process,window,keyboard,confirmation,"Exact lineage choice",required=True)
+        ui.wait(process,lambda:checked_confirmation(False),"Exact named lineage checkbox did not expose unchecked showing focus.")
+        # X11's real keysym is lowercase space (0x20); uppercase Space
+        # resolves to NoSymbol and can silently leave the action disabled.
+        keyboard.key("space")
+        ui.wait(process,lambda:checked_confirmation(True),"Exact named lineage checkbox did not become checked under genuine keyboard focus.")
+        def record_lineage_button():
+            button=ui.button(window,"Record evidence lineage",enabled=True)
+            if button is not None:
+                button.clearCache()
+                if ui.has(button,api.STATE_VISIBLE) and ui.has(button,api.STATE_FOCUSABLE):return button
+            return None
+        ui.tab_to(process,window,keyboard,record_lineage_button,"Record evidence lineage",required=True)
+        item=record_lineage_button()
+        if item is None or not ui.has(item,api.STATE_SHOWING) or not ui.has(item,api.STATE_FOCUSED):
+            raise Failed("Lineage record action did not receive exact showing keyboard focus.")
+        keyboard.key("Return")
+        ui.wait(process,lambda:ui.has_status(window,"Lineage recorded for this saved case. No product decision approved."),"Ordinary owner lineage record was not acknowledged.")
+        ui.activate(process,window,keyboard,"Read original passage for Derived lineage.md")
+        ui.wait(process,lambda:text_node("Original passage",{"heading"}),"Original citation was unavailable.")
+        def lineage_original():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                         and quote_words(node)=="Original independent A: 14 customer requests."),None) if root else None
+        ui.wait(process,lineage_original,"Exact original lineage quotation was missing.")
+        ui.activate(process,window,keyboard,"Close exact passage")
+        def original_return():
+            node=ui.button(window,"Read original passage for Derived lineage.md",enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+        ui.wait(process,original_return,"Closing original wording lost the exact keyboard opener.")
+        ui.activate(process,window,keyboard,"Compare original and revised report for Lineage correction.md")
+        ui.wait(process,lambda:text_node("Original report",{"heading"}),"Original report label unavailable.")
+        ui.wait(process,lambda:text_node("Revised report",{"heading"}),"Revised report label unavailable.")
+        ui.wait(process,lineage_original,"Original numeric report was not shown separately.")
+        def revised_report():
+            root=doc()
+            return next((node for node in ui.nodes(root) if ui.has(node,api.STATE_VISIBLE)
+                         and quote_words(node)=="Corrected A: 12 customer requests."),None) if root else None
+        ui.wait(process,revised_report,"Revised numeric report was not shown separately.")
+        require_text("2 distinct owner-classified origins")
+        require_text("5 exact revisions")
+        require_text("1 with unknown independence")
+        ui.activate(process,window,keyboard,"Close report comparison")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:raise Failed("Quit after lineage review failed.")
+    with owner(workspace,runtime) as send:
+        result=send("read_evidence_lineage",{"binding":binding})
+        if (result.get("known_origins"),result.get("revision_count"),result.get("unknown_independence"))!=(2,5,1):
+            raise Failed("Cold lineage classification counts changed or were inflated.")
+        if any(q["reverse_cases"]!=[{"case_id":selected,"name":next(r["name"] for r in choices["cases"] if r["id"]==selected)}] for q in result["quotes"]):
+            raise Failed("Reverse lineage linked an unrelated saved case.")
+        if (len(result.get("coverage",{}).get("objects",[{}])[0].get("inputs",[]))!=4
+                or next(q for q in result["quotes"] if q["source"]["reference"]==a)["revision_state"]!="stale"):
+            raise Failed("Coverage counted one corrected source twice or hid its historical revision.")
+
+        if send("read_evidence_lineage",{"binding":{**binding,"case_id":sibling}})["quotes"]!=[]:
+            raise Failed("Cold lineage crossed case authority.")
+        old=send("read_evidence",{"reference":a,"start_line":1,"end_line":1})
+        if old["passage"]["bytes"]!=b64encode(b"Original independent A: 14 customer requests.\r\n").decode("ascii"):
+            raise Failed("Cold original bytes changed.")
+    # Deliberately corrupt only the disposable retained passage while the owner
+    # is closed. Ordinary UI must withhold counts instead of treating it empty.
+    import sqlite3
+    lineage_db=workspace/"evidence-v1.sqlite3"
+    with sqlite3.connect(lineage_db) as fault:
+        changed=fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?",
+                              (b"Damaged original.",binding["product"],a.removesuffix("#text")))
+        if changed.rowcount!=1:raise Failed("Exact lineage fault target missing.")
+    try:
+        # Diagnose the same cold packaged read and exact saved-case binding
+        # before checking renderer accessibility. A backend error is not a
+        # missing AT-SPI status and is never accepted as partial evidence.
+        with owner(workspace,runtime) as send:
+            partial_choices=send("list_evidence_lineage",{"product":binding["product"]})
+            if (partial_choices.get("state")!="lineage_choices" or not partial_choices.get("partial")
+                    or partial_choices.get("binding")!={k:v for k,v in binding.items() if k!="case_id"}):
+                raise Failed("Cold damaged lineage did not retain the exact saved case choice.")
+            partial_case_position=1+next((i for i,row in enumerate(partial_choices["cases"]) if row["id"]==selected),-1)
+            if not partial_case_position:raise Failed("Cold damaged lineage omitted the selected neutral saved case.")
+            partial=send("read_evidence_lineage",{"binding":binding})
+            if (partial.get("state")!="lineage" or partial.get("partial") is not True
+                    or (partial.get("known_origins"),partial.get("revision_count"),partial.get("unknown_independence"))!=(None,None,None)
+                    or partial.get("unavailable_count")!=1 or partial.get("coverage",{}).get("state")!="partial_unknown"
+                    or len(partial.get("quotes",[]))!=4 or any(q["source"]["reference"]==a for q in partial.get("quotes",[]))):
+                raise Failed("Exact cold damaged lineage failed: one input must be withheld; every aggregate stays unknown.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Evidence")
+            ui.activate(process,window,keyboard,"Evidence origins and coverage")
+            select_item("Saved case for evidence lineage",partial_case_position)
+            def coverage_notice(name,expected):
+                root=doc()
+                if root is None:return None
+                for node in ui.nodes(root):
+                    if ui.label(node)!=name or not ui.has(node,api.STATE_VISIBLE):continue
+                    if quote_words(node)==expected:return node
+                    leaves=(quote_words(child) for child in ui.nodes(node) if child!=node and
+                            child.getChildCount()==0 and ui.has(child,api.STATE_VISIBLE))
+                    if " ".join(" ".join(leaves).split())==expected:return node
+                return None
+            active_case_label=partial_choices["cases"][partial_case_position-1]["name"] or "Unnamed case"
+            try:
+                ui.wait(process,lambda:coverage_notice("Selected lineage case",active_case_label),
+                        "Cold partial lineage did not show its exact selected saved case.")
+                ui.wait(process,lambda:coverage_notice("Coverage counts unknown","Coverage is partial. Some exact inputs are unavailable; counts are unknown."),
+                        "Exact packaged partial lineage was available, but ordinary Evidence did not expose its unknown-count status.")
+            except Failed:
+                root=doc()
+                # Only named-state booleans and role types, never source content.
+                labels=("Saved case for evidence lineage","Evidence for this saved case","Partial evidence coverage",
+                        "Selected lineage case","Coverage counts unknown")
+                found={key:sorted({node.getRoleName() for node in ui.nodes(root)
+                                   if ui.label(node)==key and ui.has(node,api.STATE_VISIBLE)}) for key in labels} if root else {}
+                print("Cold partial lineage diagnostic: "+str(found),flush=True)
+                raise
+            ui.wait(process,lambda:coverage_notice("1 unavailable linked exact input","1 linked exact input is unavailable. No alternative was substituted."),
+                    "Ordinary partial lineage did not expose the exact withheld-input count.")
+            for label in ("Distinct origin count unknown","Revision count unknown","Unknown independence count unavailable"):
+                ui.wait(process,lambda:coverage_notice(label,"Unknown"),"Ordinary partial lineage failed to withhold an aggregate.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after coverage fault failed.")
+    finally:
+        with sqlite3.connect(lineage_db) as fault:
+            fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=?",
+                          (b"Original independent A: 14 customer requests.\r\n",binding["product"],a.removesuffix("#text")))
+    with owner(workspace,runtime) as send:
+        recovered=send("read_evidence_lineage",{"binding":binding})
+        if recovered.get("known_origins")!=2 or recovered.get("revision_count")!=5:
+            raise Failed("Restoring original bytes did not recover exact lineage coverage.")
+    if (workspace/"drafts-v1.sqlite3").read_bytes()!=exact_lineage_draft or approval_db.read_bytes()!=exact_lineage_approval:
+        raise Failed("Recording lineage changed the saved decision or approval.")
+    with closing(sqlite3.connect(lineage_evidence_path.as_uri()+"?mode=ro",uri=True)) as final_lineage_db:
+        preserved=final_lineage_db.execute("SELECT * FROM evidence_revisions ORDER BY revision").fetchall()
+        if any(row not in preserved for row in lineage_existing):
+            raise Failed("Lineage changed or removed a previously retained evidence revision.")
+    def lineage_metadata_rows():
+        with closing(sqlite3.connect(lineage_evidence_path.as_uri()+"?mode=ro",uri=True)) as lineage_db:
+            return tuple(tuple(lineage_db.execute("SELECT * FROM "+table+" ORDER BY 1,2,3,4,5").fetchall())
+                         for table in ("local_lineage_pins","local_lineage_assertions","evidence_origins","evidence_assertion_links"))
+    protected_lineage_rows=lineage_metadata_rows()
+    if any(not rows for rows in protected_lineage_rows):
+        raise Failed("Ordinary lineage did not persist its exact metadata rows.")
+    print("PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS",flush=True)
 
     # Independent disposable retained measurement export, via the authenticated
     # ordinary owner. Only the source is supplied by setup; every observation
@@ -3082,6 +3380,243 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             private_variants_path.read_bytes()!=private_variants_bytes):
         raise Failed("Independent feature membership changed measurement or private variant journal.")
     print("PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS",flush=True)
+
+    # Ordinary local retained-page qualification, not a connected external
+    # provider. Only disposable chosen notes are seeded by the packaged owner.
+    page_dir=cwd/"retained-pages"
+    page_dir.mkdir(mode=0o700)
+    for index in range(1,21):
+        (page_dir/f"Retained page {index:02d}.txt").write_text(f"Exact kept source {index}.",encoding="utf-8")
+    with owner(workspace,runtime) as send:
+        pager_draft=send("read_draft",None)["record"]
+        if pager_draft!=feature_draft:
+            raise Failed("Retained pagination did not start from the exact post-feature draft.")
+        preview=send("discover_preview",{"path":str(page_dir)})
+        selected={"selection":preview["selection"]}
+        count=0
+        for _ in range(8):
+            stage=send("discover_step",selected)
+            for item in stage["files"]:
+                params={**selected,"staged":item["staged"]}
+                if not send("inspect_staged_source",{**params,"start_line":None,"end_line":None}).get("can_retain"):
+                    raise Failed("Disposable retained page did not expose exact reviewed bytes.")
+                if send("retain_staged_source",{**params,"choice":"keep_as_evidence"}).get("state")!="retained_evidence":
+                    raise Failed("Explicit retained source did not record.")
+                count+=1
+            if stage["done"]:
+                break
+        if count!=20 or not stage["done"] or send("discover_discard",selected)!={"state":"discarded"}:
+            raise Failed("Expected exactly twenty additional kept sources.")
+        first_page=send("list_retained_sources",{"product":scope["product"],"cursor":None})
+        if len(first_page.get("rows",[]))!=20 or not first_page.get("next"):
+            raise Failed("Expected a genuine retained continuation.")
+        oldest_page=send("list_retained_sources",{"product":scope["product"],"cursor":first_page["next"]})
+        if ([item["reference"] for item in oldest_page.get("rows",[])]!=[retained["reference"]] or
+                oldest_page.get("next") is not None or send("read_draft",None)["record"]!=pager_draft):
+            raise Failed("Retained pages did not preserve original source or current draft.")
+    first_caption=first_page["rows"][0]["caption"]
+    evidence_file=workspace/"evidence-v1.sqlite3"
+    hidden_file=workspace/"disposable-page-failure.sqlite3"
+    page_bytes=tuple(path.read_bytes() for path in history_paths)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Evidence")
+        ui.wait(process,lambda:ui.button(window,first_caption,enabled=True),"First-page source was not visible.")
+        def checked_time():
+            node=ui.button(window,first_caption,enabled=True)
+            if node is None:
+                return None
+            parent=node.parent
+            for _ in range(4):
+                if parent is None or parent.getRoleName()=="list item":
+                    break
+                parent=parent.parent
+            if parent is None:
+                return None
+            stamps=set()
+            for item in ui.nodes(parent):
+                item.clearCache()
+                if not ui.has(item,api.STATE_VISIBLE):
+                    continue
+                values=[ui.label(item)]
+                try:
+                    values.append(ui.value(item).strip())
+                except Unsupported:
+                    pass
+                for value in values:
+                    match=re.fullmatch(r"(?:Source checked: )?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)",value)
+                    if match:
+                        stamps.add(match[1])
+            return next(iter(stamps)) if len(stamps)==1 else None
+        timestamp=ui.wait(process,checked_time,"First-page source had no exact verified check timestamp.")
+        label_query="Title or exact citation"
+        def exact_named_query():
+            doc=ui.document(window)
+            if doc is None: return None
+            hits=[]
+            for node in ui.nodes(doc):
+                if node.getRoleName() not in {"entry","text"}: continue
+                node.clearCache()
+                if ui.label(node)==label_query and all(ui.has(node,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_EDITABLE,api.STATE_FOCUSABLE)):
+                    hits.append(node)
+            return hits[0] if len(hits)==1 else None
+        def filter_value(expected,phase,original=None):
+            def qualified():
+                node=exact_named_query()
+                if node is None or (original is not None and node!=original): return None
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING) and ui.value(node)==expected else None
+            try:
+                return ui.wait(process,qualified,"Retained filter "+phase+": exact named focused query/value unavailable.")
+            except Failed:
+                doc=ui.document(window)
+                candidates=[n for n in ui.nodes(doc) if n.getRoleName() in {"entry","text"}
+                            and ui.has(n,api.STATE_VISIBLE) and ui.has(n,api.STATE_EDITABLE)] if doc else []
+                print("Retained filter diagnostic: phase="+phase+
+                      f"; visible editable roles={len(candidates)}; exact name={sum(ui.label(n)==label_query for n in candidates)};"
+                      f" focused={sum(ui.has(n,api.STATE_FOCUSED) for n in candidates)}.",flush=True)
+                raise
+        def open_filter(expected,phase):
+            print("Retained filter keyboard phase: "+phase,flush=True)
+            def filter_button():
+                candidate=ui.button(window,"Filter sources",enabled=True)
+                if candidate is not None:
+                    candidate.clearCache()
+                    if ui.has(candidate,api.STATE_FOCUSABLE) and ui.has(candidate,api.STATE_VISIBLE):
+                        return candidate
+                return None
+            def anchor():
+                root=ui.document(window)
+                if root is None:return None
+                for item in ui.nodes(root):
+                    item.clearCache()
+                    if ui.has(item,api.STATE_FOCUSED) and ui.has(item,api.STATE_SHOWING) and ui.has(item,api.STATE_VISIBLE):
+                        if (item.getRoleName()=="heading" and ui.label(item)=="Evidence") or ui.label(item) in ("Filter sources",first_caption):
+                            return item
+                return None
+            ui.wait(process,anchor,"Retained filter "+phase+": genuine heading, exact row or filter opener focus unavailable.")
+            ui.tab_to(process,window,keyboard,filter_button,"Filter sources",required=True)
+            button=filter_button()
+            if button is None or not ui.has(button,api.STATE_FOCUSED) or not ui.has(button,api.STATE_SHOWING):
+                raise Failed("Retained filter did not receive exact showing keyboard focus.")
+            keyboard.key("Return")
+            return filter_value(expected,phase)
+        def fill_filter(current,value,phase):
+            # This requirement explicitly qualifies the stable native name;
+            # same-live-control text with a lost name is not a passing result.
+            if ui.value(current):
+                keyboard.key("ctrl+a")
+                keyboard.key("BackSpace")
+            filter_value("",phase+" clear",current)
+            if value:
+                keyboard.type(label_query,value,authorized_values={label_query:value})
+            filter_value(value,phase+" edit",current)
+        def finish_filter(action,phase):
+            ui.activate(process,window,keyboard,action)
+            def returned():
+                button=ui.button(window,"Filter sources",enabled=True)
+                if button is not None: button.clearCache()
+                return button if button is not None and ui.has(button,api.STATE_FOCUSED) and exact_named_query() is None else None
+            ui.wait(process,returned,"Retained filter "+phase+": exact opener focus not restored.")
+        query=open_filter("","initial")
+        fill_filter(query,first_caption,"initial")
+        finish_filter("Apply filters","apply")
+        ui.wait(process,lambda:ui.button(window,first_caption,enabled=True),"Applying a title filter lost the exact source.")
+        query=open_filter(first_caption,"reopen applied")
+        fill_filter(query,"No such source","staged alternate")
+        finish_filter("Cancel","cancel alternate")
+        query=open_filter(first_caption,"reopen after cancel")
+        finish_filter("Cancel","reopen cancel")
+        # Fault injection is storage refusal to the actual ordinary reader,
+        # not a mocked provider response, widget flag, or changed source bytes.
+        import ctypes
+        import stat
+        expected_workspace=cwd.resolve()/"data"/"org.productbrain.desktop"/"workspace-v1"
+        if (workspace!=expected_workspace or workspace.resolve(strict=True)!=expected_workspace or
+                evidence_file.parent!=workspace or hidden_file.parent!=workspace):
+            raise Failed("Disposable storage refusal requires the exact private test workspace.")
+        # Linux renameat2 with RENAME_NOREPLACE atomically refuses any existing
+        # destination. Never overwrite a new file on either fault or restore.
+        libc=ctypes.CDLL(None,use_errno=True)
+        try:
+            rename_noreplace=libc.renameat2
+        except AttributeError:
+            raise Failed("Safe no-overwrite fault injection is unavailable.")
+        rename_noreplace.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        rename_noreplace.restype=ctypes.c_int
+        directory=os.open(workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        def private_identity(name):
+            info=os.stat(name,dir_fd=directory,follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1 or
+                    stat.S_IMODE(info.st_mode) not in (0o600,0o644)):
+                raise Failed("The disposable evidence file is not an expected owned regular database.")
+            return (info.st_dev,info.st_ino,info.st_uid,info.st_mode,info.st_nlink,info.st_size,info.st_mtime_ns)
+        def move_exact(source,destination,expected):
+            if private_identity(source)!=expected:
+                raise Failed("Disposable evidence identity changed; refusing to move either file.")
+            if rename_noreplace(directory,os.fsencode(source),directory,os.fsencode(destination),1)!=0:
+                raise Failed("Safe evidence move failed without replacing the destination; preserve both files.")
+            if private_identity(destination)!=expected:
+                raise Failed("Moved disposable evidence identity changed; preserving files for inspection.")
+        try:
+            directory_info=os.fstat(directory)
+            named_info=workspace.lstat()
+            if (not stat.S_ISDIR(directory_info.st_mode) or directory_info.st_uid!=os.geteuid() or
+                    stat.S_IMODE(directory_info.st_mode)!=0o700 or
+                    (directory_info.st_dev,directory_info.st_ino)!=(named_info.st_dev,named_info.st_ino)):
+                raise Failed("Disposable evidence directory identity or mode is untrusted.")
+            original_identity=private_identity(evidence_file.name)
+            move_exact(evidence_file.name,hidden_file.name,original_identity)
+            try:
+                ui.activate(process,window,keyboard,"Load more kept sources")
+                failure="The next kept source page could not be checked. Previous results retain their original check times; no new results were verified."
+                ui.wait(process,lambda:ui.has_status(window,failure),"Second-page local storage refusal was not reported.")
+                if checked_time()!=timestamp or ui.button(window,first_caption,enabled=True) is None:
+                    raise Failed("Second-page refusal lost an exact previous result or its check timestamp.")
+                if investigation_text("No evidence in this view yet.") or investigation_text("No matching sources."):
+                    raise Failed("Second-page refusal was reported as empty success.")
+            finally:
+                move_exact(hidden_file.name,evidence_file.name,original_identity)
+        finally:
+            os.close(directory)
+        ui.activate(process,window,keyboard,"Retry next kept source page")
+        ui.wait(process,lambda:True if (ui.button(window,"Retry next kept source page") is None and
+                    ui.button(window,"Load more kept sources") is None) else None,
+                "Restored exact continuation did not finish.")
+        if checked_time()!=timestamp:
+            raise Failed("Retry changed the first page's original verified check timestamp.")
+        def pagination_returned():
+            root=ui.document(window)
+            if root is None:return None
+            for item in ui.nodes(root):
+                item.clearCache()
+                if item.getRoleName()=="heading" and ui.label(item)=="Evidence" and all(ui.has(item,state) for state in
+                        (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):
+                    return item
+            return None
+        ui.wait(process,pagination_returned,"Terminal kept-source page did not return to the exact Evidence heading.")
+        query=open_filter(first_caption,"after continuation retry")
+        fill_filter(query,"","clear applied")
+        finish_filter("Apply filters","clear applied")
+        ui.activate(process,window,keyboard,"Discovery exercise.txt")
+        opened_quote=ui.tab_to(process,window,keyboard,retained_quote,"Cited source text",required=True)
+        expected_retained=" ".join(retained_raw.decode("utf-8").split())
+        leaves=(quote_words(node) for node in ui.nodes(opened_quote) if node!=opened_quote and
+                node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
+        if quote_words(opened_quote)!=expected_retained and " ".join(" ".join(leaves).split())!=expected_retained:
+            raise Failed("Retry opened a source other than the exact retained second page.")
+        keyboard.key("Escape")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after retained-page recovery failed.")
+    if (tuple(path.read_bytes() for path in history_paths)!=page_bytes or
+            observation_path.read_bytes()!=observation_bytes or deferrals_path.read_bytes()!=old_deferrals or
+            feature_path.read_bytes()!=feature_bytes or measurement_path.read_bytes()!=retained_measurement_bytes or
+            private_variants_path.read_bytes()!=private_variants_bytes or lineage_metadata_rows()!=protected_lineage_rows):
+        raise Failed("Retained pagination or refusal/retry altered durable source, lineage, draft or receipt.")
+    print("PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS",flush=True)
+
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
     # by the packaged owner helper. The owner helper only reads exact history.
@@ -3216,8 +3751,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         def set_review_policy(question):
             for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",1)):
                 select_item("What is recorded: "+label,steps)
-            ui.fill(process,window,keyboard,"What must stay true",safeguard,authorized_values={"What must stay true":safeguard})
-            ui.fill(process,window,keyboard,"Unresolved questions",question,authorized_values={"Unresolved questions":question})
+            ui.owner_field_edit(process,window,keyboard,"What must stay true",safeguard,authorized_values={"What must stay true":safeguard})
+            ui.owner_field_edit(process,window,keyboard,"Unresolved questions",question,authorized_values={"Unresolved questions":question})
             ui.fill(process,window,keyboard,"Applies from (UTC)",date,authorized_values={"Applies from (UTC)":date})
             select_item("Stops applying",2)
             ui.activate(process,window,keyboard,"Review approval")
@@ -3589,6 +4124,13 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     protected={name:(workspace/name).read_bytes() for name in
                ("drafts-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3")}
     ui=Desktop(api,bus_error)
+    from contextlib import closing
+    import sqlite3
+    def attachment_lineage_rows():
+        with closing(sqlite3.connect((workspace/"evidence-v1.sqlite3").as_uri()+"?mode=ro",uri=True)) as evidence:
+            return tuple(tuple(evidence.execute("SELECT * FROM "+table+" ORDER BY 1,2,3,4,5").fetchall())
+                         for table in ("local_lineage_pins","local_lineage_assertions","evidence_origins","evidence_assertion_links"))
+    attachment_lineage=attachment_lineage_rows()
     basename="Attachment review.md"
     texts=("Original attachment protects paid editors.\r\n","Corrected attachment protects invited guests.\n")
     references=[]
@@ -3699,7 +4241,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 select_file(path,body)
                 if i:
                     label="Previous citation, only if this is a revision"
-                    ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+                    ui.owner_field_edit(process,window,keyboard,label,references[0],authorized_values={label:references[0]})
                 ui.activate(process,window,keyboard,"Attach selected file")
                 expected_status=("The new revision was attached. The old citation still points to its original bytes."
                                  if i else "Source attached with its own exact citation.")
@@ -3710,7 +4252,53 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                     raise Failed("Attachment did not expose a distinct bounded exact citation.")
                 references.append(ref)
             ui.activate(process,window,keyboard,"Return to evidence list")
-            ui.activate(process,window,keyboard,"Filter sources")
+            def attachment_return():
+                item=ui.button(window,"Open a citation or attach a file",enabled=True)
+                if item is not None:
+                    item.clearCache()
+                    if all(ui.has(item,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return item
+                return None
+            ui.wait(process,attachment_return,"Closing the attached source reader did not restore its exact showing opener.")
+            # Toolbar DOM order is Filter -> Refresh -> exact attachment
+            # opener. Reverse from the witnessed opener, not a forward cycle
+            # through the WebKit document and off-document GTK focus contexts.
+            allowed_toolbar={"Open a citation or attach a file","Refresh sources","Filter sources"}
+            def toolbar_control(name,focused=False):
+                root=ui.document(window)
+                if root is None:return None
+                hits=[]
+                for item in ui.nodes(root):
+                    if item.getRoleName()!="push button" or ui.label(item)!=name:continue
+                    item.clearCache()
+                    if all(ui.has(item,state) for state in (api.STATE_VISIBLE,api.STATE_SHOWING,
+                                api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):
+                        hits.append(item)
+                if len(hits)!=1:return None
+                return hits[0] if not focused or ui.has(hits[0],api.STATE_FOCUSED) else None
+            def reverse_toolbar(previous,target):
+                ui.wait(process,lambda:toolbar_control(previous,True),
+                        "Attachment toolbar did not expose the exact showing focused "+previous+".")
+                ui.wait(process,lambda:toolbar_control(target),
+                        "Attachment toolbar did not expose the exact showing enabled "+target+".")
+                keyboard.key("shift+Tab")
+                try:
+                    return ui.wait(process,lambda:toolbar_control(target,True),
+                            "Single reverse Tab did not reach the exact "+target+".")
+                except Failed:
+                    root=ui.document(window)
+                    roles={"push button","heading","entry","text","document web","panel","section","link","toggle button"}
+                    counts={}
+                    for node in ui.nodes(root) if root is not None else ():
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_FOCUSED):continue
+                        role=node.getRoleName()
+                        key=(role if role in roles else "other",ui.label(node) if ui.label(node) in allowed_toolbar else "other")
+                        counts[key]=counts.get(key,0)+1
+                    print(f"Attachment reverse Tab focus categories: {sorted(counts.items())}",flush=True)
+                    raise
+            reverse_toolbar("Open a citation or attach a file","Refresh sources")
+            reverse_toolbar("Refresh sources","Filter sources")
+            keyboard.key("Return")
             label="Title or exact citation"
             ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
             def exact_filter_value(expected):
@@ -3832,6 +4420,8 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 raise Failed("Cold exact source or revision link differs from native attachment.")
     if any((workspace/name).read_bytes()!=raw for name,raw in protected.items()):
         raise Failed("Native attachment unexpectedly changed the draft, approval, private variant or measurement database.")
+    if attachment_lineage_rows()!=attachment_lineage:
+        raise Failed("Attaching evidence changed prior exact lineage metadata.")
     print("PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS",flush=True)
@@ -4893,6 +5483,8 @@ def main():
                              args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
         if args.native_first_attachment:
             qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            if args.build_results:
+                print("PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS",flush=True)
         if args.baseline_engine:
             qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:

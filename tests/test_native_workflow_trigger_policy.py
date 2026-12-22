@@ -1,0 +1,86 @@
+"""Structural native workflow policy checks; not a substitute for hosted proof."""
+from pathlib import Path
+import re
+from unittest import TestCase
+
+ROOT=Path(__file__).resolve().parents[1]
+FILE=ROOT/".github/workflows/desktop-linux.yml"
+NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, .github/workflows/desktop-linux.yml"
+
+
+class NativeWorkflowTriggerPolicy(TestCase):
+    def test_only_named_integration_release_pushes_and_all_tags(self):
+        text=FILE.read_text()
+        push=re.search(r"(?ms)^  push:\n(.*?)^  pull_request:",text)
+        self.assertIsNotNone(push)
+        self.assertEqual(push.group(1).splitlines(),[
+            "    branches: [main, develop, 'release/**']",
+            "    tags: ['**']",
+            "    paths: ["+NATIVE_PATHS+"]",
+        ])
+
+    def test_pull_request_has_all_existing_paths_no_base_filter(self):
+        text=FILE.read_text()
+        pull=re.search(r"(?ms)^  pull_request:\n(.*?)^concurrency:",text)
+        self.assertIsNotNone(pull)
+        self.assertEqual(pull.group(1).splitlines(),["    paths: ["+NATIVE_PATHS+"]"])
+        # No job-level skip pretending to be a qualified check.
+        job=re.search(r"(?ms)^  linux-desktop:\n(.*?)^    steps:",text)
+        self.assertIsNotNone(job)
+        self.assertNotIn("if:",job.group(1))
+
+    def test_integrated_develop_and_registered_pr_native_guards_remain(self):
+        text=FILE.read_text()
+        full_push="github.event_name == 'push' && github.ref == 'refs/heads/develop'"
+        # Exact current combined PR branch is already among all full guards.
+        branch="github.head_ref == 'feat/ordinary-full-page-reader'"
+        blocks=dict(re.findall(r"(?m)^          (PB_[A-Z0-9_]+): >-\n((?:            [^\n]+\n)+)",text))
+        prepare=re.search(r"(?ms)^      - name: Prepare pinned Codex for the synthetic host qualification\n        if: >-\n(.*?)^        shell:",text)
+        self.assertIsNotNone(prepare)
+        blocks["PINNED_CODEX_SETUP"]=prepare.group(1)
+        for name in ("PINNED_CODEX_SETUP","PB_ORDINARY_BUILD_CHAIN_SMOKE","PB_ORDINARY_CODEX_CHAIN_SMOKE",
+                     "PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE","PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE",
+                     "PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE","PB_ORDINARY_DISCOVERY_PICKER_SMOKE",
+                     "PB_PARALLEL_GUI_REQUESTED"):
+            with self.subTest(name=name):
+                expr=blocks[name]
+                self.assertIn(full_push,expr)
+                self.assertIn(branch,expr)
+                self.assertIn("github.head_ref == 'feat/ordinary-retained-pagination'",expr)
+                self.assertIn("github.base_ref == 'develop'",expr)
+                self.assertIn("github.event.pull_request.head.repo.full_name == github.repository",expr)
+        for name in ("PB_ORDINARY_GUI_SMOKE","PB_ORDINARY_BASELINE_GUI_SMOKE"):
+            self.assertIn(full_push,blocks[name])
+            self.assertIn("github.event_name == 'pull_request' && github.base_ref == 'develop'",blocks[name])
+
+        shell=(ROOT/"scripts/verify_desktop_linux.sh").read_text()
+        start=shell.index('if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then')
+        end=shell.index('\nelse\n  parallel_gui=1\nfi',start)+len('\nelse\n  parallel_gui=1\nfi')
+        gate=shell[start:end]
+        workflow_branches=set(re.findall(r"github.head_ref == '([^']+)'",blocks["PB_PARALLEL_GUI_REQUESTED"]))
+        shell_branches=set(re.findall(r'"\$\{GITHUB_HEAD_REF:-\}" == ([^ )]+)',gate))
+        self.assertEqual(workflow_branches,shell_branches)
+        self.assertEqual(workflow_branches,{"chore/qualify-parallel-native","feat/pcr001-rename-audience",
+                                           "feat/ordinary-full-page-reader","feat/ordinary-retained-pagination"})
+        self.assertIn('"${GITHUB_BASE_REF:-}" == develop',gate)
+        self.assertIn('"$(nproc)" -lt 4',gate)
+        required=("PB_ORDINARY_GUI_SMOKE","PB_ORDINARY_BASELINE_GUI_SMOKE","PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE",
+                  "PB_ORDINARY_DISCOVERY_PICKER_SMOKE","PB_ORDINARY_CODEX_CHAIN_SMOKE","PB_ORDINARY_BUILD_CHAIN_SMOKE",
+                  "PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE","PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE")
+        for name in required:self.assertIn('"${'+name+':-0}" != 1',gate)
+        # Evaluate the exact shell predicate, not a reimplemented condition.
+        # Workflow same-repo check above forbids requesting the rollout from a fork.
+        import os,shutil,subprocess
+        if shutil.which("bash"):
+            base={**os.environ,**{name:"1" for name in required},"PB_PARALLEL_GUI_REQUESTED":"1",
+                  "GITHUB_EVENT_NAME":"pull_request","GITHUB_BASE_REF":"develop","GITHUB_REF":"refs/pull/79/merge",
+                  "GITHUB_HEAD_REF":"feat/ordinary-retained-pagination","MOCK_CPU":"4"}
+            script='approval_status=0; parallel_gui=0; nproc(){ printf "%s\\n" "$MOCK_CPU"; };\n'+gate+'\nprintf "RESULT:%s:%s\\n" "$parallel_gui" "$approval_status"'
+            for edits,expected in (({},"1:0"),({"GITHUB_HEAD_REF":"feat/unregistered"},"0:0"),
+                 ({"GITHUB_BASE_REF":"main"},"0:0"),({"PB_PARALLEL_GUI_REQUESTED":"0"},"0:0"),
+                 ({"PB_ORDINARY_DISCOVERY_PICKER_SMOKE":"0"},"0:1"),({"MOCK_CPU":"3"},"0:0"),
+                 ({"GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/heads/develop"},"1:0"),
+                 ({"GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/heads/release/candidate"},"0:0")):
+                with self.subTest(edits=edits):
+                    result=subprocess.run(["bash","-c",script],env={**base,**edits},capture_output=True,text=True,check=True,timeout=5)
+                    self.assertEqual(result.stdout.splitlines()[-1],"RESULT:"+expected)

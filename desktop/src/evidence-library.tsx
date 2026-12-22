@@ -23,6 +23,10 @@ export type EvidenceLibraryProps = {
   onReturn?: () => void;
   callerLabel?: string;
   scopeLabel?: string;
+  moreSources?:boolean;
+  pagination?:React.ReactNode;
+  pageReturn?:number;
+  librarySupplement?:React.ReactNode;
 };
 
 export function EvidenceLibrary(props: EvidenceLibraryProps) {
@@ -30,7 +34,7 @@ export function EvidenceLibrary(props: EvidenceLibraryProps) {
   return <LibraryWithinAuthority key={JSON.stringify([props.authorityKey, launch])} {...props} />;
 }
 
-function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
+function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCitation, onOpenCase, onReturn, callerLabel = 'draft', scopeLabel, moreSources, pagination, pageReturn=0, librarySupplement, renderReader, renderAttachmentSearch }: EvidenceLibraryProps) {
   const inspectorId = useId();
   const filterId = useId();
   const [filters, setFilters] = useState<EvidenceFilters>(emptyEvidenceFilters);
@@ -54,6 +58,12 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
   const filterInput = useRef<HTMLInputElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef(false);
+  const lastPageReturn=useRef(pageReturn);
+  useLayoutEffect(()=>{
+    if(lastPageReturn.current===pageReturn)return;
+    lastPageReturn.current=pageReturn;
+    if(visible&&!full)heading.current?.focus();
+  },[pageReturn,visible,full]);
   useEffect(() => () => request.current?.abort(), []);
   useLayoutEffect(() => {
     if (visible || !request.current) return;
@@ -61,11 +71,18 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
     request.current = null;
     setRefreshState(state => state === 'pending' ? 'idle' : state);
   }, [visible]);
-  useLayoutEffect(() => { if (staged) filterInput.current?.focus(); }, [Boolean(staged)]);
+  const restoreFilterFocus=useRef(false);
+  useLayoutEffect(() => {
+    if(staged)filterInput.current?.focus();
+    else if(restoreFilterFocus.current){restoreFilterFocus.current=false;if(visible&&!full)filterButton.current?.focus();}
+  }, [Boolean(staged),visible,full]);
   useLayoutEffect(() => {
     if (!readerOpen && restoreFocus.current) {
       restoreFocus.current = false;
-      (opener.current?.isConnected ? opener.current : heading.current)?.focus();
+      const target=opener.current;
+      if(target?.isConnected&&!target.closest('[hidden],[inert]')&&
+        !(target instanceof HTMLButtonElement&&target.disabled))target.focus();
+      if(!target||document.activeElement!==target)heading.current?.focus();
     }
   }, [readerOpen]);
 
@@ -106,8 +123,7 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
 
   function finishFilters(apply: boolean) {
     if (staged && apply) setFilters(staged);
-    setStaged(null);
-    filterButton.current?.focus();
+    restoreFilterFocus.current=true;setStaged(null);
   }
 
   function closeUnverifiedReader() {
@@ -185,12 +201,12 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
           <button type="button" className="quiet" onClick={() => finishFilters(false)}>Cancel</button>
         </fieldset>
       </form>}
-      <p role="status">
+      <p role="status" data-evidence-refresh-status>
         {refreshState === 'pending' ? 'Refreshing source list…' :
           locked ? 'Evidence access is no longer available in this view. Refresh to verify every source again, or leave and reopen Evidence.' :
           refreshState === 'unavailable' ? (effective ? 'Couldn’t refresh sources. Showing the previous list, which hasn’t been reverified. Reopen a citation to check its wording.' : 'Couldn’t load the evidence list.') : null}
-        {effective?.lastChecked && <> Last refreshed: <time dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</>}
       </p>
+      {effective?.lastChecked&&<p>Last refreshed: <time data-evidence-last-refreshed dateTime={effective.lastChecked}>{effective.lastChecked}</time>.</p>}
       {!locked && (matched.length ? <ul className="evidence-library__rows">{matched.map(item =>
         <li key={locatorKey(item)}>
           <button type="button" className="quiet" disabled={pinned || Boolean(initialCitation)}
@@ -198,10 +214,13 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
             onClick={event => openReader(item, event.currentTarget)}>{evidenceLibraryCaption(item,rows)}</button>
           <p>{item.source}{item.observedOn && <> · <time dateTime={item.observedOn}>{item.observedOn}</time></>}</p>
           {item.startLine !== undefined && <p>Lines {item.startLine}–{item.endLine}</p>}
+          {item.checkedAt&&<p>Source checked: <time dateTime={item.checkedAt}>{item.checkedAt}</time></p>}
           <EvidenceCitationDetails key={item.reference} reference={item.reference} />
           {item.corrects && <p>Revised source</p>}
-        </li>)}</ul> : effective ? <p>{rows.length ? 'No matching sources.' : 'No evidence in this view yet.'}</p> :
+        </li>)}</ul> : effective ? <p>{rows.length ? (moreSources?'No matching sources in the loaded pages.':'No matching sources.') : (moreSources?'No matching sources in the loaded pages.':'No evidence in this view yet.')}</p> :
         refreshState !== 'unavailable' ? <p>No source list is connected to this view. Open an exact citation to read its wording.</p> : null)}
+      {!initialCitation&&!locked&&refreshState==='idle'&&pagination}
+      {!initialCitation&&librarySupplement}
     </div>
     {readerOpen && <aside ref={inspector} className="evidence-library__inspect" id={inspectorId} aria-label={full ? "Full-page evidence reader" : "Evidence inspector"}
       onKeyDown={event => {
