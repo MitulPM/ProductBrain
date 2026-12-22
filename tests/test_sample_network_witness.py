@@ -1,0 +1,91 @@
+"""Synthetic parser contract, not evidence that an installed app was traced."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from scripts.sample_network_witness import inspect, _private_bus
+
+
+class SampleTraceParserTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.trace = Path(temporary.name)/"trace"
+
+    def check(self, calls, *, positive=False, expected=False, destinations=None):
+        self.trace.write_text(calls, encoding="ascii")
+        self.assertIs(inspect(self.trace,19,positive=positive,destinations=destinations),expected)
+
+    def test_positive_control_and_internet_families(self):
+        for family in ("AF_INET","AF_INET6"):
+            self.check(f'19 socket({family}, SOCK_STREAM, 0) = 3\n19 +++ exited with 0 +++\n')
+        control = ('19 socket(AF_INET, SOCK_STREAM, 0) = 3\n'
+                   '19 connect(3, {sa_family=AF_INET, sin_port=htons(1), sin_addr=inet_addr("127.0.0.1")}, 16) = -1 ECONNREFUSED (Connection refused)\n'
+                   '19 +++ exited with 0 +++\n')
+        self.check(control,positive=True,expected=True)
+        self.check(control)
+        self.check(control.replace("127.0.0.1","127.0.0.2"),positive=True)
+        self.check(control.replace("+++ exited with 0 +++",""),positive=True)
+
+    def test_complete_socket_tree_and_resumed_calls(self):
+        self.check(
+            '19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+            '19 connect(3, {sa_family=AF_UNIX, sun_path=""}, 8 <unfinished ...>\n'
+            '20 socketpair(AF_UNIX, SOCK_STREAM, 0, [3, 4]) = 0\n'
+            '19 <... connect resumed>) = 0\n'
+            '20 +++ exited with 0 +++\n'
+            '19 +++ exited with 0 +++\n',expected=True)
+
+    def test_unsupported_unknown_opaque_or_truncated(self):
+        prefix='19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+        for record in (
+            '19 socket(0x32, SOCK_STREAM, 0) = -1 EINVAL (Invalid argument)',
+            '19 socket(AF_UNKNOWN, SOCK_STREAM, 0) = -1 EINVAL (Invalid argument)',
+            '19 socket(AF_PACKET, SOCK_RAW, 0) = -1 EPERM (Operation not permitted)',
+            '19 connect(3, {sa_family=0x20}, 16) = -1 EINVAL (Invalid argument)',
+            '19 connect(3, 0xff, 16) = -1 EFAULT (Bad address)',
+            '19 sendto(3, "", 0, 0, 0xff, 16) = -1 EFAULT (Bad address)',
+            '19 sendmsg(3, {msg_name=0xff, msg_namelen=16}, 0) = -1 EFAULT (Bad address)',
+            '19 sendmmsg(3, [{...}], 1, 0) = 1',
+            '19 connect(3, {sa_family=AF_UNIX',
+            '19 connect(3, 0xff, 16 <unfinished ...>',
+            '19 <... connect resumed>) = 0',
+            '19 io_uring_setup(12, 0xff) = -1 EPERM (Operation not permitted)',
+            '19 io_uring_enter(3, 2, 1, 0, NULL, 0) = 0',
+            '20 socket(AF_UNIX, SOCK_STREAM, 0) = 4',
+        ):
+            with self.subTest(record=record):
+                self.check(prefix+record+'\n19 +++ exited with 0 +++\n')
+
+    def test_missing_record_or_root_exit(self):
+        self.assertFalse(inspect(self.trace,19))
+        self.check("")
+        self.check("19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n")
+        self.check("20 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n20 +++ exited with 0 +++\n")
+        self.check("19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n19 +++ exited with 1 +++\n")
+        self.check("19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n19 +++ exited with 0 +++")
+        self.check("20 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n20 +++ exited with 0 +++\n19 +++ exited with 0 +++\n")
+
+    def test_unix_destinations_must_be_exact_private_ui_or_owner(self):
+        scope = (frozenset(("/tmp/dbus-test", "@/tmp/.X11-unix/X99")), "/tmp/pb run/productbrain")
+        prefix = '19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+        suffix = '\n19 +++ exited with 0 +++\n'
+        for address in ('sun_path="/tmp/dbus-test"', 'sun_path=@"/tmp/.X11-unix/X99"',
+                        'sun_path="/tmp/pb run/productbrain/'+'a'*32+'.sock"'):
+            self.check(prefix+'19 connect(3, {sa_family=AF_UNIX, '+address+'}, 99) = 0'+suffix,
+                       destinations=scope,expected=True)
+        for address in ('sun_path="/run/fake-provider.sock"', 'sun_path="/tmp/dbus-test-other"',
+                        'sun_path="/tmp/pb run/productbrain/unknown.sock"',
+                        'sun_path="/tmp/dbus-test"...', 'sun_path=""'):
+            self.check(prefix+'19 connect(3, {sa_family=AF_UNIX, '+address+'}, 99) = 0'+suffix,
+                       destinations=scope)
+        self.check(prefix+'19 connect(3, {sa_family=AF_UNIX}, 2) = 0'+suffix,destinations=scope)
+        self.check(prefix+'19 sendmsg(3, {msg_name={sa_family=AF_UNIX, sun_path="/tmp/proxy.sock"}, msg_namelen=20}, 0) = 1'+suffix,
+                   destinations=scope)
+
+    def test_bus_address_cannot_be_remote_or_ambiguous(self):
+        self.assertEqual(_private_bus('unix:abstract=/tmp/dbus-local,guid='+'a'*32),'@/tmp/dbus-local')
+        for address in ('tcp:host=localhost,port=123', 'unix:path=/tmp/one;unix:path=/tmp/two',
+                        'unix:path=/tmp/one,other=ignored','unix:path=/tmp/one%20two'):
+            with self.assertRaises(ValueError):
+                _private_bus(address)
