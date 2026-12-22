@@ -146,6 +146,8 @@ if [[ "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; then
   gui_timeout=$((gui_timeout + 108))
 fi
 [[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
+# Allow the final, independent historical baseline comparison.
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 65))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -187,6 +189,7 @@ chmod 700 "$work/run"
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_DIFF_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTED_EVIDENCE_PASS "$1/ordinary-baseline.log"
