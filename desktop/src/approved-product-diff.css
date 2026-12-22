@@ -12,6 +12,6 @@
 @container (min-width:34rem) {.approved-diff__pair{grid-template-columns:repeat(2,minmax(0,1fr));}}
 
 .approved-diff__pair dd.approved-diff__condition {margin-block-start:var(--space-2);font-size:.875rem;color:var(--muted);}
-.approved-diff__condition span {display:block;}
+.approved-diff__condition p {margin:0;}
 
 .approved-diff__limit {color:var(--muted);font-size:.875rem;}

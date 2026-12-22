@@ -2147,8 +2147,36 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Compare with approved baseline")
         require_text("Customer conditions differ or cannot be compared.")
         require_text(earlier_case)
-        require_text(FIELDS["When"])
-        require_text(earlier_condition)
+        # Both conditions are concrete separate text/definition nodes, not
+        # unlabelled generic blocks. No substring or alternate-scope fallback.
+        try:
+            require_text(FIELDS["When"])
+            require_text(earlier_condition)
+        except Failed:
+            root=doc()
+            region=ui.find(root,"Product Diff",{"landmark","panel","section","region"}) if root else None
+            role_counts={}
+            exact_roles={"original":set(),"proposed":set()}
+            expected={"original":FIELDS["When"],"proposed":earlier_condition}
+            for node in ui.nodes(region) if region is not None else ():
+                node.clearCache()
+                if not ui.has(node,api.STATE_VISIBLE):
+                    continue
+                role=node.getRoleName()
+                role_counts[role]=role_counts.get(role,0)+1
+                label=ui.label(node).strip()
+                try:
+                    value=ui.value(node).strip()
+                except Unsupported:
+                    value=""
+                for key,condition in expected.items():
+                    if condition in (label,value):
+                        exact_roles[key].add(role)
+            print("Condition accessibility diagnostic: "+
+                  str({"diff_region_found":region is not None,"role_counts":role_counts,
+                       "exact_roles":{key:sorted(roles) for key,roles in exact_roles.items()}}),
+                  flush=True)
+            raise
         require_text(new_outcome)
         keyboard.key("Escape")
         ui.activate(process,window,keyboard,"Prepare a baseline")

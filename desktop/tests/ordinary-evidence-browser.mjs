@@ -1479,6 +1479,10 @@ for line in sys.stdin:
       await visible(changedScope.getByText('Customer conditions differ or cannot be compared.',{exact:true}));
       await visible(changedScope.getByText(condition,{exact:true}));
       await visible(changedScope.getByText(earlierCondition,{exact:true}));
+      const conditionParagraphs=changedScope.locator('dd.approved-diff__condition > p');
+      assert.deepEqual(await conditionParagraphs.allTextContents(),[condition,earlierCondition],
+        'Distinct baseline/proposed conditions must stay accessible in their respective definition values.');
+
       await visible(changedScope.getByText(earlierOutcome,{exact:true}));
       await page.keyboard.press('Escape');
       const protect='Existing paid editors keep access. Guest reactions must not create a paid editor seat.';
