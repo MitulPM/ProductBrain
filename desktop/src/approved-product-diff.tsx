@@ -2,6 +2,7 @@ import type {PastedAdoptionInput} from './pasted-outcome-review';
 import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './approved-product-diff.css';
+import {LocalWhatIf} from './local-what-if';
 import {ImplementationPacketPreview} from './implementation-packet-preview';
 
 type Boundary={coverage:'recorded'|'none'|'unknown'; rows:{text:string}[]};
@@ -159,6 +160,7 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
             {state.gaps.map(gap=><li key={gap.kind}>{gaps[gap.kind]}</li>)}</ul></section>
           <p className="approved-diff__note">Read-only comparison. The proposed change is not approved.</p>
           <button className="quiet" type="button" ref={packetOpener} onClick={()=>setOpenPacket(true)}>Preview approved implementation packet</button>
+          <LocalWhatIf key={scopeKey+state.accepted.receipt} scope={scope} receipt={state.accepted.receipt}/>
           <OtherSavedCases key={scopeKey+state.accepted.receipt} scope={scope} baselineReceipt={state.accepted.receipt}/>
         </>;
       })()}

@@ -18,9 +18,13 @@ const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
-const baselineOps=new Set(['record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_other_saved_cases','preview_diff_source_correction','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','read_current_correction_deferral','defer_current_correction']);
+const featureMembership=process.argv.includes('--feature-membership');
+const featureOps=new Set(['list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const renameRecovery=process.argv.includes('--rename-storage-recovery');
+const measurementReview=process.argv.includes('--local-measurements');
+const measurementOps=new Set(['read_local_measurements','prepare_local_measurement','retain_local_measurement','read_measurement_citation']);
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
 let loseApprovalReply=false, historyReplyOverride;
@@ -34,6 +38,7 @@ from engine.python.local_attention import read_local_attention
 from engine.python.local_correction_deferral import action as correction_deferral
 from engine.python.attention_observations import action as observations
 from engine.python.approval_owner import ApprovalOwner
+from engine.python.feature_owner import FeatureOwner
 from engine.python.local_product_diff import read_local_product_diff,read_other_saved_cases
 from engine.python.investigation import prepare as prepare_investigation
 from engine.python.local_implementation_packet import preview_implementation_packet
@@ -68,6 +73,14 @@ elif operation == 'read_attention' and data is None:
     result = read_local_attention(root, ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
 elif operation in ('prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_baseline_history','read_historical_decision'):
     result = ApprovalOwner(root, workspace_identity='1:1',session='a'*32)(operation,data)
+elif operation in ('read_local_measurements','prepare_local_measurement','retain_local_measurement','read_measurement_citation'):
+    from engine.python.local_measurements import action as measurements
+    result=measurements(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),operation,data)
+elif operation == 'local_what_if':
+    from engine.python.local_what_if import action as what_if
+    result=what_if(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
+elif operation in ('list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt'):
+    result=FeatureOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
 elif operation == 'preview_implementation_packet':
     result = preview_implementation_packet(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data)
 elif operation=='read_other_saved_cases':
@@ -112,7 +125,7 @@ let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
-  assert.ok(draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
+  assert.ok((featureMembership&&(featureOps.has(operation)||baselineOps.has(operation)))||(measurementReview&&measurementOps.has(operation))||draftOps.has(operation)||evidenceOps.has(operation)||operation==='read_attention'||operation==='seed_retained_test_row'||operation==='change_retained_test_bytes'||(baselineApproval&&(baselineOps.has(operation)||operation==='qualification_canary_runs')),
     'Unexpected engine action');
   const child=spawnSync(process.env.PYTHON??'python',['-c',python,workspace],{cwd:project,
     input:JSON.stringify({operation,value}),encoding:'utf8',timeout:5000,maxBuffer:512*1024,
@@ -123,7 +136,8 @@ function engine(operation,value) {
 
 let browser;
 const legacyInspection=process.argv.includes('--legacy-archive-inspection');
-const localConnector=process.argv.includes('--local-source-connector');
+const localConnectorExpiry=process.argv.includes('--local-source-expiry');
+const localConnector=localConnectorExpiry||process.argv.includes('--local-source-connector');
 const selectedRoot=join(temp,'selected-notes');
 const localSource=join(selectedRoot,'policy.md');
 let connectorWorker, connectorPending=[];
@@ -275,7 +289,7 @@ for line in sys.stdin:
       if(args.operation==='discover_step'&&loseStageReply){loseStageReply=false;throw Error('Disposable owner reply was lost after processing');}
       return answer;
     }
-    if(command!=='edit_draft'||!args||(!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
+    if(command!=='edit_draft'||!args||(!(featureMembership&&(featureOps.has(args.operation)||baselineOps.has(args.operation)))&&!(measurementReview&&measurementOps.has(args.operation))&&!draftOps.has(args.operation)&&!evidenceOps.has(args.operation)&&args.operation!=='read_attention'&&!(baselineApproval&&baselineOps.has(args.operation)))){
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
     const answer=engine(args.operation,args.value??null);
@@ -397,6 +411,78 @@ for line in sys.stdin:
     assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
     assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
     assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
+  } else if(featureMembership){
+    await openHome();
+    const empty=engine('read_draft',null).record;
+    const cases=[{id:empty.body.cases[0].id,name:'General guest commenting',condition:'Guest',outcome:'Guests may comment'},
+      {id:'d'.repeat(32),name:'Enterprise exception',condition:'Enterprise guest',outcome:'Enterprise approval is required'}];
+    const saved=engine('save_draft',{revision:empty.revision,body:{...empty.body,title:'Guest commenting',cases,active_case:cases[0].id}});
+    assert.equal(saved.state,'saved');
+    const current=engine('read_draft',null).record;
+    const texts=['General guest commenting policy.\r\nExisting editor stays.\n','Enterprise approval is required.\n','Guest comment persisted.\r\n','Guest comment did not persist.\n'];
+    const refs=texts.map((text,index)=>engine('add_evidence',{caption:['General.md','Exception.md','Observed A.md','Observed B.md'][index],bytes:Buffer.from(text).toString('base64'),replaces:null}).reference);
+    for(const [index,row] of cases.entries()){
+      const request={product:current.product,case_id:row.id,draft:current.draft,draft_revision:current.revision,draft_receipt:current.receipt,
+        locators:[{reference:refs[index],start_line:null,end_line:null}],metadata:{conditions:[index===0?{role:'guest'}:{role:'guest',plan:'enterprise'}],
+        outcome:row.outcome,protections:index===0?{state:'recorded',items:['Existing editor stays.']}:{state:'none',items:[]},
+        exclusions:{state:'none',items:[]},questions:{state:'unknown',items:[]},effective_from:'2025-01-01T00:00:00Z',effective_end:{state:'open'}}};
+      const prepared=engine('prepare_baseline',request);assert.equal(prepared.state,'review_required');
+      assert.equal(engine('approve_baseline',{...request,choice:'approve_selected',attempt:String(index+1).repeat(32),review_digest:prepared.review_digest}).state,'recorded');
+    }
+    const prior=await readFile(join(workspace,'local-approvals-v1.sqlite3'));
+    await button('Product').press('Enter');
+    await button('Open product features').press('Enter');
+    await button('Define a feature').press('Enter');
+    await page.getByLabel('Feature name',{exact:true}).fill('Guest commenting feature');
+    await page.getByLabel('General accepted case',{exact:true}).selectOption(cases[0].id);
+    await page.getByLabel('Narrower accepted exception',{exact:true}).selectOption(cases[1].id);
+    for(const [label,value] of [['Customer cohort','pilot-guests'],['Window start (UTC ISO)','2025-01-01T00:00:00Z'],['Window end (UTC ISO)','2025-01-02T00:00:00Z'],['Observed predicate','comment-persisted'],['Measurement unit','boolean']])
+      await page.getByLabel(label,{exact:true}).fill(value);
+    for(let i=1;i<=2;i++){
+      await page.getByLabel('Original report '+i,{exact:true}).selectOption(refs[i+1]);
+      await page.getByLabel('Reported observation '+i,{exact:true}).fill(i===1?'Comment succeeded':'Comment failed');
+    }
+    await button('Review feature membership').press('Enter');
+    await visible(page.getByRole('heading',{name:'Review feature membership',exact:true}));
+    const confirm=button('Confirm feature membership');
+    await visible(confirm);await page.waitForFunction(()=>!Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Confirm feature membership')?.disabled);
+    await assert.rejects(readFile(join(workspace,'local-features-v1.sqlite3')),{code:'ENOENT'});
+    await confirm.press('Enter');
+    await visible(page.getByRole('heading',{name:'Guest commenting feature',exact:true}));
+    await visible(page.getByText('Guests may comment',{exact:true}));await visible(page.getByText('Enterprise approval is required',{exact:true}));
+    await visible(page.getByText('Existing editor stays.',{exact:true}));await visible(page.getByText('Comment succeeded',{exact:true}));await visible(page.getByText('Comment failed',{exact:true}));
+    await page.locator('.feature-detail').getByText('Versions',{exact:true}).press('Enter');
+    assert.equal(await page.locator('.feature-detail').getByText(/Accepted case version 1, recorded/).count(),2);
+    const reports=page.locator('.feature-detail').getByRole('heading',{name:'Reported behavior',exact:true}).locator('..');
+    for(let i=0;i<2;i++){
+      await reports.getByRole('button',{name:/Open original source/}).nth(i).press('Enter');
+      const quote=page.locator('pre[aria-label="Exact original feature citation"]');
+      await visible(quote);assert.equal(await quote.textContent(),texts[i+2]);
+      await button('Back to feature').press('Enter');
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Open original source 1');
+    }
+    await button('Back to features').press('Enter');
+    await button('Guest commenting feature').press('Enter');
+    await visible(page.getByRole('heading',{name:'Guest commenting feature',exact:true}));
+    await page.reload(); await page.locator('[data-pb-onboarding="open"]').click(); await visible(button('Product')); await button('Product').press('Enter');
+    await button('Open product features').press('Enter');await button('Guest commenting feature').press('Enter');
+    await visible(page.getByText('Comment succeeded',{exact:true}));
+    assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),prior);
+    const durableFeature=await readFile(join(workspace,'local-features-v1.sqlite3'));
+    const catalog=engine('list_features',{product:current.product});
+    assert.equal(catalog.features.length,1);
+    const membership=engine('read_current_feature',{product:current.product,feature:catalog.features[0].feature,receipt:catalog.features[0].receipt});
+    assert.equal(membership.conflict.policy_changed,false);
+    assert.equal(membership.report_locators.length,2);
+    const correction=engine('add_evidence',{caption:'Observed A corrected.md',bytes:Buffer.from('A revised observation.').toString('base64'),replaces:refs[2]});
+    assert.equal(correction.state,'added');
+    await button('Back to features').press('Enter');
+    await button('Guest commenting feature').press('Enter');
+    await visible(page.getByText('This feature needs review or is unavailable. No other record was opened.',{exact:true}));
+    assert.equal(await page.getByText('Guests may comment',{exact:true}).count(),0);
+    assert.deepEqual(await readFile(join(workspace,'local-features-v1.sqlite3')),durableFeature);
+    assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),prior);
+    console.log('Ordinary product feature membership: two independently approved cases, report conflict, exact source reads, review and cold renderer re-entry without replacing approval.');
   } else if(discoveryRecovery){
     await page.getByRole('button',{name:/^Import product notes/}).press('Enter');
     const choose=button('Choose a folder to preview');
@@ -573,6 +659,7 @@ for line in sys.stdin:
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
     console.log('Ordinary discovery: exact distinct retained source receipts and bytes survived same-root retry; no approved product knowledge.');
   } else await openHome();
+  if(!featureMembership){
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -1198,6 +1285,153 @@ for line in sys.stdin:
   assert.equal(await conditionInput.inputValue(),condition);
   assert.deepEqual(engine('read_draft',null).record,saved);
   assert.equal(actions.filter(row=>row.operation==='save_draft').length,1);
+  if(measurementReview){
+    await openEvidence();
+    const line='Pilot guests: earlier 20/100, later 24/100, follow-up 24/unknown; enterprise guests 24/100.\r\n';
+    const reference=await attach(Buffer.from('Reviewed observation export\r\n'+line));
+    await read(reference,2);await visible(passage);assert.equal(await passage.textContent(),line);
+    await button('Compare with a saved case').click();
+    await button('Read case and citation').click();
+    await button('Measurements').click();
+    const sourceBefore=await readFile(join(workspace,'evidence-v1.sqlite3'));
+    const draftBefore=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    const record=async(label,numerator,denominator,cohort,start,end)=>{
+      await button('Record observation').click();
+      const values={'Observation label':label,'Metric':'Guest comment rate','Metric definition':'Commenting guests / eligible invitees','Cohort and eligibility':cohort,'Window start (UTC)':start,'Window end (UTC)':end,'Reporting time zone':'UTC','Reporting cadence':'7 days','Numerator':String(numerator),'Denominator':denominator===null?'':String(denominator)};
+      const order=['Observation label','Metric','Metric definition','Cohort and eligibility','Unit','Window start (UTC)','Window end (UTC)','Reporting time zone','Reporting cadence','Sample suppressed','Numerator','Denominator'];
+      async function exactNamedFocus(control,name){
+        assert.equal(await control.count(),1,'each measurement control has one exact label');
+        assert.equal(await control.evaluate((node,expected)=>{
+          const label=document.getElementById(node.getAttribute('aria-labelledby'));
+          const rect=node.getBoundingClientRect();
+          return document.activeElement===node&&label?.tagName==='LABEL'&&label.textContent===expected
+            &&label.htmlFor===node.id&&!label.contains(node)&&rect.width>0&&rect.height>0
+            &&getComputedStyle(node).visibility==='visible';
+        },name),true,'exact detached label and visible keyboard focus: '+name);
+      }
+      for(const [index,field] of order.entries()){
+        const control=page.getByRole(field==='Unit'?'combobox':field==='Sample suppressed'?'checkbox':'textbox',{name:field,exact:true});
+        if(index===0)await control.focus();else await page.keyboard.press('Tab');
+        await exactNamedFocus(control,field);
+        if(field in values){
+          await control.fill(values[field]);
+          await exactNamedFocus(control,field);
+          assert.equal(await control.inputValue(),values[field]);
+        }else if(field==='Unit')assert.equal(await control.inputValue(),'percent');
+        else assert.equal(await control.isChecked(),false);
+      }
+      await button('Review observation').click();
+      await visible(page.getByRole('heading',{name:'Review observation',exact:true}));
+      assert.equal(await page.getByRole('region',{name:'Reviewed measurement passage'}).textContent(),line);
+      await button('Retain reviewed observation').click();
+      await visible(button('Open source for '+label));
+    };
+    // The SVG is intentionally aria-hidden because its exact equivalent
+    // accessible table is the source for assistive technology. Test the
+    // *rendered* Recharts labels/marks, not props, fixture data or axis ticks.
+    async function verifyPaintedMeasurementPair(){
+      const context=page.getByRole('region',{name:'Compare retained observations',exact:true});
+      const table=context.getByRole('table',{name:'Observations and measurement context',exact:true});
+      const chart=context.locator('.recharts-wrapper');
+      await visible(table);await visible(chart);
+      await chart.scrollIntoViewIfNeeded();
+      const expected=[['Earlier pilot','20%','20','100'],['Later pilot','24%','24','100']];
+      const tableValues=[];
+      for(const [label,figure,numerator,denominator] of expected){
+        const row=table.getByRole('row').filter({has:page.getByRole('rowheader',{name:label,exact:true})});
+        assert.equal(await row.count(),1);
+        const cells=row.getByRole('cell');
+        assert.equal(await cells.nth(1).textContent(),figure);
+        assert.equal(await cells.nth(2).textContent(),numerator);
+        assert.equal(await cells.nth(3).textContent(),denominator);
+        assert.equal(await row.getByRole('cell',{name:figure,exact:true}).count(),1,
+          'absolute figure is exposed in the table accessibility tree');
+        tableValues.push(await cells.nth(1).textContent());
+      }
+      const labels=chart.locator('svg .recharts-label-list text');
+      await visible(labels.filter({hasText:/^20%$/}));
+      await visible(labels.filter({hasText:/^24%$/}));
+      const actual=await chart.evaluate(root=>{
+        const svg=root.querySelector('svg.recharts-surface');
+        const bounds=svg?.getBoundingClientRect();
+        const rect=node=>node.getBoundingClientRect();
+        const inside=r=>bounds&&r.width>0&&r.height>0&&
+          r.left>=bounds.left-1&&r.right<=bounds.right+1&&r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1;
+        const painted=node=>{
+          for(let el=node;el;el=el.parentElement){
+            const style=getComputedStyle(el);
+            if(style.display==='none'||style.visibility!=='visible'||Number(style.opacity)===0)return false;
+            if(el===root)break;
+          }
+          const style=getComputedStyle(node);
+          return style.fill!=='none'&&style.fill!=='transparent'&&style.fill!=='rgba(0, 0, 0, 0)'
+            &&Number(style.fillOpacity)>0&&inside(rect(node));
+        };
+        const labels=[...root.querySelectorAll('svg .recharts-label-list text')].map(node=>{
+          const box=rect(node);return {value:node.textContent,painted:painted(node),center:box.left+box.width/2};
+        });
+        const bars=[...root.querySelectorAll('svg .recharts-bar-rectangle path, svg .recharts-bar-rectangle rect')].map(node=>{
+          const box=rect(node);return {painted:painted(node),left:box.left,right:box.right,height:box.height};
+        });
+        return {labels,bars};
+      });
+      assert.deepEqual(actual.labels.map(row=>row.value),tableValues,'visible SVG value labels equal accessible absolute figures');
+      assert.equal(actual.labels.every(row=>row.painted),true,'both labels paint within the real SVG viewport');
+      assert.equal(actual.bars.length,2,'two actual rendered bars');
+      assert.equal(actual.bars.every(row=>row.painted),true,'both bars paint within the real SVG viewport');
+      for(let i=0;i<2;i++)assert.ok(actual.labels[i].center>=actual.bars[i].left&&actual.labels[i].center<=actual.bars[i].right,
+        'each absolute label belongs to the corresponding rendered mark');
+      assert.ok(Math.abs(actual.bars[1].height-actual.bars[0].height*24/20)<1.5,
+        'rendered bar geometry preserves the absolute 20:24 ratio');
+      assert.equal(await context.getByRole('status').textContent(),'Observed change: +4 percentage points.');
+      console.log('Rendered Recharts pair: visible SVG labels '+tableValues.join(' / ')+
+        ' equal accessible rows and painted bar geometry; observed delta +4pp.');
+    }
+    async function noMeasurementChart(reason){
+      const context=page.getByRole('region',{name:'Compare retained observations',exact:true});
+      await visible(context.getByRole('status').filter({hasText:reason}));
+      assert.equal(await context.locator('.recharts-wrapper, .recharts-label-list').count(),0);
+      assert.equal(await context.getByText('Observed change: +4 percentage points.',{exact:true}).count(),0);
+    }
+    await record('Earlier pilot',20,100,'Pilot guests','2026-12-01T00:00:00.000Z','2026-12-08T00:00:00.000Z');
+    await record('Later pilot',24,100,'Pilot guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await visible(page.getByRole('status').filter({hasText:'Observed change: +4 percentage points.'}));
+    await verifyPaintedMeasurementPair();
+    await record('Missing denominator',24,null,'Pilot guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await noMeasurementChart('A denominator is missing.');
+    await record('Enterprise later',24,100,'Enterprise guests','2026-12-08T00:00:00.000Z','2026-12-15T00:00:00.000Z');
+    await noMeasurementChart('The eligible populations differ');
+    const opener=button('Open source for Earlier pilot');
+    await opener.press('Enter');await visible(page.getByRole('heading',{name:'Original measurement source'}));
+    assert.equal(await page.getByRole('region',{name:'Original measurement wording'}).textContent(),line);
+    await page.keyboard.press('Escape');await visible(opener);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Open source for Earlier pilot');
+    await button('Close measurements').click();await visible(button('Measurements'));
+    await button('Measurements').click();await visible(button('Open source for Enterprise later'));
+    const earlier=page.getByRole('combobox',{name:'Earlier observation',exact:true});
+    const later=page.getByRole('combobox',{name:'Later observation',exact:true});
+    await earlier.focus();
+    for(const [selector,name] of [[earlier,'Earlier observation'],[later,'Later observation']]){
+      assert.equal(await selector.evaluate((node,expected)=>{
+        const label=document.getElementById(node.getAttribute('aria-labelledby'));
+        return document.activeElement===node&&label?.textContent===expected&&label.htmlFor===node.id&&!label.contains(node)
+          &&node.getBoundingClientRect().width>0;
+      },name),true,'named focused comparison control');
+      if(name==='Earlier observation')await page.keyboard.press('Tab');
+    }
+    await earlier.selectOption({label:'Earlier pilot'});
+    await later.selectOption({label:'Later pilot'});
+    await visible(page.getByRole('status').filter({hasText:'Observed change: +4 percentage points.'}));
+    await verifyPaintedMeasurementPair();
+    const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case_id:saved.body.cases[0].id};
+    assert.equal(engine('read_local_measurements',scope).rows.length,4);
+    assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),sourceBefore);
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),draftBefore);
+    assert.equal((await readdir(workspace)).includes('local-approvals-v1.sqlite3'),false);
+    await button('Close measurements').click();
+    await button('Return to draft').click();
+    console.log('Ordinary local measurements: retained four source-reviewed observations, +4pp and both negative comparisons, exact source and focus return, reopened unchanged case.');
+  }
   if(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview){
     const launch=button('Review saved case');
     const heading=page.getByRole('heading',{name:'Review saved case',exact:true});
@@ -2187,6 +2421,90 @@ for line in sys.stdin:
       await button('Hide other saved cases').press('Enter');
       assert.deepEqual(engine('read_draft',null).record,beforeCases);
     }
+    if(process.argv.includes('--ordinary-what-if')){
+      const original=await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name))));
+      await button('Explore private alternatives').click();
+      const lab=page.getByRole('region',{name:'Private what-if model'});
+      for(const [name,value] of Object.entries({'Modeled action':'comment','Modeled object':'document','Modeled actor':'guest','Modeled cohort key':'new-guests','Modeled overlapping cohort key':'enterprise','Protected actor for Existing paid editors keep access.':'paid-editor','Alternative A modeled outcome':'Guests may comment and react without a paid editor seat.','Alternative B modeled outcome':'Guest comments without a paid editor seat.'})){
+        await lab.getByRole('textbox',{name,exact:true}).fill(value);
+      }
+      await lab.getByRole('checkbox',{name:'I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval.'}).check();
+      await lab.getByRole('button',{name:'Load private model'}).click();
+      await lab.getByRole('textbox',{name:'Variant name'}).fill('A');
+      await lab.getByRole('textbox',{name:'Expiry (Unix seconds; optional)'}).fill('1800000000');
+      await lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant'}).check();
+      await lab.getByRole('button',{name:'Save private variant'}).click();
+      await lab.getByRole('combobox',{name:'First variant'}).selectOption({label:'A'});
+      await lab.getByRole('textbox',{name:'Variant name'}).fill('B');
+      await lab.getByRole('combobox',{name:'Modeled outcome'}).selectOption('B');
+      await lab.getByRole('button',{name:'Save private variant'}).click();
+      await lab.getByRole('combobox',{name:'Second variant'}).selectOption({label:'B'});
+      await lab.getByRole('textbox',{name:'Evaluation time (Unix seconds)'}).fill('1799999999');
+      await lab.getByRole('button',{name:'Compare variants'}).click();
+      await visible(lab.getByText('Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.'));
+      await page.waitForFunction(()=>document.activeElement?.textContent==='Modeled comparison');
+      const cmp=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='compare').answer;
+      assert.equal(cmp.first.cases.find(row=>row.id==='protection-0').state,'protected');
+      assert.equal(cmp.first.cases.find(row=>row.id==='unknown-cohort').state,'unknown');
+      assert.equal(cmp.first.cases.find(row=>row.id==='secondary-cohort').reason,'excluded');
+      assert.deepEqual(cmp.first.edit.excludes,['enterprise']);
+      const normal=lab.getByRole('list',{name:'Modeled variant rows',exact:true});
+      const titleById={'protection-0':'Protected control: paid-editor','unknown-cohort':'Unknown customer cohort','secondary-cohort':'Overlapping cohort: enterprise','different-extent':'Different action extent'};
+      const presentation=(row,variant)=>variant+': '+row.state.replaceAll('_',' ')+' · '+(row.outcome??'Unknown')+(row.reason?' · '+row.reason.replaceAll('_',' '):'');
+      async function verifyModelRows(container,listMode){
+        assert.deepEqual(await container.locator('[data-model-row]').evaluateAll(rows=>rows.map(r=>r.getAttribute('data-model-row'))),cmp.first.cases.map(row=>row.id));
+        for(const row of cmp.first.cases){
+          const item=container.locator('[data-model-row="'+row.id+'"]');
+          const peer=cmp.second.cases.find(other=>other.id===row.id);
+          assert.ok(peer);
+          const title=titleById[row.id]??'Selected saved case';
+          if(listMode)await visible(item.getByRole('heading',{name:title,exact:true}));
+          else await visible(item.getByText(title,{exact:true}));
+          for(const text of ['Row reference: '+row.id,'Current: '+(row.baseline??'Unknown'),
+            presentation(row,cmp.first.edit.label),presentation(peer,cmp.second.edit.label)]){
+            await visible(item.getByText(text,{exact:true}));
+          }
+          assert.equal(await item.getByText('Evidence: '+row.evidence.join(' · '),{exact:true}).count(),2);
+        }
+      }
+      await verifyModelRows(normal,true);
+      await lab.getByRole('checkbox',{name:'Fixed matrix layout'}).check();
+      const matrix=lab.getByRole('table',{name:'Modeled variant matrix',exact:true});await visible(matrix);
+      await verifyModelRows(matrix,false);
+      await lab.getByRole('checkbox',{name:/Select .* for draft preview/}).check();
+      await lab.getByRole('button',{name:'Preview selected changes'}).click();
+      await visible(lab.getByText(/Draft preview only:/));
+      await lab.getByRole('textbox',{name:'Evaluation time (Unix seconds)'}).fill('1800000000');
+      await lab.getByRole('button',{name:'Compare variants'}).click();
+      await visible(lab.getByText(/unchanged · Guest comments without a paid editor seat. · expired/).first());
+      await lab.getByRole('button',{name:'Prepare private local copy of first variant'}).click();
+      const copy=lab.getByRole('textbox',{name:'Local copy only'});await visible(copy);
+      const portable=JSON.parse(await copy.inputValue());
+      assert.equal(portable.variant,cmp.first.variant);assert.equal(portable.base_digest,cmp.first.base_digest);
+      assert.deepEqual(portable.edit,cmp.first.edit);assert.notEqual(portable.variant,cmp.second.variant);
+      await lab.getByRole('button',{name:'Discard only first variant'}).click();
+      await visible(lab.getByText('First variant discarded. Other variants and approved decision remain.'));
+      assert.equal(await lab.getByRole('combobox',{name:'Second variant'}).inputValue(),cmp.second.variant);
+      const last=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='model');
+      assert.deepEqual(last.answer.variants.map(row=>row.id),[cmp.second.variant]);
+      const {mapping:rememberedMapping,...basisRequest}=last.value;
+      const remembered=engine('local_what_if',{...basisRequest,action:'basis'});
+      assert.deepEqual(remembered.remembered,last.value.mapping);
+      assert.equal(engine('local_what_if',{...basisRequest,baseline_receipt:'0'.repeat(32),action:'basis'}).state,'unavailable');
+      await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='First variant');
+      await page.keyboard.press('Escape');
+      await button('Compare with approved baseline').click();
+      await button('Explore private alternatives').click();
+      await visible(lab.getByRole('textbox',{name:'Modeled action'}));
+      assert.equal(await lab.getByRole('textbox',{name:'Modeled overlapping cohort key'}).inputValue(),'enterprise');
+      assert.equal(await lab.getByRole('checkbox',{name:/I explicitly mapped/}).isChecked(),false);
+      await lab.getByRole('checkbox',{name:/I explicitly mapped/}).check();
+      await lab.getByRole('button',{name:'Load private model'}).click();
+      await lab.getByRole('combobox',{name:'First variant'}).selectOption({label:'B'});
+      assert.equal(await lab.getByRole('combobox',{name:'First variant'}).inputValue(),cmp.second.variant);
+      assert.deepEqual(await Promise.all(['drafts-v1.sqlite3','local-approvals-v1.sqlite3','evidence-v1.sqlite3'].map(name=>readFile(join(workspace,name)))),original);
+      console.log('Ordinary owner-authored what-if: private alternatives, selected preview, expiry, protected/unknown, local export and discard, cold subprocess persistent B; original DB bytes unchanged.');
+    }
     const previewPacket=button('Preview approved implementation packet');
     await previewPacket.press('Enter');
     const packet=page.getByRole('region',{name:'Implementation packet',exact:true});
@@ -2675,6 +2993,7 @@ for line in sys.stdin:
     if(priorApproval)assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),priorApproval);
     console.log('Ordinary Settings archive inspection: exact historical source and receipt, separate authority, stale selection refused, cancellation and keyboard return, 320px, no writes.');
   }
+  }
   if(localConnector){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -2704,7 +3023,9 @@ for line in sys.stdin:
     await visible(page.getByText('Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',{exact:true}));
     await page.waitForFunction(()=>document.activeElement?.textContent==='Local source access');
     assert.equal(await button('Run queued refresh').count(),0);
-    assert.deepEqual(await connectorCall('run_local_connector',{selection:queued.selection}),{state:'revoked',fetch_attempts:1});
+    const revoked=await connectorCall('run_local_connector',{selection:queued.selection});
+    assert.equal(revoked.state,'revoked');assert.equal(revoked.fetch_attempts,1);assert.equal(revoked.health,'not_current');
+    assert.equal(revoked.selection,undefined);
     assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),before);
     await page.keyboard.press('Escape');
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
@@ -2717,10 +3038,53 @@ for line in sys.stdin:
     await page.setViewportSize({width:320,height:640});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);
     console.log('Ordinary Settings local connector: source retained, explicit scoped grant, real queued fetch positive control, revoke and old tick denied, exact evidence unchanged, unrelated local save.');
+    if(localConnectorExpiry){
+      await writeFile(localSource,'Guest can comment.\r\nNo extra seat.\r\n');
+      await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
+      const otherFolder=button('Preview another folder');
+      if(await otherFolder.count())await otherFolder.press('Enter');else await button('Preview a source folder').press('Enter');
+      await button('Stage reviewed files').press('Enter');
+      await visible(button('Review staged wording: policy.md'));
+      await button('Review staged wording: policy.md').press('Enter');
+      await button('Keep as evidence').press('Enter');
+      await visible(page.getByText('Source is in Evidence. Its claims are not approved.',{exact:true}));
+      await button('Settings').press('Enter');
+      await visible(button('Authorize for one minute'));
+      await button('Authorize for one minute').press('Enter');
+      await visible(button('Queue local refresh'));
+      await visible(page.getByText('Last local check succeeded · not live monitoring',{exact:true}));
+      const active=await connectorCall('read_local_connector',{});
+      assert.equal(active.health,'checked_local');
+      assert.ok(active.remaining_ms>0&&active.remaining_ms<=60000);
+      assert.ok((Date.parse(active.expires_at_utc)-Date.parse(active.last_success_utc)>=59000));
+      await button('Queue local refresh').press('Enter');
+      await visible(button('Run queued refresh'));
+      const expiring=await connectorCall('read_local_connector',{});
+      assert.equal(expiring.state,'queued');
+      const evidenceBefore=await readFile(join(workspace,'evidence-v1.sqlite3'));
+      await writeFile(localSource,'Changed during queued expiry.\r\n');
+      const expiry=page.getByText('Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.',{exact:true});
+      await expiry.waitFor({state:'visible',timeout:75000});
+      await visible(page.getByText('Not current',{exact:true}));
+      assert.equal(await button('Run queued refresh').count(),0);
+      await button('Check access status').press('Enter');await visible(expiry);
+      const denied=await connectorCall('run_local_connector',{selection:expiring.selection});
+      assert.equal(denied.state,'expired');assert.equal(denied.health,'not_current');
+      assert.equal(denied.fetch_attempts,0);assert.equal(denied.expires_at_utc,active.expires_at_utc);
+      assert.equal(denied.last_success_utc,active.last_success_utc);
+      assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),evidenceBefore);
+      await page.keyboard.press('Escape');
+      await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
+      await button('Open decision draft').press('Enter');
+      await page.getByLabel('Decision title').fill('Unrelated local save after expiry');
+      await button('Save draft').press('Enter');
+      assert.equal(engine('read_draft',null).record.body.title,'Unrelated local save after expiry');
+      console.log('Ordinary local grant actual one-minute expiry: visible UTC last probe and expiry, authoritative idle status recheck, queue denial, exact evidence preserved, unrelated ordinary save.');
+    }
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!featureMembership)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,

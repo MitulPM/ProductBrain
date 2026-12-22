@@ -2,7 +2,7 @@ import React,{useId,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import { EvidenceCitationDetails } from './evidence-citation-details';
 import { evidenceCaption } from './evidence-library-model';
 import {
-  emptyBaselineForm, prepareOwnerBaseline, validOwnerBaselineBasis,
+  emptyBaselineForm, prepareOwnerBaseline, conditionDimensions, validOwnerBaselineBasis,
   type OwnerBaselineBasis,type OwnerBaselineForm,type OwnerBaselinePreview,type DeclaredValue,
 } from './baseline-owner-review-model';
 import './baseline-owner-review.css';
@@ -68,6 +68,7 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
         <h4 ref={previewHeading} id={panelId+'-summary'} tabIndex={-1}>Review before approving</h4>
         <p>This would become the reference for comparing later changes. It does not run a check or publish anything.</p>
         <dl>
+          {preview.structuredConditions&&<><dt>Original condition wording</dt><dd>{basis.saved.condition}</dd><dt>Exact customer scope</dt><dd>{Object.entries(preview.structuredConditions).map(([k,v])=>k+': '+v).join(' · ')}</dd></>}
           {fields.map(([key,label])=><React.Fragment key={key}><dt>{label}</dt><dd>{display(preview[key])}</dd></React.Fragment>)}
           <dt>Applies from (UTC)</dt><dd>{preview.effectiveFrom}</dd>
           <dt>Stops applying</dt><dd>{preview.effectiveUntil.kind==='date'?preview.effectiveUntil.utc:
@@ -84,6 +85,11 @@ function ReviewForm({basis,onClose,renderApprovalAction,pendingApproval=false}:P
       }}>
         <h4 ref={formHeading} tabIndex={-1}>Set the boundaries</h4>
         {problem&&<p role="alert" ref={error} tabIndex={-1} id={panelId+'-error'}>{problem.message}</p>}
+        <details><summary>Specify comparable customer conditions (optional)</summary>
+          <p>Use exact customer labels only when known. This replaces the free-text scope for comparisons, but keeps the original draft wording in the approval. Nothing is inferred.</p>
+          {conditionDimensions.map(dimension=><label key={dimension}>{dimension[0].toUpperCase()+dimension.slice(1)}<input maxLength={256}
+            value={form.structuredConditions?.[dimension]??''} onChange={event=>update({structuredConditions:{...form.structuredConditions,[dimension]:event.target.value}})} /></label>)}
+        </details>
         {fields.map(([key,label])=><fieldset key={key}>
           <legend>{label}</legend>
           <label>What is recorded<select aria-label={'What is recorded: '+label} aria-invalid={problem?.field===key||undefined}

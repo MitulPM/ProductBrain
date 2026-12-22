@@ -1,0 +1,6 @@
+.local-feature-membership{margin-block:var(--space-4);min-inline-size:0;overflow-wrap:anywhere;}
+.local-feature-membership form,.local-feature-membership fieldset{display:grid;gap:var(--space-2);max-inline-size:42rem;}
+.local-feature-membership label{display:grid;gap:var(--space-1);}
+.local-feature-membership input,.local-feature-membership textarea,.local-feature-membership select{max-inline-size:100%;min-inline-size:0;}
+.local-feature-membership pre{white-space:pre-wrap;overflow:auto;max-block-size:18rem;}
+.local-feature-membership button + button{margin-inline-start:var(--space-2);}

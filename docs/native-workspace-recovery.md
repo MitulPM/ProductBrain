@@ -44,3 +44,12 @@ compatibility, full historical/attachment/link mapping, crash injection at
 every import/restore boundary, storage denial UI, and cross-platform behavior.
 A recovered folder containing historical data is not itself a supported source
 for another backup. No real workspace migration is authorized.
+
+Private What-if models are stored separately in `local-private-variants-v1.sqlite3`.
+This journal contains owner-authored simulation inputs and private variant edits,
+not product approval or agent permissions. It is **not yet inventoried** by the
+offline recovery format. Creating a backup of a workspace with this journal
+refuses the entire operation without creating a destination or altering the
+source, rather than silently omitting private work. Keep the original workspace
+intact; do not delete or relocate its journal to force a backup. Supporting safe
+historical recovery of this journal requires a separately qualified design.

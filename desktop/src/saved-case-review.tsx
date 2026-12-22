@@ -8,6 +8,7 @@ import { EvidenceCitationDetails } from './evidence-citation-details';
 import { PendingOutcomeComparison,type PendingOutcomeProjection,type PendingOutcomeReview,type PendingOutcomeChoice } from './pending-outcome-comparison';
 import { ApprovedProductDiff } from './approved-product-diff';
 import { BaselineHistory } from './baseline-history';
+import { LocalMeasurements } from './local-measurements';
 import { ReviewBuildExpectations } from './review-build-expectations';
 import { BaselineReviewContexts } from './baseline-review-contexts';
 import type { PinnedEvidence } from './read-first-canvas-model';
@@ -178,7 +179,10 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
   useLayoutEffect(()=>{
     if(!openedProposal&&proposalReturn.current){proposalReturn.current=false;(proposalButton.current??previewHeading.current)?.focus();}
   },[openedProposal]);
-  const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen;
+  const measurementButton=useRef<HTMLButtonElement>(null),measurementReturn=useRef(false);
+  const [measurementOpen,setMeasurementOpen]=useState(false);
+  useLayoutEffect(()=>{if(!measurementOpen&&measurementReturn.current){measurementReturn.current=false;measurementButton.current?.focus();}},[measurementOpen]);
+  const toolOpen=Boolean(openedProposal)||checkOpen||artifactOpen||baselineOpen||diffOpen||historyOpen||buildOpen||measurementOpen;
   const request=useRef(0);
   const [selected,setSelected]=useState(()=>transferred?.sourceId&&basis.body.cases.length===1?basis.body.cases[0].id:'');
   const [citation,setCitation]=useState(transferred?.reference??'');
@@ -200,7 +204,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     // Keep the user's explicit selection, not a previously disclosed passage.
     // Returning to this mounted review requires a new scoped case/citation read.
     setPreview(undefined);setPrevious(undefined);setPreviousNotice('');
-    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);
+    request.current++; proposalReturn.current=false;setOpenedProposal(undefined); setPending(false); setPreviousPending(false); setReloading(false); setCheckOpen(false); setArtifactOpen(false); setBaselineOpen(false); setDiffOpen(false); setHistoryOpen(false); setBuildOpen(false);setMeasurementOpen(false);
   },[visible]);
   useLayoutEffect(()=>{
     if(preview)previewHeading.current?.focus();
@@ -228,7 +232,7 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     if(baselineBusy)return;
     baselineReturn.current=true;setBaselineOpen(false);
   }
-  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
+  function clear() {setOpenedProposal(undefined);setCheckOpen(false);setArtifactOpen(false);setBaselineOpen(false);setDiffOpen(false);setHistoryOpen(false);setBuildOpen(false);setMeasurementOpen(false);setPreview(undefined);setMessage('');setPrevious(undefined);setPreviousNotice('');}
   function denyBasis(reason:'unavailable'|'stale') {
     clear();setStale(reason==='stale');setMessage(reason==='stale'?staleMessage:unavailableMessage);
   }
@@ -382,11 +386,11 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
     {pending&&<p role="status">Checking the saved revision and citation…</p>}
     {message&&<p tabIndex={-1} ref={error} role="alert">{message}</p>}
     {preview&&<section aria-labelledby={id+'-preview'}>
-      <header className="saved-case-review__case-header" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen}>
+      <header className="saved-case-review__case-header" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen||measurementOpen}>
         <h3 tabIndex={-1} ref={previewHeading} id={id+'-preview'}>{preview.saved.name||'Unnamed case'}</h3>
         <p>Protections and build evidence were not checked.</p>
       </header>
-      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen}>
+      <div className="saved-case-review__comparison saved-case-review__case-comparison" hidden={Boolean(openedProposal)||diffOpen||historyOpen||buildOpen||measurementOpen}>
         <div>
           <h4>What the draft says</h4>
           <dl>
@@ -427,6 +431,9 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
         onClose={()=>{historyReturn.current=true;setHistoryOpen(false);}}/>
       : buildOpen ? <ReviewBuildExpectations scope={{product:basis.product,case_id:preview.saved.id}}
         onClose={()=>{buildReturn.current=true;setBuildOpen(false);}}/>
+      : measurementOpen && basis.receipt ? <LocalMeasurements scope={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,case_id:preview.saved.id}}
+        caseName={preview.saved.name} caption={preview.caption} citation={{reference:preview.locator.reference,start_line:preview.locator.startLine??null,end_line:preview.locator.endLine??null}}
+        onClose={()=>{measurementReturn.current=true;setMeasurementOpen(false);}}/>
       : checkOpen ? <DraftVerificationCheck savedCase={preview.saved} revision={basis.revision} locator={preview.locator}
         recheck={signal=>recheckReviewed(signal,'check')} onClose={()=>{checkReturn.current=true;setCheckOpen(false);}} /> :
        artifactOpen ? <SavedCaseArtifact context={{product:basis.product,draft:basis.draft,revision:basis.revision,receipt:basis.receipt,
@@ -439,6 +446,8 @@ export function SavedCaseReview({basis,transferred,visible,onClose,onReload,pend
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setDiffOpen(true);}}>Compare with approved baseline</button>
           <button type="button" className="quiet" ref={historyButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setHistoryOpen(true);}}>Approval history</button>
+          <button type="button" className="quiet" ref={measurementButton} disabled={previousPending}
+            onClick={()=>{setPrevious(undefined);setPreviousNotice('');setMeasurementOpen(true);}}>Measurements</button>
           <button type="button" className="quiet" ref={buildButton} disabled={previousPending}
             onClick={()=>{setPrevious(undefined);setPreviousNotice('');setBuildOpen(true);}}>Review build expectations</button>
           {!!(preview.saved.name.trim() && preview.saved.condition.trim() && preview.saved.outcome?.trim())&&
