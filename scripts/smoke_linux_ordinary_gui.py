@@ -2234,6 +2234,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Review earlier invitations",{"heading"}),"Ordinary grouped invitation question missing.")
         ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Distinct blocking question missing.")
         require_text("Blocker reported by owner (effects unverified).")
+        require_text("3 recorded observations")
+        ui.wait(process,lambda:text_node("2 questions for review",{"heading"}),"Three observations plus separate blocker did not form exactly two visible questions.")
         ui.activate(process,window,keyboard,"Defer: Review earlier invitations")
         ui.fill(process,window,keyboard,"Deferral reason","Wait for owner policy review",
             authorized_values={"Deferral reason":"Wait for owner policy review"},required=True)
@@ -2241,6 +2243,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Exact evidence for review",{"heading"}),"The deferral did not show exact evidence.")
         ui.activate(process,window,keyboard,"Confirm owner action")
         ui.wait(process,lambda:ui.has_status(window,"Owner observation recorded."),"Owner deferral was not confirmed.")
+        ui.wait(process,lambda:text_node("1 questions for review",{"heading"}),"Deferral did not leave only the distinct blocker for review.")
+        require_text("Deferred until owner-reviewed material change")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after grouped owner deferral failed.")
@@ -2257,6 +2261,23 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         formatted=send("attention_observations",{"action":"read"})["groups"][0]
         if not formatted["deferred"] or formatted["generation"]!=deferred["generation"]:
             raise Failed("Owner-marked formatting incorrectly reopened a question.")
+    # Prove the no-change path on the actual ordinary cold UI too, before
+    # introducing the material exception. A backend receipt is insufficient.
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:text_node("1 questions for review",{"heading"}),"Formatting-only review incorrectly reawakened an ordinary question.")
+        ui.wait(process,lambda:text_node("Review earlier invitations",{"heading"}),"The deferred question was lost after formatting review.")
+        ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"The distinct blocker was lost after formatting review.")
+        require_text("Owner marked formatting only: Line endings only")
+        require_text("Deferred until owner-reviewed material change")
+        require_text("Earlier deferral: Wait for owner policy review · "+deferred["earlier_deferral"]["recorded"])
+        if ui.has_status(window,"Returned after owner-reviewed material change.") or ui.button(window,"Defer: Review earlier invitations",enabled=True):
+            raise Failed("The formatting-only decision exposed a reawakened question.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after ordinary formatting review failed.")
+    with owner(workspace,runtime) as send:
         mat=send("add_evidence",{"caption":"Owner invitations.md",
             "bytes":b64encode(b"Earlier invitations included.\n").decode("ascii"),"replaces":fmt})["reference"]
         preview,_=owner_observation(send,{"kind":"classify","cause":cause,"reference":mat,
@@ -2275,7 +2296,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.wait(process,lambda:text_node("Review changed earlier invitation exception",{"heading"}),"One materially reviewed question did not reopen.")
         ui.wait(process,lambda:text_node("Resolve billing blocker",{"heading"}),"Unrelated blocker was lost.")
+        ui.wait(process,lambda:text_node("2 questions for review",{"heading"}),"Material review did not reawaken exactly one visible question alongside the distinct blocker.")
         require_text("Returned after owner-reviewed material change.")
+        require_text("Owner marked material: Earlier invitations now included")
+        require_text("3 recorded observations")
         require_text("Earlier deferral: Wait for owner policy review · "+deferred["earlier_deferral"]["recorded"])
         if text_node("Review earlier invitations",{"heading"}) is not None:
             raise Failed("The previous question was duplicated.")

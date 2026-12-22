@@ -26,12 +26,12 @@ export function AttentionObservations(){
    <p>Questions you record against exact attached evidence. Sources haven’t been scanned; materiality is your judgment.</p>
    <button type="button" disabled={busy} onClick={e=>{opener.current=e.currentTarget;edit({kind:'observe',reference:'',question:'',category:'question'});}}>Record evidence observation</button>
    {groups===null?<p role="status">Evidence questions unavailable.</p>:<>
-    <h4>{groups.filter(g=>!g.deferred).length} questions for review</h4>
-    {groups.map(g=><article key={g.cause} aria-label={g.question}><h4>{g.question}</h4><p>{g.observations} recorded observations</p>{g.category==="blocker"&&<p>Blocker reported by owner (effects unverified).</p>}
+    <h4>{`${groups.filter(g=>!g.deferred).length} questions for review`}</h4>
+    {groups.map(g=><article key={g.cause} aria-label={g.question}><h4>{g.question}</h4><p>{`${g.observations} recorded observations`}</p>{g.category==="blocker"&&<p>Blocker reported by owner (effects unverified).</p>}
      <p>{g.deferred?'Deferred until owner-reviewed material change':'Needs review'}</p>
      {g.earlier_deferral&&<p aria-label={`Earlier deferral: ${g.earlier_deferral.reason} · ${g.earlier_deferral.recorded}`}>{`Earlier deferral: ${g.earlier_deferral.reason} · ${g.earlier_deferral.recorded}`}</p>}
      {!g.deferred&&g.earlier_deferral&&g.generation!==g.earlier_deferral.generation&&<p>Returned after owner-reviewed material change.</p>}
-     {g.last_review&&<p>{g.last_review.classification==='material'?'Owner marked material':'Owner marked formatting only'}: {g.last_review.reason}</p>}
+     {g.last_review&&<p aria-label={`${g.last_review.classification==='material'?'Owner marked material':'Owner marked formatting only'}: ${g.last_review.reason}`}>{`${g.last_review.classification==='material'?'Owner marked material':'Owner marked formatting only'}: ${g.last_review.reason}`}</p>}
      <button disabled={busy} onClick={e=>choose(g,'inspect',e.currentTarget)}>Inspect evidence: {g.question}</button>
      {!g.deferred&&<button disabled={busy} onClick={e=>choose(g,'defer',e.currentTarget)}>Defer: {g.question}</button>}
      <button disabled={busy} onClick={e=>choose(g,'classify',e.currentTarget)}>Review linked revision: {g.question}</button>
