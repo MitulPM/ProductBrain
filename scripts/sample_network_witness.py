@@ -78,10 +78,10 @@ def _records(lines, root_pid, visit):
             continue
         elif pid in pending:
             return None
-        call = re.fullmatch(r"(\w+)\((.*)\)\s+=\s+[^?].*",body)
+        call = re.fullmatch(r"(\w+)\((.*)\)\s+=\s+([^?].*)",body)
         if call is None:
             return None
-        visit(call[1],call[2])
+        visit(call[1],call[2],call[3])
         root_observed |= pid==root_pid
     if pending or not root_observed or root_pid not in exits or exits[root_pid]!="0" or observed!=set(exits):
         return None
@@ -166,7 +166,56 @@ def private_unix_destinations(runtime):
     return frozenset((x11,"@"+x11,session,accessibility)),str(runtime/"productbrain")
 
 
-def _local_unix_failure(name,args,destinations):
+def _classify_unknown_absolute(path,owner_dir):
+    """Fixed diagnostic categories, never an extension of the allowlist."""
+    exact = {
+        "/var/run/nscd/socket": "nscd", "/run/nscd/socket": "nscd",
+        "/var/run/avahi-daemon/socket": "avahi", "/run/avahi-daemon/socket": "avahi",
+        "/run/systemd/resolve/io.systemd.Resolve": "system_resolver",
+        "/run/systemd/journal/socket": "system_journal",
+        "/run/systemd/journal/dev-log": "system_journal",
+        "/dev/log": "system_journal", "/run/cups/cups.sock": "cups",
+        "/var/run/cups/cups.sock": "cups",
+        "/run/udev/control": "udev", "/run/userdb/io.systemd.NameServiceSwitch": "userdb",
+    }
+    if path in exact:
+        return exact[path]
+    names = {
+        "pulse/native": "pulse", "pipewire-0": "pipewire",
+        "dconf/user": "dconf", "bus": "session_bus",
+    }
+    runtime = str(Path(owner_dir).parent)
+    for suffix, category in names.items():
+        if (path == runtime + "/" + suffix or
+                re.fullmatch(r"/run/user/[0-9]+/" + re.escape(suffix), path)):
+            return category
+    if re.fullmatch(r"/tmp/\.X11-unix/X[0-9]+", path):
+        return "other_x11"
+    if re.fullmatch(re.escape(runtime) + r"/at-spi/bus(?:_[0-9]+)?",path):
+        return "other_accessibility"
+    if path.startswith(runtime + "/"):
+        return "other_disposable_runtime"
+    if path.startswith("/run/user/"):
+        return "other_user_runtime"
+    if path.startswith(("/run/", "/var/run/")):
+        return "other_system_runtime"
+    if path.startswith("/tmp/"):
+        return "other_tmp"
+    return "unrecognized_absolute"
+
+
+def _outcome(result):
+    if re.match(r"^[0-9]+(?:\s|$)", result):
+        return "completed"
+    for code, label in (("ENOENT","missing"),("ECONNREFUSED","refused"),
+                        ("EINPROGRESS","in_progress"),("EACCES","permission_denied"),
+                        ("EPERM","permission_denied"),("ENOTSOCK","not_socket")):
+        if re.match(r"^-1 " + code + r"(?:\s|$)", result):
+            return label
+    return "failed_other" if result.startswith("-1 ") else "unclassified"
+
+
+def _local_unix_failure(name,args,destinations,*,details=False):
     """Fixed reason labels only; never disclose a path, address, or payload."""
     if name not in {"connect","sendto","sendmsg","sendmmsg"}:
         return None
@@ -200,25 +249,30 @@ def _local_unix_failure(name,args,destinations):
             elif path.startswith("@"):
                 kind = "unrecognized_abstract"
             elif path.startswith("/"):
-                kind = "unrecognized_absolute"
+                kind = _classify_unknown_absolute(path,owner_dir) if details else "unrecognized_absolute"
             else:
                 kind = "unrecognized_relative"
         return "unapproved_or_opaque_local_destination:"+name+":"+kind
     return None
 
 
-def failure_category(trace: Path, pid: int, *, positive=False, destinations=None):
+def failure_category(trace: Path, pid: int, *, positive=False, destinations=None, details=False):
     """Bounded reason only; never expose any raw syscall arguments or path."""
     families = set()
     first_failure = None
     control_seen = False
+    diagnostic = set()
 
-    def visit(name,args):
+    def visit(name,args,result):
         nonlocal first_failure, control_seen
         if positive:
             control_seen |= (name=="connect" and _families(name,args)==["AF_INET"]
                              and 'inet_addr("127.0.0.1")' in args)
             return
+        if details and destinations is not None:
+            reason = _local_unix_failure(name,args,destinations,details=True)
+            if reason is not None and len(diagnostic) < 64:
+                diagnostic.add(reason + ":" + _outcome(result))
         if first_failure is not None:
             return
         if name.startswith("io_uring_"):
@@ -253,7 +307,8 @@ def failure_category(trace: Path, pid: int, *, positive=False, destinations=None
     if positive:
         return "pass" if control_seen else "positive_control_not_observed"
     if first_failure is not None:
-        return first_failure
+        return first_failure + ("; observed=" + ",".join(sorted(diagnostic))
+                                if details and diagnostic else "")
     return "pass" if "AF_UNIX" in families else "private_unix_not_observed"
 
 

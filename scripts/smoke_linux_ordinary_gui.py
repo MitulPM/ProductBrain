@@ -421,7 +421,7 @@ def qualify_sample_start(ui,binary,cwd,workspace,sample_paths,trace,destinations
     if trace is not None:
         from sample_network_witness import wait_trace, failure_category
         if not wait_trace(trace,first.pid,destinations=destinations):
-            print("Sample trace diagnostic: "+failure_category(trace,first.pid,destinations=destinations),flush=True)
+            print("Sample trace diagnostic: "+failure_category(trace,first.pid,destinations=destinations,details=True),flush=True)
             raise Failed("Sample direct-egress trace incomplete or included out-of-contract network activity.")
         print("PRODUCTBRAIN_ORDINARY_SAMPLE_DIRECT_EGRESS_AND_ZERO_IMPORT_PASS",flush=True)
     with launched(binary, cwd) as second:
@@ -1333,6 +1333,24 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     "Mismatch investigation did not open.")
             require_text("Expected 10 · Observed 11")
             require_text("The cause is unknown. A replacement result won’t change this original record.")
+            ui.activate(process,window,keyboard,"Preview repair brief for Paid seats")
+            brief=ui.wait(process,lambda:text_node("Local repair brief · not sent",{"heading"}),
+                    "Exact local repair brief did not open.")
+            block=brief.parent
+            original_mismatch=by_seats[11]
+            check=next(row for row in original_mismatch["checks"] if row["id"]=="billing")
+            for observation in check["observations"]:
+                utc=datetime.fromtimestamp(observation["observed_at"]/1000,timezone.utc)
+                stamp=utc.isoformat(timespec="milliseconds").replace("+00:00","Z")
+                statement=f"11 · {stamp} · Source {observation['source']}"
+                ui.wait(process,lambda:row_label(statement),"Repair brief did not preserve exact prior proof.")
+            ui.wait(process,lambda:row_label("Guest comment · Expected Persisted · Matched"),
+                    "Repair brief lost the other reviewed invariant.")
+            for exact in (original_mismatch["receipt"],check_receipt):
+                ui.wait(process,lambda:row_label(exact),"Repair brief did not expose the exact original receipt.")
+            require_text("Confirm both invariants independently on an explicitly reviewed new build. No replacement, investigation resolution or build chronology is established here.")
+            ui.activate(process,window,keyboard,"Hide repair brief for Paid seats")
+            print("PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS",flush=True)
             compare_button="Compare selected build"
             if ui.button(window,compare_button,enabled=True) is not None:
                 raise Failed("Mismatch comparison selected another build without an explicit choice.")
@@ -1797,6 +1815,237 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
 
 
+def gtk_location_field(ui, dialog):
+    """Exact same-dialog GTK3 location control, not an arbitrary editable.
+
+    GtkFileChooserWidget (OPEN/SELECT_FOLDER) sets the placeholder
+    "Location" rather than a mnemonic label. GtkEntryAccessible exports
+    that through its ATK object attribute "placeholder-text".
+    Sources: GNOME/gtk gtk-3-24 gtkfilechooserwidget.c/location_entry_setup
+    and gtk/a11y/gtkentryaccessible.c/gtk_entry_accessible_get_attributes.
+    """
+    if dialog is None:
+        return None
+    api = ui.api
+    hits = []
+    for node in ui.nodes(dialog):
+        if node.getRoleName() not in {"entry", "text"}:
+            continue
+        node.clearCache()
+        if not all(ui.has(node, state) for state in (
+                api.STATE_VISIBLE, api.STATE_SHOWING, api.STATE_FOCUSED,
+                api.STATE_EDITABLE)):
+            continue
+        name = ui.label(node).rstrip(":")
+        placeholders = [attr.partition(":")[2] for attr in node.getAttributes()
+                        if attr.startswith("placeholder-text:")]
+        if (name in {"Location", "Location field"} and
+                placeholders in ([], ["Location"])) or (
+                name == "" and placeholders == ["Location"]):
+            hits.append(node)
+    return hits[0] if len(hits) == 1 else None
+
+
+def qualify_native_attachment(api,bus_error,binary,cwd,engine):
+    """Real WebKit picker and ordinary evidence workflow; no data writes via owner IPC."""
+    import stat
+    from tempfile import TemporaryDirectory
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"])
+    runtime=Path(os.environ["XDG_RUNTIME_DIR"])/"productbrain"
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or runtime!=cwd/"run"/"productbrain"
+            or (profile/".productbrain-draft-smoke").exists()
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))):
+        raise Failed("Native attachment qualification requires the existing isolated unmarked hosted profile.")
+    for directory in (cwd,profile,runtime,workspace):
+        if (directory.resolve(strict=True)!=directory or directory.stat().st_uid!=os.geteuid()
+                or not stat.S_ISDIR(directory.stat().st_mode)):
+            raise Failed("Attachment qualification requires owned non-symlink profile directories.")
+    with owner(workspace,runtime) as send:
+        saved=send("read_draft",None)["record"]
+    protected={name:(workspace/name).read_bytes() for name in
+               ("drafts-v1.sqlite3","local-approvals-v1.sqlite3")}
+    ui=Desktop(api,bus_error)
+    basename="Attachment review.md"
+    texts=("Original attachment protects paid editors.\r\n","Corrected attachment protects invited guests.\n")
+    references=[]
+    with TemporaryDirectory(prefix="pb-attachment-",dir=cwd) as temp:
+        fixtures=Path(temp)
+        files=[]
+        for folder,body in zip(("first","second"),texts):
+            sub=fixtures/folder
+            sub.mkdir(mode=0o700)
+            path=sub/basename
+            path.write_bytes(body.encode("ascii"))
+            files.append(path)
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            def doc(): return ui.document(window)
+            def text_node(label,roles):
+                return ui.find(doc(),label,roles) if doc() else None
+            def unique(label):
+                hits=[n for n in ui.nodes(doc()) if ui.label(n)==label and
+                      all(ui.has(n,s) for s in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if doc() else []
+                return hits[0] if len(hits)==1 else None
+            def words(node):
+                try: return " ".join(ui.value(node).split())
+                except Unsupported: return ui.label(node)
+            def exact_under(node,expected):
+                if node is None: return None
+                return next((n for n in ui.nodes(node) if ui.has(n,api.STATE_VISIBLE) and
+                             (words(n)==expected or " ".join(" ".join(words(leaf) for leaf in ui.nodes(n)
+                              if leaf!=n and leaf.getChildCount()==0 and ui.has(leaf,api.STATE_VISIBLE)).split())==expected)),None)
+            condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            temporary="Attachment review condition remains unsaved."
+            ui.fill(process,window,keyboard,"When",temporary,authorized_values={"When":temporary})
+            ui.activate(process,window,keyboard,"Inspect evidence")
+            ui.activate(process,window,keyboard,"Open a citation or attach a file")
+            ui.wait(process,lambda:text_node("Read the original evidence",{"heading"}),"Manual source reader absent.")
+            disclosure="Attach a text or Markdown source"
+            ui.tab_to(process,window,keyboard,lambda:unique(disclosure),disclosure,required=True)
+            keyboard.key("Return")
+            # WebKitGTK default run-file-chooser uses a modal GtkFileChooserNative
+            # titled Select File for single-file HTML input (C locale).
+            # Never send keys to a dialog whose identity we cannot prove.
+            title="Select File"
+            def dialog():
+                apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                hits=[n for app in apps for n in ui.nodes(app) if ui.label(n)==title and
+                      n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+                return hits[0] if len(hits)==1 else None
+            def picker_window():
+                try:
+                    active=x11("getactivewindow")
+                    return active if (active!=keyboard.id and re.fullmatch(r"[1-9][0-9]*",active)
+                        and x11("getwindowpid",active)==str(process.pid)
+                        and x11("getwindowname",active)==title and dialog() is not None) else None
+                except Unsupported:
+                    return None
+            def picker_field():
+                return gtk_location_field(ui,dialog())
+            def source_file():
+                # An ordinary named button invokes the HTML file input's
+                # native chooser. Require a unique accessible button; never
+                # guess which anonymous WebKit upload control owns focus.
+                node=unique("Choose source file")
+                return node if node is not None and node.getRoleName()=="push button" else None
+            def select_file(path,body):
+                if (path not in files or path.resolve(strict=True)!=path or path.parent.parent!=fixtures
+                        or path.stat().st_uid!=os.geteuid() or not stat.S_ISREG(path.stat().st_mode)
+                        or path.read_bytes()!=body.encode("ascii")):
+                    raise Failed("Attachment path is not the exact disposable test file.")
+                ui.tab_to(process,window,keyboard,source_file,"Choose source file",required=True)
+                keyboard.key("Return")
+                try:
+                    picker=ui.wait(process,picker_window,"No exact same-process native Select File dialog.",unsupported=True)
+                except Unsupported:
+                    # Only read same-app active title/roles in this disposable profile.
+                    active=x11("getactivewindow")
+                    if x11("getwindowpid",active)==str(process.pid):
+                        name=x11("getwindowname",active)
+                        print(f"Native file chooser diagnostic, same PID title={name[:80]!r}",flush=True)
+                    raise
+                def guarded_key(key):
+                    if picker_window()!=picker: raise Failed("Native file picker identity changed; no input sent.")
+                    x11("key","--clearmodifiers","--delay","16",key)
+                # Ctrl+L toggles the location prompt when it is already
+                # focused. Do not hide a currently proven field.
+                if picker_field() is None:
+                    guarded_key("ctrl+l")
+                field=ui.wait(process,picker_field,
+                              "No unique editable Location control in file chooser.",unsupported=True)
+                def owns_field():
+                    return picker_window()==picker and picker_field()==field
+                if not owns_field():
+                    raise Failed("Native file picker no longer owns the focused location.")
+                guarded_key("ctrl+a")
+                if not owns_field():
+                    raise Failed("Native file picker no longer owns the focused location.")
+                x11("type","--clearmodifiers","--delay","18","--",str(path))
+                ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(path) else None,
+                        "Native file location was not the exact fixed path.")
+                if not owns_field() or ui.value(field)!=str(path):
+                    raise Failed("Native file location changed before acceptance.")
+                guarded_key("Return")
+                ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
+                        "File chooser did not return to the original ProductBrain window.")
+                keyboard.check()
+            for i,(path,body) in enumerate(zip(files,texts)):
+                select_file(path,body)
+                if i:
+                    label="Previous citation, only if this is a revision"
+                    ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+                ui.activate(process,window,keyboard,"Attach selected file")
+                expected_status=("The new revision was attached. The old citation still points to its original bytes."
+                                 if i else "Source attached with its own exact citation.")
+                ui.wait(process,lambda:ui.has_status(window,expected_status),"Ordinary attach did not confirm exact source.")
+                citation=ui.wait(process,lambda:ui.field(window,"Citation"),"Attachment did not expose its citation.")
+                ref=ui.value(citation)
+                if not re.fullmatch(r"[A-Za-z0-9:_-]{1,128}#text",ref) or ref in references:
+                    raise Failed("Attachment did not expose a distinct bounded exact citation.")
+                references.append(ref)
+            ui.activate(process,window,keyboard,"Return to evidence list")
+            ui.activate(process,window,keyboard,"Filter sources")
+            label="Title or exact citation"
+            ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+            ui.activate(process,window,keyboard,"Apply filters")
+            def row(): return unique(basename)
+            ui.tab_to(process,window,keyboard,row,"the uniquely filtered first attachment",required=True)
+            keyboard.key("Return")
+            def first_wording():
+                h=text_node(basename,{"heading"})
+                return exact_under(h.parent if h else None," ".join(texts[0].split()))
+            ui.wait(process,first_wording,"Selected first attachment did not expose original wording.")
+            ui.activate(process,window,keyboard,"Compare with corrected revision")
+            for title,label,ref,body in zip(("Earlier wording","Revised wording"),
+                  ("Earlier exact citation","Revised exact citation"),references,texts):
+                def column():
+                    heading=text_node(title,{"heading"})
+                    return heading.parent if heading else None
+                ui.wait(process,lambda:exact_under(column()," ".join(body.split())),"Comparison column lost exact wording.")
+                ui.tab_to(process,window,keyboard,lambda:unique(label),label,required=True)
+                keyboard.key("Return")
+                ui.wait(process,lambda:exact_under(column(),ref),"Comparison column lacked exact citation.")
+            keyboard.key("Escape")
+            def first_focus():
+                h=text_node(basename,{"heading"})
+                if h is not None: h.clearCache()
+                return h if h is not None and ui.has(h,api.STATE_FOCUSED) else None
+            ui.wait(process,first_focus,"Comparison Escape did not restore the first source heading.")
+            ui.wait(process,first_wording,"Comparison Escape did not restore the original wording.")
+            keyboard.key("Escape")
+            def row_focus():
+                n=row()
+                if n is not None: n.clearCache()
+                return n if n is not None and ui.has(n,api.STATE_FOCUSED) else None
+            ui.wait(process,row_focus,"Reader Escape did not return to its own filtered row.")
+            ui.activate(process,window,keyboard,"Return to draft")
+            def edited():
+                n=ui.field(window,"When")
+                if n is not None: n.clearCache()
+                return n if n is not None and ui.has(n,api.STATE_FOCUSED) and ui.value(n)==temporary else None
+            ui.wait(process,edited,"First attachment return lost edited text or native focus.")
+            ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Return unexpectedly saved the draft.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0: raise Failed("Quit after native attachment returned an error.")
+    with owner(workspace,runtime) as send:
+        if send("read_draft",None)["record"]!=saved:
+            raise Failed("Attachment workflow changed the durable draft.")
+        for i,(ref,body) in enumerate(zip(references,texts)):
+            reply=send("read_evidence",{"reference":ref,"start_line":None,"end_line":None,"include_prior":True})
+            if (reply.get("state")!="passage" or reply["passage"].get("bytes")!=b64encode(body.encode("ascii")).decode("ascii")
+                    or reply["passage"].get("prior")!=(references[0] if i else None)):
+                raise Failed("Cold exact source or revision link differs from native attachment.")
+    if any((workspace/name).read_bytes()!=raw for name,raw in protected.items()):
+        raise Failed("Native attachment unexpectedly changed the draft or approval database.")
+    print("PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -1805,7 +2054,10 @@ def main():
     parser.add_argument("--build-results",action="store_true",help="Hosted-only check approval and independent observed canaries.")
     parser.add_argument("--private-capture-dir",type=Path,
                         help="Optional owner-only existing empty directory for native disposable-app captures.")
+    parser.add_argument("--native-first-attachment",action="store_true",help="Hosted exact native file picker and first-citation regression.")
     args = parser.parse_args()
+    if args.native_first_attachment and (not args.baseline_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("Native attachment qualification requires hosted installed baseline.")
     capture=None
     if args.private_capture_dir is not None:
         import stat
@@ -1845,6 +2097,8 @@ def main():
         if args.baseline_engine:
             qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                              args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
+        if args.native_first_attachment:
+            qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

@@ -143,6 +143,34 @@ class SampleTraceParserTest(unittest.TestCase):
                              "unapproved_or_opaque_local_destination:"+operation+":unrecognized_absolute")
             self.assertFalse(inspect(self.trace,19,destinations=scope))
 
+    def test_detailed_rejection_categories_are_bounded_and_do_not_permit(self):
+        scope=(frozenset(("/tmp/dbus-test",)), "/tmp/pb run/productbrain")
+        addresses = (
+            ("/var/run/nscd/socket", "-1 ENOENT (No such file)", "nscd:missing"),
+            ("/run/user/1234/pulse/native", "-1 ECONNREFUSED (Connection refused)", "pulse:refused"),
+            ("/tmp/pb run/dconf/user", "0", "dconf:completed"),
+            ("/tmp/pb run/at-spi/bus_9", "-1 EINPROGRESS (Operation now in progress)", "other_accessibility:in_progress"),
+            ("/tmp/pb run/name-secret", "-1 EACCES (Permission denied)", "other_disposable_runtime:permission_denied"),
+            ("/tmp/.X11-unix/X88", "0", "other_x11:completed"),
+            ("/run/very-secret", "-1 ENOTSOCK (Socket operation on non-socket)", "other_system_runtime:not_socket"),
+            ("/private-identifier", "0", "unrecognized_absolute:completed"),
+        )
+        self.trace.write_text('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'+
+            "".join(f'19 connect(3, {{sa_family=AF_UNIX, sun_path="{path}"}}, 99) = {ret}\n' for path,ret,_ in addresses)+
+            '19 +++ exited with 0 +++\n', encoding="ascii")
+        report=failure_category(self.trace,19,destinations=scope,details=True)
+        for path,_,category in addresses:
+            self.assertIn("connect:"+category,report)
+            self.assertNotIn(path, report)
+        self.assertFalse(inspect(self.trace,19,destinations=scope))
+        self.assertEqual(failure_category(self.trace,19,destinations=scope),
+                         "unapproved_or_opaque_local_destination:connect:unrecognized_absolute")
+        # A failed connection attempt is still a rejection, not evidence of no attempt.
+        self.trace.write_text('19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
+            '19 connect(3, {sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}, 99) = -1 ENOENT (No such file)\n'
+            '19 +++ exited with 0 +++\n', encoding="ascii")
+        self.assertFalse(inspect(self.trace,19,destinations=scope))
+
     def test_streaming_crosses_previous_whole_file_limit_and_checks_tail(self):
         prefix = b'19 socket(AF_UNIX, SOCK_STREAM, 0) = 3\n'
         record = b'19 sendto(3, "' + b'x'*256 + b'", 256, 0, NULL, 0) = 256\n'
