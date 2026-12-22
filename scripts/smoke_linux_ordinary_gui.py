@@ -1836,6 +1836,37 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
 
 
 
+def gtk_location_field(ui, dialog):
+    """Exact same-dialog GTK3 location control, not an arbitrary editable.
+
+    GtkFileChooserWidget (OPEN/SELECT_FOLDER) sets the placeholder
+    "Location" rather than a mnemonic label. GtkEntryAccessible exports
+    that through its ATK object attribute "placeholder-text".
+    Sources: GNOME/gtk gtk-3-24 gtkfilechooserwidget.c/location_entry_setup
+    and gtk/a11y/gtkentryaccessible.c/gtk_entry_accessible_get_attributes.
+    """
+    if dialog is None:
+        return None
+    api = ui.api
+    hits = []
+    for node in ui.nodes(dialog):
+        if node.getRoleName() not in {"entry", "text"}:
+            continue
+        node.clearCache()
+        if not all(ui.has(node, state) for state in (
+                api.STATE_VISIBLE, api.STATE_SHOWING, api.STATE_FOCUSED,
+                api.STATE_EDITABLE)):
+            continue
+        name = ui.label(node).rstrip(":")
+        placeholders = [attr.partition(":")[2] for attr in node.getAttributes()
+                        if attr.startswith("placeholder-text:")]
+        if (name in {"Location", "Location field"} and
+                placeholders in ([], ["Location"])) or (
+                name == "" and placeholders == ["Location"]):
+            hits.append(node)
+    return hits[0] if len(hits) == 1 else None
+
+
 PICKER_TITLE = "Choose a folder with product notes"
 
 
@@ -1928,21 +1959,25 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                 if cancel:
                     picker.key("Escape")
                 else:
-                    picker.key("ctrl+l")
                     def destination():
-                        dialog=native_dialog()
-                        if dialog is None:
-                            return None
-                        matches=[item for item in ui.nodes(dialog) if item.getRoleName() in {"entry","text"}
-                            and ui.label(item).rstrip(":") in {"Location","Location field"}
-                            and all(ui.has(item,status) for status in (api.STATE_VISIBLE,api.STATE_SHOWING,
-                                                                      api.STATE_FOCUSED,api.STATE_EDITABLE))]
-                        return matches[0] if len(matches)==1 else None
-                    ui.wait(process,destination,"GTK picker did not expose a named focused editable location",unsupported=True)
+                        return gtk_location_field(ui,native_dialog())
+                    # GtkFileChooserWidget toggles the location prompt on
+                    # Ctrl+L; preserve a currently proven focused field.
+                    if destination() is None:
+                        picker.key("ctrl+l")
+                    field=ui.wait(process,destination,
+                                  "GTK picker did not expose a unique focused editable location",unsupported=True)
+                    def owns_field():
+                        picker.check()
+                        return destination()==field
+                    if not owns_field():
+                        raise Failed("Native chooser lost the exact focused location.")
                     picker.key("ctrl+a")
-                    picker.type_root(destination)
-                    ui.wait(process,lambda:(target if (target:=destination()) is not None and ui.value(target)==str(selected) else None),
+                    picker.type_root(owns_field)
+                    ui.wait(process,lambda:True if owns_field() and ui.value(field)==str(selected) else None,
                             "The native Location field did not contain the exact disposable path")
+                    if not owns_field() or ui.value(field)!=str(selected):
+                        raise Failed("Native chooser location changed before acceptance.")
                     picker.key("Return")
                 def returned():
                     try:
