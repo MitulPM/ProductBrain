@@ -1493,19 +1493,38 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,lambda:text_node("Compare revisions",{"heading"}),"The same-name revisions did not compare.")
         ui.wait(process,lambda:text_node("Earlier wording",{"heading"}),"Earlier passage column missing.")
         ui.wait(process,lambda:text_node("Revised wording",{"heading"}),"Revised passage column missing.")
-        # Open both exact locator disclosures for identity; body wording
-        # may be represented as multiple accessible insertion/deletion runs.
-        def exact_disclosures():
-            root=doc()
-            return [node for node in ui.nodes(root) if ui.label(node)=="Exact citation" and
-                    ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)] if root else []
-        def disclosure(index):
-            matches=exact_disclosures()
-            return matches[index] if len(matches)==2 else None
-        for index,target in enumerate((request["citation"]["reference"],reference)):
-            ui.tab_to(process,window,keyboard,lambda:disclosure(index),"Exact citation",required=True)
+        # The split reader can keep the evidence list and its disclosures
+        # showing. Compare only the individually named version disclosures.
+        for title,label,target in (
+                ("Earlier wording","Earlier exact citation",request["citation"]["reference"]),
+                ("Revised wording","Revised exact citation",reference)):
+            def disclosure():
+                root=doc()
+                matches=[node for node in ui.nodes(root) if ui.label(node)==label and
+                         all(ui.has(node,state) for state in (api.STATE_SHOWING,api.STATE_FOCUSABLE))] if root else []
+                return matches[0] if len(matches)==1 else None
+            try:
+                ui.tab_to(process,window,keyboard,disclosure,label,required=True)
+            except Failed:
+                root=doc()
+                allowed={"toggle button","push button","summary","section","panel","static","label"}
+                exact=[]
+                for node in ui.nodes(root) if root else ():
+                    if ui.label(node)==label and len(exact)<8:
+                        role=node.getRoleName()
+                        exact.append((role if role in allowed else "other",
+                                      *(ui.has(node,state) for state in
+                                        (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))))
+                print(f"Native {label} diagnostics (role, visible, showing, focusable, sensitive): {exact}",flush=True)
+                raise
             keyboard.key("Return")
-            require_text(target)
+            def exact_reference():
+                heading=text_node(title,{"heading"})
+                if heading is None or heading.parent is None:
+                    return None
+                return next((node for node in ui.nodes(heading.parent) if ui.has(node,api.STATE_SHOWING)
+                             and (ui.label(node)==target or quote_words(node)==target)),None)
+            ui.wait(process,exact_reference,f"{label} did not expose its exact version reference.")
         keyboard.key("Escape")
         def selected_reader_focused():
             node=text_node("Owner review.txt",{"heading"})

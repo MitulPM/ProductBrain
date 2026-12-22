@@ -551,6 +551,12 @@ try{
     assert(await compareHeading.evaluate(el=>el===document.activeElement));
     assert.equal(await reader.getByRole('article',{name:'Earlier wording'}).locator('pre').textContent(),'Original rules\r\n'+priorLine);
     assert.equal(await reader.getByRole('article',{name:'Revised wording'}).locator('pre').textContent(),'Corrected rules\n'+changed);
+    for(const [title,label,reference] of [['Earlier wording','Earlier exact citation',original],['Revised wording','Revised exact citation',correction]]){
+      const column=reader.getByRole('article',{name:title,exact:true});
+      const disclosure=column.locator('summary').filter({hasText:label});
+      await disclosure.press('Enter');
+      await visible(column.getByText(reference,{exact:true}));
+    }
     await page.keyboard.press('Escape');
     await visible(reader.getByText('Lines 2–2',{exact:true}));
     assert.equal(await reader.locator('pre').textContent(),changed,'first Escape restores the exact selected passage and span');
