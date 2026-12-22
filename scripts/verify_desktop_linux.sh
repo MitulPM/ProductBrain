@@ -158,7 +158,7 @@ if [[ "$first_attach" == 1 ]]; then
   gui_timeout=$((gui_timeout + 150))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 440))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 515))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -219,7 +219,6 @@ chmod 700 "$work/run"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
-
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
@@ -235,6 +234,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_SOURCE_REENTRY_PASS "$1/ordinary-baseline.log"
@@ -398,6 +398,16 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
       "$(command -v python)" -m unittest discover -s tests -p test_local_connector_owner.py | tee "$root/installed-local-connector.log" || connector_status=$?
     if ! grep -qx PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_REVOKE_OWNER_PASS "$root/installed-local-connector.log"; then connector_status=1; fi
     if [[ "$connector_status" != 0 ]]; then approval_status=1; fi
+    printf '::group::Installed offline recovery and competing writers
+'
+    recovery_status=0
+    timeout --kill-after=4s 95s sudo unshare --net -- sudo -u "$USER" env \
+      "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" "PB_RECOVERY_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
+      "$(command -v python)" -m unittest discover -s tests -p test_workspace_recovery.py | tee "$root/installed-recovery.log" || recovery_status=$?
+    if ! grep -qx PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS "$root/installed-recovery.log"; then recovery_status=1; fi
+    printf '::endgroup::
+'
+    if [[ "$recovery_status" != 0 ]]; then approval_status=1; fi
   else
     echo 'Exact installed approval engine not found.' >&2
     approval_status=1

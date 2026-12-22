@@ -143,11 +143,11 @@ function SelectedProductDiff({scope,name,citation,onClose,onUsePastedOutcome}:Pr
           <p className="approved-diff__limit">Customer applicability and proposal evidence have not been verified.</p>
           <dl className="approved-diff__pair">
             <div><dt>Approved baseline {state.accepted.version}</dt><dd>{outcome.accepted.outcome}</dd>
-              {outcome.status==='unknown'&&<dd className="approved-diff__condition">{outcome.accepted.conditions.map((group,index)=>
-                <span key={index}>{Object.entries(group).map(([field,value])=>field==='condition'?value:`${field}: ${value}`).join(' · ')}</span>)}</dd>}
+              {outcome.status==='unknown'&&outcome.accepted.conditions.map((group,index)=>
+                <dd className="approved-diff__condition" key={index}><p>{Object.entries(group).map(([field,value])=>field==='condition'?value:`${field}: ${value}`).join(' · ')}</p></dd>)}
             </div>
             <div><dt>Proposed · Draft {state.draft.revision}</dt><dd>{outcome.proposed.outcome?.trim()||'Not recorded'}</dd>
-              {outcome.status==='unknown'&&<dd className="approved-diff__condition">{outcome.proposed.condition.trim()||'Condition not recorded'}</dd>}
+              {outcome.status==='unknown'&&<dd className="approved-diff__condition"><p>{outcome.proposed.condition.trim()||'Condition not recorded'}</p></dd>}
             </div>
           </dl>
           <DisclosedBoundary value={state.protected} heading="Protected outcomes" unknown="Existing protections are unknown." none="The owner identified no protections for this baseline."
