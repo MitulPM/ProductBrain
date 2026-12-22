@@ -48,6 +48,25 @@ def grants(binary):
     print("Installed synthetic agent smoke: exact scoped read, private denial, owner revocation, unrelated read retained.")
 
 
+def verify_blocked_argv(child, args, secret, *, timeout=1):
+    """Observe the exec-complete child before sending any private stdin."""
+    expected = b"\0".join(os.fsencode(arg) for arg in args) + b"\0"
+    proc = Path(f"/proc/{child.pid}/cmdline")
+    deadline = monotonic() + timeout
+    while child.poll() is None:
+        argv = proc.read_bytes()
+        if argv:
+            # Only an empty cmdline during exec may be retried; no unexpected
+            # nonempty command or secret-bearing argv is ever tolerated.
+            if argv != expected or secret in argv:
+                raise AssertionError("Unexpected arguments for the context executable.")
+            return
+        if monotonic() >= deadline:
+            break
+        sleep(0.01)
+    raise AssertionError("Could not observe complete context executable arguments.")
+
+
 def context_cli(binary, root):
     env = dict(os.environ)
     env.pop("DISPLAY",None)
@@ -66,9 +85,7 @@ def context_cli(binary, root):
                 "operation":"context.read","args":{"reference":ref}}}).encode("utf-8")
             with subprocess.Popen([binary,"context","read"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE,env=env) as client:
-                argv = Path(f"/proc/{client.pid}/cmdline").read_bytes()
-                if b"context" not in argv or token.encode() in argv:
-                    raise AssertionError("Unexpected arguments for the context executable.")
+                verify_blocked_argv(client, [binary,"context","read"], token.encode())
                 out,err = client.communicate(payload,timeout=20)
                 if client.returncode != 0 or err or token.encode() in out:
                     raise AssertionError("The headless authorized context read did not complete.")

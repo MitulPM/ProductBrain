@@ -126,8 +126,9 @@ if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; f
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
+local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
-if [[ "$mode" == discovery ]]; then packet_chain=0; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -149,6 +150,11 @@ if [[ "$mode" != discovery && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]]; the
   gui_timeout=$((gui_timeout + 108))
 fi
 [[ "$packet_chain" != 1 ]] || gui_timeout=$((gui_timeout + 95))
+if [[ "$first_attach" == 1 ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
+  gui_timeout=$((gui_timeout + 150))
+fi
+
 # The separate second recorded baseline is created only after the original
 # single-approval qualification. Allow a bounded additional GUI interval.
 [[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 65))
@@ -191,6 +197,7 @@ chmod 700 "$work/run"
         if [[ -n "$5" ]]; then chain=1; args+=(--same-profile-codex "$5"); fi
         if [[ "$7" == 1 ]]; then args+=(--build-results); fi
         if [[ -n "$8" ]]; then args+=(--private-capture-dir "$8"); fi
+        if [[ "${12}" == 1 ]]; then args+=(--native-first-attachment); fi
         if [[ -n "$4" ]]; then
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
@@ -198,6 +205,9 @@ chmod 700 "$work/run"
             PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
+          if [[ "${12}" == 1 ]]; then
+            grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
+          fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
@@ -231,6 +241,7 @@ chmod 700 "$work/run"
           fi
           if [[ "$7" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_MISMATCH_REVIEW_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_MISSING_BILLING_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS "$1/ordinary-baseline.log"
@@ -244,7 +255,7 @@ chmod 700 "$work/run"
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$mode"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$mode" "$first_attach"
 )
 }
 
