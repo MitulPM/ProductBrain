@@ -51,7 +51,7 @@ jobs:
             && github.event.pull_request.head.repo.full_name == github.repository && '1' || '0' }}
         run: |
           if [[ "$PB_APT_MIRROR_CANARY" == 1 ]]; then
-            bash scripts/qualify_linux_apt_mirror.sh --controlled-primary-unavailable
+            bash scripts/qualify_linux_apt_isolated_archive.sh --controlled-alternative
           else
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth dbus-x11
