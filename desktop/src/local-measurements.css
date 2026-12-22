@@ -1,0 +1,14 @@
+.local-measurements { min-inline-size: 0; display: grid; gap: var(--space-3); }
+.local-measurements h3,.local-measurements h4,.local-measurements p { margin-block: 0; }
+.local-measurements > ul { list-style: none; padding: 0; margin: 0; border-block-start: 1px solid var(--rule); }
+.local-measurements > ul > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); justify-content: space-between; padding-block: var(--space-2); border-block-end: 1px solid var(--rule); }
+.local-measurements .measurement-field { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.local-measurements input,.local-measurements select { max-inline-size: 100%; min-inline-size: 0; }
+.local-measurements fieldset { display: grid; gap: var(--space-2); border: 1px solid var(--rule); padding: var(--space-3); min-inline-size: 0; }
+.local-measurements pre { max-inline-size: 100%; overflow-wrap: anywhere; padding: var(--space-3); border-inline-start: 2px solid var(--iris); }
+.local-measurements .measurement-context { display: grid; gap: var(--space-3); min-inline-size: 0; }
+.local-measurements .measurement-context table { border-collapse: collapse; inline-size: 100%; min-inline-size: 44rem; }
+.local-measurements .measurement-context th,.local-measurements .measurement-context td { text-align: start; vertical-align: top; padding: var(--space-2); border-block-end: 1px solid var(--rule); overflow-wrap: anywhere; }
+.local-measurements .measurement-context caption { text-align: start; padding-block-end: var(--space-2); }
+
+.local-measurements .measurement-check { display: flex; gap: var(--space-2); align-items: center; }

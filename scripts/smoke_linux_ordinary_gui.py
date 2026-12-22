@@ -224,6 +224,47 @@ class Desktop:
                     lambda: self.button(window, label, prefix=prefix, enabled=True), label)
         keyboard.key("Return")
 
+    def reveal_citation(self, process, window, keyboard, scope, label, phase):
+        # A disclosure can be below the current scrollport after layout
+        # changes. Its exact semantic button must be visible and eligible,
+        # then real keyboard focus must scroll it into showing state before
+        # activation. Never send Return to a merely matching text node.
+        def locate():
+            area=scope()
+            if area is None: return None
+            hits=[]
+            for node in self.nodes(area):
+                if node.getRoleName() not in {"push button","toggle button"}: continue
+                node.clearCache()
+                if self.label(node)==label and all(self.has(node,state) for state in
+                        (self.api.STATE_VISIBLE,self.api.STATE_FOCUSABLE,self.api.STATE_SENSITIVE)):
+                    hits.append(node)
+            return hits[0] if len(hits)==1 else None
+        try:
+            target=self.tab_to(process,window,keyboard,locate,phase,required=True)
+            def focused_showing():
+                current=locate()
+                if current is None or current!=target: return None
+                current.clearCache()
+                return current if all(self.has(current,state) for state in
+                    (self.api.STATE_FOCUSED,self.api.STATE_SHOWING)) else None
+            self.wait(process,focused_showing,phase+": exact disclosure did not scroll to actual focused showing state.")
+            keyboard.check()
+            keyboard.key("Return")
+            self.wait(process,focused_showing,phase+": exact disclosure lost keyboard focus after activation.")
+        except Failed:
+            area=scope()
+            allowed={"push button","toggle button","summary","section","panel","static","label"}
+            exact=[]
+            for node in self.nodes(area) if area else ():
+                if self.label(node)==label and len(exact)<8:
+                    node.clearCache()
+                    exact.append((node.getRoleName() if node.getRoleName() in allowed else "other",
+                        *(self.has(node,state) for state in (self.api.STATE_VISIBLE,self.api.STATE_SHOWING,
+                            self.api.STATE_FOCUSABLE,self.api.STATE_SENSITIVE,self.api.STATE_FOCUSED))))
+            print(f"Native exact citation diagnostic {phase} (role,visible,showing,focusable,sensitive,focused): {exact}",flush=True)
+            raise
+
     def fill(self, process, window, keyboard, label, content, *, authorized_values=None, locate=None, required=False):
         locate = locate or (lambda: self.field(window, label))
         field = self.tab_to(process, window, keyboard, locate, label, required=required)
@@ -1717,12 +1758,12 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     return node
             return None
         ui.wait(process,focused_retained_heading,"Re-entered retained source did not focus its exact reader.")
-        def retained_citation_control():
+        def retained_reader():
             root=doc()
-            return next((node for node in ui.nodes(root) if ui.label(node)=="Exact citation" and
-                         ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)),None) if root else None
-        ui.tab_to(process,window,keyboard,retained_citation_control,"Exact citation",required=True)
-        keyboard.key("Return")
+            if root is None: return None
+            hits=[n for n in ui.nodes(root) if ui.label(n)=="Evidence inspector" and ui.has(n,api.STATE_VISIBLE)]
+            return hits[0] if len(hits)==1 else None
+        ui.reveal_citation(process,window,keyboard,retained_reader,"Exact citation","Exact reentered retained citation")
         require_text(retained["reference"])
         keyboard.key("Escape")
         ui.wait(process,retained_opener,"Re-entered retained source did not restore its keyboard launcher.")
@@ -1904,30 +1945,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         for title,label,target in (
                 ("Earlier wording","Earlier exact citation",request["citation"]["reference"]),
                 ("Revised wording","Revised exact citation",reference)):
-            def disclosure():
-                root=doc()
-                # The revised column may start below the viewport. Tab must
-                # reach a visible, enabled focusable control even before it
-                # is showing; tab_to still proves actual native focus.
-                matches=[node for node in ui.nodes(root) if ui.label(node)==label and
-                         all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,
-                                                            api.STATE_SENSITIVE))] if root else []
-                return matches[0] if len(matches)==1 else None
-            try:
-                ui.tab_to(process,window,keyboard,disclosure,label,required=True)
-            except Failed:
-                root=doc()
-                allowed={"toggle button","push button","summary","section","panel","static","label"}
-                exact=[]
-                for node in ui.nodes(root) if root else ():
-                    if ui.label(node)==label and len(exact)<8:
-                        role=node.getRoleName()
-                        exact.append((role if role in allowed else "other",
-                                      *(ui.has(node,state) for state in
-                                        (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))))
-                print(f"Native {label} diagnostics (role, visible, showing, focusable, sensitive): {exact}",flush=True)
-                raise
-            keyboard.key("Return")
+            def comparison_column():
+                heading=text_node(title,{"heading"})
+                return heading.parent if heading is not None else None
+            ui.reveal_citation(process,window,keyboard,comparison_column,label,"Ordinary comparison "+label)
             def exact_reference():
                 heading=text_node(title,{"heading"})
                 if heading is None or heading.parent is None:
@@ -2356,12 +2377,180 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.wait(process,sibling_focus,"Closing sibling comparison lost its keyboard opener.")
         if text_node("Unreviewed editor",{"heading"}) is not None:
             raise Failed("Closed sibling comparison retained old content.")
+        ui.activate(process,window,keyboard,"Explore private alternatives")
+        ui.wait(process,lambda:ui.field(window,"Modeled action"),"Ordinary private model did not load accepted basis.")
+        values={"Modeled action":"comment","Modeled object":"document","Modeled actor":"guest",
+                "Modeled cohort key":"new-guests","Modeled overlapping cohort key":"enterprise",
+                "Protected actor for "+second_protection:"paid-editor",
+                "Alternative A modeled outcome":"Guest may add feedback without adding a paid seat.",
+                "Alternative B modeled outcome":next_case["outcome"]}
+        for label,value in values.items():
+            ui.fill(process,window,keyboard,label,value,authorized_values=values,required=True)
+        check_label="I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval."
+        def check_named(label):
+            return next((node for node in ui.nodes(doc()) if ui.label(node)==label and
+                         node.getRoleName() in {"check box","checkbox"}),None)
+        check=ui.tab_to(process,window,keyboard,lambda:check_named(check_label),check_label,required=True)
+        keyboard.key("space")
+        def checked(label,expected):
+            node=check_named(label)
+            if node is not None:
+                node.clearCache()
+                return node if node==expected and ui.has(node,api.STATE_CHECKED) else None
+        ui.wait(process,lambda:checked(check_label,check),"Owner mapping confirmation did not become checked.")
+        ui.activate(process,window,keyboard,"Load private model")
+        ui.fill(process,window,keyboard,"Variant name","A",authorized_values={"Variant name":"A"},required=True)
+        ui.fill(process,window,keyboard,"Expiry (Unix seconds; optional)","1800000000",
+                authorized_values={"Expiry (Unix seconds; optional)":"1800000000"},required=True)
+        exclude_label="Exclude overlapping modeled cohort from variant"
+        exclude=ui.tab_to(process,window,keyboard,lambda:check_named(exclude_label),exclude_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(exclude_label,exclude),"Explicit enterprise exclusion not checked.")
+        ui.activate(process,window,keyboard,"Save private variant")
+        ui.wait(process,lambda:node if (node:=ui.field(window,"Variant name")) is not None and ui.value(node)=="" else None,
+                "First private variant did not save.")
+        ui.fill(process,window,keyboard,"Variant name","B",authorized_values={"Variant name":"B"},required=True)
+        select_item("Modeled outcome",1)
+        ui.activate(process,window,keyboard,"Save private variant")
+        ui.wait(process,lambda:node if (node:=ui.field(window,"Variant name")) is not None and ui.value(node)=="" else None,
+                "Second private variant did not save.")
+        select_item("First variant",1)
+        select_item("Second variant",2)
+        ui.fill(process,window,keyboard,"Evaluation time (Unix seconds)","1799999999",
+                authorized_values={"Evaluation time (Unix seconds)":"1799999999"},required=True)
+        ui.activate(process,window,keyboard,"Compare variants")
+        require_text("Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.")
+        def comparison_focus():
+            heading=text_node("Modeled comparison",{"heading"})
+            if heading is not None:
+                heading.clearCache()
+                if ui.has(heading,api.STATE_FOCUSED) and ui.has(heading,api.STATE_SHOWING):return heading
+        ui.wait(process,comparison_focus,"Comparing variants did not focus the actual results heading.")
+        # Prior hosted verification exposed the comparison disclaimer but did
+        # not find the bare <strong> ID. The independently readable heading/
+        # paragraph structure now permits strict scoped row verification,
+        # including accepted protection, unknown/exclusion and evidence.
+        def modeled_row(title,row_id,expected):
+            root=doc()
+            heading=ui.find(root,title,{"heading"}) if root else None
+            if heading is None:return None
+            item=heading.parent
+            for _ in range(5):
+                if item is None or item.getRoleName()=="list item":break
+                item=item.parent
+            if item is None or item.getRoleName()!="list item":return None
+            allowed={"paragraph","static","text","label","description term","description value","term","definition"}
+            texts=set()
+            for node in ui.nodes(item):
+                if node.getRoleName() not in allowed or not ui.has(node,api.STATE_VISIBLE):continue
+                texts.add(ui.label(node))
+                try:texts.add(ui.value(node).strip())
+                except Unsupported:pass
+            required={"Row reference: "+row_id,*expected}
+            return item if required<=texts else None
+        pin_ref=current_archive["citations"][0]["reference"]
+        control_text="protected · "+second_protection+" · accepted control"
+        unknown_text="unknown · Unknown · cohort not recorded"
+        excluded_text="unchanged · "+next_case["outcome"]+" · excluded"
+        expected_rows=(
+            ("Protected control: paid-editor","protection-0",("Current: "+second_protection,"A: "+control_text,"B: "+control_text,"Evidence: "+pin_ref)),
+            ("Unknown customer cohort","unknown-cohort",("Current: Unknown","A: "+unknown_text,"B: "+unknown_text,"Evidence: "+pin_ref)),
+            ("Overlapping cohort: enterprise","secondary-cohort",("Current: "+next_case["outcome"],"A: "+excluded_text,"B: "+excluded_text,"Evidence: "+pin_ref)),
+        )
+        for title,row_id,values in expected_rows:
+            try:
+                ui.wait(process,lambda:modeled_row(title,row_id,values),"Installed comparison did not expose exact scoped modeled row: "+row_id)
+            except Failed:
+                root=doc()
+                heading=ui.find(root,title,{"heading"}) if root else None
+                role_counts={}
+                present=set()
+                for node in ui.nodes(root) if root else ():
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    role=node.getRoleName()
+                    role_counts[role]=role_counts.get(role,0)+1
+                    for expected_text in ("Row reference: "+row_id,*values):
+                        try: exposed=ui.label(node)==expected_text or ui.value(node).strip()==expected_text
+                        except Unsupported: exposed=ui.label(node)==expected_text
+                        if exposed:present.add(expected_text)
+                print("Modeled row accessibility diagnostic: "+str({"title_found":heading is not None,
+                    "role_counts":role_counts,"exact_required_texts_found":len(present),"required":1+len(values)}),flush=True)
+                raise
+        require_text("First variant exclusions: enterprise · Second variant exclusions: enterprise")
+        selected_label="Select "+scope["case_id"]+" for draft preview"
+        selected=ui.tab_to(process,window,keyboard,lambda:check_named(selected_label),selected_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(selected_label,selected),"Exact selected preview row not checked.")
+        ui.activate(process,window,keyboard,"Preview selected changes")
+        require_text("Draft preview only: "+scope["case_id"]+" → Guest may add feedback without adding a paid seat.")
+        matrix_label="Fixed matrix layout"
+        matrix=ui.tab_to(process,window,keyboard,lambda:check_named(matrix_label),matrix_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(matrix_label,matrix),"Fixed comparison did not become checked.")
+        table=ui.wait(process,lambda:ui.find(doc(),"Modeled variant matrix",{"table"}) if doc() else None,
+                "Fixed comparison did not expose the named semantic table.")
+        # Actual fixed-layout rows must still expose the same IDs, controls,
+        # unknown/excluded outcomes and evidence; not just table presence.
+        def table_texts(expected):
+            current_table=ui.find(doc(),"Modeled variant matrix",{"table"}) if doc() else None
+            if current_table is None:return None
+            found=set()
+            for node in ui.nodes(current_table):
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                if node.getRoleName() not in {"paragraph","static","text","label","table cell","table row header","table column header","row header","column header","heading","description term","description value"}:continue
+                found.add(ui.label(node))
+                try:found.add(ui.value(node).strip())
+                except Unsupported:pass
+            return current_table if expected<=found else None
+        all_expected={value for _,row_id,values in expected_rows for value in ("Row reference: "+row_id,*values)}
+        ui.wait(process,lambda:table_texts(all_expected),"Fixed matrix lost one or more exact original modeled row IDs, outcomes or evidence.")
+        eval_label="Evaluation time (Unix seconds)"
+        eval_field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,eval_label),eval_label,required=True)
+        if ui.value(eval_field)!="1799999999":
+            raise Failed("Comparison did not preserve prior explicit modeled time.")
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,eval_label,"1800000000",authorized_values={eval_label:"1800000000"},required=True)
+        ui.activate(process,window,keyboard,"Compare variants")
+        require_text("Simulation only. Unknown and different-extent rows do not establish unaffected customer behavior.")
+        if ui.button(window,"Preview selected changes",enabled=True) is not None or check_named(selected_label) is not None:
+            raise Failed("Expired variant retained a selectable changed row.")
+        ui.activate(process,window,keyboard,"Prepare private local copy of first variant")
+        copied=ui.wait(process,lambda:ui.field(window,"Local copy only"),"Explicit private variant copy did not appear.")
+        lifted=json.loads(ui.value(copied))
+        if (lifted.get("format")!="productbrain-private-variant-v1" or lifted.get("edit",{}).get("label")!="A"
+                or lifted["edit"].get("excludes")!=["enterprise"] or lifted["edit"].get("expires_at")!=1800000000):
+            raise Failed("Local copy was not the exact selected private variant.")
+        ui.activate(process,window,keyboard,"Discard only first variant")
+        ui.wait(process,lambda:ui.has_status(window,"First variant discarded. Other variants and approved decision remain."),
+                "Explicit discard of first variant was not recorded.")
         keyboard.key("Escape")
         ui.wait(process,lambda:ui.button(window,"Compare with approved baseline",enabled=True),"Product Diff did not return to review.")
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Quit after sibling comparison failed.")
     with owner(workspace,runtime) as send:
+        what_if_request={"scope":{k:v for k,v in sibling_query.items() if k!="baseline_receipt"},
+            "baseline_receipt":second["receipt"],"mapping":{
+            "action":"comment","object":"document","actor":"guest","cohort":"new-guests","secondary_cohort":"enterprise","extent":"single",
+            "condition":next_case["condition"],"outcome":next_case["outcome"],
+            "controls":[{"actor":"paid-editor","text":second_protection}],"exclusions":[],
+            "options":[{"outcome":"Guest may add feedback without adding a paid seat.","effects":[]},
+                       {"outcome":next_case["outcome"],"effects":[]}],"confirmed":True}}
+        saved_mapping=send("local_what_if",{k:v for k,v in {**what_if_request,"action":"basis"}.items() if k!="mapping"})
+        if saved_mapping.get("remembered")!=what_if_request["mapping"]:
+            raise Failed("Cold model mapping did not recover exact owner inputs.")
+        variants=send("local_what_if",{**what_if_request,"action":"model"})
+        if (variants.get("state")!="model_ready" or len(variants["variants"])!=1
+                or variants["variants"][0]["edit"]["label"]!="B"
+                or variants["digest"]!=lifted.get("base_digest") or variants["variants"][0]["id"]==lifted.get("variant")):
+            raise Failed("Cold owner did not retain only the second private variant.")
+        surviving=send("local_what_if",{**what_if_request,"action":"simulate","variant":variants["variants"][0]["id"],"at":1800000000})
+        if (surviving.get("state")!="simulated" or not any(r["state"]=="protected" and r["outcome"]==second_protection for r in surviving["cases"])
+                or not any(r["state"]=="unknown" for r in surviving["cases"])):
+            raise Failed("Cold simulation lost exact protection or unknown cohort.")
+        if send("local_what_if",{**what_if_request,"baseline_receipt":visible,"action":"model"})!={"state":"unavailable"}:
+            raise Failed("Ordinary model accepted a stale baseline.")
         if (send("read_draft",None)["record"]!=extended
                 or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
                 or send("read_other_saved_cases",sibling_query)!=comparison):
@@ -2369,6 +2558,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
         raise Failed("Sibling comparison changed a persisted database.")
     print("PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS",flush=True)
+    private_variants_path=workspace/"local-private-variants-v1.sqlite3"
+    private_variants_bytes=private_variants_path.read_bytes()
+    print("PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS",flush=True)
 
     # Independent new same-approval correction chain after the history proof.
     # Both additions enter through the packaged owner on disposable evidence.
@@ -2584,6 +2776,189 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
 
+    # Independent disposable retained measurement export, via the authenticated
+    # ordinary owner. Only the source is supplied by setup; every observation
+    # is entered, reviewed, retained and compared via the normal desktop UI.
+    measurement_raw=(b"Pilot earlier: 20 of 100 eligible guests.\r\n"
+                     b"Pilot later: 24 of 100 eligible guests.\r\n"
+                     b"Pilot missing denominator: 24; denominator unavailable.\r\n"
+                     b"Enterprise later: 24 of 100 eligible guests.\r\n")
+    with owner(workspace,runtime) as send:
+        measurement_scope={**{k:extended[k] for k in ("product","draft","revision","receipt")},"case_id":scope["case_id"]}
+        measurement_ref=send("add_evidence",{"caption":"Reviewed measurement export.md",
+            "bytes":b64encode(measurement_raw).decode("ascii"),"replaces":None})["reference"]
+        if send("read_local_measurements",measurement_scope)!={"state":"local_measurements","rows":[]}:
+            raise Failed("The independent ordinary measurement journal was not empty.")
+    measurement_before=tuple(path.read_bytes() for path in history_paths)
+    def open_measurements_from_evidence():
+        ui.activate(process,window,keyboard,"Inspect evidence")
+        ui.activate(process,window,keyboard,"Open a citation or attach a file")
+        ui.fill(process,window,keyboard,"Citation",measurement_ref,authorized_values={"Citation":measurement_ref},required=True)
+        ui.activate(process,window,keyboard,"Open citation")
+        ui.activate(process,window,keyboard,"Compare with a saved case")
+        ui.wait(process,lambda:text_node("Review saved case",{"heading"}),"Measurement source did not reach the saved-case review.")
+        select_item("Saved case",1)
+        ui.activate(process,window,keyboard,"Read case and citation")
+        ui.wait(process,lambda:text_node("What the source says",{"heading"}),"Exact measurement source did not reopen.")
+        ui.activate(process,window,keyboard,"Measurements")
+        ui.wait(process,lambda:text_node("Measurements",{"heading"}),"The ordinary measurement context did not open.")
+    def enter_measurement(label,cohort,numerator,denominator,start,end):
+        ui.activate(process,window,keyboard,"Record observation")
+        values={"Observation label":label,"Metric":"Guest comment rate","Metric definition":"Commenting guests / eligible invitees",
+                "Cohort and eligibility":cohort,"Window start (UTC)":start,"Window end (UTC)":end,
+                "Reporting time zone":"UTC","Reporting cadence":"7 days","Numerator":numerator}
+        if denominator is not None: values["Denominator"]=denominator
+        def named_control(label,roles):
+            root=doc()
+            matches=[]
+            for node in ui.nodes(root) if root else ():
+                if node.getRoleName() not in roles:
+                    continue
+                node.clearCache()
+                if ui.label(node)==label and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_SENSITIVE):
+                    matches.append(node)
+            return matches[0] if len(matches)==1 else None
+        def named_focused(label,roles):
+            node=named_control(label,roles)
+            if node is not None:
+                node.clearCache()
+                if all(ui.has(node,state) for state in (api.STATE_FOCUSED,api.STATE_SHOWING)):
+                    return node
+            return None
+        # Do not substitute the previously focused anonymous object. Require
+        # the exact visible named control both before and after native typing.
+        def verify_named_field(name,value):
+            roles={"entry","text"}
+            node=ui.tab_to(process,window,keyboard,lambda:named_control(name,roles),name,required=True)
+            if named_focused(name,roles)!=node or ui.value(node):
+                raise Failed("Fresh measurement field did not have exact named focus: "+name)
+            keyboard.type(name,value,authorized_values={name:value})
+            def complete():
+                actual=named_focused(name,roles)
+                if actual is not None and actual==node and ui.value(actual)==value:
+                    return actual
+                return None
+            ui.wait(process,complete,"Measurement field lost its exact accessible name or value: "+name)
+        for name,value in values.items():
+            if name=="Window start (UTC)":
+                ui.tab_to(process,window,keyboard,lambda:named_control("Unit",{"combo box","popup button"}),"Unit",required=True)
+                if named_focused("Unit",{"combo box","popup button"}) is None:
+                    raise Failed("The unit did not keep exact named focus.")
+            if name=="Numerator":
+                suppression=ui.tab_to(process,window,keyboard,lambda:named_control("Sample suppressed",{"check box"}),"Sample suppressed",required=True)
+                if named_focused("Sample suppressed",{"check box"})!=suppression or ui.has(suppression,api.STATE_CHECKED):
+                    raise Failed("Suppression did not expose its exact named unchecked state.")
+            verify_named_field(name,value)
+        ui.activate(process,window,keyboard,"Review observation")
+        ui.wait(process,lambda:text_node("Review observation",{"heading"}),"The exact local measurement review did not open.")
+        check_correction_text("Reviewed measurement passage",measurement_raw)
+        ui.activate(process,window,keyboard,"Retain reviewed observation")
+        ui.wait(process,lambda:ui.button(window,"Open source for "+label,enabled=True),"The reviewed observation was not retained by the ordinary UI.")
+    def measurement_status(status):
+        ui.wait(process,lambda:ui.has_status(window,status),"The actual comparison omitted its exact status.")
+    def focused_button(label):
+        node=ui.button(window,label,enabled=True)
+        if node is not None:
+            node.clearCache()
+            if ui.has(node,api.STATE_FOCUSED):return node
+        return None
+    earlier_start="2026-12-01T00:00:00.000Z";later_start="2026-12-08T00:00:00.000Z";later_end="2026-12-15T00:00:00.000Z"
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_measurements_from_evidence()
+        enter_measurement("Earlier pilot","Pilot guests","20","100",earlier_start,later_start)
+        enter_measurement("Later pilot","Pilot guests","24","100",later_start,later_end)
+        measurement_status("Observed change: +4 percentage points.")
+        for caption in ("Earlier observation","Later observation"):
+            def observation_selector(caption=caption):
+                root=doc()
+                nodes=[]
+                for node in ui.nodes(root) if root else ():
+                    if node.getRoleName() not in {"combo box","popup button"}:
+                        continue
+                    node.clearCache()
+                    if ui.label(node)==caption and ui.has(node,api.STATE_VISIBLE) and ui.has(node,api.STATE_SENSITIVE):
+                        nodes.append(node)
+                return nodes[0] if len(nodes)==1 else None
+            selector=ui.tab_to(process,window,keyboard,observation_selector,caption,required=True)
+            selector.clearCache()
+            if observation_selector()!=selector or not all(ui.has(selector,state) for state in (api.STATE_FOCUSED,api.STATE_SHOWING)):
+                raise Failed("Measurement comparison selector lost exact named focus: "+caption)
+        def table_value(expected):
+            root=doc()
+            tables=[node for node in ui.nodes(root) if node.getRoleName()=="table" and ui.has(node,api.STATE_VISIBLE)] if root else []
+            for table in tables:
+                for node in ui.nodes(table):
+                    if ui.has(node,api.STATE_VISIBLE) and (ui.label(node)==expected or quote_words(node)==expected):
+                        return node
+            return None
+        for expected in ("20%","24%","100","Denominator"):
+            ui.wait(process,lambda expected=expected:table_value(expected),"Accessible measurement table omitted "+expected+".")
+        private_capture(capture_dir,keyboard,"ordinary-measurement-comparison")
+        enter_measurement("Missing denominator","Pilot guests","24",None,later_start,later_end)
+        measurement_status("Comparison unavailable. A denominator is missing.")
+        if ui.has_status(window,"Observed change: +4 percentage points."):
+            raise Failed("Missing denominator retained the prior delta.")
+        enter_measurement("Enterprise later","Enterprise guests","24","100",later_start,later_end)
+        measurement_status("Comparison unavailable. The eligible populations differ or are not recorded.")
+        if ui.has_status(window,"Observed change: +4 percentage points."):
+            raise Failed("Changed eligible population retained the prior delta.")
+        ui.activate(process,window,keyboard,"Open source for Earlier pilot")
+        check_correction_text("Original measurement wording",measurement_raw)
+        keyboard.key("Escape")
+        ui.wait(process,lambda:focused_button("Open source for Earlier pilot"),"Closing the exact measurement source lost its keyboard opener.")
+        ui.activate(process,window,keyboard,"Close measurements")
+        ui.wait(process,lambda:focused_button("Measurements"),"Closing measurements lost its keyboard opener.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after ordinary measurements failed.")
+    with owner(workspace,runtime) as send:
+        recorded=send("read_local_measurements",measurement_scope)
+        if (recorded.get("state")!="local_measurements" or len(recorded.get("rows",[]))!=4 or
+                [r["measurement"]["label"] for r in recorded["rows"]]!=["Enterprise later","Missing denominator","Later pilot","Earlier pilot"] or
+                [r["measurement"]["denominator"] for r in recorded["rows"]]!=[100,None,100,100] or
+                [r["measurement"]["cohort"] for r in recorded["rows"]]!=["Enterprise guests","Pilot guests","Pilot guests","Pilot guests"] or
+                not all(r["comparison_allowed"] and r["citation"]["reference"]==measurement_ref for r in recorded["rows"])):
+            raise Failed("Cold packaged owner lost the exact four independently reviewed observations.")
+        exact=send("read_measurement_citation",{**measurement_scope,"observation_id":recorded["rows"][3]["id"]})
+        if exact.get("quote")!=measurement_raw.decode("ascii"):
+            raise Failed("Cold exact measurement citation did not preserve original CRLF bytes.")
+        if send("read_local_measurements",{**measurement_scope,"case_id":"0"*32})!={"state":"unavailable"}:
+            raise Failed("Measurement read crossed case scope.")
+        from engine.python.workspace_ipc import LocalPeerError
+        try:send("read_local_measurements",measurement_scope,authenticated=False)
+        except (LocalPeerError,ConnectionError):pass
+        else:raise Failed("Unauthenticated caller received the measurement inventory.")
+    measurement_path=workspace/"local-measurements-v1.sqlite3"
+    retained_measurement_bytes=measurement_path.read_bytes()
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        open_measurements_from_evidence()
+        def earlier_control():
+            hits=combos("Earlier observation")
+            return hits[0] if len(hits)==1 else None
+        def later_control():
+            hits=combos("Later observation")
+            return hits[0] if len(hits)==1 else None
+        # Four rows are independently recovered by the packaged owner above.
+        # Choose the oldest pilot and the second-newest valid pilot through
+        # the actual named native selectors.
+        ui.tab_to(process,window,keyboard,earlier_control,"Earlier observation",required=True)
+        keyboard.key("End");keyboard.key("Tab")
+        ui.tab_to(process,window,keyboard,later_control,"Later observation",required=True)
+        keyboard.key("Down");keyboard.key("Down");keyboard.key("Tab")
+        measurement_status("Observed change: +4 percentage points.")
+        ui.activate(process,window,keyboard,"Quit")
+        if process.wait(timeout=9)!=0:
+            raise Failed("Quit after cold ordinary measurement comparison failed.")
+    if measurement_path.read_bytes()!=retained_measurement_bytes:
+        raise Failed("Cold measurement comparison altered retained reviews.")
+    if tuple(path.read_bytes() for path in history_paths)!=measurement_before:
+        raise Failed("Recording observations altered draft, approval or evidence bytes.")
+    if private_variants_path.read_bytes()!=private_variants_bytes:
+        raise Failed("Later history and measurement work altered the private variants journal.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS",flush=True)
+
     # Ordinary feature membership: independent accepted general and narrower
     # case, two exact conflicting reports, owner review via real packaged
     # authenticated transport, then actual normal Product experience.
@@ -2599,6 +2974,10 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("save_draft",{"revision":prior_draft["revision"],"body":feature_body}).get("state")!="saved":
             raise Failed("Could not save exact ordinary feature case identities.")
         feature_draft=send("read_draft",None)["record"]
+        if (feature_draft["body"]["active_case"]!=prior_draft["body"]["active_case"] or
+                feature_draft["body"]["cases"][:-2]!=prior_draft["body"]["cases"] or
+                send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive):
+            raise Failed("Adding independent feature cases changed the original decision or historical receipt.")
         refs=[send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":None})["reference"]
               for caption,raw in zip(("General guest.md","Enterprise rule.md","Pilot report A.md","Pilot report B.md"),feature_raw)]
         endpoints=[]
@@ -2699,6 +3078,9 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if process.wait(timeout=9)!=0:raise Failed("Quit after cold feature reopen failed.")
     if feature_path.read_bytes()!=feature_bytes or tuple(path.read_bytes() for path in history_paths)!=feature_before:
         raise Failed("Ordinary feature open changed durable state.")
+    if (measurement_path.read_bytes()!=retained_measurement_bytes or
+            private_variants_path.read_bytes()!=private_variants_bytes):
+        raise Failed("Independent feature membership changed measurement or private variant journal.")
     print("PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS",flush=True)
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
@@ -2717,7 +3099,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     # owner, which creates its own workspace-bound approval receipts.
     from tempfile import TemporaryDirectory
     from uuid import uuid4
-    parent_paths=(*history_paths,observation_path,deferrals_path,feature_path)
+    parent_paths=(*history_paths,observation_path,deferrals_path,measurement_path,private_variants_path,feature_path)
     parent_state=tuple(path.read_bytes() for path in parent_paths)
     parent_product=scope["product"]
     stale_profile=TemporaryDirectory(prefix="pbs-",dir=cwd.resolve().parent)
@@ -2962,7 +3344,9 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
     db_bytes=db.read_bytes()
     if not earlier or earlier[-1][0]!=before["revision"] or earlier[-1][1]!=before["receipt"]:
         raise Failed("The exact earlier draft receipt is unavailable.")
-    protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3")}
+    # What-if was already independently qualified on this original
+    # workspace. A later ordinary rename must not edit its private journal.
+    protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3")}
     ui=Desktop(api,bus_error)
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -3203,7 +3587,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
     with owner(workspace,runtime) as send:
         saved=send("read_draft",None)["record"]
     protected={name:(workspace/name).read_bytes() for name in
-               ("drafts-v1.sqlite3","local-approvals-v1.sqlite3")}
+               ("drafts-v1.sqlite3","local-approvals-v1.sqlite3","local-private-variants-v1.sqlite3","local-measurements-v1.sqlite3","local-features-v1.sqlite3")}
     ui=Desktop(api,bus_error)
     basename="Attachment review.md"
     texts=("Original attachment protects paid editors.\r\n","Corrected attachment protects invited guests.\n")
@@ -3329,7 +3713,53 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
             ui.activate(process,window,keyboard,"Filter sources")
             label="Title or exact citation"
             ui.fill(process,window,keyboard,label,references[0],authorized_values={label:references[0]},required=True)
+            def exact_filter_value(expected):
+                query=ui.field(window,label)
+                if query is None: return None
+                query.clearCache()
+                return query if ui.has(query,api.STATE_FOCUSED) and ui.value(query)==expected else None
+            ui.wait(process,lambda:exact_filter_value(references[0]),"Applied original filter lost its exact accessible name/focus after edit.")
             ui.activate(process,window,keyboard,"Apply filters")
+            # Staging a different exact revision then Cancel must retain the
+            # applied original filter and restore the exact filter control.
+            ui.activate(process,window,keyboard,"Filter sources")
+            field=ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            if ui.value(field)!=references[0]:
+                raise Failed("Reopened filter did not retain the original citation.")
+            keyboard.key("ctrl+a")
+            keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,references[1],authorized_values={label:references[1]},required=True)
+            ui.wait(process,lambda:exact_filter_value(references[1]),"Staged correction filter lost its exact accessible name/focus after edit.")
+            ui.activate(process,window,keyboard,"Cancel")
+            def focused_filter():
+                n=ui.button(window,"Filter sources",enabled=True)
+                if n is not None: n.clearCache()
+                return n if n is not None and ui.has(n,api.STATE_FOCUSED) else None
+            ui.wait(process,focused_filter,"Cancel did not restore the exact filter button.")
+            ui.wait(process,lambda:None if ui.field(window,label) is not None else True,
+                    "Cancelled staged filter panel remained visible.")
+            def refresh_stamp():
+                # Read only visible bounded timestamp metadata beneath the
+                # Evidence heading. Never infer a completed refresh from a
+                # button click or a transient status announcement.
+                heading=text_node("Evidence",{"heading"})
+                listing=heading.parent.parent if heading is not None else None
+                if listing is None: return None
+                stamps=set()
+                for n in ui.nodes(listing):
+                    if not ui.has(n,api.STATE_VISIBLE): continue
+                    value=words(n)
+                    if len(value)>96: continue
+                    match=re.fullmatch(r"(?:Last refreshed:\s*)?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.?",value)
+                    if match:
+                        stamps.add(datetime.fromisoformat(match.group(1).replace("Z","+00:00")))
+                return next(iter(stamps)) if len(stamps)==1 else None
+            before=refresh_stamp()
+            launched_at=datetime.now(timezone.utc)
+            ui.activate(process,window,keyboard,"Refresh sources")
+            ui.wait(process,lambda:stamp if (stamp:=refresh_stamp()) is not None and
+                    stamp>=launched_at and (before is None or stamp>before) else None,
+                    "Refresh did not publish a fresh checked source timestamp.")
             def row(): return unique(basename)
             ui.tab_to(process,window,keyboard,row,"the uniquely filtered first attachment",required=True)
             keyboard.key("Return")
@@ -3337,6 +3767,21 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 h=text_node(basename,{"heading"})
                 return exact_under(h.parent if h else None," ".join(texts[0].split()))
             ui.wait(process,first_wording,"Selected first attachment did not expose original wording.")
+            # Exercise the actual reader presentation, not the fixture route.
+            ui.activate(process,window,keyboard,"Full-page reader")
+            def reader_region(name):
+                root=doc()
+                if root is None: return None
+                hits=[n for n in ui.nodes(root) if ui.label(n)==name and ui.has(n,api.STATE_VISIBLE)]
+                return hits[0] if len(hits)==1 else None
+            def full_reader():
+                region=reader_region("Full-page evidence reader")
+                heading=text_node(basename,{"heading"})
+                return region if region is not None and heading is not None and any(n==heading for n in ui.nodes(region)) else None
+            ui.wait(process,full_reader,"Full-page mode did not expose the selected exact reader.")
+            ui.wait(process,first_wording,"Full-page mode changed the selected original wording.")
+            ui.reveal_citation(process,window,keyboard,full_reader,"Exact citation","Full-page original citation")
+            ui.wait(process,lambda:exact_under(full_reader(),references[0]),"Full-page reader did not preserve the original exact citation.")
             ui.activate(process,window,keyboard,"Compare with corrected revision")
             for title,label,ref,body in zip(("Earlier wording","Revised wording"),
                   ("Earlier exact citation","Revised exact citation"),references,texts):
@@ -3344,8 +3789,7 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                     heading=text_node(title,{"heading"})
                     return heading.parent if heading else None
                 ui.wait(process,lambda:exact_under(column()," ".join(body.split())),"Comparison column lost exact wording.")
-                ui.tab_to(process,window,keyboard,lambda:unique(label),label,required=True)
-                keyboard.key("Return")
+                ui.reveal_citation(process,window,keyboard,column,label,"Full-page "+label)
                 ui.wait(process,lambda:exact_under(column(),ref),"Comparison column lacked exact citation.")
             keyboard.key("Escape")
             def first_focus():
@@ -3354,6 +3798,15 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                 return h if h is not None and ui.has(h,api.STATE_FOCUSED) else None
             ui.wait(process,first_focus,"Comparison Escape did not restore the first source heading.")
             ui.wait(process,first_wording,"Comparison Escape did not restore the original wording.")
+            ui.wait(process,full_reader,"Comparison Escape unexpectedly left full-page mode.")
+            keyboard.key("Escape")
+            def narrow_reader():
+                region=reader_region("Evidence inspector")
+                button=ui.button(window,"Full-page reader",enabled=True)
+                if button is not None: button.clearCache()
+                return region if region is not None and button is not None and ui.has(button,api.STATE_FOCUSED) else None
+            ui.wait(process,narrow_reader,"Full-page Escape did not return to the same inspector and its toggle focus.")
+            ui.wait(process,first_wording,"Narrowing the reader changed its original wording.")
             keyboard.key("Escape")
             def row_focus():
                 n=row()
@@ -3378,8 +3831,10 @@ def qualify_native_attachment(api,bus_error,binary,cwd,engine):
                     or reply["passage"].get("prior")!=(references[0] if i else None)):
                 raise Failed("Cold exact source or revision link differs from native attachment.")
     if any((workspace/name).read_bytes()!=raw for name,raw in protected.items()):
-        raise Failed("Native attachment unexpectedly changed the draft or approval database.")
+        raise Failed("Native attachment unexpectedly changed the draft, approval, private variant or measurement database.")
     print("PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS",flush=True)
 
 
 LEGACY_PICKER_TITLE = "Choose a sealed ProductBrain backup"
@@ -3926,12 +4381,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                     hits=[node for node in ui.nodes(doc) if ui.label(node)=="Evidence inspector" and
                           ui.has(node,api.STATE_VISIBLE)]
                     return hits[0] if len(hits)==1 else None
-                def citation_button():
-                    area=inspector()
-                    return next((node for node in ui.nodes(area) if ui.label(node)=="Exact citation" and
-                          ui.has(node,api.STATE_SHOWING) and ui.has(node,api.STATE_FOCUSABLE)),None) if area else None
-                ui.tab_to(process,window,keyboard,citation_button,"Exact retained citation disclosure",required=True)
-                keyboard.key("Return")
+                ui.reveal_citation(process,window,keyboard,inspector,"Exact citation","Exact retained citation disclosure")
                 def citation_visible():
                     area=inspector()
                     if area is None:return None
@@ -4235,6 +4685,101 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                         if ui.has(node,api.STATE_FOCUSED):return node
                     return None
                 ui.wait(process,focused_access,"Revocation did not restore native heading focus.")
+                # Fresh explicit reselection after revoke. Restore only the
+                # disposable fixture's original bytes, never the product DB.
+                source.write_bytes(expected_sources["B/Plan.md"])
+                drain_reads()
+                keyboard.key("Escape")
+                ui.activate(process,window,keyboard,"Product")
+                trigger="Preview another folder" if ui.button(window,"Preview another folder",enabled=True) else "Preview a source folder"
+                stage_in_product(trigger)
+                keep("B/Plan.md")
+                if retained_snapshot()!=receipts:
+                    raise Failed("Fresh local re-selection changed retained history.")
+                drain_reads() # Explicit staged review was allowed.
+                ui.activate(process,window,keyboard,"Settings")
+                ui.wait(process,lambda:exact_review_text("B/Plan.md"),"Fresh local connector selection was not exposed.")
+                short_started=time.monotonic()
+                ui.activate(process,window,keyboard,"Authorize for one minute")
+                ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),"Explicit one-minute authorization failed.")
+                probe_reads=drain_reads()
+                if probe_reads[watched_b]==0 or probe_reads[watched_a]!=0:
+                    raise Failed("Short grant did not probe only the exact selected source.")
+                def timestamps():
+                    doc=ui.document(window)
+                    values=set()
+                    if doc is None:return None
+                    for node in ui.nodes(doc):
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        for value in (ui.label(node),):
+                            if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",value):
+                                values.add(value)
+                        try:
+                            value=ui.value(node).strip()
+                            if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",value):values.add(value)
+                        except Unsupported:pass
+                    if len(values)!=2:return None
+                    from datetime import datetime
+                    dates=sorted(datetime.fromisoformat(value) for value in values)
+                    return tuple(sorted(values)) if 59<=(dates[1]-dates[0]).total_seconds()<=60 else None
+                # WebKit exposes HTML <dd> as definition / description
+                # value rather than paragraph. Read that exact semantic node
+                # (or exact leaf text), not an unrelated status, and do it
+                # before scanning all timestamps within the short live grant.
+                def local_health(expected):
+                    doc=ui.document(window)
+                    if doc is None:return None
+                    roles={"definition","description value","paragraph","text","static","label"}
+                    for node in ui.nodes(doc):
+                        role=node.getRoleName()
+                        if role not in roles:continue
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==expected:return node
+                        try:value=ui.value(node).strip()
+                        except Unsupported:value=""
+                        if value==expected:return node
+                        if role in {"definition","description value"}:
+                            words=[]
+                            for leaf in ui.nodes(node):
+                                if leaf==node or leaf.getChildCount()!=0 or not ui.has(leaf,api.STATE_VISIBLE):continue
+                                try:words.append(ui.value(leaf))
+                                except Unsupported:words.append(ui.label(leaf))
+                            if " ".join(" ".join(words).split())==expected:return node
+                    return None
+                try:
+                    current_health=ui.wait(process,lambda:local_health("Last local check succeeded · not live monitoring"),
+                        "Local health did not separate a successful check from live monitoring.")
+                except Failed:
+                    print("Short grant health diagnostic: elapsed_ms="
+                          +str(int((time.monotonic()-short_started)*1000))
+                          +"; queue_enabled="+str(ui.button(window,"Queue local refresh",enabled=True) is not None)
+                          +"; expired="+str(bool(ui.has_status(window,"Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.")))
+                          +"; not_current="+str(local_health("Not current") is not None),flush=True)
+                    raise
+                print("Short grant health: role="+current_health.getRoleName()
+                      +"; visible="+str(ui.has(current_health,api.STATE_VISIBLE))
+                      +"; showing="+str(ui.has(current_health,api.STATE_SHOWING))
+                      +"; elapsed_ms="+str(int((time.monotonic()-short_started)*1000)),flush=True)
+                stamps=ui.wait(process,timestamps,"Last successful probe and real one-minute UTC expiry were not exposed.")
+                ui.activate(process,window,keyboard,"Queue local refresh")
+                ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Expiring local refresh was not queued.")
+                if any(drain_reads().values()):raise Failed("Queue opened a source before expiry.")
+                source.write_bytes(b"Changed in expiring queued source.\r\n");drain_reads()
+                expiry_evidence=(workspace/"evidence-v1.sqlite3").read_bytes()
+                # Actual elapsed time, no clock hook. The UI's one status-only
+                # deadline recheck must remove health and action before any tick.
+                expiry_message="Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read."
+                ui.wait(process,lambda:ui.has_status(window,expiry_message),"Ordinary short grant did not expire in real time.",seconds=72)
+                ui.wait(process,lambda:local_health("Not current"),"Expired source still displayed current health.")
+                if (timestamps()!=stamps or any(drain_reads().values()) or
+                    ui.button(window,"Run queued refresh",enabled=True) is not None or
+                    ui.button(window,"Authorize for one minute",enabled=True) is not None):
+                    raise Failed("Expired source changed its historical timestamp, reopened or retained grant actions.")
+                ui.activate(process,window,keyboard,"Check access status")
+                ui.wait(process,lambda:ui.has_status(window,expiry_message),"Explicit expiry status recheck failed.")
+                if any(drain_reads().values()) or (workspace/"evidence-v1.sqlite3").read_bytes()!=expiry_evidence:
+                    raise Failed("Expiry status recheck reopened source or changed evidence.")
                 keyboard.key("Escape")
                 ui.activate(process,window,keyboard,"Home")
                 ui.activate(process,window,keyboard,"Open decision draft")
@@ -4264,12 +4809,19 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
             raise Failed("Cold staged and retained stores did not preserve exact sources after normal Quit.")
         with launched(binary,cwd) as process:
             window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Settings")
+            ui.wait(process,lambda:ui.has_status(window,"No local source has been selected for refresh. Discover and keep a copy, then return here."),
+                    "Cold restart resurrected prior local connector authority.")
+            if ui.button(window,"Run queued refresh",enabled=True) is not None or ui.button(window,"Authorize for one minute",enabled=True) is not None:
+                raise Failed("Cold restart exposed prior source grant or queue.")
+            keyboard.key("Escape")
             evidence_read_both(process,window,keyboard,receipts)
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold retained source reads returned an error.")
         if retained_snapshot()!=receipts:
             raise Failed("Cold reading changed retained source identities or receipt bytes.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
 

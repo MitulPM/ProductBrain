@@ -20,6 +20,8 @@
   outline-offset: 2px;
 }
 .evidence-library__filters fieldset { margin-block: 16px 0; }
+.evidence-library__filter-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.evidence-library__filter-field input { min-inline-size: 0; max-inline-size: 100%; font: inherit; }
 .evidence-library__rows { padding: 0; margin: 0; list-style: none; }
 .evidence-library__rows li {
   padding-block: 8px 12px;
@@ -31,9 +33,16 @@
   border-inline-start: 3px solid var(--iris, Highlight);
 }
 .evidence-library__inspect, .evidence-library__listing { min-inline-size: 0; }
-.evidence-library__resize, .evidence-library__pin, .evidence-library__expand { display: none; }
+.evidence-library__resize, .evidence-library__pin { display: none; }
 .evidence-library__resize input { display: block; margin: 0; max-inline-size: 10rem; }
 .evidence-library[data-presentation=split] .evidence-library__listing { display: none; }
+/* Full-page mode is the same exact reader, not a second copy or a modal.
+   Release the parent's narrow editor cap and the passage's nested scroll. */
+.draft:has(> .evidence-library[data-presentation=full]) { max-width: none; }
+.evidence-library[data-presentation=full] { padding-inline: clamp(.25rem, 1.5vw, 1rem); }
+.evidence-library[data-presentation=full] .evidence-library__inspect { border: 0; padding: 0; }
+.evidence-library[data-presentation=full] .evidence-reader { padding-inline: clamp(.5rem, 2vw, 1.5rem); }
+.evidence-library[data-presentation=full] .passage pre { max-height: none; overflow: visible; }
 .evidence-library__word-pair :is(del, ins) { color: inherit; text-decoration-thickness: 2px; }
 .evidence-library__word-pair del { background-color: var(--evidence-deletion, #f3c8c8); color: #341313; text-decoration: line-through; }
 .evidence-library__word-pair ins { background-color: var(--evidence-addition, #d2edcc); color: #122c16; text-decoration: underline; }
@@ -47,7 +56,7 @@
     border-inline-start: 1px solid var(--line, GrayText);
     padding-inline-start: clamp(12px, 2vw, 24px);
   }
-  .evidence-library__resize, .evidence-library__pin, .evidence-library__expand { display: inline-block; }
+  .evidence-library__resize, .evidence-library__pin { display: inline-block; }
 }
 @media (forced-colors: active) {
   .evidence-library :is(button, input, select, summary, [tabindex]):focus-visible { outline-color: Highlight; }
@@ -71,6 +80,9 @@
 }
 
 .evidence-citation-details { margin-block: .35rem; min-inline-size: 0; }
-.evidence-citation-details > summary { cursor: pointer; min-block-size: 44px; align-content: center; }
-.evidence-citation-details > p { margin-block: 0 .5rem; overflow-wrap: anywhere; user-select: text; }
-.evidence-citation-details > span { display: block; }
+.evidence-citation-details__toggle { display: inline-flex; align-items: center; gap: .5rem; min-block-size: 44px; text-align: start; }
+.evidence-citation-details__toggle::before { content: ""; inline-size: .4rem; block-size: .4rem; border-inline-end: 1.5px solid; border-block-end: 1.5px solid; transform: rotate(-45deg); flex: none; }
+.evidence-citation-details__toggle[aria-expanded=true]::before { transform: rotate(45deg); }
+.evidence-citation-details__content[hidden] { display: none !important; }
+.evidence-citation-details__content p { margin-block: .25rem .5rem; overflow-wrap: anywhere; user-select: text; }
+.evidence-citation-details__content > span { display: block; }

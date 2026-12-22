@@ -826,9 +826,10 @@ struct DraftPeer {
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
     ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
+    ReadLocalMeasurements, PrepareLocalMeasurement, RetainLocalMeasurement, ReadMeasurementCitation,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     ReadLocalConnector, AuthorizeLocalConnector, QueueLocalConnector, RunLocalConnector, RevokeLocalConnector,
     ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt,
@@ -979,6 +980,10 @@ fn draft_request(
         DraftOperation::ReadEvidence => "read_evidence",
         DraftOperation::RecordHistoricalMemo => "record_historical_memo",
         DraftOperation::ReadHistoricalMemos => "read_historical_memos",
+        DraftOperation::ReadLocalMeasurements => "read_local_measurements",
+        DraftOperation::PrepareLocalMeasurement => "prepare_local_measurement",
+        DraftOperation::RetainLocalMeasurement => "retain_local_measurement",
+        DraftOperation::ReadMeasurementCitation => "read_measurement_citation",
         DraftOperation::SearchEvidenceAttachments => "search_evidence_attachments",
         DraftOperation::ReadOverview => "read_overview",
         DraftOperation::AttentionObservations => "attention_observations",
@@ -987,6 +992,7 @@ fn draft_request(
         DraftOperation::DeferCurrentCorrection => "defer_current_correction",
         DraftOperation::AttentionFixture => "attention_fixture",
         DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
+        DraftOperation::LocalWhatIf => "local_what_if",
         DraftOperation::ExplorerFixture => "explorer_fixture",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",

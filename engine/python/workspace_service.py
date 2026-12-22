@@ -25,6 +25,7 @@ if __package__:
     from .investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from .material_review_fixture import action as material_review_fixture
     from .attention_fixture import replay as attention_fixture
+    from .local_what_if import action as local_what_if
     from .private_alternatives_fixture import action as private_alternatives_fixture
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -44,6 +45,7 @@ if __package__:
     from .draft_api import action as draft_action
     from .evidence_api import action as evidence_action
     from .historical_memos import action as historical_memo_action
+    from .local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
     from .name_fixture import action as explorer_fixture
@@ -66,6 +68,7 @@ else:
     from investigation import exercise as investigation_fixture, prepare as prepare_investigation
     from material_review_fixture import action as material_review_fixture
     from attention_fixture import replay as attention_fixture
+    from local_what_if import action as local_what_if
     from private_alternatives_fixture import action as private_alternatives_fixture
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
@@ -85,6 +88,7 @@ else:
     from draft_api import action as draft_action
     from evidence_api import action as evidence_action
     from historical_memos import action as historical_memo_action
+    from local_measurements import action as measurement_action, OPERATIONS as measurement_operations
     from grant_api import LocalAuthority
     from overview_api import action as overview
     from name_fixture import action as explorer_fixture
@@ -247,6 +251,8 @@ def run(stream=None, report=None):
                 features=FeatureOwner(approvals)
 
                 def desktop_action(name, payload):
+                    if name in measurement_operations:
+                        return measurement_action(approvals,name,payload)
                     if name in {"record_historical_memo","read_historical_memos"}:
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:
@@ -289,6 +295,8 @@ def run(stream=None, report=None):
                         return attention_observations(approvals,payload)
                     if name == "read_attention":
                         return read_local_attention(workspace_root,approvals) if payload is None else {"state":"unavailable"}
+                    if name == "local_what_if":
+                        return local_what_if(approvals, payload)
                     if name == "private_alternatives_fixture":
                         return private_alternatives_fixture(workspace_root, payload) if is_fixture else {"state":"unavailable"}
                     if name == "attention_fixture":

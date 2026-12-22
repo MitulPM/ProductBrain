@@ -120,7 +120,10 @@ python_bin="$(command -v python)"
 
 # Opt-in qualification; an absent desktop accessibility capability is not a pass.
 smoke_ordinary_gui() {
-local mode="${1:-ordinary}"
+local mode="${1:-ordinary}" display_start="${2:-99}"
+[[ "$display_start" =~ ^(99|199|299)$ ]] || return 1
+local -a display_args=(-a -n "$display_start")
+if [[ "$#" -eq 2 ]]; then display_args=(-n "$display_start"); fi
 local work="$RUNNER_TEMP/PB ordinary GUI"
 if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
 if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; fi
@@ -130,7 +133,7 @@ local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
-if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=390; fi
+if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=490; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
@@ -155,10 +158,10 @@ fi
 [[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 160))
 if [[ "$first_attach" == 1 ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && -n "$baseline_engine" ]] || return 1
-  gui_timeout=$((gui_timeout + 150))
+  gui_timeout=$((gui_timeout + 180))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 840))
+[[ -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 1085))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -167,7 +170,7 @@ chmod 700 "$work/run"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
+    dbus-run-session -- xvfb-run "${display_args[@]}" -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
       bash -c '
         set -euo pipefail
         openbox --sm-disable &
@@ -198,6 +201,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS "$1/ordinary-discovery.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS "$1/ordinary-discovery.log"
           exit
         fi
         args=("$3")
@@ -216,11 +220,14 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_FULL_PAGE_EXACT_READER_PASS "$1/ordinary-baseline.log"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_INVESTOR_PREVIEW_BOUNDARY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
@@ -235,6 +242,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
@@ -356,6 +364,26 @@ fi
 grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
 }
 
+# Eligible hosted develop jobs use independent GUI lanes. Each keeps its
+# existing hard timeout; exit cleanup waits rather than orphaning a
+# privileged timeout/Xvfb wrapper by killing its shell.
+declare -A gui_pids=() gui_results=()
+start_gui_lane() {
+  local mode="$1" display_start="$2"
+  ( time smoke_ordinary_gui "$mode" "$display_start" ) >"$root/gui-$mode.log" 2>&1 &
+  gui_pids[$mode]=$!
+}
+
+join_gui_lanes() {
+  local mode
+  for mode in ordinary legacy discovery; do
+    [[ -v 'gui_pids[$mode]' ]] || continue
+    gui_results[$mode]=0
+    wait "${gui_pids[$mode]}" || gui_results[$mode]=$?
+    unset 'gui_pids[$mode]'
+  done
+}
+
 # Start the pinned rollback package while the current package is exercised.
 # This job never runs more than one package-manager installation at a time.
 printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u +%FT%TZ)"
@@ -365,7 +393,7 @@ printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u 
 ) >"$root/baseline-build.log" 2>&1 &
 baseline_pid=$!
 # On a smoke failure reap the baseline job before handing back the runner.
-trap 'kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
+trap 'join_gui_lanes; kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
 
 printf '::group::Installed offline first launch\n'
 time smoke_first_launch
@@ -383,6 +411,32 @@ printf '::endgroup::\n'
 
 approval_status=0
 ordinary_status=0
+parallel_gui=0
+if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then
+  echo 'Native GUI lanes: sequential (not an eligible develop workflow).'
+elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/develop ) &&
+        ! ( "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop &&
+            ( "${GITHUB_HEAD_REF:-}" == chore/qualify-parallel-native ||
+              "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ||
+              "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ) ) ]]; then
+  echo 'Native GUI lanes: sequential (unexpected event or ref).'
+elif [[ "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" != 1 ||
+        "${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}" != 1 ]]; then
+  # An opted-in rollout must still prove all three lanes; fail after the
+  # other gated checks and rollback rather than treating a missing lane
+  # as a successful sequential run.
+  echo 'Native GUI lanes: sequential; required rollout proof lane missing.'
+  approval_status=1
+elif [[ "$(nproc)" -lt 4 ]]; then
+  echo 'Native GUI lanes: sequential (fewer than four available CPUs; all required checks still run).'
+else
+  parallel_gui=1
+fi
 if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" == 1 ) &&
       "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 ]]; then
   echo 'Hosted receipt chains require the ordinary installed GUI gate.' >&2
@@ -396,10 +450,11 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
       "$(command -v python)" -m unittest discover -s tests -p test_approval_owner_ipc.py || approval_status=$?
     connector_status=0
-    timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
+    timeout --kill-after=4s 115s sudo unshare --net -- sudo -u "$USER" env \
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
       "$(command -v python)" -m unittest discover -s tests -p test_local_connector_owner.py | tee "$root/installed-local-connector.log" || connector_status=$?
-    if ! grep -qx PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_REVOKE_OWNER_PASS "$root/installed-local-connector.log"; then connector_status=1; fi
+    if ! grep -qx PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_REVOKE_OWNER_PASS "$root/installed-local-connector.log" ||
+       ! grep -qx PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_EXPIRY_OWNER_PASS "$root/installed-local-connector.log"; then connector_status=1; fi
     if [[ "$connector_status" != 0 ]]; then approval_status=1; fi
     printf '::group::Installed offline recovery and competing writers
 '
@@ -416,28 +471,49 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
     approval_status=1
   fi
   printf '::endgroup::\n'
-  printf '::group::Optional ordinary installed GUI qualification\n'
-  time smoke_ordinary_gui || ordinary_status=$?
-  if [[ "$ordinary_status" == 77 ]]; then
-    echo '::warning::Ordinary GUI qualification unverified: required managed X11 or AT-SPI capability is absent.'
-  fi
-  printf '::endgroup::\n'
 fi
 
 legacy_status=0
-if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
-  test "${GITHUB_ACTIONS:-}" = true
-  printf '::group::Ordinary installed sealed archive picker qualification\n'
-  time smoke_ordinary_gui legacy || legacy_status=$?
-  printf '::endgroup::\n'
-fi
-
 discovery_status=0
-if [[ "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" == 1 ]]; then
-  test "${GITHUB_ACTIONS:-}" = true
-  printf '::group::Ordinary installed GTK discovery picker qualification\n'
-  time smoke_ordinary_gui discovery || discovery_status=$?
-  printf '::endgroup::\n'
+if [[ "$parallel_gui" == 1 ]]; then
+  printf 'Timing: parallel native GUI lanes started at %s\n' "$(date -u +%FT%TZ)"
+  start_gui_lane ordinary 99
+  start_gui_lane legacy 199
+  start_gui_lane discovery 299
+  join_gui_lanes
+  printf 'Timing: parallel native GUI lanes joined at %s\n' "$(date -u +%FT%TZ)"
+  for mode in ordinary legacy discovery; do
+    printf '::group::Parallel installed GUI %s (exit %s)\n' "$mode" "${gui_results[$mode]}"
+    cat "$root/gui-$mode.log"
+    printf '::endgroup::\n'
+  done
+  ordinary_status="${gui_results[ordinary]}"
+  legacy_status="${gui_results[legacy]}"
+  discovery_status="${gui_results[discovery]}"
+else
+  if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+    printf '::group::Optional ordinary installed GUI qualification\n'
+    time smoke_ordinary_gui || ordinary_status=$?
+    if [[ "$ordinary_status" == 77 ]]; then
+      echo '::warning::Ordinary GUI qualification unverified: required managed X11 or AT-SPI capability is absent.'
+    fi
+    printf '::endgroup::\n'
+  fi
+
+  if [[ "${PB_ORDINARY_LEGACY_ARCHIVE_PICKER_SMOKE:-0}" == 1 ]]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    printf '::group::Ordinary installed sealed archive picker qualification\n'
+    time smoke_ordinary_gui legacy || legacy_status=$?
+    printf '::endgroup::\n'
+  fi
+
+  if [[ "${PB_ORDINARY_DISCOVERY_PICKER_SMOKE:-0}" == 1 ]]; then
+    test "${GITHUB_ACTIONS:-}" = true
+    printf '::group::Ordinary installed GTK discovery picker qualification\n'
+    time smoke_ordinary_gui discovery || discovery_status=$?
+    printf '::endgroup::\n'
+  fi
+
 fi
 
 baseline_status=0
