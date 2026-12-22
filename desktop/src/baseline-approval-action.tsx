@@ -16,8 +16,8 @@ function isReceipt(value:unknown):value is BaselineReceipt{
 }
 const rejected='This exact draft or citation could not be rechecked. Return to review before approving.';
 
-export function BaselineApprovalAction({preview,onRecorded,onBusy}:{
-  preview:OwnerBaselinePreview;onRecorded:(receipt:BaselineReceipt)=>void;onBusy:(busy:boolean)=>void;
+export function BaselineApprovalAction({preview,onRecorded,onBusy,onSetAside}:{
+  preview:OwnerBaselinePreview;onRecorded:(receipt:BaselineReceipt)=>void;onBusy:(busy:boolean)=>void;onSetAside?:()=>void;
 }){
   const [preparation,setPreparation]=useState<Prepared>();
   const [message,setMessage]=useState('');
@@ -96,5 +96,6 @@ export function BaselineApprovalAction({preview,onRecorded,onBusy}:{
     {ready&&<button type="button" disabled={pending} onClick={()=>void approve()}>
       {pending?'Checking…':recovery.current?'Check for approval receipt':'Approve this baseline'}
     </button>}
+    {ready&&!pending&&!recovery.current&&onSetAside&&<button className="quiet" type="button" onClick={onSetAside}>Set aside and open another review</button>}
   </>;
 }
