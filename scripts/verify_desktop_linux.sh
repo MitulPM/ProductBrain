@@ -165,7 +165,7 @@ if [[ "$first_attach" == 1 ]]; then
   gui_timeout=$((gui_timeout + 180))
 fi
 # Allow the final, independent historical baseline comparison.
-[[ "$mode" != ordinary || -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 2460))
+[[ "$mode" != ordinary || -z "$baseline_engine" ]] || gui_timeout=$((gui_timeout + 2820))
 mkdir -p "$work"/{home,cache,data,config,run,tmp}
 chmod 700 "$work/run"
 (
@@ -263,6 +263,8 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_MEASUREMENT_WATCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RELATIONSHIP_GRAPH_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_RULE_BILLING_RELATIONSHIPS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_IMPACT_BASIS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CLAIM_CONFLICT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS "$1/ordinary-baseline.log"
@@ -273,6 +275,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS "$1/ordinary-baseline.log"
@@ -441,6 +444,7 @@ elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/
               "${GITHUB_HEAD_REF:-}" == feat/pcr001-rename-audience ||
               "${GITHUB_HEAD_REF:-}" == feat/ordinary-full-page-reader ||
               "${GITHUB_HEAD_REF:-}" == feat/ordinary-product-understanding ||
+              "${GITHUB_HEAD_REF:-}" == test/product-impact-full75 ||
               "${GITHUB_HEAD_REF:-}" == test/purpose-goal-history-after69 ||
               "${GITHUB_HEAD_REF:-}" == test/relationship-on-actual87 ||
               "${GITHUB_HEAD_REF:-}" == feat/ordinary-retained-pagination ||

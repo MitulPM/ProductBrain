@@ -20,7 +20,7 @@ class NativeProofInputs(TestCase):
             patterns=line.split(", ")
             for path in ("scripts/smoke_linux_codex_broker.py","scripts/smoke_linux_ordinary_gui.py",
                          "tests/test_approval_owner_ipc.py","tests/test_observed_guest_billing.py",
-                         "tests/disposable_pilot_adapter.py","tests/disposable_pilot/app.py"):
+                         "tests/disposable_pilot_adapter.py","tests/disposable_pilot/app.py","tests/data/rule-billing-relationships.json"):
                 self.assertTrue(any(fnmatch.fnmatchcase(path,item) for item in patterns),path)
             self.assertFalse(any(fnmatch.fnmatchcase("tests/test_native_proof_ci_paths.py",item) for item in patterns))
 

@@ -299,3 +299,37 @@ class RelationshipAdmissionTest(TestCase):
             self.assertEqual(self.confirm(preview),{"state":"unavailable"})
         self.assertFalse(self.journal.exists())
         self.assertEqual(self.confirm(preview)["state"],"recorded")
+
+    def test_product_impact_holds_unaffected_and_rechecks_exact_reviewed_sources(self):
+        from engine.python.draft_api import action as draft
+        from engine.python.local_product_impact import action
+        record=self.confirm(self.preview())
+        self.assertEqual(record["state"],"recorded")
+        latest=draft(self.root,"read_draft",None)["record"]
+        body=latest["body"]
+        body["cases"][0]["outcome"]="Comment and reaction are saved."
+        draft(self.root,"save_draft",{"revision":latest["revision"],"body":body})
+        proposal=draft(self.root,"read_draft",None)["record"]
+        request={**{k:proposal[k] for k in ("product","draft","revision","receipt")},
+                 "case_id":self.cases[0],"baseline_receipt":self.receipts[0]}
+        before={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
+        impact=action(self.owner,request)
+        self.assertEqual(impact["state"],"product_impact_basis")
+        self.assertEqual(impact["proposal"]["status"],"outcome_changed")
+        self.assertEqual(impact["unaffected"],"not_established")
+        self.assertEqual([(v["receipt"],v["case_id"],v["direction"],v["source"]["reference"]) for v in impact["direct_links"]],
+                         [(record["receipt"],self.cases[1],"outgoing",self.refs[3])])
+        self.assertEqual(impact["baseline_sources"][0]["reference"],self.refs[0])
+        self.assertEqual(action(self.owner,{**request,"baseline_receipt":self.receipts[1]}),{"state":"unavailable"})
+        self.assertEqual(action(self.owner,{**request,"product":"f"*32}),{"state":"unavailable"})
+        self.assertEqual(action(self.owner,{**request,"receipt":latest["receipt"]}),{"state":"unavailable"})
+        self.assertEqual({p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")},before)
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.product,"Relationship.md",b"Relationship needs review.\r\n",self.refs[3])
+        partial=action(self.owner,request)
+        self.assertEqual(partial["direct_links"],[])
+        self.assertEqual(partial["link_coverage"],"bounded_partial")
+        self.assertEqual(partial["unaffected"],"not_established")
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.product,"Comment.md",b"Approved condition needs review.\r\n",self.refs[0])
+        self.assertEqual(action(self.owner,request),{"state":"unavailable"})

@@ -138,7 +138,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
                 "retain_staged_source", "list_retained_sources",
                 "list_evidence_lineage", "read_evidence_lineage", "record_evidence_lineage",
                 "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector",
-                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "read_other_saved_cases", "preview_diff_source_correction", "read_correction_route", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
+                "inspect_staged_source", "prepare_baseline", "approve_baseline", "read_baseline", "read_local_product_diff", "read_product_impact", "read_other_saved_cases", "preview_diff_source_correction", "read_correction_route", "recover_baseline_receipt", "read_baseline_history", "read_historical_decision",
                 "read_product_statements", "read_product_statement_history", "list_product_statement_sources", "prepare_product_statement", "confirm_product_statement", "decline_product_statement",
                 "list_relationship_context", "prepare_relationship", "approve_relationship", "read_relationship", "recover_relationship_receipt", "prepare_relationship_view", "read_relationship_page", "read_relationship_citation",
                 "read_case_aliases", "review_case_alias", "record_case_alias", "review_case_alias_withdrawal", "withdraw_case_alias",

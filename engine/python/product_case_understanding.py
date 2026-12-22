@@ -51,7 +51,7 @@ def _fits(value, limit):
     return len(json.dumps(value,ensure_ascii=True,separators=(",",":")).encode("ascii"))<=limit
 
 
-def read_product_cases(workspace, request, approval_owner):
+def read_product_cases(workspace, request, approval_owner, *, case_id=None):
     root=Path(workspace)  # preserve the owner's descriptor-backed directory
     try:
         path=_private_file(root,"drafts-v1.sqlite3")
@@ -74,6 +74,9 @@ def read_product_cases(workspace, request, approval_owner):
         active=record["body"]["active_case"]
         cases=record["body"]["cases"]
         ordered=sorted(cases,key=lambda case:case["id"]!=active)
+        if case_id is not None:
+            ordered=[case for case in ordered if case["id"]==case_id]
+            if len(ordered)!=1:return _UNAVAILABLE
         now=(approval_owner.clock() if approval_owner and approval_owner.clock is not None else datetime.now(timezone.utc))
         if not isinstance(now,datetime) or now.tzinfo is None:
             return _UNAVAILABLE
