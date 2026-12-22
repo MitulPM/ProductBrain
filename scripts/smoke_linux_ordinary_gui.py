@@ -1544,6 +1544,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("The cold Product overview showed stale approved wording after correction.")
         attention=send("read_attention",None)
         if (attention!=send("read_attention",None) or attention.get("current_decision")!="review_needed"
+                or attention.get("current_reason")!="linked_source_correction"
                 or attention.get("view",{}).get("quiet") is not False
                 or attention.get("view",{}).get("coverage")!="not_checked"):
             raise Failed("The cold owner did not preserve one scoped attention prompt with unknown scan coverage.")
@@ -1597,6 +1598,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Home")
         ui.wait(process,lambda:text_node("An approved decision needs review",{"heading"}),
                 "Home did not flag the current decision requiring review.")
+        ui.wait(process,lambda:ui.has_status(window,"A cited source has a linked correction. Review whether it changes this decision."),"Home omitted the verified correction reason.")
+        ui.wait(process,lambda:ui.button(window,"Defer this correction",enabled=True),"Exact correction deferral was unavailable.")
+        ui.activate(process,window,keyboard,"Defer this correction")
+        ui.activate(process,window,keyboard,"Confirm correction deferral")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Owner-confirmed correction deferral was not read back.")
+        ui.activate(process,window,keyboard,"Product")
+        ui.activate(process,window,keyboard,"Home")
+        ui.wait(process,lambda:ui.has_status(window,"This exact correction is deferred until it changes. The approved decision still needs review."),
+                "Deferring one exact correction lost the generic review or did not survive navigation.")
+        print("PRODUCTBRAIN_ORDINARY_CORRECTION_DEFERRAL_PASS",flush=True)
         ui.activate(process,window,keyboard,"Review in Product")
         ui.wait(process,lambda:ui.has_status(window,"The selected case’s approved decision needs review."),
                 "The Home review action did not return to the scoped Product decision.")
@@ -2298,7 +2310,30 @@ def qualify_discovery_picker(api,bus_error,binary,cwd):
                     def accept_button():
                         picker.check()
                         return gtk_discovery_accept_button(ui,native_dialog())
-                    ui.wait(process,accept_button,"No exact visible Preview folder button",unsupported=True)
+                    try:
+                        ui.wait(process,accept_button,"No exact visible Preview folder button",unsupported=True)
+                    except Unsupported:
+                        # Only categories, never arbitrary names or values,
+                        # from the verified same app's one chooser.
+                        picker.check()
+                        exact_dialog=native_dialog()
+                        buttons = ([n for n in ui.nodes(exact_dialog)
+                                    if n.getRoleName() in {"push button","button","toggle button"}]
+                                   if exact_dialog is not None else [])
+                        counts = {"exact":0,"cancel":0,"other":0,"exact_visible":0,
+                                  "exact_showing":0,"exact_sensitive":0}
+                        for node in buttons[:128]:
+                            name=ui.label(node)
+                            key="exact" if name=="Preview folder" else "cancel" if name=="Cancel" else "other"
+                            counts[key]+=1
+                            if key=="exact":
+                                node.clearCache()
+                                for suffix,state in (("visible",api.STATE_VISIBLE),("showing",api.STATE_SHOWING),
+                                                     ("sensitive",api.STATE_SENSITIVE)):
+                                    counts["exact_"+suffix]+=int(ui.has(node,state))
+                        print("Discovery accept diagnostic: "+",".join(f"{key}={value}" for key,value in counts.items()),
+                              flush=True)
+                        raise
                     picker.accept_root(lambda:ui.value(field) if owns_field() else None,
                                        accept_button,
                                        lambda button: tuple(button.queryComponent().getExtents(api.DESKTOP_COORDS)))

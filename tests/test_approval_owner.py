@@ -131,6 +131,9 @@ class OwnerApprovalTests(TestCase):
                              {"state":"needs_review"})
             attention=read_local_attention(root,fresh)
             self.assertEqual(attention["current_decision"],"review_needed")
+            self.assertEqual(attention["current_reason"],"linked_source_correction")
+            self.assertEqual(set(attention),{"state","view","current_decision","current_reason"})
+            self.assertEqual(attention["view"]["work"],[])
             self.assertEqual(attention,read_local_attention(root,fresh))
             self.assertFalse(attention["view"]["quiet"])
             self.assertEqual(attention["view"]["coverage"],"not_checked")
@@ -153,12 +156,14 @@ class OwnerApprovalTests(TestCase):
                 db.execute("UPDATE evidence_revisions SET raw=? WHERE revision=?", (b"Wrong bytes", other_ref.split("#")[0]))
                 db.commit()
             self.assertNotIn("source_correction",read_local_product_diff(root,fresh,current_query,correction_preview=True))
+            self.assertNotIn("current_reason",read_local_attention(root,fresh))
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 db.execute("UPDATE evidence_revisions SET raw=? WHERE revision=?", (b"Separate safeguard.\n", other_ref.split("#")[0]))
                 db.commit()
 
             with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
                 EvidenceStore(db).ingest(product,"Invitations.md",b"Another correction.\n",ref)
+            self.assertNotIn("current_reason",read_local_attention(root,fresh))
             self.assertEqual(read_local_product_diff(root,fresh,current_query),{
                 "state":"baseline_needs_review","product":product,"case_id":case_id,"draft_revision":current["revision"]})
             self.assertEqual(read_local_product_diff(root,fresh,query),{"state":"unavailable"})
