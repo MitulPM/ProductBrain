@@ -301,6 +301,24 @@ try{
   await visible(page.getByText('Revision 1',{exact:true}));
   const saved=engine('read_draft',null).record;
   assert.ok(saved.receipt);
+  if(process.argv.includes('--draft-overview-escape')){
+    const unsaved=saved.body.cases[0].condition+' This remains unsaved.';
+    await conditionInput.fill(unsaved);
+    await visible(page.getByText('Unsaved changes',{exact:true}));
+    const overviewButton=button('Product overview');
+    await overviewButton.press('Enter');
+    const heading=page.getByRole('heading',{name:'Product overview',exact:true});
+    await visible(heading);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Product overview'&&document.activeElement?.tagName==='H2');
+    assert.equal(await conditionInput.count(),0);
+    await page.keyboard.press('Escape');
+    await visible(conditionInput);
+    await page.waitForFunction(()=>document.activeElement?.textContent==='Product overview'&&document.activeElement?.tagName==='BUTTON');
+    assert.equal(await conditionInput.inputValue(),unsaved);
+    assert.deepEqual(engine('read_draft',null).record,saved);
+    await conditionInput.fill(saved.body.cases[0].condition);
+  }
+
   if(process.argv.includes('--retained-evidence-reentry')||process.argv.includes('--evidence-hidden-refresh')){
     const retainedReference=engine('seed_retained_test_row',{product:saved.product});
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});

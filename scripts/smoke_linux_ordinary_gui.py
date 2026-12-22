@@ -579,6 +579,41 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             "Initial Product Overview did not settle to the unapproved state.")
         ui.activate(process,window,keyboard,"Home")
         ui.activate(process,window,keyboard,"Open decision draft")
+        condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
+        if ui.value(condition)!=row["condition"]:
+            raise Failed("Expected the original saved condition before opening nested Product Overview.")
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        temporary_condition="This edit stays in the working copy."
+        ui.fill(process,window,keyboard,"When",temporary_condition,authorized_values={"When":temporary_condition})
+        ui.activate(process,window,keyboard,"Product overview")
+        def focused_nested_overview():
+            node=text_node("Product overview",{"heading"})
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,focused_nested_overview,"Nested Product Overview did not receive heading focus.")
+        keyboard.key("Escape")
+        def focused_overview_opener():
+            node=ui.button(window,"Product overview",enabled=True)
+            if node is not None:
+                node.clearCache()
+                return node if ui.has(node,api.STATE_FOCUSED) else None
+            return None
+        ui.wait(process,focused_overview_opener,"Escape did not restore the draft Product Overview opener.")
+        condition=ui.tab_to(process,window,keyboard,lambda:ui.field(window,"When"),"When",required=True)
+        if ui.value(condition)!=temporary_condition or not ui.has_status(window,"Unsaved changes"):
+            raise Failed("Returning from Product Overview lost or committed the unsaved working copy.")
+        from engine.python.draft_api import action as draft_read
+        current=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if current.get("state")!="saved_case" or current["record"]["case"]!=row or current["record"]["receipt"]!=saved["receipt"]:
+            raise Failed("The unsaved edit changed the exact persisted case or receipt.")
+        keyboard.key("ctrl+a")
+        keyboard.key("BackSpace")
+        ui.fill(process,window,keyboard,"When",row["condition"],authorized_values={"When":row["condition"]})
+        print("PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS",flush=True)
         open_review()
         # Settings hides the actual mounted review. Verify it does not restore
         # its cached passage or silently let a fresh owner read stand in for it.
@@ -615,7 +650,6 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE))
         if words(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
             raise Failed("The focused review quotation did not expose the exact source wording.")
-        from engine.python.draft_api import action as draft_read
         received=draft_read(workspace,"read_draft",{
             **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
         if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
