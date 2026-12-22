@@ -122,7 +122,7 @@ try{
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence;
   let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
@@ -139,6 +139,7 @@ try{
       loseApprovalReply=false;
       throw Error('Synthetic lost reply after real disposable SQLite commit');
     }
+    if(args.operation==='read_evidence'&&holdArtifactEvidence){const hold=holdArtifactEvidence;holdArtifactEvidence=undefined;await hold();}
     if(args.operation==='read_evidence'&&afterNextEvidence){
       const between=afterNextEvidence;
       afterNextEvidence=undefined;
@@ -1022,7 +1023,7 @@ try{
       await focus(role);
       assert.equal(await role.inputValue(),'');
       assert.equal(await prepare.isDisabled(),true);
-      assert.deepEqual(await role.locator('option:not(:disabled)').allTextContents(),['Engineering','QA']);
+      assert.deepEqual(await role.locator('option:not(:disabled)').allTextContents(),['Coding agent','Engineering','Design','QA','Investor','Support','Leadership','Marketing']);
       assert.equal(await section.locator('article').count(),0);
       assert.equal(actions.length,initialCalls,'opening does not read or mutate data');
       const inclusion=section.getByRole('checkbox',{name:'Include the exact source quotation'});
@@ -1068,9 +1069,65 @@ try{
       assert.match(qa,/Build and proof: No build or proof was selected/);
       assert.doesNotMatch(qa,/Rollout:/);
       assert.notEqual(qa,engineering);
+      const design=await doPreview('design','Design brief · unapproved draft');
+      assert.match(design,/Actor and journey: Saved case:/);
+      assert.match(design,/Access states: Access and denial states outside this saved case were not reviewed/);
+      assert.match(design,/Accessibility: No accessibility requirements or verification were selected/);
+      const leadership=await doPreview('leadership','Leadership brief · unapproved draft');
+      assert.match(leadership,/Trade-off: No alternative or trade-off was reviewed/);
+      assert.match(leadership,/Evidence gap: The inspected citation is context only/);
+      assert.notEqual(design,leadership);
+      await doPreview('qa','QA brief · unapproved draft',true);
+      for(const blocked of ['coding-agent','support','marketing']){
+        const before=actions.length;
+        await role.selectOption(blocked);
+        assert.equal(await packet.count(),0);
+        assert.equal(await inclusion.count(),0);
+        assert.equal(await prepare.isDisabled(),true);
+        const surface=await section.textContent();
+        assert.ok(!surface.includes(original)&&!surface.includes(priorLine.trim())&&!surface.includes(condition));
+        assert.equal(actions.length,before);
+        await doPreview('qa','QA brief · unapproved draft',true);
+      }
+      const investorStart=actions.length;
+      await role.selectOption('investor');
+      assert.equal(await packet.count(),0,'switching to investor removes the previous private payload');
+      assert.equal(await inclusion.count(),0,'public preview cannot inherit a private quote option');
+      assert.equal(await prepare.isDisabled(),true);
+      const status=await section.getByRole('status').textContent();
+      assert.match(status,/No separately reviewed public wording/);
+      assert.match(status,/Material caveats, protections and unknowns/);
+      assert.match(status,/Nothing has been prepared or authorized/);
+      const publicSurface=await section.textContent();
+      assert.ok(!publicSurface.includes(original));
+      assert.ok(!publicSurface.includes(priorLine.trim()));
+      assert.ok(!publicSurface.includes(condition));
+      assert.equal(actions.length,investorStart,'unavailable public wording must not trigger another data read or write');
+      await role.selectOption('qa');
+      assert.equal(await inclusion.isChecked(),false,'returning to QA requires a new explicit quotation choice');
+      assert.equal(await packet.count(),0,'previous QA payload must not resurrect');
       await doPreview('qa','QA brief · unapproved draft',true);
       await inclusion.uncheck();
       assert.equal(await packet.count(),0,'removing the quote choice immediately removes the prior payload');
+      let releaseRead;
+      const readStarted=new Promise(resolve=>{
+        holdArtifactEvidence=()=>new Promise(release=>{releaseRead=release;resolve();});
+      });
+      await inclusion.check();
+      await prepare.click();
+      await readStarted;
+      await role.selectOption('investor');
+      const cancelledAt=actions.length;
+      releaseRead();
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.equal(await packet.count(),0,'a delayed QA result cannot reappear under investor');
+      assert.equal(await prepare.isDisabled(),true);
+      assert.equal(actions.length,cancelledAt,'an invalidated QA preparation cannot continue reading');
+      await role.selectOption('qa');
+      assert.equal(await inclusion.isChecked(),false);
+      await role.focus();
+      await page.keyboard.press('Tab');
+      await focus(inclusion);
       const closing=actions.length;
       await page.keyboard.press('Escape');
       await focus(open);
@@ -1684,7 +1741,7 @@ try{
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,
-      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,exact_brief_citation:true,brief_wrote_nothing:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
+      unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,design_leadership_private_previews:true,unreviewed_public_and_agent_roles_blocked:true,exact_brief_citation:true,brief_wrote_nothing:true,investor_missing_public_wording_blocked:true,prior_private_payload_invalidated:true,delayed_qa_result_discarded:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
   await browser?.close();

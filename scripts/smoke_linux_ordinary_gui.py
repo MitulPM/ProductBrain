@@ -774,6 +774,88 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if received.get("state")!="saved_case" or received["record"]["receipt"]!=saved["receipt"] or received["record"]["case"]!=row:
             raise Failed("Returning to the saved-case review changed the saved case or receipt.")
         print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS",flush=True)
+        # Ordinary Artifact Studio: exact selected saved case + private source,
+        # no new recipient or policy authority. Closed native select uses the
+        # already-qualified keyboard sequence; headings/status verify effects.
+        import json
+        artifact_paths=[workspace/name for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3")]
+        artifact_before=[path.read_bytes() for path in artifact_paths]
+        ui.activate(process,window,keyboard,"Preview a brief")
+        def artifact_audience():
+            candidates=combos("Audience")
+            return candidates[0] if len(candidates)==1 else None
+        def switch_audience(steps):
+            ui.tab_to(process,window,keyboard,artifact_audience,"Audience",required=True)
+            for _ in range(abs(steps)):
+                keyboard.key("Down" if steps>0 else "Up")
+            keyboard.key("Tab")
+        def quote_checkbox():
+            return text_node("Include the exact source quotation",{"check box"})
+        def brief_payload():
+            return ui.field(window,"Prepared brief")
+        def prepare_artifact(audience,required):
+            ui.activate(process,window,keyboard,"Prepare brief")
+            heading=audience+" brief · unapproved draft"
+            def focused_heading():
+                node=text_node(heading,{"heading"})
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED):
+                        return node
+                return None
+            ui.wait(process,focused_heading,"Prepared brief heading did not receive native focus.")
+            field=ui.wait(process,brief_payload,"Exact prepared brief text is unavailable.")
+            body=ui.value(field)
+            if any(value not in body for value in (
+                    "Unapproved · context only","Protected outcomes have not been checked.",
+                    row["condition"],reference,*required)):
+                raise Failed("The ordinary private artifact lost exact context or a limitation.")
+            return body
+        def expect_blocked_artifact(reason):
+            ui.wait(process,lambda:ui.has_status(window,reason),"Blocked audience reason was not exposed.")
+            if brief_payload() is not None or quote_checkbox() is not None or ui.button(window,"Prepare brief",enabled=True) is not None:
+                raise Failed("An unavailable audience retained a private payload or preparation action.")
+        switch_audience(4) # blank → Coding agent → Engineering → Design → QA
+        checkbox=ui.tab_to(process,window,keyboard,quote_checkbox,"Include the exact source quotation",required=True)
+        if ui.has(checkbox,api.STATE_CHECKED):
+            raise Failed("An exact quotation was included without explicit selection.")
+        keyboard.key("Space")
+        private_qa=prepare_artifact("QA",["Build and proof: No build or proof was selected."])
+        if json.dumps(raw.decode("ascii")) not in private_qa:
+            raise Failed("The private QA artifact did not preserve exact quoted source bytes.")
+        switch_audience(1) # QA → Investor
+        public_reason="No separately reviewed public wording is available for this revision. Material caveats, protections and unknowns must be reviewed for this audience; private draft text and source citations cannot be used as public copy. Nothing has been prepared or authorized for this audience."
+        expect_blocked_artifact(public_reason)
+        switch_audience(-2) # Investor → Design
+        checkbox=ui.wait(process,quote_checkbox,"Design quotation choice did not return.")
+        if ui.has(checkbox,api.STATE_CHECKED) or brief_payload() is not None:
+            raise Failed("Design inherited the previous private quotation or output.")
+        prepare_artifact("Design",["Actor and journey: Saved case:",
+            "Access states: Access and denial states outside this saved case were not reviewed.",
+            "Accessibility: No accessibility requirements or verification were selected.",
+            "Source quotation omitted."])
+        switch_audience(4) # Design → Leadership
+        prepare_artifact("Leadership",["Trade-off: No alternative or trade-off was reviewed.",
+            "Evidence gap: The inspected citation is context only.",
+            "Source quotation omitted."])
+        switch_audience(1) # Leadership → Marketing
+        expect_blocked_artifact(public_reason)
+        switch_audience(-7) # Marketing → Coding agent
+        expect_blocked_artifact("An unapproved saved draft does not establish an allowed action or a reviewed implementation packet. No agent request or task has been prepared.")
+        keyboard.key("Escape")
+        def focused_brief_opener():
+            node=ui.button(window,"Preview a brief",enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):
+                    return node
+            return None
+        ui.wait(process,focused_brief_opener,"Artifact Escape did not restore its exact opener.")
+        unchanged=draft_read(workspace,"read_draft",{
+            **scope,"draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"]})
+        if unchanged!=received or artifact_before!=[path.read_bytes() for path in artifact_paths]:
+            raise Failed("The local artifact preview unexpectedly changed the saved draft or evidence bytes.")
+        print("PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS",flush=True)
         ui.activate(process,window,keyboard,"Prepare a baseline")
         for label,steps in (("What must stay true",1),("Who or what is excluded",2),("Unresolved questions",3)):
             select_item("What is recorded: "+label,steps)
