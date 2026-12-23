@@ -138,11 +138,17 @@ class NativeProofInputs(TestCase):
         self.assertEqual(kernel_leaf_watch_rows("pos:\t0\ninotify wd:1 ino:140c sdev:27 mask:c0e ignored_mask:0\n"),((0x140c,0x27,0xc0e),))
         self.assertEqual(kernel_leaf_watch_rows("pos:\t0\n"),())
 
+    def test_kernel_fdinfo_device_is_not_userspace_stat_encoding(self):
+        from scripts.smoke_linux_ordinary_gui import kernel_stat_device
+        self.assertEqual(kernel_stat_device(os.makedev(252,0)),0xfc00000)
+        self.assertEqual(kernel_stat_device(os.makedev(8,0xabcde)),0x8abcde)
+        self.assertEqual(kernel_stat_device(os.makedev(0,39)),39)
+
     @skipUnless(os.name=="posix" and Path("/proc/self/fdinfo").exists(),"Linux kernel metadata required")
     def test_kernel_atomic_replace_invalidates_real_leaf_registration(self):
         import ctypes
         import struct
-        from scripts.smoke_linux_ordinary_gui import kernel_leaf_watch_rows
+        from scripts.smoke_linux_ordinary_gui import kernel_leaf_watch_rows,kernel_stat_device
         with TemporaryDirectory() as temp:
             leaf=Path(temp)/"selected.md"
             leaf.write_bytes(b"Original.")
@@ -153,7 +159,7 @@ class NativeProofInputs(TestCase):
                 self.assertGreaterEqual(libc.inotify_add_watch(fd,os.fsencode(leaf),0xc0e),0)
                 before=leaf.stat()
                 info=Path("/proc/self/fdinfo")/str(fd)
-                self.assertEqual(kernel_leaf_watch_rows(info.read_text()),((before.st_ino,before.st_dev,0xc0e),))
+                self.assertEqual(kernel_leaf_watch_rows(info.read_text()),((before.st_ino,kernel_stat_device(before.st_dev),0xc0e),))
                 edit=leaf.with_name("new.md");edit.write_bytes(b"Corrected.")
                 os.replace(edit,leaf)
                 raw=os.read(fd,4096)

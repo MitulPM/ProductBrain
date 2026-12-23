@@ -5731,6 +5731,14 @@ class DiscoveryPicker(ManagedWindow):
             raise Failed("Picker destination lost editable focus after typing.")
 
 
+def kernel_stat_device(device):
+    """Convert userspace st_dev into Linux kernel dev_t as printed in fdinfo."""
+    major,minor=os.major(device),os.minor(device)
+    if not (0<=major<1<<12 and 0<=minor<1<<20):
+        raise Failed("Device identity cannot be represented by Linux kernel dev_t.")
+    return (major<<20)|minor
+
+
 def kernel_leaf_watch_rows(data):
     """Only inotify descriptor metadata; no source paths or file contents."""
     rows=[]
@@ -6450,7 +6458,7 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
                     info=path.lstat()
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid():
                         raise Failed("Exact disposable selected leaf not regular and owned.")
-                    return (info.st_ino,info.st_dev)
+                    return (info.st_ino,kernel_stat_device(info.st_dev))
                 def replace_monitored(raw):
                     nonlocal watched_b
                     # Monitor the new regular inode before rename: old watcher
