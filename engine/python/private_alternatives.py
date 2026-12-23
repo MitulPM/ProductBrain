@@ -158,6 +158,41 @@ class Alternatives:
         return {"state":"private_variant", "variant":ident, "base_revision":base.rule.revision,
                 "base_digest":base.digest}
 
+    def save_reviewed(self, authority, expected_digest, change, *, attempt, record_mapping):
+        """Atomically save a reviewed unsaved alternative and its model inputs.
+
+        The ordinary owner supplies an exact attempt and a narrowly scoped
+        mapping persistence callback. A retry returns the same saved variant
+        only if the original input binding, edit and mapping still match.
+        """
+        base=self._base(authority)
+        if (base is None or expected_digest!=base.digest or not isinstance(change,Change)
+                or not self._valid(base,change) or not isinstance(attempt,str)
+                or re.fullmatch(r"[a-f0-9]{32}",attempt) is None or not callable(record_mapping)):
+            return {"state":"unavailable"}
+        edit=json.loads(_json(asdict(change)))
+        result={"state":"private_variant","variant":attempt,"base_revision":base.rule.revision,"base_digest":base.digest}
+        with self._db:
+            self._db.execute("BEGIN IMMEDIATE")
+            if self._base(authority)!=base:
+                return {"state":"rebase_required"}
+            existing=self._record(authority,attempt)
+            if existing is not None:
+                if (existing!={"variant":attempt,"base_revision":base.rule.revision,"base_digest":base.digest,"edit":edit}
+                        or not record_mapping(self._db,True)):
+                    return {"state":"unavailable"}
+                return result
+            count,=self._db.execute("""SELECT count(*) FROM private_alternatives
+                WHERE workspace=? AND audience=? AND product=? AND feature=?""",self._scope).fetchone()
+            if count>=_MAX_VARIANTS:return {"state":"variant_limit"}
+            if not record_mapping(self._db,False):
+                raise ValueError("Reviewed mapping no longer available.")
+            self._db.execute("INSERT INTO private_alternatives VALUES (?,?,?,?,?,?,?,?)",
+                (*self._scope,attempt,base.rule.revision,base.digest,_json(edit)))
+            if self._base(authority)!=base:
+                raise ValueError("Reviewed basis changed during save.")
+        return result
+
     def rebase(self, authority, variant, *, expected_digest, change):
         # An explicit new fork never overwrites the old simulation or its export.
         old = self._record(authority, variant)
@@ -260,6 +295,15 @@ class Alternatives:
                     and (not case.pin_control) and assess(base.rule, case.situation)["state"] == "applies"
                     for case in base.cases
                 ))
+
+    @classmethod
+    def trial(cls, base, change, *, at):
+        """Pure unsaved simulation on the trusted caller's exact accepted base."""
+        if not isinstance(base, AcceptedBase) or not isinstance(change, Change) or not _time(at) or not cls._valid(base, change):
+            return {"state":"unavailable"}
+        # No variant identifier, writable connection, receipt or export token.
+        result=cls._simulation(base, {"edit":json.loads(_json(asdict(change)))}, at)
+        return {**result,"state":"trial_preview","base_digest":base.digest}
 
     @staticmethod
     def _simulation(base, record, at):

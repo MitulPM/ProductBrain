@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
+import re
 import sqlite3
 from dataclasses import replace
 
@@ -11,14 +12,17 @@ if __package__:
     from .private_alternatives import AcceptedBase, Alternatives, Change, ModelOption, SimulationCase
     from .behavior_contract import Behavior, Situation
     from .local_product_diff import read_local_product_diff
+    from .local_product_impact import action as read_impact
 else:
     from private_alternatives import AcceptedBase, Alternatives, Change, ModelOption, SimulationCase
     from behavior_contract import Behavior, Situation
     from local_product_diff import read_local_product_diff
+    from local_product_impact import action as read_impact
 
 UNAVAILABLE = {"state":"unavailable"}
 _ACTION_ARGS={
-    "basis":set(),"model":{"mapping"},"fork":{"mapping","digest","change"},
+    "basis":set(),"model":{"mapping"},"prepare_model":{"mapping"},"fork":{"mapping","digest","change"},
+    "trial":{"mapping","digest","change"},"save_trial":{"mapping","digest","change","attempt"},
     "compare":{"mapping","first","second","at"},"preview":{"mapping","variant","at","selected"},
     "simulate":{"mapping","variant","at"},"export":{"mapping","variant","local_only"},
     "discard":{"mapping","variant","offered"},
@@ -38,8 +42,10 @@ def action(owner, payload):
         scope, receipt = (payload[k] for k in ("scope","baseline_receipt"))
         if step=="export" and payload["local_only"] is not True:
             return UNAVAILABLE
-        if step=="fork" and (type(payload["change"]) is not dict or set(payload["change"])!={"label","outcome","excludes","expires_at"}):
-            return UNAVAILABLE
+        if step in ("fork","trial","save_trial"):
+            fields={"outcome","excludes","expires_at"}|({"label"} if step in ("fork","save_trial") else set())
+            if type(payload["change"]) is not dict or set(payload["change"])!=fields:
+                return UNAVAILABLE
         if type(scope) is not dict or set(scope)!={"product","draft","case_id","revision","receipt"}:
             return UNAVAILABLE
         now = owner.clock() if owner.clock else datetime.now(timezone.utc)
@@ -98,7 +104,46 @@ def action(owner, payload):
         options=tuple(ModelOption(row["outcome"],tuple(row["effects"])) for row in mapping["options"])
         base=AcceptedBase(owner.workspace_binding,"owner",rule,cases,_bytes({"selection":accepted["selection"],"scope":scope,"mapping":mapping}),_bytes(receipt),options)
         model_scope=(owner.workspace_binding,"owner",product,case)
-        if step!="model" and not path.exists():
+        if step=="prepare_model":
+            # This is the initial ordinary model review; even a first-use
+            # preview leaves the workspace byte-for-byte unchanged.
+            rows=[]
+            if path.exists():
+                with closing(owner._open(path,read_only=True)) as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='private_alternatives'").fetchone():
+                        rows=db.execute("SELECT variant,edit FROM private_alternatives WHERE workspace=? AND audience=? AND product=? AND feature=? AND digest=? ORDER BY rowid LIMIT 25",(*model_scope,base.digest)).fetchall()
+            if len(rows)>24 or read()!=accepted:
+                return UNAVAILABLE
+            return {"state":"model_ready","digest":base.digest,"variants":[{"id":r[0],"edit":json.loads(r[1])} for r in rows],"pins":basis["pins"],"metadata":meta}
+        if step=="trial":
+            # Read-only, even before a private journal exists. Current owner
+            # scope, mapping and exact approval digest are checked before
+            # any result; the same simulator is used by durable variants.
+            edit=payload["change"]
+            if payload["digest"]!=base.digest or edit["excludes"] not in ([],[secondary]):
+                return UNAVAILABLE
+            trial=Alternatives.trial(base,Change("Unsaved alternative",cohort,edit["outcome"],
+                tuple(edit["excludes"]),extent,edit["expires_at"]),at=int(now.timestamp()))
+            if trial.get("state")!="trial_preview":
+                return UNAVAILABLE
+            impact_scope={**scope,"baseline_receipt":receipt}
+            impact=read_impact(owner,impact_scope)
+            if (impact.get("state")!="product_impact_basis" or impact.get("scope")!=impact_scope
+                or impact.get("unaffected")!="not_established" or read()!=accepted):
+                return UNAVAILABLE
+            return {**trial,"scope":scope,"baseline_receipt":receipt,"direct_links":impact["direct_links"],
+                    "link_coverage":impact["link_coverage"],"unaffected":"not_established"}
+        if step=="save_trial":
+            # Validate a new explicit variant before opening/creating any
+            # journal. Its immutable attempt is also the variant identity.
+            edit=payload["change"]
+            if (payload["digest"]!=base.digest or edit["excludes"] not in ([],[secondary])
+                    or not isinstance(payload["attempt"],str) or re.fullmatch(r"[a-f0-9]{32}",payload["attempt"]) is None):
+                return UNAVAILABLE
+            change=Change(edit["label"],cohort,edit["outcome"],tuple(edit["excludes"]),extent,edit["expires_at"])
+            if Alternatives.trial(base,change,at=int(now.timestamp())).get("state")!="trial_preview":
+                return UNAVAILABLE
+        if step not in {"model","save_trial"} and not path.exists():
             return UNAVAILABLE
         try:
             fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
@@ -112,6 +157,16 @@ def action(owner, payload):
             db.isolation_level="DEFERRED"
             authority=object()
             model=Alternatives(db,model_scope,authority,lambda s:base if s==model_scope and read()==accepted else None)
+            if step=="save_trial":
+                serialized=_bytes(mapping).decode("ascii")
+                def record_mapping(connection,replay):
+                    if read()!=accepted:return False
+                    if replay:
+                        return connection.execute("SELECT mapping FROM private_model_inputs WHERE binding=?",(mapping_key,)).fetchone()==(serialized,)
+                    connection.execute("CREATE TABLE IF NOT EXISTS private_model_inputs(binding TEXT PRIMARY KEY,mapping TEXT NOT NULL)")
+                    connection.execute("INSERT INTO private_model_inputs VALUES (?,?) ON CONFLICT(binding) DO UPDATE SET mapping=excluded.mapping",(mapping_key,serialized))
+                    return True
+                return model.save_reviewed(authority,base.digest,change,attempt=payload["attempt"],record_mapping=record_mapping)
             if step=="fork":
                 if payload.get("digest")!=base.digest:
                     return UNAVAILABLE

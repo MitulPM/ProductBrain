@@ -62,8 +62,72 @@ class PrivateVariantRecovery(unittest.TestCase):
                     self.assertEqual({p.name:p.read_bytes() for p in workspace.iterdir()},before)
                 self.assertEqual(what_if(owner,{**exact,"action":"basis"})["state"],"model_basis")
                 self.assertFalse(journal.exists())
+                prepared_model=what_if(owner,{**payload,"action":"prepare_model"})
+                self.assertEqual(prepared_model["state"],"model_ready")
+                self.assertFalse(journal.exists())
+                self.assertEqual({p.name:p.read_bytes() for p in workspace.iterdir()},before)
+                pure={**payload,"action":"trial","digest":prepared_model["digest"],
+                    "change":{"outcome":"Can comment without extra seat","excludes":["enterprise"],"expires_at":None}}
+                self.assertEqual(what_if(owner,pure)["state"],"trial_preview")
+                self.assertFalse(journal.exists())
+                invalid={**pure,"action":"save_trial","attempt":"a"*32,"change":{**pure["change"],"label":"Invalid","outcome":"Unreviewed"}}
+                self.assertEqual(what_if(owner,invalid),{"state":"unavailable"})
+                self.assertFalse(journal.exists())
+                # A single explicit atomic save binds mapping and variant;
+                # repeated exact attempts do not duplicate, and conflicting
+                # replay cannot alter an already saved variant.
+                save={**pure,"action":"save_trial","attempt":"a"*32,"change":{**pure["change"],"label":"Reviewed trial"}}
+                first_save=what_if(owner,save)
+                self.assertEqual(first_save["state"],"private_variant")
+                saved_journal=journal.read_bytes()
+                self.assertEqual(what_if(owner,save),first_save)
+                self.assertEqual(what_if(owner,{**save,"change":{**save["change"],"label":"Changed attempt"}}),{"state":"unavailable"})
+                self.assertEqual(journal.read_bytes(),saved_journal)
+                self.assertEqual(what_if(owner,{**exact,"action":"basis"})["remembered"],mapping)
+                self.assertEqual(what_if(owner,{**payload,"action":"prepare_model"})["variants"][0]["id"],first_save["variant"])
+                # An actual SQLite insert refusal after the mapping write
+                # rolls the mapping and variant back as one transaction.
+                changed_mapping={**mapping,"options":[{"outcome":"Alternate reviewed outcome","effects":[]},mapping["options"][1]]}
+                changed_payload={**payload,"mapping":changed_mapping}
+                changed_preparation=what_if(owner,{**changed_payload,"action":"prepare_model"})
+                with sqlite3.connect(journal) as db:
+                    db.execute("CREATE TRIGGER refuse_variant BEFORE INSERT ON private_alternatives BEGIN SELECT RAISE(ABORT,'Injected owner save denial'); END")
+                before_failed_save=journal.read_bytes()
+                rejected={**changed_payload,"action":"save_trial","digest":changed_preparation["digest"],"attempt":"b"*32,
+                          "change":{"label":"Rollback witness","outcome":"Alternate reviewed outcome","excludes":[],"expires_at":None}}
+                self.assertEqual(what_if(owner,rejected),{"state":"unavailable"})
+                self.assertEqual(journal.read_bytes(),before_failed_save)
+                self.assertEqual(what_if(owner,{**exact,"action":"basis"})["remembered"],mapping)
+                with sqlite3.connect(journal) as db:db.execute("DROP TRIGGER refuse_variant")
+                # Preserve the old explicitly authorized model/fork API and
+                # its private journal and recovery assertions below.
                 model=what_if(owner,{**payload,"action":"model"})
                 self.assertEqual(model["state"],"model_ready")
+                trial_request={**payload,"action":"trial","digest":model["digest"],
+                    "change":{"outcome":"Can comment without extra seat","excludes":[],"expires_at":None}}
+                model_bytes={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
+                trial=what_if(owner,trial_request)
+                self.assertEqual(trial["state"],"trial_preview")
+                self.assertNotIn("variant",trial);self.assertNotIn("discard_token",trial)
+                self.assertEqual({r["id"]:r["state"] for r in trial["cases"]}[case["id"]],"changed")
+                self.assertEqual(next(r for r in trial["cases"] if r["id"]=="secondary-cohort")["state"],"changed")
+                selected=what_if(owner,{**trial_request,"change":{**trial_request["change"],"excludes":["enterprise"]}})
+                self.assertEqual(next(r for r in selected["cases"] if r["id"]=="secondary-cohort")["reason"],"excluded")
+                self.assertEqual(next(r for r in selected["cases"] if r["id"]=="protection-0")["state"],"protected")
+                self.assertEqual(next(r for r in selected["cases"] if r["id"]=="unknown-cohort")["state"],"unknown")
+                self.assertEqual(selected["unaffected"],"not_established")
+                for bad in ({**trial_request,"digest":"0"*64},{**trial_request,"baseline_receipt":"0"*32},
+                    {**trial_request,"scope":{**exact["scope"],"product":"f"*32}},
+                    {**trial_request,"change":{**trial_request["change"],"excludes":["unmapped"]}},
+                    {**trial_request,"change":{**trial_request["change"],"outcome":"Not an explicit option"}}):
+                    self.assertEqual(what_if(owner,bad),{"state":"unavailable"})
+                self.assertEqual({p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")},model_bytes)
+                # Exact model digest is enough for a pure trial; an absent
+                # private journal must not be created by a preview.
+                journal.unlink()
+                self.assertEqual(what_if(owner,trial_request),trial)
+                self.assertFalse(journal.exists())
+                journal.write_bytes(model_bytes[journal.name]);journal.chmod(0o600)
                 variant=what_if(owner,{**payload,"action":"fork","digest":model["digest"],
                     "change":{"label":"A","outcome":"Can comment without extra seat","excludes":["enterprise"],"expires_at":1800000000}})
                 self.assertEqual(variant["state"],"private_variant")

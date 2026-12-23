@@ -25,7 +25,7 @@ class Clock:
 
 
 @contextmanager
-def watch_fixture(count=2):
+def watch_fixture(count=2,*,notifications=False):
     with TemporaryDirectory() as work, closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
         home=Path(work)
         folder=home/"selected"
@@ -53,12 +53,92 @@ def watch_fixture(count=2):
             result=stage_local_evidence(store,observation,raw,still_allowed)
             if result: staged.append((observation,result))
             return result
-        watch=SelectedFileWatch(folder,targets,grant,lambda:current[0],stage,clock=clock)
+        watch=SelectedFileWatch(folder,targets,grant,lambda:current[0],stage,clock=clock,notifications=notifications)
         with watch:
             yield home,folder,watch,current,clock,store,targets,staged
 
 
 class FileWatchTest(unittest.TestCase):
+    def test_missed_leaf_notification_reconciles_metadata_once_without_read(self):
+        with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
+            leaf=folder/"notes"/"doc-0.md"
+            # Real selected file changes after losing all notifications.
+            watch._notice.close()
+            watch._notice=None
+            watch._needs_rearm=True
+            prior_inode=leaf.stat().st_ino
+            temporary=leaf.with_name("new.md")
+            temporary.write_bytes(b"One revised paragraph.")
+            os.replace(temporary,leaf)
+            self.assertNotEqual(leaf.stat().st_ino,prior_inode)
+            with patch.object(watch,"_read",side_effect=AssertionError("content read without Run")), \
+                 patch("engine.python.selected_file_watch.os.scandir",side_effect=AssertionError("enumerated")):
+                self.assertFalse(watch.poll_notifications())
+                clock.now+=2
+                self.assertTrue(watch.poll_notifications())
+                self.assertEqual(watch.fetch_attempts,0)
+                self.assertGreater(watch.pending_delay(),0)
+                clock.now+=1
+                self.assertTrue(watch.poll_notifications())
+                self.assertEqual(watch.pending_delay(),0)
+                clock.now+=2
+                self.assertTrue(watch.poll_notifications())
+                self.assertEqual(watch.pending_delay(),0)
+                self.assertFalse(staged)
+            result=watch.tick(reconcile=True,limit=1)
+            self.assertEqual((result.state,len(result.changes),watch.fetch_attempts),("checked",1,1))
+            self.assertEqual(result.changes[0].observation.cases,("case-0",))
+            self.assertEqual(store.passage(current[0].product,targets[0].original_ref)["raw"],b"# Record 0\nOriginal protected paragraph.\n")
+            clock.now+=2
+            self.assertFalse(watch.poll_notifications())
+            self.assertEqual(len(staged),1)
+
+    def test_same_stamp_hint_queues_once_and_explicit_read_dedupes(self):
+        with watch_fixture(1,notifications=True) as (_,folder,watch,_,clock,_,targets,staged):
+            source=folder/"notes"/"doc-0.md"
+            source.write_bytes(source.read_bytes())  # real inotify MODIFY/CLOSE_WRITE, same bytes
+            # Model a metadata observation already seeing the current stamp
+            # before receipt of its genuine leaf hint (also coarse FS clocks).
+            target=targets[0]
+            watch._observed_stamp[target.source_id]=watch._metadata_stamp(target)
+            with patch.object(watch,"_read",side_effect=AssertionError("content read without explicit Run")):
+                self.assertTrue(watch.poll_notifications())
+                deadline=watch._queue[target.source_id]
+                # A duplicate event with identical stamp is only a suggestion,
+                # never a new debounce deadline.
+                with patch.object(watch._notice,"drain",return_value=(True,False)):
+                    clock.now+=1
+                    self.assertTrue(watch.poll_notifications())
+                    self.assertEqual(watch._queue[target.source_id],deadline)
+                    self.assertEqual(watch.pending_delay(),0)
+                self.assertEqual(watch.fetch_attempts,0)
+                self.assertFalse(staged)
+            result=watch.tick(reconcile=True,limit=1)
+            self.assertEqual((result.state,result.checked,result.changes,watch.fetch_attempts),("checked",1,(),1))
+            self.assertFalse(staged)
+
+    def test_metadata_reconciliation_revokes_on_replaced_parent_and_symlink(self):
+        for attack in ("parent","symlink","hardlink","root","revoked"):
+            with self.subTest(attack=attack),watch_fixture(1,notifications=True) as (home,folder,watch,current,clock,_,_,staged):
+                watch._notice.close();watch._notice=None
+                leaf=folder/"notes"/"doc-0.md"
+                if attack=="parent":
+                    leaf.parent.rename(folder/"moved");leaf.parent.mkdir();leaf.write_bytes(b"Different parent")
+                elif attack=="root":
+                    folder.rename(home/"moved");folder.mkdir();(folder/"notes").mkdir();leaf.write_bytes(b"Different root")
+                elif attack=="symlink":
+                    other=home/"outside.md";other.write_bytes(b"Do not read");leaf.unlink();leaf.symlink_to(other)
+                elif attack=="hardlink":
+                    other=home/"outside.md";other.write_bytes(b"Do not read");leaf.unlink();os.link(other,leaf)
+                else: current[0]=replace(current[0],generation=2)
+                clock.now+=2
+                with patch.object(watch,"_read",side_effect=AssertionError("content read")):
+                    self.assertFalse(watch.poll_notifications())
+                self.assertFalse(watch.active())
+                self.assertEqual(watch.fetch_attempts,0)
+                self.assertFalse(staged)
+                self.assertEqual(watch.tick(reconcile=True).state,"disabled")
+
     def test_coalesced_single_case_and_original_exact_passage(self):
         with watch_fixture() as (_,folder,watch,grant,clock,store,targets,staged):
             path=folder/"notes"/"doc-0.md"

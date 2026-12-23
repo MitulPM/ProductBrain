@@ -30,6 +30,8 @@ const relationshipOps=new Set(['list_relationship_context','prepare_relationship
 const featureOps=new Set(['list_features','prepare_feature','approve_feature','read_current_feature','read_feature','recover_feature_receipt']);
 const baselineApproval=process.argv.slice(2).includes('--baseline-approval');
 const linkedLocalWatcher=process.argv.includes('--linked-local-watch');
+const missedLocalNotification=process.argv.includes('--missed-local-notification');
+if(missedLocalNotification&&!linkedLocalWatcher)throw Error('--missed-local-notification requires --linked-local-watch.');
 const renameRecovery=process.argv.includes('--rename-storage-recovery');
 const watchReview=process.argv.includes('--local-measurement-watch');
 const measurementReview=process.argv.includes('--local-measurements');
@@ -39,7 +41,7 @@ const ordinaryCaseBrowse=process.argv.includes('--ordinary-case-browse');
 const aliasOps=new Set(['read_case_aliases','review_case_alias','record_case_alias','review_case_alias_withdrawal','withdraw_case_alias']);
 const historicalPair=process.argv.slice(2).includes('--historical-pair');
 if(historicalPair&&!baselineApproval)throw Error('--historical-pair requires --baseline-approval.');
-let loseApprovalReply=false, historyReplyOverride;
+let loseApprovalReply=false, loseTrialSaveReply=false, historyReplyOverride;
 const evidenceOps=new Set(['add_evidence','read_evidence','search_evidence_attachments','list_retained_sources','list_evidence_lineage','read_evidence_lineage','record_evidence_lineage']);
 const python=`
 import json, sys
@@ -172,7 +174,7 @@ const compactWorkspace=process.argv.slice(2).includes('--compact-workspace');
 const paperShell=process.argv.slice(2).includes('--paper-shell');
 const fixedSearch=process.argv.slice(2).includes('--fixed-search');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
-let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, holdLineageCaseRead;
+let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, holdLineageCaseRead, holdTrial;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
 const compact=process.argv.slice(2).includes('--compact');
 function engine(operation,value) {
@@ -276,10 +278,19 @@ try:
     owner=Discovery(root,approval_owner=ApprovalOwner(root,workspace_identity='1:1',session='a'*32))
     for line in sys.stdin:
         request=json.loads(line)
-        print(json.dumps(owner(request['operation'],request['value'])))
+        if request['operation']=='lose_disposable_leaf_notice':
+            assert sys.argv[2]=='missed-local-notification' and request['value']=={}
+            with owner._watch._lock:
+                assert owner._watch._notice is not None
+                owner._watch._notice.close()
+                owner._watch._notice=None
+                owner._watch._needs_rearm=True
+            print(json.dumps({'state':'test_notice_removed'}))
+        else:
+            print(json.dumps(owner(request['operation'],request['value'])))
 finally:
     os.close(fd)
-`,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+`,workspace,missedLocalNotification?'missed-local-notification':'ordinary'],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
     connectorWorker.on('exit',()=>{for(const request of connectorPending.splice(0))request.reject(Error('Disposable connector owner exited'));});
     createInterface({input:connectorWorker.stdout}).on('line',line=>connectorPending.shift()?.resolve(JSON.parse(line)));
   }
@@ -392,9 +403,15 @@ for line in sys.stdin:
     }
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
+    if(args.operation==='local_what_if'&&args.value?.action==='trial'&&holdTrial){const wait=holdTrial;holdTrial=undefined;await wait;}
     if(args.operation==='read_overview'&&holdOverview){const hold=holdOverview;holdOverview=undefined;await hold;}
     if(args.operation==='read_relationship_page'&&args.value?.cursor&&holdRelationshipPage){const hold=holdRelationshipPage;holdRelationshipPage=undefined;await hold();}
     if(args.operation==='list_retained_sources'&&holdRetained){const hold=holdRetained;holdRetained=undefined;return await hold();}
+    if(args.operation==='local_what_if'&&args.value?.action==='save_trial'&&loseTrialSaveReply){
+      loseTrialSaveReply=false;
+      assert.equal(answer.state,'private_variant');
+      throw Error('Synthetic lost reply after real private variant commit');
+    }
     if(args.operation==='approve_baseline'&&loseApprovalReply){
       loseApprovalReply=false;
       throw Error('Synthetic lost reply after real disposable SQLite commit');
@@ -767,6 +784,85 @@ for line in sys.stdin:
       await page.getByRole('textbox',{name:'Exact citation',exact:true}).fill(policy);
       await button('Read case and citation').press('Enter');
       await button('Compare with approved baseline').press('Enter');
+      if(process.argv.includes('--live-private-trial')){
+        await button('Explore private alternatives').press('Enter');
+        const lab=page.getByRole('region',{name:'Private what-if model',exact:true});
+        for(const [name,value] of Object.entries({'Modeled action':'comment','Modeled object':'document','Modeled actor':'guest',
+          'Modeled cohort key':'new-guests','Modeled overlapping cohort key':'enterprise','Protected actor for Paid editors keep editing.':'paid-editor',
+          'Excluded cohort key for Earlier invitations':'earlier-guests','Alternative A modeled outcome':'Comment and reaction are saved.',
+          'Alternative B modeled outcome':'Comment persists'}))await lab.getByRole('textbox',{name,exact:true}).fill(value);
+        await lab.getByRole('checkbox',{name:/I explicitly mapped/}).check();
+        await lab.getByRole('button',{name:'Load private model',exact:true}).press('Enter');
+        const trial=lab.getByRole('region',{name:'Unsaved alternative preview',exact:true});
+        const overlap=trial.locator('[data-trial-row="secondary-cohort"]');
+        const selected=trial.locator('[data-trial-row="'+hub.id+'"]');
+        const protection=trial.locator('[data-trial-row="protection-0"]');
+        const unknown=trial.locator('[data-trial-row="unknown-cohort"]');
+        const semanticList=trial.getByRole('list',{name:'Unsaved modeled outcomes',exact:true});
+        await visible(semanticList);
+        assert.equal(await semanticList.getByRole('listitem').count(),5);
+        const exactSelected=semanticList.getByRole('listitem',{name:'Selected saved case',exact:true});
+        await visible(exactSelected);
+        assert.deepEqual(await exactSelected.locator('p').allTextContents(),['Selected saved case','Modeled change','Comment and reaction are saved.']);
+        const toggler=lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant',exact:true});
+        await visible(overlap.getByText('Modeled change',{exact:true}));
+        await visible(selected.getByText('Comment and reaction are saved.',{exact:true}));
+        await visible(protection.getByText('Recorded protection',{exact:true}));
+        await visible(protection.getByText('Paid editors keep editing.',{exact:true}));
+        await visible(unknown.getByText('Unknown',{exact:true}));
+        await visible(trial.getByText('Recorded exclusions: Earlier invitations',{exact:true}));
+        await visible(trial.getByText('Only the visible current direct links are shown.',{exact:true}));
+        const firstTrial=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='trial');
+        assert.equal(firstTrial.answer.state,'trial_preview');
+        assert.deepEqual(firstTrial.answer.direct_links,impact.direct_links);
+        assert.equal(firstTrial.answer.unaffected,'not_established');
+        for(const edge of impact.direct_links)await visible(trial.getByText(edge.wording,{exact:true}));
+        const trialJournal=join(workspace,'local-private-variants-v1.sqlite3');
+        await assert.rejects(readFile(trialJournal),{code:'ENOENT'});
+        const allBefore=await Promise.all(files.map(name=>readFile(join(workspace,name))));
+        assert.deepEqual(allBefore,impactBefore);
+        // Deliberately deliver a real older owner response after a newer
+        // change. The old trial may not repaint or steal focus.
+        let releaseTrial;holdTrial=new Promise(resolve=>releaseTrial=resolve);
+        await toggler.focus();await page.keyboard.press('Space');
+        await visible(trial.getByText('Checking the selected assumptions against the current approval…',{exact:true}));
+        assert.equal(await overlap.count(),0);
+        await page.keyboard.press('Space');await visible(overlap.getByText('Modeled change',{exact:true}));
+        releaseTrial();
+        await page.waitForFunction(el=>el===document.activeElement,await toggler.elementHandle());
+        assert.equal(await overlap.getByText('Excluded in this model',{exact:true}).count(),0);
+        await page.keyboard.press('Space');
+        await visible(overlap.getByText('Excluded in this model',{exact:true}));
+        await visible(overlap.getByText('Comment persists',{exact:true}));
+        assert.equal(await toggler.evaluate(el=>document.activeElement===el&&el.getBoundingClientRect().width<=22&&el.parentElement.getBoundingClientRect().height>=44),true);
+        assert.deepEqual(await trial.locator('[data-trial-row]').evaluateAll(rows=>rows.map(row=>row.dataset.trialRow)),
+          [hub.id,'secondary-cohort','protection-0','unknown-cohort','different-extent']);
+        const latest=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='trial');
+        assert.deepEqual(latest.answer.edit.excludes,['enterprise']);
+        assert.deepEqual(engine('local_what_if',{...latest.value,baseline_receipt:endpoints[1].baseline_receipt}),{state:'unavailable'});
+        assert.deepEqual(engine('local_what_if',{...latest.value,scope:{...latest.value.scope,receipt:current.receipt}}),{state:'unavailable'});
+        assert.equal(actions.filter(row=>row.operation==='local_what_if'&&['fork','save_trial','model'].includes(row.value.action)).length,0);
+        await assert.rejects(readFile(trialJournal),{code:'ENOENT'});
+        await page.setViewportSize({width:1280,height:900});
+        assert.ok(await trial.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        const capture=process.env.PB_BROWSER_CAPTURE_TRIAL;
+        if(capture){
+          await mkdir(capture,{recursive:true});
+          await trial.screenshot({path:join(capture,'trial-wide.png'),animations:'disabled'});
+          await toggler.scrollIntoViewIfNeeded();
+          await page.screenshot({path:join(capture,'trial-workspace-wide.png'),animations:'disabled'});
+        }
+        await page.setViewportSize({width:320,height:800});
+        assert.ok(await trial.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.clientWidth>=210));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+        if(capture)await trial.screenshot({path:join(capture,'trial-compact.png'),animations:'disabled'});
+        await page.setViewportSize({width:1280,height:900});
+        await lab.getByRole('combobox',{name:'Modeled outcome',exact:true}).selectOption('B');
+        await visible(selected.getByText('Modeled wording unchanged',{exact:true}));
+        await assert.rejects(readFile(trialJournal),{code:'ENOENT'});
+        assert.deepEqual(await Promise.all(files.map(name=>readFile(join(workspace,name)))),impactBefore);
+        console.log('Ordinary unsaved what-if trial: direct toggle, exact current link scope, older reply ignored, keyboard focus, 1280 and 320, no variant or product writes.');
+      }
       await button('Review impact basis').press('Enter');
       const view=page.getByRole('region',{name:'Product Diff impact review',exact:true});
       await visible(view.getByText('Saved outcome wording changes under the same recorded condition. Customer effects are not verified.',{exact:true}));
@@ -805,6 +901,19 @@ for line in sys.stdin:
       assert.deepEqual(withheld.direct_links,[]);assert.equal(withheld.link_coverage,'bounded_partial');
       assert.equal(withheld.unaffected,'not_established');
       assert.deepEqual(await readFile(join(workspace,'local-relationships-v1.sqlite3')),durable);
+      if(process.argv.includes('--live-private-trial')){
+        const lab=page.getByRole('region',{name:'Private what-if model',exact:true});
+        const trial=lab.getByRole('region',{name:'Unsaved alternative preview',exact:true});
+        await lab.getByRole('combobox',{name:'Modeled outcome',exact:true}).selectOption('A');
+        await visible(trial.getByText('Only the visible current direct links are shown.',{exact:true}));
+        const updatedTrial=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='trial');
+        assert.deepEqual(updatedTrial.answer.direct_links,[]);
+        for(const edge of impact.direct_links)assert.equal(await trial.getByText(edge.wording,{exact:true}).count(),0);
+        engine('add_evidence',{caption:'Corrected baseline source.md',bytes:Buffer.from('Current approval needs review.').toString('base64'),replaces:policy});
+        await lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant',exact:true}).uncheck();
+        await visible(trial.getByText('The current approval, assumptions or reviewed links could not be verified. No consequences are shown.',{exact:true}));
+        assert.equal(await trial.locator('[data-trial-row]').count(),0);
+      }
       console.log('Ordinary Product Diff impact basis: exact condition, changed proposal not approved, recorded protections and exclusions, neither unaffected nor fulfillment inferred, direct citations and stale correction denial.');
     }else{
     const correction=engine('add_evidence',{caption:'Reviewed relationships correction.md',bytes:Buffer.from('Reconsider relationships.').toString('base64'),replaces:relationshipSource});
@@ -3423,11 +3532,22 @@ with own_workspace(sys.argv[1]) as fd:
       }
       await lab.getByRole('checkbox',{name:'I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval.'}).check();
       await lab.getByRole('button',{name:'Load private model'}).click();
+      await visible(lab.getByRole('region',{name:'Unsaved alternative preview',exact:true}));
+      await assert.rejects(readFile(join(workspace,'local-private-variants-v1.sqlite3')),{code:'ENOENT'});
       await lab.getByRole('textbox',{name:'Variant name'}).fill('A');
       await lab.getByRole('textbox',{name:'Expiry (Unix seconds; optional)'}).fill('1800000000');
       await lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant'}).check();
+      loseTrialSaveReply=true;
+      await lab.getByRole('button',{name:'Save private variant'}).click();
+      await visible(lab.getByText('The local model is unavailable.',{exact:true}));
+      const firstSave=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='save_trial');
+      const committedTrial=await readFile(join(workspace,'local-private-variants-v1.sqlite3'));
       await lab.getByRole('button',{name:'Save private variant'}).click();
       await lab.getByRole('combobox',{name:'First variant'}).selectOption({label:'A'});
+      const retrySave=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='save_trial');
+      assert.deepEqual(retrySave.value,firstSave.value);assert.deepEqual(retrySave.answer,firstSave.answer);
+      assert.deepEqual(await readFile(join(workspace,'local-private-variants-v1.sqlite3')),committedTrial);
+      assert.deepEqual(engine('local_what_if',{scope:firstSave.value.scope,baseline_receipt:firstSave.value.baseline_receipt,action:'prepare_model',mapping:firstSave.value.mapping}).variants.map(row=>row.id),[firstSave.answer.variant]);
       await lab.getByRole('textbox',{name:'Variant name'}).fill('B');
       await lab.getByRole('combobox',{name:'Modeled outcome'}).selectOption('B');
       await lab.getByRole('button',{name:'Save private variant'}).click();
@@ -3478,7 +3598,7 @@ with own_workspace(sys.argv[1]) as fd:
       await lab.getByRole('button',{name:'Discard only first variant'}).click();
       await visible(lab.getByText('First variant discarded. Other variants and approved decision remain.'));
       assert.equal(await lab.getByRole('combobox',{name:'Second variant'}).inputValue(),cmp.second.variant);
-      const last=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='model');
+      const last=actions.findLast(row=>row.operation==='local_what_if'&&row.value.action==='prepare_model');
       assert.deepEqual(last.answer.variants.map(row=>row.id),[cmp.second.variant]);
       const {mapping:rememberedMapping,...basisRequest}=last.value;
       const remembered=engine('local_what_if',{...basisRequest,action:'basis'});
@@ -4084,10 +4204,12 @@ with own_workspace(sys.argv[1]) as fd:
       await visible(page.getByText('Notifications active for this selected file. After initial verification, content is read only when you run a refresh.',{exact:true}));
       const grant=await probe();assert.equal(grant.mode,'notifications');assert.equal(grant.fetch_attempts,0);
       await writeFile(linkedSibling,'Unrelated disposable edit.\n');assert.equal((await probe()).state,'active');
+      if(missedLocalNotification)assert.deepEqual(await connectorCall('lose_disposable_leaf_notice',{}),{state:'test_notice_removed'});
       await writeFile(localSource,'Intermediate selected change.\r\n');
       await writeFile(localSource,linkedCorrected);
       const run=button('Run queued refresh');await visible(run);
       await page.waitForFunction(el=>!el.disabled,await run.elementHandle());
+      if(missedLocalNotification)console.log('Visible ordinary status reconciled missed selected-leaf metadata; no Run or content fetch.');
       assert.equal((await probe()).fetch_attempts,0);
       assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),beforeEvidence);
       await run.press('Enter');
@@ -4439,6 +4561,45 @@ with own_workspace(sys.argv[1]) as fd:
     assert.equal(await quote.count(),0);assert.equal(await target.count(),0);
     await field.fill('AAA reviewed guest');await browse.getByRole('button',{name:'Apply filters',exact:true}).press('Enter');await visible(target);await target.press('Enter');
     await visible(browse.getByText('Earlier approval needs review. Old intent and citations withheld.',{exact:true}));assert.equal(await sourceButton.count(),0);
+    // The exact owner revision can change while the filtered page is still
+    // displayed. Use only the disposable ordinary owner transport, then
+    // verify the old cursor cannot be reused even for a Previous action.
+    await browse.getByRole('button',{name:'Back to results',exact:true}).press('Enter');
+    await field.fill('NOISE');await browse.getByRole('button',{name:'Apply filters',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 1 · 24 saved cases · more results available',{exact:true}));
+    await browse.getByRole('button',{name:'Next page',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 2 · 2 saved cases',{exact:true}));
+    const currentDraft=engine('read_draft',null).record;
+    assert.equal(currentDraft.revision,saved.revision);
+    const changedBody={...currentDraft.body,cases:currentDraft.body.cases.map((r,i)=>i===26?{...r,name:'Noise 00 revised'}:r)};
+    const immutableAfterCorrection=await Promise.all(files.slice(1).map(name=>readFile(join(workspace,name))));
+    const changed=engine('save_draft',{revision:currentDraft.revision,body:changedBody});assert.equal(changed.state,'saved');
+    const expected=changedBody.cases.filter(r=>r.name.toLowerCase().includes('noise')).sort((a,b)=>a.name.toLowerCase()<b.name.toLowerCase()?1:-1).map(r=>r.id);
+    assert.equal(expected.length,26);
+    const visibleIds=()=>browse.locator('button[data-identity]').evaluateAll(nodes=>nodes.map(n=>n.dataset.identity));
+    await browse.getByRole('button',{name:'Previous page',exact:true}).press('Enter');
+    await visible(browse.getByRole('status').filter({hasText:'Saved results changed. Showing the first page of the current search.'}));
+    await visible(browse.getByText('Page 1 · 24 saved cases · more results available',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Product search results');
+    assert.equal(await field.inputValue(),'NOISE');
+    assert.equal(await browse.getByRole('combobox',{name:'Sort',exact:true}).inputValue(),'name-z-a');
+    assert.deepEqual(await visibleIds(),expected.slice(0,24));
+    const exactBrowse=page.getByRole('region',{name:'Product overview',exact:true}).filter({has:page.getByRole('textbox',{name:'Search saved cases',exact:true})});
+    assert.equal(await exactBrowse.count(),1,'Browse exact named region: '+await browse.ariaSnapshot());
+    assert.equal(await exactBrowse.getByRole('listitem').count(),24);
+    await browse.getByRole('button',{name:'Next page',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 2 · 2 saved cases',{exact:true}));
+    assert.deepEqual(await visibleIds(),expected.slice(24));
+    await browse.getByRole('button',{name:'Reset filters',exact:true}).press('Enter');
+    await visible(browse.getByText('Page 1 · 24 saved cases · more results available',{exact:true}));
+    await page.waitForFunction(()=>document.querySelector('.local-case-browse .explorer-unknown')===null);
+    assert.equal(await field.inputValue(),'');
+    assert.equal(await browse.getByRole('combobox',{name:'Sort',exact:true}).inputValue(),'name-z-a');
+    const expectedAll=[...changedBody.cases].sort((a,b)=>a.name.toLowerCase()<b.name.toLowerCase()?1:-1).map(r=>r.id);
+    assert.deepEqual(await visibleIds(),expectedAll.slice(0,24));
+    assert.deepEqual(await Promise.all(files.slice(1).map(name=>readFile(join(workspace,name)))),immutableAfterCorrection);
+    assert.deepEqual(engine('read_draft',null).record.body,changedBody);
+    console.log('Ordinary stale pagination: owner draft changed on page two, retained query and descending sort with fresh exact IDs; Reset clears the filter, not sort; authority unchanged.');
     console.log('Ordinary bounded saved-case Browse: 50 real saved cases, exact reviewed alias among 27 names, page two sort and focus restoration, exact CRLF citation, unknown/stale approval withheld and unchanged protected stores. No typed cohort or scalable catalogue claim.');
   }
   if(process.argv.includes('--product-understanding')){
