@@ -2685,7 +2685,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             if container is None:return None
             rows=[node for node in ui.nodes(container) if node.getRoleName()=="list item" and ui.has(node,api.STATE_VISIBLE)]
             matching=[node for node in rows if name in trial_texts(node)]
-            return matching[0] if len(matching)==1 and set(expected)<=trial_texts(matching[0]) else None
+            return matching[0] if len(matching)==1 and {name,*expected}<=trial_texts(matching[0]) else None
         proposed=values["Alternative A modeled outcome"]
         approved_outcome=next_case["outcome"]
         def check_trial(label,overlap,outcome):
@@ -2695,7 +2695,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                       ("Unknown customer cohort",{"Unknown","No verified outcome"}),
                       ("Different action extent",{"Outside these assumptions","No verified outcome"}))
             for name,words in expected:
-                ui.wait(process,lambda:trial_row(name,words),"Live unsaved trial "+label+": exact "+name+" row absent.")
+                try:
+                    ui.wait(process,lambda:trial_row(name,words),"Live unsaved trial "+label+": exact "+name+" row absent.")
+                except Failed:
+                    container=trial_region()
+                    rows=[node for node in ui.nodes(container) if node.getRoleName()=="list item" and ui.has(node,api.STATE_VISIBLE)] if container else []
+                    matches=[node for node in rows if name in trial_texts(node)]
+                    named=sum(ui.label(node)==name for node in rows)
+                    hits=len(words & trial_texts(matches[0])) if len(matches)==1 else 0
+                    print("Live trial diagnostic: "+f"region={container is not None} list_items={len(rows)} exact_title={len(matches)} accessible_name={named} expected_text_hits={hits}/{len(words)} "
+                          +f"checking={bool(ui.has_status(window,'Checking the selected assumptions against the current approval…'))} "
+                          +f"failed={bool(ui.has_status(window,'The current approval, assumptions or reviewed links could not be verified. No consequences are shown.'))} "
+                          +f"model_fields={ui.field(window,'Variant name') is not None}",flush=True)
+                    raise
             region=trial_region()
             if region is None or not {"Recorded condition: "+next_case["condition"],
                     "Approved outcome",approved_outcome,"Proposed wording",outcome,
@@ -5739,6 +5751,43 @@ def kernel_stat_device(device):
     return (major<<20)|minor
 
 
+def allocate_distinct_disposable_leaf(parent,raw,forbidden):
+    """Allocate a fresh exact leaf; recycled unlinked inodes are not new IDs.
+
+    Retain only newly created empty collision candidates until a distinct
+    inode is allocated. Never hold an old watched file descriptor open: the
+    actual kernel IN_IGNORED transition is part of the qualification.
+    """
+    import stat
+    import tempfile
+    occupied=[]
+    chosen=None
+    try:
+        for _ in range(8):
+            fd,name=tempfile.mkstemp(prefix=".editor-",dir=parent)
+            path=Path(name)
+            with os.fdopen(fd,"wb") as output:
+                info=os.fstat(output.fileno());named=path.lstat()
+                key=(info.st_ino,kernel_stat_device(info.st_dev))
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid()
+                        or (named.st_dev,named.st_ino)!=(info.st_dev,info.st_ino)):
+                    raise Failed("Disposable replacement candidate identity is unavailable.")
+                occupied.append((path,key))
+                if key in forbidden:
+                    continue
+                output.write(raw)
+            chosen=path
+            return chosen
+        raise Failed("No distinct disposable replacement inode was available within the bound.")
+    finally:
+        for path,key in occupied:
+            if path==chosen:continue
+            info=path.lstat()
+            if (info.st_ino,kernel_stat_device(info.st_dev))!=key or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+                raise Failed("Disposable replacement collision candidate changed identity.")
+            path.unlink()
+
+
 def kernel_leaf_watch_rows(data):
     """Only inotify descriptor metadata; no source paths or file contents."""
     rows=[]
@@ -6459,15 +6508,12 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
                     if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid():
                         raise Failed("Exact disposable selected leaf not regular and owned.")
                     return (info.st_ino,kernel_stat_device(info.st_dev))
-                def replace_monitored(raw):
+                def replace_monitored(raw,forbidden):
                     nonlocal watched_b
                     # Monitor the new regular inode before rename: old watcher
                     # receives IN_IGNORED, final content access remains visible.
-                    import tempfile
                     old=watched_b
-                    fd,temp_name=tempfile.mkstemp(prefix=".editor-",dir=source.parent)
-                    with os.fdopen(fd,"wb") as output:output.write(raw)
-                    temp_path=Path(temp_name)
+                    temp_path=allocate_distinct_disposable_leaf(source.parent,raw,forbidden)
                     try:
                         new=libc.inotify_add_watch(read_fd,os.fsencode(temp_path),0x1)
                         if new<0 or new in (old,watched_a):raise Failed("New selected inode monitor unavailable.")
@@ -6514,14 +6560,14 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
                         original_inode=watch_key(source)
                         if registered.count((*original_inode,0xc0e))!=1:
                             raise Failed("Exact installed leaf listener was not identified.")
-                        retired=replace_monitored(b"Intermediate selected change.\r\n")
+                        retired=replace_monitored(b"Intermediate selected change.\r\n",(original_inode,))
                         ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"First atomic replacement did not settle.")
                         retired_reads(retired)
                         actual,registered=owner_watches(process)
                         if actual!=identity or any(row[2]==0xc0e for row in registered):
                             raise Failed("Installed selected leaf listener did not disappear.")
                         intermediate_inode=watch_key(source)
-                        retired=replace_monitored(corrected)
+                        retired=replace_monitored(corrected,(original_inode,intermediate_inode))
                         # Begin observing immediately: the periodic metadata
                         # tick must invalidate the previously settled action.
                         def renewed_wait():
@@ -6544,8 +6590,11 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
                         ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Missed leaf edit did not settle.")
                         retired_reads(retired)
                         actual,registered=owner_watches(process)
-                        if (actual!=identity or watch_key(source) in (original_inode,intermediate_inode)
-                                or any(row[2]==0xc0e for row in registered)):
+                        if actual!=identity:
+                            raise Failed("The exact installed owner changed during the missed edit.")
+                        if watch_key(source) in (original_inode,intermediate_inode):
+                            raise Failed("The missed edit did not preserve three distinct disposable leaf identities.")
+                        if any(row[2]==0xc0e for row in registered):
                             raise Failed("Missed edit unexpectedly had an active leaf notification registration.")
                     else:
                         source.write_bytes(b"Intermediate selected change.\r\n")

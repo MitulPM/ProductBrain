@@ -144,6 +144,36 @@ class NativeProofInputs(TestCase):
         self.assertEqual(kernel_stat_device(os.makedev(8,0xabcde)),0x8abcde)
         self.assertEqual(kernel_stat_device(os.makedev(0,39)),39)
 
+    def test_distinct_leaf_allocation_handles_recycled_inode_without_holding_old_watch(self):
+        import tempfile
+        from unittest.mock import patch
+        from scripts.smoke_linux_ordinary_gui import allocate_distinct_disposable_leaf,kernel_stat_device
+        with TemporaryDirectory() as temp:
+            folder=Path(temp)
+            real_mkstemp=tempfile.mkstemp
+            collided_fd,collided_name=real_mkstemp(prefix=".editor-",dir=folder)
+            collided=Path(collided_name)
+            info=os.fstat(collided_fd)
+            forbidden={(info.st_ino,kernel_stat_device(info.st_dev))}
+            calls=0
+            def create(**kwargs):
+                nonlocal calls
+                calls+=1
+                if calls==1:return collided_fd,collided_name
+                # The reused identity stays allocated until the next exact
+                # candidate exists; the old selected inode is never held open.
+                self.assertTrue(collided.exists())
+                self.assertEqual(collided.read_bytes(),b"")
+                return real_mkstemp(**kwargs)
+            with patch.object(tempfile,"mkstemp",side_effect=create):
+                selected=allocate_distinct_disposable_leaf(folder,b"Final bytes.",forbidden)
+            self.assertEqual(calls,2)
+            self.assertFalse(collided.exists())
+            self.assertEqual(selected.read_bytes(),b"Final bytes.")
+            info=selected.stat()
+            self.assertNotIn((info.st_ino,kernel_stat_device(info.st_dev)),forbidden)
+            self.assertEqual(list(folder.iterdir()),[selected])
+
     @skipUnless(os.name=="posix" and Path("/proc/self/fdinfo").exists(),"Linux kernel metadata required")
     def test_kernel_atomic_replace_invalidates_real_leaf_registration(self):
         import ctypes

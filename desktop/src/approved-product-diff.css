@@ -41,6 +41,7 @@
 .what-if-trial__wording {border:0;}
 .what-if-trial ul.what-if-trial__rows {list-style:none;padding:0;margin:0;}
 .what-if-trial__rows li {display:grid;grid-template-columns:minmax(0,1fr);gap:.25rem var(--space-2);padding-block:var(--space-2);border-block-end:1px solid var(--rule);}
+.what-if-trial__rows li p {margin:0;overflow-wrap:anywhere;}
 .what-if-trial__row-name {color:var(--muted);font-size:.875rem;}
 .what-if-trial__rows strong {font-size:.875rem;color:var(--iris);}
 @container (min-width:34rem){.what-if-trial__rows li {grid-template-columns:minmax(0,.8fr) minmax(0,.7fr) minmax(0,1.4fr);}}

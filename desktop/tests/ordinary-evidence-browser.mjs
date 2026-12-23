@@ -798,6 +798,12 @@ for line in sys.stdin:
         const selected=trial.locator('[data-trial-row="'+hub.id+'"]');
         const protection=trial.locator('[data-trial-row="protection-0"]');
         const unknown=trial.locator('[data-trial-row="unknown-cohort"]');
+        const semanticList=trial.getByRole('list',{name:'Unsaved modeled outcomes',exact:true});
+        await visible(semanticList);
+        assert.equal(await semanticList.getByRole('listitem').count(),5);
+        const exactSelected=semanticList.getByRole('listitem',{name:'Selected saved case',exact:true});
+        await visible(exactSelected);
+        assert.deepEqual(await exactSelected.locator('p').allTextContents(),['Selected saved case','Modeled change','Comment and reaction are saved.']);
         const toggler=lab.getByRole('checkbox',{name:'Exclude overlapping modeled cohort from variant',exact:true});
         await visible(overlap.getByText('Modeled change',{exact:true}));
         await visible(selected.getByText('Comment and reaction are saved.',{exact:true}));

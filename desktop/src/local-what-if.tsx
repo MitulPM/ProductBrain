@@ -123,14 +123,14 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
     <p className="approved-diff__limit">{'Recorded condition: '+basis?.metadata.conditions[0]?.condition}</p>
     <dl className="approved-diff__pair what-if-trial__wording"><div><dt>Approved outcome</dt><dd>{basis?.metadata.outcome}</dd></div>
      <div><dt>Proposed wording</dt><dd>{currentTrial.view.edit.outcome}</dd></div></dl>
-    <ul className="what-if-trial__rows">
+    <ul className="what-if-trial__rows" role="list" aria-label="Unsaved modeled outcomes">
      {[scope.case_id,'secondary-cohort',...controls.map((_,i)=>'protection-'+i),'unknown-cohort','different-extent']
-       .map(id=>currentTrial.view!.cases.find(row=>row.id===id)!).map(row=><li key={row.id} data-trial-row={row.id} aria-label={rowTitle(row)}>
-      <span className="what-if-trial__row-name">{rowTitle(row)}</span>
-      <strong>{row.reason==='excluded'?'Excluded in this model':row.state==='changed'?'Modeled change':
+       .map(id=>currentTrial.view!.cases.find(row=>row.id===id)!).map(row=><li key={row.id} data-trial-row={row.id} role="listitem" aria-label={rowTitle(row)}>
+      <p className="what-if-trial__row-name">{rowTitle(row)}</p>
+      <p className="what-if-trial__row-status"><strong>{row.reason==='excluded'?'Excluded in this model':row.state==='changed'?'Modeled change':
        row.state==='protected'?'Recorded protection':row.state==='unknown'?'Unknown':
-       row.state==='not_applicable'?'Outside these assumptions':row.reason==='expired'?'Expired':'Modeled wording unchanged'}</strong>
-      <span>{row.outcome??'No verified outcome'}</span>
+       row.state==='not_applicable'?'Outside these assumptions':row.reason==='expired'?'Expired':'Modeled wording unchanged'}</strong></p>
+      <p className="what-if-trial__row-outcome">{row.outcome??'No verified outcome'}</p>
      </li>)}
     </ul>
     {basis?.metadata.exclusions.state==='recorded'&&<p>Recorded exclusions: {basis.metadata.exclusions.items.join(' · ')}</p>}
