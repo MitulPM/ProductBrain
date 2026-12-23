@@ -4,6 +4,7 @@ import { grantStatus, ordinarySettings, redactDiagnostics, safeDate, type Backup
 import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
 import { LocalSourceAccess } from './local-source-access';
+import { RecoveryConfiguration } from './recovery-configuration';
 
 type Theme = 'system'|'light'|'dark';
 type Props = {
@@ -16,9 +17,10 @@ type Props = {
   readDiagnostics?:()=>Promise<Diagnostics>;
   fixture?:boolean;
   inspectLegacyArchive?:boolean;
+  localRecoveryConfiguration?:boolean;
 };
 const backupCopy:Record<BackupStatus,{label:string;next:string}> = {
-  'not-configured':{label:'No backup checked',next:'This build cannot verify or restore a workspace backup. Leave your existing workspace intact.'},
+  'not-configured':{label:'No backup checked',next:'This screen has not verified any backup. Keep your existing workspace intact.'},
   unavailable:{label:'Backup check unavailable',next:'Check that the backup location is reachable and try again. Your workspace is unchanged.'},
   denied:{label:'Backup location could not be read',next:'Use a backup copy in a location you can read, then try again. Your workspace is unchanged.'},
   unverified:{label:'Backup integrity not verified',next:'Do not restore from this copy. Keep the original and use a compatible recovery workflow.'},
@@ -33,7 +35,7 @@ export async function readLocalDiagnostics() {
   catch { return redactDiagnostics(null); }
 }
 
-export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive}:Props) {
+export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive,localRecoveryConfiguration}:Props) {
   const root=useId();
   const [clock,setClock]=useState(Date.now);
   useEffect(()=>{
@@ -104,6 +106,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
       <p>{backupCopy[backup].next}</p>
       {inspectLegacyArchive&&<p>Keep any current feature membership and relationship journals with its workspace. Historical archive inspection does not recover current feature membership or dependencies or authorize imported knowledge.</p>}
       {checkBackup&&<button type="button" onClick={()=>void verify()} disabled={checking}>{backup==='denied'||backup==='unavailable'?'Try backup check again':'Check backup integrity'}</button>}
+      {localRecoveryConfiguration&&<RecoveryConfiguration />}
       {inspectLegacyArchive&&<LegacyArchiveInspection />}
     </section>
     <section aria-labelledby={jump('appearance')}><h3 id={jump('appearance')} tabIndex={-1}>Appearance</h3>

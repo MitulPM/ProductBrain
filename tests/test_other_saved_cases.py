@@ -53,4 +53,28 @@ class OtherSavedCases(TestCase):
             self.assertEqual(result["rows"][1],{"case_id":c,"name":"Earlier invitation","state":"unknown"})
             for bad in ({"baseline_receipt":receipts[1]},{"receipt":saved["receipt"]},{"product":"0"*32},{"case_id":c}):
                 self.assertEqual(read_other_saved_cases(root,owner,{**query,**bad}),{"state":"unavailable"})
+            # Fixed semantic fallback is an exact, bounded view of the same
+            # independent owner records, not a new affected-customer claim.
+            matrix=read_other_saved_cases(root,owner,{**query,"view":"fixed_matrix"})
+            self.assertEqual(matrix["state"],"fixed_case_matrix")
+            self.assertEqual(matrix["baseline_receipt"],receipts[0])
+            self.assertEqual(matrix["total"],3)
+            self.assertEqual([item["case_id"] for item in matrix["rows"]],[a,b,c])
+            selected,editor,earlier=matrix["rows"]
+            self.assertEqual(selected["outcome"]["status"],"outcome_changed")
+            self.assertEqual(selected["outcome"]["accepted"]["outcome"],"Comments")
+            self.assertEqual(selected["proposal"],{"condition":"Guest invited","outcome":"View only"})
+            self.assertEqual(editor["outcome"]["status"],"outcome_unchanged")
+            self.assertEqual(editor["approval"]["receipt"],receipts[1])
+            self.assertEqual(editor["pins"][0]["reference"],ref)
+            self.assertEqual(editor["open_questions"]["coverage"],"unknown")
+            self.assertEqual(earlier,{"case_id":c,"name":"Earlier invitation","state":"unknown",
+                                      "proposal":{"condition":"Older invite","outcome":None}})
+            self.assertNotIn("unaffected",str(matrix))
+            for change in ({"view":"unverified_impact"},{"baseline_receipt":receipts[1]},
+                           {"receipt":saved["receipt"]},{"product":"0"*32},{"case_id":c}):
+                self.assertEqual(read_other_saved_cases(root,owner,{**query,"view":"fixed_matrix",**change}),{"state":"unavailable"})
             self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
+            with closing(sqlite3.connect(root/"evidence-v1.sqlite3")) as db:
+                EvidenceStore(db).ingest(saved["product"],"policy.md",b"Changed evidence.",ref)
+            self.assertEqual(read_other_saved_cases(root,owner,{**query,"view":"fixed_matrix"}),{"state":"unavailable"})

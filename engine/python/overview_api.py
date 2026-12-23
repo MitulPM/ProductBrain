@@ -50,8 +50,28 @@ def action(workspace, value, *, is_fixture=False, approval_owner=None, include_a
         return case_detail(approval_owner,value)
     if scope=="product-statement-candidate":
         return read_statement_candidate(workspace,value,approval_owner)
+    if scope in ("pending-investigations","pending-investigation"):
+        if __package__:
+            from .approval_owner import ApprovalOwner
+            from .investigation import pending
+        else:
+            from approval_owner import ApprovalOwner
+            from investigation import pending
+        if is_fixture or not isinstance(approval_owner,ApprovalOwner) or approval_owner.root!=Path(workspace):
+            return {"state":"unavailable"}
+        return pending(workspace,value)
     if value.keys() != {"scope","request"}:
         return {"state":"unavailable"}
+    if scope=="recovery-configuration":
+        if __package__:
+            from .approval_owner import ApprovalOwner
+            from .workspace_recovery import recovery_configuration
+        else:
+            from approval_owner import ApprovalOwner
+            from workspace_recovery import recovery_configuration
+        if is_fixture or not isinstance(approval_owner,ApprovalOwner) or approval_owner.root!=Path(workspace):
+            return {"state":"unavailable"}
+        return {**recovery_configuration(),"request":value["request"]}
     if scope=="current-case-understanding":
         return read_product_cases(workspace,value["request"],approval_owner)
     if scope=="current-feature-understanding":

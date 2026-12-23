@@ -134,6 +134,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "select_legacy_archive", "read_legacy_archive_record", "recheck_legacy_archive", "close_legacy_archive",
+                "prepare_local_artifact_document", "cancel_local_artifact_document", "save_local_artifact_document",
                 "record_historical_memo", "read_historical_memos", "read_local_measurements", "prepare_local_measurement", "retain_local_measurement", "read_measurement_citation", "read_measurement_watch", "review_measurement_watch", "retain_measurement_watch", "evaluate_measurement_watch", "suspend_measurement_watch", "read_draft", "save_draft", "add_evidence", "read_evidence", "search_evidence_attachments",
                 "retain_staged_source", "list_retained_sources",
                 "list_evidence_lineage", "read_evidence_lineage", "record_evidence_lineage",

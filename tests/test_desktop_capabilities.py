@@ -37,3 +37,20 @@ class DesktopCapabilitiesTests(unittest.TestCase):
                 self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+"+name+r",")
                 self.assertIn("DraftOperation::"+name,native.group(1))
         self.assertIn("!draft_fixture_enabled(app)",native.group(1))
+
+    def test_private_document_save_is_native_chooser_only(self):
+        source=(DESKTOP/"src/main.rs").read_text()
+        enum=re.search(r"enum DraftOperation \{(.*?)\n\}",source,re.S)
+        chooser=re.search(r"async fn choose_local_artifact_destination\((.*?)\nfn draft_fixture_enabled",source,re.S)
+        self.assertIsNotNone(enum)
+        self.assertIsNotNone(chooser)
+        self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+SaveLocalArtifactDocument,")
+        self.assertIn("gtk::FileChooserAction::SelectFolder",chooser.group(1))
+        for exact in ("dialog.set_modal(true)", "dialog.set_local_only(true)", "dialog.set_select_multiple(false)",
+                      "fs::symlink_metadata(&path)", "fs::canonicalize(&path)", "metadata.dev()", "metadata.ino()",
+                      "DraftOperation::SaveLocalArtifactDocument"):
+            self.assertIn(exact,chooser.group(1))
+        review=re.search(r"struct LocalArtifactReview \{(.*?)\n\}",source,re.S)
+        self.assertIsNotNone(review)
+        self.assertNotIn("path",review.group(1))
+        self.assertNotIn("document",review.group(1))

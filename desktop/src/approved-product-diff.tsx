@@ -3,6 +3,7 @@ import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import './approved-product-diff.css';
 import {LocalProductImpact} from './local-product-impact';
+import {FixedCaseMatrix} from './fixed-case-matrix';
 import {LocalCorrectionRoute} from './local-correction-route';
 import {LocalWhatIf} from './local-what-if';
 import {ImplementationPacketPreview} from './implementation-packet-preview';
@@ -50,9 +51,11 @@ type OtherCases={state:'other_saved_cases';product:string;draft:string;case_id:s
 function OtherSavedCases({scope,baselineReceipt}:{scope:Scope;baselineReceipt:string}){
   const [state,setState]=useState<OtherCases|'pending'|'unavailable'>();
   const epoch=useRef(0);
+  const [matrixOpen,setMatrixOpen]=useState(false);
+  const matrixButton=useRef<HTMLButtonElement>(null);
   useEffect(()=>()=>{epoch.current++;},[]);
   async function load(){
-    if(state){epoch.current++;setState(undefined);return;}
+    if(state){epoch.current++;setState(undefined);setMatrixOpen(false);return;}
     const current=++epoch.current;
     setState('pending');
     try{
@@ -61,16 +64,18 @@ function OtherSavedCases({scope,baselineReceipt}:{scope:Scope;baselineReceipt:st
       setState(reply.state==='other_saved_cases'&&reply.product===scope.product&&reply.draft===scope.draft&&reply.case_id===scope.case_id&&reply.revision===scope.revision&&reply.receipt===scope.receipt&&reply.rows.length<=10&&reply.total>=reply.rows.length?reply:'unavailable');
     }catch{if(epoch.current===current)setState('unavailable');}
   }
-  return <section className="approved-diff__section">
+  return <section className="approved-diff__section other-saved-cases">
     <button type="button" className="quiet" aria-expanded={!!state} onClick={()=>void load()}>{state?'Hide':'Compare'} other saved cases</button>
     {state==='pending'?<p role="status">Checking exact saved cases…</p>:state==='unavailable'?<p role="status">Current case comparisons are unavailable. No customer group has been classified.</p>:state&&<>
+      {!matrixOpen&&<button ref={matrixButton} type="button" className="quiet" onClick={()=>setMatrixOpen(true)}>Show fixed comparison table</button>}
+      {matrixOpen?<FixedCaseMatrix scope={scope} baselineReceipt={baselineReceipt} onClose={()=>{setMatrixOpen(false);requestAnimationFrame(()=>matrixButton.current?.focus());}}/>:<>
       <p>{state.rows.length} of {state.total} other saved cases. Matching wording does not verify unaffected customers or fulfilled protections.</p>
       {state.rows.map(row=><section key={row.case_id}><h5>{row.name.trim()||'Unnamed saved case'}</h5>
         {row.state==='compared'&&row.outcome&&row.protected?<><p>{row.outcome.status==='outcome_changed'?'Outcome wording changed.':row.outcome.status==='outcome_unchanged'?'Outcome wording unchanged; applicability unverified.':'Conditions or outcome not exactly comparable.'}</p>
           <dl className="approved-diff__pair"><div><dt>Approved outcome</dt><dd>{row.outcome.accepted.outcome}</dd></div><div><dt>Saved proposal</dt><dd>{row.outcome.proposed.outcome||'Not recorded'}</dd></div></dl>
           <DisclosedBoundary value={row.protected} heading="Recorded protections" unknown="Protections are unknown." none="No protections recorded for this baseline." note="Fulfillment is unverified."/>
         </>:<p>{row.state==='needs_review'?'Prior approval needs review.':'No verified matching approval. Effects unknown.'}</p>}
-      </section>)}
+      </section>)}</>}
     </>}
   </section>;
 }

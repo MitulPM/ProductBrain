@@ -35,6 +35,7 @@ HISTORICAL=("local-approvals-v1.sqlite3","reviewed-checks-v1.sqlite3",
             "local-build-verification-v1.sqlite3","correction-attention-v1.sqlite3",
             "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE)
 MANIFEST="recovery-manifest.json"
+MANIFEST_FORMAT=1
 LIMIT=128*1024*1024
 
 
@@ -168,7 +169,7 @@ def create_backup(source,target):
                 _validate(stage/name,name)
                 if _hash(original,cold_source=True)!=before: raise ValueError("Source changed during backup.")
                 files[name]=_hash(stage/name)
-            manifest=json.dumps({"format":1,"files":files},sort_keys=True,separators=(",",":")).encode()
+            manifest=json.dumps({"format":MANIFEST_FORMAT,"files":files},sort_keys=True,separators=(",",":")).encode()
             fd=os.open(stage/MANIFEST,os.O_EXCL|os.O_CREAT|os.O_WRONLY,0o600)
             with os.fdopen(fd,"wb") as f:f.write(manifest);f.flush();os.fsync(f.fileno())
             _sync(stage);_publish(stage,target)
@@ -186,7 +187,7 @@ def restore_backup(backup,target,expected_manifest_sha256):
             raise ValueError("Backup fingerprint does not match the reviewed manifest.")
         manifest=json.loads((backup/MANIFEST).read_text())
         files=manifest.get("files",{})
-        if (set(manifest)!={"format","files"} or manifest["format"]!=1 or not isinstance(files,dict)
+        if (set(manifest)!={"format","files"} or manifest["format"]!=MANIFEST_FORMAT or not isinstance(files,dict)
             or ACTIVE[0] not in files or not set(files)<=set(ACTIVE+HISTORICAL)
             or set(p.name for p in backup.iterdir())!={MANIFEST,".productbrain.writer",*files}):
             raise ValueError("Unsupported backup inventory.")
@@ -213,6 +214,15 @@ def restore_backup(backup,target,expected_manifest_sha256):
     return "recovered_without_authority"
 
 
+def recovery_configuration():
+    """Installed implementation contract only, never a workspace/backup probe."""
+    return {"state":"recovery_configuration","command":"--workspace-recovery",
+            "manifest_format":MANIFEST_FORMAT,"database_limit_bytes":LIMIT,
+            "active_files":list(ACTIVE),"historical_files":list(HISTORICAL),
+            "source":"closed_workspace_only","destination":"new_private_directory",
+            "restore_authority":"none","unsupported_inventory":"refused"}
+
+
 def main(stream=None, report=None):
     """Ordinary offline owner CLI: one explicit request, no service or grants."""
     import sys
@@ -230,7 +240,9 @@ def main(stream=None, report=None):
         request=json.loads(request_bytes,object_pairs_hook=pairs)
         if not isinstance(request,dict):raise ValueError("Expected an object.")
         common={"choice","source","destination"}
-        if request.keys()==common and request["choice"]=="create_backup":
+        if request.keys()=={"choice"} and request["choice"]=="inspect_configuration":
+            result=recovery_configuration()
+        elif request.keys()==common and request["choice"]=="create_backup":
             state=create_backup(request["source"],request["destination"])
             result={"state":state,"manifest_sha256":_hash(Path(request["destination"])/MANIFEST)}
         elif request.keys()==common|{"manifest_sha256"} and request["choice"]=="restore_backup":

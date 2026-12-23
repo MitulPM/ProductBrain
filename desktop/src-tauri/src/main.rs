@@ -843,6 +843,9 @@ enum DraftOperation {
     ReadMeasurementWatch, ReviewMeasurementWatch, RetainMeasurementWatch, EvaluateMeasurementWatch, SuspendMeasurementWatch,
     #[serde(skip_deserializing)]
     SelectLegacyArchive,
+    PrepareLocalArtifactDocument, CancelLocalArtifactDocument,
+    #[serde(skip_deserializing)]
+    SaveLocalArtifactDocument,
     ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     ListEvidenceLineage, ReadEvidenceLineage, RecordEvidenceLineage,
@@ -964,6 +967,9 @@ fn draft_request(
     let nonce = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let op = match operation {
         DraftOperation::SelectLegacyArchive => "select_legacy_archive",
+        DraftOperation::PrepareLocalArtifactDocument => "prepare_local_artifact_document",
+        DraftOperation::CancelLocalArtifactDocument => "cancel_local_artifact_document",
+        DraftOperation::SaveLocalArtifactDocument => "save_local_artifact_document",
         DraftOperation::ReadLegacyArchiveRecord => "read_legacy_archive_record",
         DraftOperation::RecheckLegacyArchive => "recheck_legacy_archive",
         DraftOperation::CloseLegacyArchive => "close_legacy_archive",
@@ -1825,6 +1831,61 @@ async fn choose_legacy_archive(app: AppHandle) -> Result<serde_json::Value, Stri
     }).await.map_err(|_| "Could not inspect the backup.".to_string())?
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalArtifactReview {
+    ticket: String,
+    digest: String,
+    format: String,
+}
+
+#[tauri::command]
+async fn choose_local_artifact_destination(app: AppHandle, review: LocalArtifactReview)
+    -> Result<serde_json::Value, String> {
+    if !is_hex_id(&review.ticket) || review.digest.len()!=64
+        || !review.digest.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+        || !matches!(review.format.as_str(), "html" | "markdown") {
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
+    let (send, receive) = mpsc::sync_channel(1);
+    let handle = app.clone();
+    let format_name = if review.format == "html" { "HTML" } else { "Markdown" };
+    app.run_on_main_thread(move || {
+        let Some(parent) = handle.get_webview_window("main").and_then(|window| window.gtk_window().ok()) else {
+            let _ = send.send(None);
+            return;
+        };
+        let title = format!("Save private {format_name} document");
+        let dialog=gtk::FileChooserDialog::with_buttons(Some(&title),Some(&parent),
+            gtk::FileChooserAction::SelectFolder,
+            &[("Cancel",gtk::ResponseType::Cancel),("Save private copy",gtk::ResponseType::Accept)]);
+        dialog.set_modal(true);
+        dialog.set_local_only(true);
+        dialog.set_select_multiple(false);
+        dialog.set_create_folders(false);
+        let chosen=if dialog.run()==gtk::ResponseType::Accept { dialog.filename() } else { None };
+        GtkWindowExt::close(&dialog);
+        let _=send.send(chosen);
+    }).map_err(|_| "Could not open the private document folder picker.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let cancel=|| draft_request(&app,DraftOperation::CancelLocalArtifactDocument,
+            Some(serde_json::json!({"ticket":review.ticket}))).map_err(String::from);
+        let chosen=receive.recv().map_err(|_| "The document folder picker closed.".to_string())?;
+        let Some(path)=chosen else { return cancel(); };
+        let Ok(metadata)=fs::symlink_metadata(&path) else { let _=cancel(); return Ok(serde_json::json!({"state":"unavailable"})); };
+        let Some(path_text)=path.to_str() else { let _=cancel(); return Ok(serde_json::json!({"state":"unavailable"})); };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() || fs::canonicalize(&path).ok().as_ref()!=Some(&path)
+            || metadata.permissions().mode() & 0o777 != 0o700 {
+            let _=cancel();
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
+        draft_request(&app,DraftOperation::SaveLocalArtifactDocument,Some(serde_json::json!({
+            "confirmation":{"ticket":review.ticket,"digest":review.digest,"format":review.format,"choice":"save_reviewed_copy"},
+            "destination":{"path":path_text,"device":metadata.dev(),"inode":metadata.ino()}
+        }))).map_err(String::from)
+    }).await.map_err(|_| "Could not save the private document.".to_string())?
+}
+
 fn draft_fixture_enabled(app: &AppHandle) -> bool {
     // Deliberately require a marker in the isolated data root. Merely passing a
     // smoke flag must not seed the user's ordinary workspace.
@@ -2625,7 +2686,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

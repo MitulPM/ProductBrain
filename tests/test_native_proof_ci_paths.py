@@ -19,7 +19,7 @@ class NativeProofInputs(TestCase):
         for line in filters:
             patterns=line.split(", ")
             for path in ("scripts/smoke_linux_codex_broker.py","scripts/smoke_linux_ordinary_gui.py",
-                         "tests/test_approval_owner_ipc.py","tests/test_observed_guest_billing.py",
+                         "tests/test_approval_owner_ipc.py","tests/test_workspace_recovery.py","tests/test_observed_guest_billing.py",
                          "tests/disposable_pilot_adapter.py","tests/disposable_pilot/app.py","tests/data/rule-billing-relationships.json"):
                 self.assertTrue(any(fnmatch.fnmatchcase(path,item) for item in patterns),path)
             self.assertFalse(any(fnmatch.fnmatchcase("tests/test_native_proof_ci_paths.py",item) for item in patterns))
@@ -73,6 +73,46 @@ class NativeProofInputs(TestCase):
         qualified=ast.get_source_segment(witness,native)
         self.assertIn('current_receipt=change_disposable_browse_head(process)',qualified)
         self.assertIn('final_browse_bytes!=after_edit_bytes',qualified)
+
+    def test_historical_linked_context_marker_preserves_all_history_checks(self):
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        for marker in ("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",
+                       "PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS",
+                       "PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",
+                       "PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS",
+                       "PRODUCTBRAIN_ORDINARY_HISTORICAL_LINKED_CORRECTIONS_PASS"):
+            self.assertIn(f'grep -qx {marker} "$1/ordinary-baseline.log"',shell)
+            self.assertIn(f'print("{marker}",flush=True)',witness)
+        self.assertIn('"receipt":visible,"context":"linked_corrections_now"',witness)
+        self.assertIn('send("read_historical_decision",correction_query)!=linked_history',witness)
+        self.assertIn('check_correction_text("Original linked citation 1",raw)',witness)
+        self.assertIn('check_correction_text("Latest linked revision 1",corrected)',witness)
+
+    def test_recovery_configuration_requires_packaged_and_ordinary_markers(self):
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        installed=(Path(__file__).resolve().parents[1]/"tests/test_workspace_recovery.py").read_text()
+        for marker in ("PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS",
+                       "PRODUCTBRAIN_INSTALLED_RECOVERY_CONFIGURATION_PASS"):
+            self.assertIn(f'grep -qx {marker} "$root/installed-recovery.log"',shell)
+            self.assertIn(f'print("{marker}",flush=True)',installed)
+        ordinary="PRODUCTBRAIN_ORDINARY_RECOVERY_CONFIGURATION_PASS"
+        self.assertIn(f'grep -qx {ordinary} "$1/ordinary-baseline.log"',shell)
+        self.assertIn(f'print("{ordinary}",flush=True)',witness)
+        self.assertIn('!=settings_before',witness)
+
+    def test_pending_investigation_recovery_preserves_incumbent_preview_gate(self):
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        for marker in ("PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS",
+                       "PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS"):
+            self.assertIn(f'grep -qx {marker} "$1/ordinary-baseline.log"',shell)
+            self.assertIn(f'print("{marker}",flush=True)',witness)
+        self.assertIn('qualify_pending_investigation(pyatspi',witness)
+        self.assertIn('!=first_bytes',witness)
+        self.assertIn('final_rows)!=2',witness)
+        self.assertIn('!=parent_before',witness)
 
     @skipUnless(which("bash") and which("git"), "Requires Bash and Git for the workflow shell check")
     def test_build_classifier_ignores_unrelated_changes_and_fails_on_incorrect_base(self):
@@ -200,3 +240,18 @@ class NativeProofInputs(TestCase):
                 self.assertEqual(kernel_leaf_watch_rows(info.read_text()),())
             finally:
                 os.close(fd)
+
+    def test_fixed_matrix_has_native_exact_scope_geometry_and_required_marker(self):
+        script=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        start=script.index("def qualify_fixed_case_matrix(")
+        end=script.index("\ndef qualify_pending_investigation(",start)
+        proof=script[start:end]
+        self.assertIn('"view":"fixed_matrix"',proof)
+        self.assertIn('keyboard.check();x11("windowsize",keyboard.id,"1200","800")',proof)
+        self.assertIn('keyboard.check();x11("windowsize",keyboard.id,"320","800")',proof)
+        self.assertIn('pair_geometry(1200,False)',proof)
+        self.assertIn('pair_geometry(320,True)',proof)
+        self.assertIn('focus(opener)',proof)
+        self.assertIn('if snapshot(parent_workspace)!=parent_before',proof)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS "$1/ordinary-baseline.log"',wrapper)

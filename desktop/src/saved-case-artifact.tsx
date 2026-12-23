@@ -1,6 +1,7 @@
 import React,{useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {audienceLabel} from './artifact-studio-model';
+import {LocalArtifactExport} from './local-artifact-export';
 import {localArtifactAudiences,localArtifactBlockedReason,prepareSavedCaseArtifact,prepareInvestorPreview,investorBasis,type InvestorBasis,type InvestorWording,type LocalArtifactAudience} from './saved-case-artifact-model';
 
 type Props={
@@ -24,9 +25,10 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
   const [approved,setApproved]=useState('');
   const [basis,setBasis]=useState<InvestorBasis>();
   const [mapped,setMapped]=useState(false);
+  const [exportOpen,setExportOpen]=useState(false);
   const scope=JSON.stringify(context);
   const bound=JSON.stringify([scope,basis,audience,preview?.text]);
-  useLayoutEffect(()=>{reset();setBasis(undefined);setMapped(false);setWording(emptyWording);setIncludeQuote(false);},[scope]);
+  useLayoutEffect(()=>{reset();setBasis(undefined);setMapped(false);setWording(emptyWording);setIncludeQuote(false);setExportOpen(false);},[scope]);
   useLayoutEffect(()=>{select.current?.focus();return ()=>active.current?.abort();},[]);
   useLayoutEffect(()=>{if(preview)result.current?.focus();},[preview,approved]);
 
@@ -98,8 +100,8 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
       const candidate=prepareSavedCaseArtifact(context,audience);
       if(candidate.state!=='preview'){setError(candidate.reason);return;}
       const text=[
-        ...(basis&&audience==='qa'?
-          ['Recorded approved intent · private QA context only',
+        ...(basis&&(audience==='qa'||audience==='engineering')?
+          ['Recorded approved intent · private '+(audience==='qa'?'QA':'Engineering')+' context only',
            'Accepted decision receipt: '+basis.receipt,'Baseline version: '+basis.version,
            ...basis.rows.map(row=>row.label+': '+row.privateText),
            'No build or proof was selected. Fulfillment of protections, build results, other customer outcomes and release remain unverified.']:
@@ -133,7 +135,7 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
     <h4 id={id}>Preview a brief</h4>
     <form onSubmit={event=>{event.preventDefault();void prepare();}}>
       <label htmlFor={id+'-audience'}>Audience<select id={id+'-audience'} aria-label="Audience" ref={select} value={audience} onChange={event=>{
-        reset();setMapped(false);setWording(emptyWording);setIncludeQuote(false);setAudience(localArtifactAudiences.find(value=>value===event.target.value)??'');
+        reset();setMapped(false);setWording(emptyWording);setIncludeQuote(false);setExportOpen(false);setAudience(localArtifactAudiences.find(value=>value===event.target.value)??'');
       }}>
         <option value="" disabled>Choose an audience</option>
         {localArtifactAudiences.map(value=><option key={value} value={value}>{audienceLabel[value]}</option>)}
@@ -149,7 +151,7 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
         </>:blockedReason ? <p role="status">{blockedReason}</p> : <label><input type="checkbox" aria-label="Include the exact source quotation" checked={includeQuote} onChange={event=>{
         reset();setIncludeQuote(event.target.checked);
       }} /> Include the exact source quotation</label>}
-      {(audience==='qa'||investor)&&!preview&&!basis&&<button type="button" disabled={pending} onClick={()=>void loadBasis()}>Load exact approved decision</button>}
+      {(audience==='qa'||audience==='engineering'||investor)&&!preview&&!basis&&<button type="button" disabled={pending} onClick={()=>void loadBasis()}>Load exact approved decision</button>}
       <button type="submit" disabled={!audience||!!blockedReason&&!(investor&&wordingReady)||pending}>Prepare brief</button>
     </form>
     {error&&<p role="alert">{error}</p>}
@@ -163,6 +165,12 @@ export function SavedCaseArtifact({context,recheck,onClose}:Props) {
         <textarea aria-label="Prepared brief" readOnly rows={8} value={preview.text} />
       </label>
     </article>}
+    {(audience==='qa'||audience==='engineering')&&basis&&context.receipt&&<div className="local-artifact-export-entry">
+      <button type="button" aria-expanded={exportOpen} className="quiet" onClick={()=>setExportOpen(open=>!open)}>
+        {exportOpen?'Hide file export':'Save approved decision to a file'}
+      </button>
+      {exportOpen&&<LocalArtifactExport key={audience+scope} audience={audience} context={context} recheck={recheck}/>}
+    </div>}
     <button type="button" className="quiet" onClick={close}>Close brief preview</button>
   </section>;
 }

@@ -31,7 +31,7 @@ result=0
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+    dbus-run-session -- xvfb-run -a -n 399 -e /dev/stderr -- \
       env TMPDIR="$work/tmp" "$executable" --first-launch-smoke
 ) | tee "$work/first-launch.log" || result=$?
 echo "Offline launch exit code: $result"
@@ -94,7 +94,7 @@ python_bin="$(command -v python)"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+    dbus-run-session -- xvfb-run -a -n 399 -e /dev/stderr -- \
       env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
 )
 }
@@ -113,7 +113,7 @@ python_bin="$(command -v python)"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+    dbus-run-session -- xvfb-run -a -n 399 -e /dev/stderr -- \
       env TMPDIR="$work/tmp" "$python_bin" "$driver" "$executable"
 )
 }
@@ -274,12 +274,15 @@ chmod 700 "$work/run"
           fi
           grep -qx PRODUCTBRAIN_ORDINARY_ARCHIVED_DECISION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_INVESTOR_PREVIEW_BOUNDARY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_APPROVED_DOCUMENT_EXPORT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_LINKED_CORRECTIONS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PACKET_CITATION_PASS "$1/ordinary-baseline.log"
@@ -321,9 +324,11 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_READ_FIRST_UNSAVED_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_RECOVERY_CONFIGURATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_REENTRY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_ARTIFACT_ROLES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_PASS "$1/ordinary-baseline.log"
@@ -382,7 +387,7 @@ python_bin="$(command -v python)"
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
     XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
-    dbus-run-session -- xvfb-run -a -e /dev/stderr -- \
+    dbus-run-session -- xvfb-run -a -n 399 -e /dev/stderr -- \
       env TMPDIR="$work/tmp" PB_CODEX_FIXTURE_EXE="${PB_CODEX_FIXTURE_EXE:-}" "$python_bin" -u "$driver" "$executable" "--$phase"
 )
 }
@@ -452,31 +457,6 @@ join_gui_lanes() {
   done
 }
 
-# Start the pinned rollback package while the current package is exercised.
-# This job never runs more than one package-manager installation at a time.
-printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u +%FT%TZ)"
-(
-  set -euo pipefail
-  time build_baseline
-) >"$root/baseline-build.log" 2>&1 &
-baseline_pid=$!
-# On a smoke failure reap the baseline job before handing back the runner.
-trap 'join_gui_lanes; kill "$baseline_pid" 2>/dev/null || true; wait "$baseline_pid" 2>/dev/null || true; cat "$root/baseline-build.log"' EXIT
-
-printf '::group::Installed offline first launch\n'
-time smoke_first_launch
-printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
-time smoke_workspace
-printf '::endgroup::\n::group::Installed unmarked fixture denials\n'
-time smoke_draft denials-only
-printf '::endgroup::\n::group::Installed read-only UI fixtures\n'
-time smoke_draft readonly-cases-only
-printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
-time smoke_draft draft-only
-printf '::endgroup::\n::group::Installed full workspace replay\n'
-time smoke_qualification
-printf '::endgroup::\n'
-
 approval_status=0
 ordinary_status=0
 parallel_gui=0
@@ -514,6 +494,59 @@ elif [[ "$(nproc)" -lt 4 ]]; then
 else
   parallel_gui=1
 fi
+
+# Start the pinned rollback package while the current package is exercised.
+# This job never runs more than one package-manager installation at a time.
+printf 'Timing: installed checks and baseline build started at %s\n' "$(date -u +%FT%TZ)"
+(
+  set -euo pipefail
+  # The exact pinned build is already independent; give the long lived
+  # installed GUI and the short qualification processes scheduling priority.
+  if [[ "$parallel_gui" == 1 ]]; then
+    renice -n 5 -p "$BASHPID" >/dev/null || echo "Pinned build priority unchanged."
+  fi
+  time build_baseline
+) >"$root/baseline-build.log" 2>&1 &
+baseline_pid=$!
+# On a smoke failure reap the baseline job before handing back the runner.
+on_early_failure() {
+  # Do not orphan a real Xvfb/timeout process or lose its qualification log.
+  join_gui_lanes
+  for mode in ordinary legacy discovery; do
+    if [[ -f "$root/gui-$mode.log" ]]; then
+      printf '::group::Parallel installed GUI %s (exit %s)\n' "$mode" "${gui_results[$mode]:-not-started}"
+      cat "$root/gui-$mode.log"
+      printf '::endgroup::\n'
+    fi
+  done
+  kill "$baseline_pid" 2>/dev/null || true
+  wait "$baseline_pid" 2>/dev/null || true
+  cat "$root/baseline-build.log"
+}
+trap on_early_failure EXIT
+
+printf '::group::Installed offline first launch\n'
+time smoke_first_launch
+# The application is now installed and launch/identity qualified. All later
+# short checks use separate private profiles, bus/network namespaces and a
+# distinct Xvfb display range. Start the longest ordinary lane now; it does
+# not consume their persisted data or results. Do not start a second copy.
+if [[ "$parallel_gui" == 1 ]]; then
+  printf 'Timing: early ordinary native GUI started at %s\n' "$(date -u +%FT%TZ)"
+  start_gui_lane ordinary 99
+fi
+printf '::endgroup::\n::group::Installed workspace ownership and recovery\n'
+time smoke_workspace
+printf '::endgroup::\n::group::Installed unmarked fixture denials\n'
+time smoke_draft denials-only
+printf '::endgroup::\n::group::Installed read-only UI fixtures\n'
+time smoke_draft readonly-cases-only
+printf '::endgroup::\n::group::Installed cumulative draft and agent checks\n'
+time smoke_draft draft-only
+printf '::endgroup::\n::group::Installed full workspace replay\n'
+time smoke_qualification
+printf '::endgroup::\n'
+
 if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" == 1 ) &&
       "${PB_ORDINARY_GUI_SMOKE:-0}" != 1 ]]; then
   echo 'Hosted receipt chains require the ordinary installed GUI gate.' >&2
@@ -539,7 +572,8 @@ if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
     timeout --kill-after=4s 95s sudo unshare --net -- sudo -u "$USER" env \
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" "PB_RECOVERY_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \
       "$(command -v python)" -m unittest discover -s tests -p test_workspace_recovery.py | tee "$root/installed-recovery.log" || recovery_status=$?
-    if ! grep -qx PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS "$root/installed-recovery.log"; then recovery_status=1; fi
+    if ! grep -qx PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS "$root/installed-recovery.log" ||
+       ! grep -qx PRODUCTBRAIN_INSTALLED_RECOVERY_CONFIGURATION_PASS "$root/installed-recovery.log"; then recovery_status=1; fi
     printf '::endgroup::
 '
     if [[ "$recovery_status" != 0 ]]; then approval_status=1; fi
@@ -554,7 +588,8 @@ legacy_status=0
 discovery_status=0
 if [[ "$parallel_gui" == 1 ]]; then
   printf 'Timing: parallel native GUI lanes started at %s\n' "$(date -u +%FT%TZ)"
-  start_gui_lane ordinary 99
+  # The ordinary lane is already running on its isolated profile.
+  [[ -v 'gui_pids[ordinary]' ]]
   start_gui_lane legacy 199
   start_gui_lane discovery 299
   join_gui_lanes

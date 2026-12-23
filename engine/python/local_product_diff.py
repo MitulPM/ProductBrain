@@ -4,6 +4,7 @@ This pure projection does not resolve receipts, establish applicability,
 infer protected outcomes, or change the accepted baseline.
 """
 from datetime import datetime, timezone
+import json
 
 if __package__:
     from .draft_api import action as draft_action
@@ -138,10 +139,14 @@ def read_local_product_diff(workspace, approval_owner, request, *, correction_pr
 def read_other_saved_cases(workspace, approval_owner, request):
     """Read a bounded group of exact saved cases; no inferred applicability."""
     unavailable = {"state": "unavailable"}
-    if type(request) is not dict or set(request) != {"product","draft","case_id","revision","receipt","baseline_receipt"}:
+    fields={"product","draft","case_id","revision","receipt","baseline_receipt"}
+    if type(request) is not dict or set(request) not in (fields,fields|{"view"}):
+        return unavailable
+    matrix="view" in request
+    if matrix and request["view"]!="fixed_matrix":
         return unavailable
     expected = request["baseline_receipt"]
-    request = {k:v for k,v in request.items() if k!="baseline_receipt"}
+    request = {k:v for k,v in request.items() if k not in {"baseline_receipt","view"}}
     selected = draft_action(workspace, "read_draft", request)
     if selected.get("state") != "saved_case":
         return unavailable
@@ -165,21 +170,38 @@ def read_other_saved_cases(workspace, approval_owner, request):
     others = [case for case in record["body"]["cases"] if case["id"] != request["case_id"]]
     observed = []
     rows = []
-    for case in others[:10]:
+    cases=([selected["record"]["case"]]+others[:10]) if matrix else others[:10]
+    for case in cases:
         case_id=case["id"]
-        accepted = baseline(case_id)
+        accepted = anchor if case_id==request["case_id"] else baseline(case_id)
         observed.append((case_id, accepted))
         row={"case_id":case_id,"name":case["name"],"state":"unknown"}
+        if matrix:
+            # A saved proposal is not an approved outcome or effect. Unknown
+            # existing behavior is kept unknown, never filled from this draft.
+            row["proposal"]={"condition":case["condition"],"outcome":case["outcome"]}
         projection=compare_local_product_diff(accepted,{"state":"saved_case","record":{
             **{key:record[key] for key in ("product","draft","revision","receipt")},
             "case":case}})
         if projection.get("state")=="draft_comparison":
             row.update(state="compared",outcome=projection["outcomes"][0],protected=projection["protected"])
+            if matrix:
+                basis=accepted["selection"]["basis"]
+                row.update(approval=projection["accepted"],excluded=projection["excluded"],
+                           open_questions=projection["open_questions"],
+                           pins=[{key:pin[key] for key in ("source_id","reference","start_line","end_line","digest")}
+                                 for pin in basis["pins"]])
         elif accepted.get("state")=="needs_review":
             row["state"]="needs_review"
         rows.append(row)
     if any(baseline(case_id)!=accepted for case_id,accepted in observed) or baseline(request["case_id"])!=anchor or draft_action(workspace,"read_draft",scope)!=snapshot:
         return unavailable
-    return {"state":"other_saved_cases","product":request["product"],"draft":request["draft"],
+    result={"state":"other_saved_cases","product":request["product"],"draft":request["draft"],
             "case_id":request["case_id"],"revision":request["revision"],"receipt":request["receipt"],
             "rows":rows,"total":len(others)}
+    if matrix:
+        result.update(state="fixed_case_matrix",baseline_receipt=expected,total=len(others)+1)
+        # Do not truncate an exact approved qualifier, pin or row to fit IPC.
+        if len(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8"))>128*1024:
+            return unavailable
+    return result

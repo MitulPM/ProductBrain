@@ -26,3 +26,8 @@
 .baseline-history__cutoffs input {display:block;max-inline-size:100%;inline-size:24rem;box-sizing:border-box;}
 
 .historical-citation__quote {white-space:pre-wrap;overflow-wrap:anywhere;max-block-size:16rem;overflow:auto;}
+
+.history-event-kind {font-size:.8rem;font-weight:550;color:var(--muted);margin-block:var(--space-1);}
+.historical-corrections {min-inline-size:0;margin-block:var(--space-2);border-inline-start:2px solid var(--rule);padding-inline-start:var(--space-2);}
+.historical-corrections article + article {border-block-start:1px solid var(--rule);padding-block-start:var(--space-2);}
+.historical-corrections pre {max-inline-size:100%;box-sizing:border-box;border-block-start:1px solid var(--rule);padding-block-start:var(--space-1);}

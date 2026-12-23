@@ -1,11 +1,14 @@
 from contextlib import closing
+from hashlib import sha256
 import sqlite3
 from tempfile import TemporaryDirectory
 from pathlib import Path
 import unittest
 
 from engine.python.draft_store import DraftStore
-from engine.python.investigation import STORE, exercise, prepare
+from engine.python.investigation import STORE, exercise, prepare, pending
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.overview_api import action as overview
 
 
 class InvestigationTests(unittest.TestCase):
@@ -45,6 +48,83 @@ class InvestigationTests(unittest.TestCase):
             self.assertEqual(prepare(folder, selection), {"state":"conflict"})
             self.assertFalse((Path(folder) / STORE).exists())
             self.assertEqual(prepare(folder, {**selection, "launch":True}), {"state":"invalid"})
+
+    def pending_scope(self,folder,selection):
+        with closing(DraftStore(Path(folder)/"drafts-v1.sqlite3")) as draft:
+            current=draft.read(selection["product"],selection["draft"])
+        return {"scope":"pending-investigations","request":"a"*32,**selection,"revision":current["revision"],"receipt":current["receipt"]}
+
+    def test_pending_packet_cold_read_and_new_revision_remains_distinct(self):
+        with TemporaryDirectory() as folder:
+            selection,body=self.seed(folder)
+            root=Path(folder);scope=self.pending_scope(folder,selection)
+            self.assertEqual(pending(folder,scope)["rows"],[])
+            self.assertFalse((root/STORE).exists())
+            first=prepare(folder,selection)
+            before={p.name:p.read_bytes() for p in root.glob("*.sqlite3")}
+            owner=ApprovalOwner(root,workspace_identity="1:1",session="a"*32)
+            listing=overview(root,scope,approval_owner=owner)
+            self.assertEqual(listing["rows"],[{"id":first["id"],"receipt":first["receipt"],"revision":1,
+                "case":first["case"],"state":"current"}])
+            detail={**scope,"scope":"pending-investigation","id":first["id"]}
+            cold_owner=ApprovalOwner(root,workspace_identity="1:1",session="b"*32)
+            reopened=overview(root,detail,approval_owner=cold_owner)["packet"]
+            self.assertEqual(reopened["packet"],first["packet"])
+            self.assertEqual(reopened["packet_sha256"],sha256(first["packet"].encode("utf-8")).hexdigest())
+            self.assertEqual(reopened["question"],first["question"])
+            self.assertEqual({p.name:p.read_bytes() for p in root.glob("*.sqlite3")},before)
+            self.assertEqual(overview(root,scope),{"state":"unavailable"})
+            self.assertEqual(overview(root,scope,approval_owner=owner,is_fixture=True),{"state":"unavailable"})
+            for key in ("product","draft","case","receipt"):
+                self.assertEqual(pending(folder,{**scope,key:"d"*32}),{"state":"unavailable"})
+            self.assertEqual(pending(folder,{**detail,"id":"investigation-"+"d"*64}),{"state":"unavailable"})
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as draft:
+                body["cases"][0]["condition"]="A later saved condition only"
+                changed=draft.save(selection["product"],selection["draft"],1,body)
+            self.assertEqual(pending(folder,scope),{"state":"unavailable"})
+            latest={**scope,"revision":2,"receipt":changed["receipt"]}
+            historical=pending(folder,{**latest,"scope":"pending-investigation","id":first["id"]})["packet"]
+            self.assertEqual(historical["state"],"historical")
+            self.assertEqual(historical["packet"],first["packet"])
+            self.assertNotIn("A later saved condition",historical["packet"])
+            second=prepare(folder,{**selection,"revision":2})
+            self.assertNotEqual(first["id"],second["id"])
+            self.assertIn("A later saved condition",second["packet"])
+            self.assertEqual([r["id"] for r in pending(folder,latest)["rows"]],[second["id"],first["id"]])
+            with closing(sqlite3.connect(root/STORE)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM jobs WHERE state='pending' AND fence=0 AND expires IS NULL").fetchone(),(2,))
+                self.assertEqual(db.execute("SELECT count(*) FROM results").fetchone(),(0,))
+
+    def test_pending_scope_never_lists_another_saved_case(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);selection,_=self.seed(folder)
+            own=prepare(folder,selection)
+            other=prepare(folder,{**selection,"case":"f"*32})
+            self.assertNotEqual(own["id"],other["id"])
+            self.assertIn("BILLING 888",other["packet"])
+            scope=self.pending_scope(folder,selection)
+            before=(root/STORE).read_bytes()
+            listing=pending(folder,scope)
+            self.assertEqual([row["id"] for row in listing["rows"]],[own["id"]])
+            self.assertNotIn("Private other case",str(listing))
+            self.assertEqual(pending(folder,{**scope,"scope":"pending-investigation","id":other["id"]}),{"state":"unavailable"})
+            self.assertEqual(pending(folder,{**scope,"case":"f"*32}),{"state":"unavailable"})
+            self.assertEqual((root/STORE).read_bytes(),before)
+
+    def test_bad_descriptor_or_lease_cannot_be_reopened(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);selection,_=self.seed(folder)
+            first=prepare(folder,selection);scope=self.pending_scope(folder,selection)
+            with closing(sqlite3.connect(root/STORE)) as db,db:
+                db.execute("UPDATE jobs SET digest=? WHERE id=?",("0"*64,first["id"]))
+            before=(root/STORE).read_bytes()
+            self.assertEqual(pending(folder,scope),{"state":"unavailable"})
+            self.assertEqual((root/STORE).read_bytes(),before)
+            with closing(sqlite3.connect(root/STORE)) as db,db:
+                db.execute("UPDATE jobs SET digest=?,fence=1 WHERE id=?",(first["receipt"],first["id"]))
+            before=(root/STORE).read_bytes()
+            self.assertEqual(pending(folder,scope),{"state":"unavailable"})
+            self.assertEqual((root/STORE).read_bytes(),before)
 
     def test_recover_once_without_changing_draft(self):
         with TemporaryDirectory() as folder:

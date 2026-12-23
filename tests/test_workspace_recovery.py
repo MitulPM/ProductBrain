@@ -26,6 +26,35 @@ def contender(target,queue):
 
 
 class Recovery(unittest.TestCase):
+    def test_read_only_configuration_is_actual_cli_contract_without_workspace_access(self):
+        from engine.python.overview_api import action as overview
+        with tempfile.TemporaryDirectory() as temporary:
+            parent=Path(temporary).resolve()
+            workspace=parent/"live";workspace.mkdir(mode=0o700)
+            action(workspace,"read_draft",None)
+            before={p.name:p.read_bytes() for p in workspace.iterdir()}
+            entry=Path(__file__).resolve().parents[1]/"engine/python/handshake.py"
+            def inspect(payload):
+                return subprocess.run([sys.executable,str(entry),"--workspace-recovery"],cwd=parent,
+                    input=json.dumps(payload)+"\n",text=True,capture_output=True,timeout=10)
+            result=inspect({"choice":"inspect_configuration"})
+            self.assertEqual(result.returncode,0)
+            self.assertEqual(json.loads(result.stdout),r.recovery_configuration())
+            self.assertEqual(result.stderr,"")
+            self.assertNotIn(str(parent),result.stdout)
+            owner=ApprovalOwner(workspace,workspace_identity="1:1",session="a"*32)
+            query={"scope":"recovery-configuration","request":"f"*32}
+            expected={**r.recovery_configuration(),"request":query["request"]}
+            self.assertEqual(overview(workspace,query,approval_owner=owner),expected)
+            self.assertEqual(overview(workspace,query),{"state":"unavailable"})
+            self.assertEqual(overview(workspace,query,approval_owner=owner,is_fixture=True),{"state":"unavailable"})
+            self.assertEqual(overview(workspace,{**query,"source":str(workspace)},approval_owner=owner),{"state":"unavailable"})
+            invalid=inspect({"choice":"inspect_configuration","source":str(workspace),"destination":str(parent/"new")})
+            self.assertEqual((invalid.returncode,json.loads(invalid.stdout)),(1,{"state":"refused"}))
+            self.assertFalse((parent/"new").exists())
+            self.assertEqual({p.name:p.read_bytes() for p in workspace.iterdir()},before)
+            self.assertEqual({p.name for p in parent.iterdir()},{"live"})
+
     def test_cli_and_competing_destination_refuse_without_replacement(self):
         with tempfile.TemporaryDirectory() as temporary:
             parent=Path(temporary).resolve()
@@ -256,6 +285,24 @@ class InstalledRecovery(unittest.TestCase):
                 recorded=send("approve_baseline",intent)
                 self.assertEqual(recorded["state"],"recorded")
                 original=send("read_draft",None)
+                # Read-only CLI configuration does not participate in the
+                # workspace's live lock or inspect a selected workspace.
+                prior_config_files={p.name:p.read_bytes() for p in src.glob("*.sqlite3")}
+                def config_request(payload):
+                    return subprocess.run([str(executable),"--workspace-recovery"],
+                        input=json.dumps(payload)+"\n",text=True,capture_output=True,timeout=20,cwd=parent)
+                config=config_request({"choice":"inspect_configuration"})
+                self.assertEqual(config.returncode,0)
+                self.assertEqual(json.loads(config.stdout),r.recovery_configuration())
+                self.assertNotIn(str(parent),config.stdout)
+                query={"scope":"recovery-configuration","request":"e"*32}
+                self.assertEqual(send("read_overview",query),{**json.loads(config.stdout),"request":query["request"]})
+                with self.assertRaises((LocalPeerError,ConnectionError)):
+                    send("read_overview",query,authenticated=False)
+                rejected=config_request({"choice":"inspect_configuration","source":str(src),"destination":str(parent/"not-created")})
+                self.assertEqual((rejected.returncode,json.loads(rejected.stdout)),(1,{"state":"refused"}))
+                self.assertFalse((parent/"not-created").exists())
+                self.assertEqual({p.name:p.read_bytes() for p in src.glob("*.sqlite3")},prior_config_files)
                 self.assertEqual(invoke("create_backup",src,parent/"busy").returncode,1)
             backup=parent/"backup";target=parent/"restored"
             source_bytes={p.name:p.read_bytes() for p in src.iterdir()}
@@ -296,5 +343,6 @@ class InstalledRecovery(unittest.TestCase):
             with closing(sqlite3.connect(target/r.ACTIVE[1])) as db:
                 self.assertEqual(EvidenceStore(db).passage(saved["product"],ref)["raw"],b"Guest can comment.\r\nNo extra seat.\r\n")
             print("PRODUCTBRAIN_INSTALLED_RECOVERY_TWO_WRITERS_PASS",flush=True)
+            print("PRODUCTBRAIN_INSTALLED_RECOVERY_CONFIGURATION_PASS",flush=True)
 
 if __name__=="__main__":unittest.main()

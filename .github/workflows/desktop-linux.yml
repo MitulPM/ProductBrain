@@ -3,9 +3,9 @@ on:
   push:
     branches: [main, develop, 'release/**']
     tags: ['**']
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}-{1}', github.sha, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -87,7 +87,11 @@ jobs:
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')
           || (github.event_name == 'pull_request' && github.base_ref == 'develop')
-        run: sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool openbox x11-utils
+        run: |
+          sudo apt-get install -y --no-install-recommends python3-pyatspi xdotool openbox x11-utils
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
       - name: Verify the installed app and rehearse pinned rollback
         env:
           PB_ORDINARY_BUILD_CHAIN_SMOKE: >-

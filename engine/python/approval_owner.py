@@ -164,6 +164,80 @@ class ApprovalOwner:
                 "citations":[{k:pin[k] for k in ("reference","source_id","start_line","end_line","digest")}
                              for pin in basis["pins"]]}
 
+    def _linked_corrections_now(self,path,product,case_id,receipt):
+        """Current explicit source links for one independently recorded receipt.
+
+        The history row stays immutable. These links have no historical clock
+        and must never be interpreted as applicability, materiality or a new
+        owner decision. No schema or journal is created by this read.
+        """
+        unavailable={"state":"unavailable"}
+        selected=self._historical_decision(path,product,case_id,receipt)
+        if selected.get("state")!="historical_decision":
+            return unavailable
+
+        def snapshot():
+            rows=[]; fingerprints=[]; displayed=0
+            with closing(_readonly(_private_file(self.root,"evidence-v1.sqlite3"))) as db:
+                reader=EvidenceReader(db)
+                _require(reader._has_table("explicit_evidence_revisions"),"Explicit revision lineage is unavailable.")
+                def successors(ref):
+                    return db.execute("""SELECT revision FROM explicit_evidence_revisions
+                        WHERE product=? AND prior=? LIMIT 2""",(product,ref)).fetchall()
+                def exact(ref,start=None,end=None,*,limit=MAX_SOURCE):
+                    size=reader.byte_length(product,ref)
+                    _require(type(size) is int and 0<=size<=limit,"Linked source is not bounded.")
+                    value=reader.passage(product,ref,start,end)
+                    caption=value["caption"]
+                    _require(isinstance(caption,str) and 0<len(caption.encode("utf-8"))<=512,
+                             "Exact source caption is unavailable.")
+                    return value
+                def fingerprint(value):
+                    return (value["reference"],value["source_id"],value["content_sha"],value["caption"],
+                            sha256(value["raw"]).hexdigest())
+                for pin in selected["citations"]:
+                    ref,start,end=(pin[k] for k in ("reference","start_line","end_line"))
+                    original=exact(ref,start,end)
+                    _require(original["source_id"]==pin["source_id"] and
+                             sha256(original["raw"]).hexdigest()==pin["digest"],"Original recorded citation changed.")
+                    links=successors(ref); trail=[fingerprint(original)]
+                    if links:
+                        _require(len(rows)<4 and reader.byte_length(product,ref)<=4096,
+                                 "Too much linked correction context for this view.")
+                        seen={ref}; previous=ref
+                        for count in range(1,9):
+                            _require(len(links)==1,"Linked revision branches or is unavailable.")
+                            successor=_hex(links[0][0])+"#text"
+                            _require(successor not in seen and reader.prior_of(product,successor)==previous,
+                                     "Linked revision is not an exact successor.")
+                            newest=exact(successor,limit=4096)
+                            _require(newest["source_id"]==pin["source_id"],"Linked revision crossed source identity.")
+                            seen.add(successor); trail.append(fingerprint(newest))
+                            links=successors(successor)
+                            if not links:break
+                            previous=successor
+                        else:
+                            raise InvalidApproval("Linked correction context exceeds its chain limit.")
+                        displayed+=len(original["raw"])+len(newest["raw"])
+                        _require(displayed<=32768,"Linked correction text exceeds its display limit.")
+                        rows.append({"original":{**pin,"caption":original["caption"],"text":original["raw"].decode("utf-8")},
+                                     "replacement":{"reference":newest["reference"],"source_id":newest["source_id"],
+                                         "start_line":None,"end_line":None,"digest":sha256(newest["raw"]).hexdigest(),
+                                         "caption":newest["caption"],"text":newest["raw"].decode("utf-8")},
+                                     "links":count})
+                    fingerprints.append(tuple(trail))
+            return rows,fingerprints
+
+        first=snapshot()
+        # Fresh coherent read after resolving every exact source. The serialized
+        # ordinary owner cannot write concurrently, but changed/corrupt external
+        # storage must not silently select a different source or old context.
+        if (self._historical_decision(path,product,case_id,receipt)!=selected or snapshot()!=first or
+                self._historical_decision(path,product,case_id,receipt)!=selected):
+            return unavailable
+        return {"state":"historical_corrections_now","product":product,"case_id":case_id,
+                "receipt":receipt,"version":selected["version"],"corrections":first[0]}
+
     def correction_context(self, product, case_id, draft, utc, *, include_review_time=False):
         """Owner-local context for one exact correction; never a current approval."""
         try:
@@ -268,6 +342,9 @@ class ApprovalOwner:
                 fields|={"recorded_at","effective_at"}
             elif operation=="read_historical_decision":
                 fields.add("receipt")
+                if isinstance(data,dict) and "context" in data:
+                    fields.add("context")
+                    _require(data["context"]=="linked_corrections_now","Unknown historical context.")
             _exact(data,fields)
             product,case_id=_hex(data["product"]),_hex(data["case_id"])
             path=_private_file(self.root,_FILE)
@@ -275,7 +352,10 @@ class ApprovalOwner:
                 return self._history(path,product,case_id,(_utc(data["recorded_at"]),_utc(data["effective_at"]))
                     if "recorded_at" in data else None)
             if operation=="read_historical_decision":
-                return self._historical_decision(path,product,case_id,_hex(data["receipt"]))
+                receipt=_hex(data["receipt"])
+                if "context" in data:
+                    return self._linked_corrections_now(path,product,case_id,receipt)
+                return self._historical_decision(path,product,case_id,receipt)
             binding=None
             if operation in ("prepare_baseline","approve_baseline"):
                 revision=data["draft_revision"]

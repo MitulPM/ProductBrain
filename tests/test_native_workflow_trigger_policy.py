@@ -5,7 +5,7 @@ from unittest import TestCase
 
 ROOT=Path(__file__).resolve().parents[1]
 FILE=ROOT/".github/workflows/desktop-linux.yml"
-NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml"
+NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml"
 
 
 class NativeWorkflowTriggerPolicy(TestCase):
@@ -91,3 +91,30 @@ class NativeWorkflowTriggerPolicy(TestCase):
                 with self.subTest(edits=edits):
                     result=subprocess.run(["bash","-c",script],env={**base,**edits},capture_output=True,text=True,check=True,timeout=5)
                     self.assertEqual(result.stdout.splitlines()[-1],"RESULT:"+expected)
+
+
+    def test_parallel_ordinary_starts_after_install_before_independent_fixtures(self):
+        import subprocess
+        shell=(ROOT/"scripts/verify_desktop_linux.sh").read_text()
+        start=shell.index("time smoke_first_launch\n")
+        end=shell.index('if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}"',start)
+        phase=shell[start:end]
+        mock="""
+        smoke_first_launch(){ echo TRACE:installed; return "${INSTALL_EXIT:-0}"; }
+        smoke_workspace(){ echo TRACE:workspace; }
+        smoke_draft(){ echo "TRACE:$1"; }
+        smoke_qualification(){ echo TRACE:qualification; }
+        start_gui_lane(){ echo "TRACE:lane:$1:$2"; }
+        """
+        for enabled,expected in (("1",["installed","lane:ordinary:99","workspace","denials-only","readonly-cases-only","draft-only","qualification"]),
+                                 ("0",["installed","workspace","denials-only","readonly-cases-only","draft-only","qualification"])):
+            result=subprocess.run(["bash","-c","set -e; parallel_gui="+enabled+"; "+mock+phase],text=True,capture_output=True,check=True)
+            self.assertEqual([line[6:] for line in result.stdout.splitlines() if line.startswith("TRACE:")],expected)
+        result=subprocess.run(["bash","-c","set -e; parallel_gui=1; INSTALL_EXIT=3; "+mock+phase],text=True,capture_output=True)
+        self.assertEqual(result.returncode,3)
+        self.assertNotIn("TRACE:lane:",result.stdout)
+        self.assertEqual(shell.count("start_gui_lane ordinary 99"),1)
+        self.assertIn("xvfb-run -a -n 399 -e /dev/stderr",shell)
+        self.assertIn("start_gui_lane legacy 199",shell)
+        self.assertIn("start_gui_lane discovery 299",shell)
+        self.assertLess(shell.index('join_gui_lanes\n  printf',shell.index('legacy_status=0')),shell.index("time rehearse",shell.index('legacy_status=0')))

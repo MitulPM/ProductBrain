@@ -38,6 +38,7 @@ if __package__:
     from .local_correction_deferral import action as correction_deferral
     from .local_case_alias import action as case_alias
     from .local_implementation_packet import preview_implementation_packet
+    from .local_artifact_document import LocalArtifactDocument
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -85,6 +86,7 @@ else:
     from local_correction_deferral import action as correction_deferral
     from local_case_alias import action as case_alias
     from local_implementation_packet import preview_implementation_packet
+    from local_artifact_document import LocalArtifactDocument
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -257,6 +259,7 @@ def run(stream=None, report=None):
 
                 statements=ProductStatementOwner(approvals)
                 check_reviews=CheckReviewOwner(approvals)
+                artifact_document=LocalArtifactDocument(approvals)
                 features=FeatureOwner(approvals)
                 relationships=RelationshipOwner(approvals)
 
@@ -278,6 +281,14 @@ def run(stream=None, report=None):
                             correction_preview=name == "preview_diff_source_correction")
                     if name=="preview_implementation_packet":
                         return preview_implementation_packet(approvals,payload)
+                    if name=="prepare_local_artifact_document":
+                        return artifact_document.prepare(payload)
+                    if name=="cancel_local_artifact_document":
+                        return artifact_document.cancel(payload)
+                    if name=="save_local_artifact_document":
+                        if type(payload) is not dict or set(payload)!={"confirmation","destination"}:
+                            return {"state":"unavailable"}
+                        return artifact_document.save_reviewed(payload["confirmation"],payload["destination"])
                     if name in {"stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal"}:
                         return owner_proposal_action(approvals, name, payload)
                     if name=="read_build_verification_history":
