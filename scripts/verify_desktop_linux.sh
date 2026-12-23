@@ -141,11 +141,11 @@ fi
 executable="$(command -v productbrain)"
 if [[ "$mode" == discovery ]]; then
   baseline_engine="${approval_engines[0]:-}"
-  [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
+  [[ "${#approval_engines[@]}" == 1 && -n "$baseline_engine" && -x "$baseline_engine" ]] || { echo "Exact installed approval engine unavailable for $mode GUI." >&2; return 1; }
 fi
 if [[ "$mode" == ordinary && "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
   baseline_engine="${approval_engines[0]:-}"
-  [[ -n "$baseline_engine" && -x "$baseline_engine" ]] || return 1
+  [[ "${#approval_engines[@]}" == 1 && -n "$baseline_engine" && -x "$baseline_engine" ]] || { echo "Exact installed approval engine unavailable for $mode GUI." >&2; return 1; }
   gui_timeout=244
 fi
 if [[ "$mode" == ordinary && "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 ]]; then
@@ -527,6 +527,13 @@ trap on_early_failure EXIT
 
 printf '::group::Installed offline first launch\n'
 time smoke_first_launch
+# The early GUI consumes the packaged engine discovered from the installed
+# Debian package. Resolve it after installation and before either GUI lane
+# or owner qualification, rather than only before the latter.
+approval_engines=()
+if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
+  mapfile -t approval_engines < <(dpkg -L product-brain | grep '/productbrain-engine$')
+fi
 # The application is now installed and launch/identity qualified. All later
 # short checks use separate private profiles, bus/network namespaces and a
 # distinct Xvfb display range. Start the longest ordinary lane now; it does
@@ -554,7 +561,6 @@ if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 || "${PB_ORDINARY_BUILD_CHAIN
 fi
 if [[ "${PB_ORDINARY_GUI_SMOKE:-0}" == 1 ]]; then
   printf '::group::Installed owner approval socket qualification (disposable, no agent grant)\n'
-  mapfile -t approval_engines < <(dpkg -L product-brain | grep '/productbrain-engine$')
   if [[ "${#approval_engines[@]}" == 1 && -x "${approval_engines[0]}" ]]; then
     timeout --kill-after=4s 45s sudo unshare --net -- sudo -u "$USER" env \
       "PB_APPROVAL_PACKAGED_ENGINE=${approval_engines[0]}" PYTHONDONTWRITEBYTECODE=1 \

@@ -118,3 +118,48 @@ class NativeWorkflowTriggerPolicy(TestCase):
         self.assertIn("start_gui_lane legacy 199",shell)
         self.assertIn("start_gui_lane discovery 299",shell)
         self.assertLess(shell.index('join_gui_lanes\n  printf',shell.index('legacy_status=0')),shell.index("time rehearse",shell.index('legacy_status=0')))
+
+    def test_early_ordinary_receives_exact_installed_engine_before_start(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        shell=(ROOT/"scripts/verify_desktop_linux.sh").read_text()
+        start=shell.index("time smoke_first_launch\n")
+        end=shell.index('if [[ ( "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}"',start)
+        phase=shell[start:end]
+        # Execute the actual prerequisite checks from the ordinary GUI
+        # lane, not a mock that blindly records invocation success.
+        guard=shell[shell.index("smoke_ordinary_gui() {"):shell.index('mkdir -p "$work"/{home,cache,data,config,run,tmp}',shell.index("smoke_ordinary_gui() {"))]
+        mock="""
+        smoke_first_launch(){ echo TRACE:installed; }
+        smoke_workspace(){ :; }
+        smoke_draft(){ :; }
+        smoke_qualification(){ :; }
+        productbrain(){ :; }
+        dpkg(){
+          [[ "$*" == '-L product-brain' ]] || return 9
+          case "${ENGINE_CASE:-single}" in
+            single) printf '%s\n' "$ENGINE";;
+            missing) :;;
+            duplicate) printf '%s\n' "$ENGINE" "$ENGINE";;
+          esac
+        }
+        start_gui_lane(){ smoke_ordinary_gui "$@"; }
+        """
+        with TemporaryDirectory() as root:
+            engine=Path(root)/"productbrain-engine"
+            engine.write_text("#!/bin/sh\nexit 0\n");engine.chmod(0o700)
+            env=("set -euo pipefail; parallel_gui=1; RUNNER_TEMP=$1; ENGINE=$2; "+
+                 "PB_ORDINARY_GUI_SMOKE=1; PB_ORDINARY_BASELINE_GUI_SMOKE=1; "+
+                 "PB_ORDINARY_CODEX_CHAIN_SMOKE=1; PB_ORDINARY_BUILD_CHAIN_SMOKE=1; "+
+                 "PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE=1; PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE=1; "+
+                 "PB_CODEX_FIXTURE_EXE=$ENGINE; GITHUB_ACTIONS=true; ")
+            result=subprocess.run(["bash","-c",env+mock+guard+'echo TRACE:guard-passed; }\n'+phase,
+                                   "fixture",root,str(engine)],capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr+result.stdout)
+            self.assertIn("TRACE:guard-passed",result.stdout)
+            for case in ("missing","duplicate"):
+                with self.subTest(case=case):
+                    refused=subprocess.run(["bash","-c",env+"ENGINE_CASE="+case+"; "+mock+guard+'echo TRACE:guard-passed; }\n'+phase,
+                                           "fixture",root,str(engine)],capture_output=True,text=True)
+                    self.assertNotEqual(refused.returncode,0)
+                    self.assertNotIn("TRACE:guard-passed",refused.stdout)
