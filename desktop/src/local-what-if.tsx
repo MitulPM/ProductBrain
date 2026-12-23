@@ -6,6 +6,27 @@ type Basis={remembered?:Remembered;state:string;metadata:{conditions:{condition:
 type Row={id:string;baseline:string|null;outcome:string|null;state:string;reason:string|null;evidence:string[];protected_effects:string[]};
 type Variant={edit:{label:string;outcome:string;expires_at:number|null;excludes:string[]};cases:Row[];variant:string};
 type Reply={state:string;digest?:string;variants?:{id:string;edit:Variant['edit']}[];first?:Variant;second?:Variant;copy?:string;discard_token?:string;case_edits?:Row[]};
+type TrialLink={name:string;wording:string;direction:'incoming'|'outgoing';receipt:string};
+type Trial={state:'trial_preview';scope:Scope;baseline_receipt:string;base_digest:string;
+ edit:{label:string;outcome:string;expires_at:number|null;excludes:string[]};cases:Row[];
+ at:number;direct_links:TrialLink[];link_coverage:'unavailable'|'bounded_partial'|'direct_checked';unaffected:'not_established'};
+const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+const time=(value:string)=>/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+function checkedTrial(value:Trial,scope:Scope,receipt:string,digest:string,edit:Omit<Variant['edit'],'label'>,ids:string[]) {
+ return value?.state==='trial_preview'&&value.scope&&Object.keys(value.scope).length===Object.keys(scope).length
+   &&Object.keys(scope).every(k=>value.scope[k as keyof Scope]===scope[k as keyof Scope])&&value.baseline_receipt===receipt&&value.base_digest===digest
+   &&value.unaffected==='not_established'&&value.edit?.label==='Unsaved alternative'
+   &&value.edit?.outcome===edit.outcome&&value.edit?.expires_at===edit.expires_at&&same(value.edit?.excludes,edit.excludes)
+   &&Number.isSafeInteger(value.at)&&value.at>=0&&Array.isArray(value.cases)&&value.cases.length===ids.length
+   &&same(value.cases.map(r=>r.id).slice().sort(),ids.slice().sort())
+   &&value.cases.every(r=>['changed','unchanged','protected','unknown','not_applicable'].includes(r.state)
+      &&(r.baseline===null||typeof r.baseline==='string')&&(r.outcome===null||typeof r.outcome==='string')
+      &&(r.reason===null||typeof r.reason==='string')&&Array.isArray(r.evidence)&&Array.isArray(r.protected_effects))
+   &&['unavailable','bounded_partial','direct_checked'].includes(value.link_coverage)
+   &&Array.isArray(value.direct_links)&&value.direct_links.length<=4
+   &&value.direct_links.every(r=>typeof r.name==='string'&&typeof r.wording==='string'
+      &&['incoming','outgoing'].includes(r.direction)&&/^[a-f0-9]{32}$/.test(r.receipt));
+}
 export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  const [basis,setBasis]=useState<Basis>();const [opened,setOpened]=useState(false);
  const [msg,setMsg]=useState('');const [busy,setBusy]=useState(false);
@@ -18,6 +39,9 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  const firstSelector=useRef<HTMLSelectElement>(null);
  const comparisonHeading=useRef<HTMLHeadingElement>(null);
  const [preview,setPreview]=useState<Reply>(),[exported,setExported]=useState<Reply>();
+ const [trial,setTrial]=useState<{key:string;view?:Trial;failed?:boolean}>();
+ const trialEpoch=useRef(0);
+ const saveAttempt=useRef<{key:string;attempt:string}|undefined>(undefined);
 
  useEffect(()=>{setModel(undefined);setComparison(undefined);setPreview(undefined);setExported(undefined);setFirst('');setSecond('');},[action,object,actor,cohort,secondary,extent,controls,exclusions,optionA,optionB,effectA,effectB,confirmed]);
  useLayoutEffect(()=>{if(!busy&&msg==='First variant discarded. Other variants and approved decision remain.')firstSelector.current?.focus();},[busy,msg]);
@@ -25,19 +49,34 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  const mapping=basis&&{action,object,actor,cohort,secondary_cohort:secondary,extent,condition:basis.metadata.conditions[0]?.condition,outcome:basis.metadata.outcome,
   controls:basis.metadata.protections.items.map((text,i)=>({text,actor:controls[i]||''})),exclusions:basis.metadata.exclusions.items.map((text,i)=>({text,cohort:exclusions[i]||''})),
   options:[{outcome:optionA,effects:effectA?[effectA]:[]},{outcome:optionB,effects:effectB?[effectB]:[]}],confirmed};
+ const proposedEdit={outcome:option==='A'?optionA:optionB,excludes:excludeSecondary?[secondary]:[],expires_at:expires?time(expires):null};
+ const trialKey=model?.digest&&confirmed&&mapping&&(!expires||time(expires)!==null)
+   ?JSON.stringify([scope,receipt,model.digest,mapping,proposedEdit]):'';
+ useEffect(()=>{
+   const token=++trialEpoch.current;
+   if(!trialKey||!model?.digest||!mapping){setTrial(undefined);return;}
+   const digest=model.digest,expected=[scope.case_id,'secondary-cohort','unknown-cohort','different-extent',...controls.map((_,i)=>'protection-'+i)];
+   setTrial({key:trialKey});
+   void invoke<Trial>('edit_draft',{operation:'local_what_if',value:{scope,baseline_receipt:receipt,action:'trial',mapping,digest,change:proposedEdit}})
+    .then(reply=>{if(token===trialEpoch.current)setTrial(checkedTrial(reply,scope,receipt,digest,proposedEdit,expected)
+      ?{key:trialKey,view:reply}:{key:trialKey,failed:true});})
+    .catch(()=>{if(token===trialEpoch.current)setTrial({key:trialKey,failed:true});});
+   return()=>{trialEpoch.current++;};
+ },[trialKey]);
+ const currentTrial=trial?.key===trialKey?trial:undefined;
  async function run(step:string,fields:Record<string,unknown>={}){
    setBusy(true);setMsg('');try{
    const result=await invoke<Reply>('edit_draft',{operation:'local_what_if',value:{scope,baseline_receipt:receipt,action:step,mapping,...fields}});
-   if(result.state==='unavailable'||result.state==='rebase_required'){setMsg('Current approval or model inputs could not be verified. Nothing is approved by this simulation.');setComparison(undefined);setPreview(undefined);setExported(undefined);return;}
+   if(result.state==='unavailable'||result.state==='rebase_required'){setMsg('Current approval or model inputs could not be verified. Nothing is approved by this simulation.');setComparison(undefined);setPreview(undefined);setExported(undefined);if(step==='save_trial'){trialEpoch.current++;setTrial({key:trialKey,failed:true});}return;}
    return result;
    }catch{setMsg('The local model is unavailable.');}finally{setBusy(false);}
  }
  async function open(){setOpened(true);setBusy(true);try{const result=await invoke<Basis>('edit_draft',{operation:'local_what_if',value:{scope,baseline_receipt:receipt,action:'basis'}});
  if(result.state==='model_basis'){setBasis(result);setControls(result.metadata.protections.items.map(()=>''));setExclusions(result.metadata.exclusions.items.map(()=>'')); const m=result.remembered;if(m){setAction(m.action);setObject(m.object);setActor(m.actor);setCohort(m.cohort);setSecondary(m.secondary_cohort);setExtent(m.extent);setControls(m.controls.map(x=>x.actor));setExclusions(m.exclusions.map(x=>x.cohort));setOptionA(m.options[0].outcome);setOptionB(m.options[1].outcome);setEffectA(m.options[0].effects[0]||'');setEffectB(m.options[1].effects[0]||'');setConfirmed(false);}}
  else setMsg('No current approved model basis is available.');}finally{setBusy(false);}}
- async function reload(){const value=await run('model');if(value?.state==='model_ready'){setModel(value);return value;}}
+ async function reload(){const value=await run('prepare_model');if(value?.state==='model_ready'){setModel(value);return value;}}
  const field=(label:string,value:string,set:(value:string)=>void,modelField=true)=><label>{label}<input aria-label={label} value={value} onChange={e=>{if(modelField)setConfirmed(false);set(e.target.value);}}/></label>;
- const time=(value:string)=>/^\d+$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+
  const rowTitle=(row:Row)=>{
    if(row.id===scope.case_id)return 'Selected saved case';
    if(row.id==='secondary-cohort')return 'Overlapping cohort: '+secondary;
@@ -53,7 +92,7 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  const peer=(row:Row)=>comparison?.second?.cases.find(other=>other.id===row.id);
  const rowReference=(row:Row)=><p className="quiet">{'Row reference: '+row.id}</p>;
  if(!opened)return <button className="quiet" type="button" onClick={()=>void open()}>Explore private alternatives</button>;
- return <section className="approved-diff__section" aria-label="Private what-if model">
+ return <section className="approved-diff__section local-what-if" aria-label="Private what-if model">
  <h4>Explore private alternatives</h4><p>Owner-authored assumptions, not observed customer effects. The accepted decision remains untouched.</p><p>Customer counts and measured impact are unknown. Effects and protected fulfillment are not verified.</p>
  {msg&&<p role="status">{msg}</p>}{basis&&<fieldset disabled={busy}>
  <legend>Map the exact accepted decision to simulation inputs</legend><p>{basis.metadata.conditions.map(c=>c.condition).join(' · ')} → {basis.metadata.outcome}</p>
@@ -69,13 +108,51 @@ export function LocalWhatIf({scope,receipt}:{scope:Scope;receipt:string}){
  {field('Alternative A modeled outcome',optionA,setOptionA)}{field('Alternative A modeled effect (optional)',effectA,setEffectA)}
  {field('Alternative B modeled outcome',optionB,setOptionB)}{field('Alternative B modeled effect (optional)',effectB,setEffectB)}
  <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>I explicitly mapped these assumptions to the selected accepted decision. These are not observed behavior or approval.</label>
- <p>Private models are saved locally. Offline workspace backup will refuse this workspace until private-model recovery is supported; the original workspace stays intact.</p>
+ <p>Reviewing the model and previewing alternatives do not save them. Saving a private variant retains the model locally; offline backup will refuse that workspace until private-model recovery is supported.</p>
  <button type="button" disabled={!confirmed||busy} onClick={()=>void reload()}>Load private model</button>
  </fieldset>}
  {model&&<fieldset disabled={busy}><legend>Private variants</legend>
- {field('Variant name',label,setLabel,false)}<label>Modeled outcome<select aria-label="Modeled outcome" value={option} onChange={e=>setOption(e.target.value)}><option>A</option><option>B</option></select></label>
- {field('Expiry (Unix seconds; optional)',expires,setExpires,false)}<label><input type="checkbox" checked={excludeSecondary} onChange={e=>setExcludeSecondary(e.target.checked)}/>Exclude overlapping modeled cohort from variant</label>
- <button type="button" disabled={!label||Boolean(expires&&time(expires)===null)} onClick={async()=>{const result=await run('fork',{digest:model.digest,change:{label,outcome:option==='A'?optionA:optionB,excludes:excludeSecondary?[secondary]:[],expires_at:expires?time(expires):null}});if(result?.state==='private_variant'){await reload();setLabel('');}}}>Save private variant</button>
+ {field('Variant name',label,setLabel,false)}<label>Modeled outcome<select aria-label="Modeled outcome" value={option} onChange={e=>setOption(e.target.value)}><option value="A">A · {optionA}</option><option value="B">B · {optionB}</option></select></label>
+ {field('Expiry (Unix seconds; optional)',expires,setExpires,false)}<label className="what-if-toggle"><input type="checkbox" aria-label="Exclude overlapping modeled cohort from variant" checked={excludeSecondary} onChange={e=>setExcludeSecondary(e.target.checked)}/>Exclude overlapping modeled cohort from variant</label>
+ <section className="what-if-trial" aria-label="Unsaved alternative preview">
+  <h5>See what changes before saving</h5>
+  {!trialKey?<p role="status">Complete the proposed inputs to preview this alternative.</p>:currentTrial?.failed?
+   <p role="status">The current approval, assumptions or reviewed links could not be verified. No consequences are shown.</p>:!currentTrial?.view?
+   <p role="status">Checking the selected assumptions against the current approval…</p>:<div>
+    <p className="approved-diff__limit" role="status">Unsaved simulation · {currentTrial.view.edit.excludes.length?'Overlapping modeled cohort excluded.':'Overlapping modeled cohort included.'} Approved decision unchanged.</p>
+    <p className="approved-diff__limit">{'Recorded condition: '+basis?.metadata.conditions[0]?.condition}</p>
+    <dl className="approved-diff__pair what-if-trial__wording"><div><dt>Approved outcome</dt><dd>{basis?.metadata.outcome}</dd></div>
+     <div><dt>Proposed wording</dt><dd>{currentTrial.view.edit.outcome}</dd></div></dl>
+    <ul className="what-if-trial__rows">
+     {[scope.case_id,'secondary-cohort',...controls.map((_,i)=>'protection-'+i),'unknown-cohort','different-extent']
+       .map(id=>currentTrial.view!.cases.find(row=>row.id===id)!).map(row=><li key={row.id} data-trial-row={row.id} aria-label={rowTitle(row)}>
+      <span className="what-if-trial__row-name">{rowTitle(row)}</span>
+      <strong>{row.reason==='excluded'?'Excluded in this model':row.state==='changed'?'Modeled change':
+       row.state==='protected'?'Recorded protection':row.state==='unknown'?'Unknown':
+       row.state==='not_applicable'?'Outside these assumptions':row.reason==='expired'?'Expired':'Modeled wording unchanged'}</strong>
+      <span>{row.outcome??'No verified outcome'}</span>
+     </li>)}
+    </ul>
+    {basis?.metadata.exclusions.state==='recorded'&&<p>Recorded exclusions: {basis.metadata.exclusions.items.join(' · ')}</p>}
+    <p className="approved-diff__limit">Recorded controls are not proof of fulfillment. No unaffected customer or measured consequence is established.</p>
+    <h6>Current reviewed links</h6>
+    {currentTrial.view.link_coverage==='unavailable'?<p>Direct links could not be checked.</p>:
+     currentTrial.view.direct_links.length===0?<p>No current direct link is available in this exact view. Other effects remain unknown.</p>:<>
+      <ul>{currentTrial.view.direct_links.map(edge=><li key={edge.receipt}>
+       <strong>{edge.name||'Unnamed saved case'}</strong> · {edge.direction==='outgoing'?'This case depends on it':'Depends on this case'}
+       <p>{edge.wording}</p>
+      </li>)}</ul>
+      <p className="approved-diff__limit">Recorded baseline links, not predicted downstream effects. Exact citations are in Impact review.</p>
+     </>}
+    {currentTrial.view.link_coverage==='bounded_partial'&&<p>Only the visible current direct links are shown.</p>}
+   </div>}
+ </section>
+ <button type="button" disabled={!label||!currentTrial?.view||Boolean(expires&&time(expires)===null)} onClick={async()=>{
+     const change={label,...proposedEdit};const key=JSON.stringify([trialKey,change]);
+     if(saveAttempt.current?.key!==key)saveAttempt.current={key,attempt:crypto.randomUUID().replaceAll('-','')};
+     const result=await run('save_trial',{digest:model.digest,change,attempt:saveAttempt.current.attempt});
+     if(result?.state==='private_variant'){saveAttempt.current=undefined;await reload();setLabel('');}
+   }}>Save private variant</button>
  <label>First variant<select ref={firstSelector} aria-label="First variant" value={first} onChange={e=>{setFirst(e.target.value);setComparison(undefined);setPreview(undefined);setExported(undefined);setSelected([]);}}><option value="">Select</option>{model.variants?.map(v=><option key={v.id} value={v.id}>{v.edit.label}</option>)}</select></label>
  <label>Second variant<select aria-label="Second variant" value={second} onChange={e=>{setSecond(e.target.value);setComparison(undefined);setPreview(undefined);setSelected([]);}}><option value="">Select</option>{model.variants?.map(v=><option key={v.id} value={v.id}>{v.edit.label}</option>)}</select></label>
  {field('Evaluation time (Unix seconds)',at,v=>{setAt(v);setComparison(undefined);setPreview(undefined);},false)}

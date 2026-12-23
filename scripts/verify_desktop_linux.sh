@@ -207,6 +207,47 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS "$1/ordinary-discovery.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LINKED_LOCAL_WATCH_PASS "$1/ordinary-discovery.log"
+          missed_parent="$(dirname "$PWD")"
+          missed="$(mktemp -d "$missed_parent/pbm-XXXXXX")"
+          # The Unix owner address must fit sockaddr_un.sun_path including
+          # the terminating NUL on GitHub hosted runners.
+          missed_socket="$missed/run/productbrain/00000000000000000000000000000000.sock"
+          missed_socket_bytes="$(printf "%s" "$missed_socket" | wc -c)"
+          missed_identity="$(stat -c "%d:%i" "$missed")"
+          cleanup_missed() {
+            kill "$wm" 2>/dev/null || true
+            if [[ -d "$missed" && ! -L "$missed" && -O "$missed" &&
+                  "$missed" == "$missed_parent"/pbm-* && "$(realpath "$missed")" == "$missed" &&
+                  "$(stat -c "%d:%i" "$missed")" == "$missed_identity" ]]; then
+              rm -rf -- "$missed"
+            fi
+          }
+          trap cleanup_missed EXIT
+          [[ -d "$missed" && ! -L "$missed" && -O "$missed" &&
+             "$(realpath "$missed")" == "$missed" && "$missed_socket_bytes" -le 107 ]] || exit 1
+          mkdir -m 700 "$missed"/{home,cache,data,config,run,tmp}
+          # A separate fresh owner profile on the same isolated, sequential
+          # discovery display; ordinary incumbent marker log remains intact.
+          if ! (
+            cd "$missed"
+            env HOME="$missed/home" XDG_DATA_HOME="$missed/data" XDG_CACHE_HOME="$missed/cache" \
+              XDG_CONFIG_HOME="$missed/config" XDG_RUNTIME_DIR="$missed/run" TMPDIR="$missed/tmp" \
+              PB_ORDINARY_GUI_SMOKE=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
+              PB_APPROVAL_PACKAGED_ENGINE="$4" /usr/bin/python3 -u "$2" "$3" --discovery-picker-only \
+              --linked-watch-engine "$4" --missed-local-watch-only
+          ) >"$1/ordinary-missed-watch.log" 2>&1; then
+            cat "$1/ordinary-missed-watch.log"
+            exit 1
+          fi
+          for marker in DISCOVERY_PICKER DISCOVERY_RETAINED_PAIR LOCAL_CONNECTOR_REVOKE LOCAL_CONNECTOR_EXPIRY LINKED_LOCAL_WATCH MISSED_LOCAL_WATCH; do
+            grep -qx "PRODUCTBRAIN_ORDINARY_${marker}_PASS" "$1/ordinary-missed-watch.log"
+          done
+          grep -qx PRODUCTBRAIN_ORDINARY_MISSED_LOCAL_WATCH_PASS "$1/ordinary-missed-watch.log"
+          # Teardown is also mandatory before reporting the new marker.
+          cleanup_missed
+          [[ ! -e "$missed" && ! -L "$missed" ]] || exit 1
+          grep -x "Native phase elapsed: missed-local-watch [0-9][0-9]*\.[0-9][0-9][0-9]s" "$1/ordinary-missed-watch.log"
+          printf "%s\n" PRODUCTBRAIN_ORDINARY_MISSED_LOCAL_WATCH_PASS
           exit
         fi
         args=("$3")
@@ -236,6 +277,7 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
@@ -255,6 +297,8 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_CASE_UNDERSTANDING_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PAGINATION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_STALE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENTS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_UNDERSTANDING_JOINED_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_SUPERSESSION_PASS "$1/ordinary-baseline.log"

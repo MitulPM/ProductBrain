@@ -73,6 +73,45 @@ class LinkedLocalNotifications(TestCase):
             sleep(.025)
         self.fail("The selected leaf did not produce a settled notification.")
 
+    def test_visible_status_reconciles_missed_leaf_event_before_explicit_run(self):
+        with TemporaryDirectory() as folder:
+            workspace,source,sibling,original,owner,approvals,_,reference,first,second,other_receipt=self.setup_source(folder)
+            key={"selection":owner("read_local_connector",{})["selection"]}
+            self.assertEqual(owner("authorize_local_connector",{**key,"choice":"watch_one_local_source"})["state"],"active")
+            watch=owner._watch
+            filenames=("drafts-v1.sqlite3","local-approvals-v1.sqlite3","evidence-v1.sqlite3")
+            before={name:(workspace/name).read_bytes() for name in filenames}
+            changed=b"Guest comments.\r\nSeat handling needs review.\r\n"
+            sibling.write_bytes(b"Unselected new paragraph.")
+            source.write_bytes(changed)
+            # Discard real leaf event before owner receives its next status
+            # call, modeling an unavailable hint without replacing the API.
+            with watch._lock:
+                self.assertTrue(watch._notice.drain()[0])
+            with patch.object(watch,"_read",side_effect=AssertionError("Metadata read contents")) as read:
+                self.wait_queued(owner)
+                read.assert_not_called()
+                for _ in range(3):
+                    reply=owner("read_local_connector",{})
+                    self.assertEqual((reply["state"],reply["pending_ms"],reply["fetch_attempts"]),("queued",0,0))
+                    self.assertEqual({name:(workspace/name).read_bytes() for name in filenames},before)
+            result=owner("run_local_connector",key)
+            self.assertEqual((result["state"],result["fetch_attempts"]),("active",1))
+            self.assertEqual(result["staged_change"]["cases"],[{"name":"Guest comments","condition":"Guest invited now","active":True}])
+            self.assertEqual(evidence(workspace,"read_evidence",{"reference":reference,"start_line":None,"end_line":None})["passage"]["bytes"],b64encode(original).decode())
+            self.assertEqual(approvals("read_baseline",first),{"state":"needs_review"})
+            self.assertEqual(approvals("read_baseline",second)["receipt"],other_receipt["receipt"])
+            self.assertEqual({name:(workspace/name).read_bytes() for name in filenames[:2]},{name:before[name] for name in filenames[:2]})
+            after=(workspace/"evidence-v1.sqlite3").read_bytes()
+            self.assertEqual(owner("read_local_connector",{})["state"],"active")
+            self.assertEqual(owner("revoke_local_connector",key)["state"],"revoked")
+            source.write_bytes(b"Post-revocation contents.")
+            with patch.object(watch,"_metadata_stamp",side_effect=AssertionError("Revoked metadata read")), \
+                 patch.object(watch,"_read",side_effect=AssertionError("Revoked content read")):
+                self.assertEqual(owner("read_local_connector",{})["state"],"revoked")
+                self.assertEqual(owner("run_local_connector",key)["state"],"revoked")
+            self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),after)
+
     def test_actual_notifications_coalesced_linked_case_revoke_restart(self):
         with TemporaryDirectory() as folder:
             workspace,source,sibling,original,owner,approvals,case,reference,first,second,other_receipt=self.setup_source(folder)

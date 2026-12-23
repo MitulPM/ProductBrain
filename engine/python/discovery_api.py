@@ -161,9 +161,12 @@ class Discovery:
         # Status drains only metadata for an explicitly chosen notification
         # grant. Neither a hint nor a status request reads source contents.
         if (self._notification_mode and self._watch is not None
-            and name in {"read_local_connector","queue_local_connector","run_local_connector"}
-            and self._watch.poll_notifications()):
-            self._connector_state="queued"
+            and name in {"read_local_connector","queue_local_connector","run_local_connector"}):
+            queued=self._watch.poll_notifications()
+            if not self._watch.active():
+                self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+                return self._connector_status()
+            if queued:self._connector_state="queued"
         if name=="revoke_local_connector":
             self._stop_connector()
         elif name=="authorize_local_connector":
@@ -231,8 +234,12 @@ class Discovery:
                 if result.state=="checked":
                     if monotonic()>=self._grant.expires_at:self._stop_connector("expired")
                     else:
-                        self._connector_state="queued" if self._notification_mode and self._watch.poll_notifications() else "active"
-                        self._last_success_utc=self._utc(datetime.now(timezone.utc))
+                        queued=self._notification_mode and self._watch.poll_notifications()
+                        if not self._watch.active():
+                            self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+                        else:
+                            self._connector_state="queued" if queued else "active"
+                            self._last_success_utc=self._utc(datetime.now(timezone.utc))
                 elif result.state=="waiting" and self._notification_mode:
                     self._connector_state="queued"
                 else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")

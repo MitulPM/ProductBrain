@@ -2656,7 +2656,82 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 node.clearCache()
                 return node if node==expected and ui.has(node,api.STATE_CHECKED) else None
         ui.wait(process,lambda:checked(check_label,check),"Owner mapping confirmation did not become checked.")
+        preview_journal=workspace/"local-private-variants-v1.sqlite3"
+        if preview_journal.exists():
+            raise Failed("Unsaved what-if witness needs an uncreated private variant journal.")
+        if tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
+            raise Failed("Unsaved model input unexpectedly changed approved history.")
         ui.activate(process,window,keyboard,"Load private model")
+        # Separate exact live model preview witness, before the incumbent
+        # two durable variants/expiry/discard path. No fixtures, no source
+        # writes, and native controls return to the original state.
+        def trial_region():
+            root=doc()
+            hits=[node for node in ui.nodes(root) if ui.label(node)=="Unsaved alternative preview"
+                  and node.getRoleName() in {"landmark","panel","section","region","grouping"}
+                  and ui.has(node,api.STATE_VISIBLE)] if root else []
+            return hits[0] if len(hits)==1 else None
+        def trial_texts(inside):
+            words=set()
+            for node in ui.nodes(inside):
+                node.clearCache()
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                words.add(ui.label(node).strip())
+                try:words.add(ui.value(node).strip())
+                except Unsupported:pass
+            return words
+        def trial_row(name,expected):
+            container=trial_region()
+            if container is None:return None
+            rows=[node for node in ui.nodes(container) if node.getRoleName()=="list item" and ui.has(node,api.STATE_VISIBLE)]
+            matching=[node for node in rows if name in trial_texts(node)]
+            return matching[0] if len(matching)==1 and set(expected)<=trial_texts(matching[0]) else None
+        proposed=values["Alternative A modeled outcome"]
+        approved_outcome=next_case["outcome"]
+        def check_trial(label,overlap,outcome):
+            expected=(("Selected saved case",{("Modeled wording unchanged" if outcome==approved_outcome else "Modeled change"),outcome}),
+                      ("Overlapping cohort: enterprise",{overlap,(approved_outcome if overlap=="Excluded in this model" else outcome)}),
+                      ("Protected control: paid-editor",{"Recorded protection",second_protection}),
+                      ("Unknown customer cohort",{"Unknown","No verified outcome"}),
+                      ("Different action extent",{"Outside these assumptions","No verified outcome"}))
+            for name,words in expected:
+                ui.wait(process,lambda:trial_row(name,words),"Live unsaved trial "+label+": exact "+name+" row absent.")
+            region=trial_region()
+            if region is None or not {"Recorded condition: "+next_case["condition"],
+                    "Approved outcome",approved_outcome,"Proposed wording",outcome,
+                    "Recorded controls are not proof of fulfillment. No unaffected customer or measured consequence is established."}<=trial_texts(region):
+                raise Failed("Live unsaved trial "+label+": exact approved condition/outcome/limitations absent.")
+            if preview_journal.exists() or tuple(path.read_bytes() for path in history_paths)!=extended_bytes:
+                raise Failed("Live unsaved trial "+label+": private journal or approved bytes changed before explicit Save.")
+        check_trial("initial","Modeled change",proposed)
+        live_exclude_label="Exclude overlapping modeled cohort from variant"
+        live_exclude=ui.tab_to(process,window,keyboard,lambda:check_named(live_exclude_label),live_exclude_label,required=True)
+        keyboard.key("space")
+        ui.wait(process,lambda:checked(live_exclude_label,live_exclude),"Live overlapping exclusion not checked.")
+        check_trial("excluded","Excluded in this model",proposed)
+        live_exclude.clearCache()
+        if not ui.has(live_exclude,api.STATE_FOCUSED):
+            raise Failed("Live unsaved trial stole keyboard focus after exclusion.")
+        # Direct outcome choice, then restore A and the unchecked condition
+        # so every old durable-variant step below starts exactly as before.
+        live_combo=ui.tab_to(process,window,keyboard,lambda:combos("Modeled outcome")[0] if len(combos("Modeled outcome"))==1 else None,
+                             "Modeled outcome",required=True)
+        keyboard.key("Down")
+        keyboard.key("Tab")
+        check_trial("alternate wording","Excluded in this model",approved_outcome)
+        ui.tab_to(process,window,keyboard,lambda:combos("Modeled outcome")[0] if len(combos("Modeled outcome"))==1 else None,
+                  "Modeled outcome",required=True)
+        keyboard.key("Up")
+        keyboard.key("Tab")
+        ui.tab_to(process,window,keyboard,lambda:check_named(live_exclude_label),live_exclude_label,required=True)
+        keyboard.key("space")
+        def no_exclusion():
+            node=check_named(live_exclude_label)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED) and not ui.has(node,api.STATE_CHECKED):return node
+        ui.wait(process,no_exclusion,"Live model did not restore the original overlap condition.")
+        check_trial("restored initial","Modeled change",proposed)
         ui.fill(process,window,keyboard,"Variant name","A",authorized_values={"Variant name":"A"},required=True)
         ui.fill(process,window,keyboard,"Expiry (Unix seconds; optional)","1800000000",
                 authorized_values={"Expiry (Unix seconds; optional)":"1800000000"},required=True)
@@ -2809,6 +2884,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             raise Failed("Cold simulation lost exact protection or unknown cohort.")
         if send("local_what_if",{**what_if_request,"baseline_receipt":visible,"action":"model"})!={"state":"unavailable"}:
             raise Failed("Ordinary model accepted a stale baseline.")
+        # Same real packaged owner, wrong approved receipt and foreign draft
+        # binding: fail closed without changing any journal, not a renderer
+        # acknowledgement. Late-response ordering has separate browser proof.
+        trial_payload={**what_if_request,"action":"trial","digest":variants["digest"],
+                      "change":{"outcome":what_if_request["mapping"]["options"][0]["outcome"],"excludes":["enterprise"],"expires_at":None}}
+        prior_trial_bytes=(workspace/"local-private-variants-v1.sqlite3").read_bytes()
+        current_trial=send("local_what_if",trial_payload)
+        if (current_trial.get("state")!="trial_preview" or current_trial.get("baseline_receipt")!=second["receipt"]
+                or current_trial.get("unaffected")!="not_established"
+                or send("local_what_if",{**trial_payload,"baseline_receipt":visible})!={"state":"unavailable"}
+                or send("local_what_if",{**trial_payload,"scope":{**trial_payload["scope"],"receipt":latest["receipt"]}})!={"state":"unavailable"}
+                or (workspace/"local-private-variants-v1.sqlite3").read_bytes()!=prior_trial_bytes):
+            raise Failed("Installed live trial accepted stale/foreign scope or changed private variant bytes.")
         if (send("read_draft",None)["record"]!=extended
                 or send("read_historical_decision",{**scope,"receipt":second["receipt"]})!=current_archive
                 or send("read_other_saved_cases",sibling_query)!=comparison):
@@ -2819,6 +2907,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     private_variants_path=workspace/"local-private-variants-v1.sqlite3"
     private_variants_bytes=private_variants_path.read_bytes()
     print("PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS",flush=True)
 
     # Independent new same-approval correction chain after the history proof.
     # Both additions enter through the packaged owner on disposable evidence.
@@ -5642,7 +5731,18 @@ class DiscoveryPicker(ManagedWindow):
             raise Failed("Picker destination lost editable focus after typing.")
 
 
-def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
+def kernel_leaf_watch_rows(data):
+    """Only inotify descriptor metadata; no source paths or file contents."""
+    rows=[]
+    for line in data.splitlines():
+        if not line.startswith("inotify "):continue
+        match=re.match(r"inotify wd:[0-9a-f]+ ino:([0-9a-f]+) sdev:([0-9a-f]+) mask:([0-9a-f]+) ",line)
+        if match is None:raise Failed("Unrecognized kernel leaf notification metadata.")
+        rows.append(tuple(int(value,16) for value in match.groups()))
+    return tuple(rows)
+
+
+def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed_local_watch=False):
     import stat
     from tempfile import TemporaryDirectory
     cwd=cwd.resolve(strict=True)
@@ -6304,6 +6404,84 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
                             if wd not in counts or not mask&1:raise Failed("Exact file-access observation lost.")
                             counts[wd]+=1
                             offset+=16+length
+                def owner_watches(proc):
+                    # Read only metadata from this fresh unmarked hosted owner.
+                    # The rendezvous key is neither retained nor printed.
+                    import json
+                    record=workspace/".productbrain.owner.json"
+                    info=record.lstat();root_info=workspace.stat()
+                    if (record.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                            or stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1 or info.st_size>512):
+                        raise Failed("Missed-event owner identity record untrusted.")
+                    with os.fdopen(os.open(record,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC),"rb") as file:
+                        opened=os.fstat(file.fileno())
+                        identity=lambda value:(value.st_dev,value.st_ino,value.st_mode,value.st_uid,value.st_nlink,value.st_size)
+                        if identity(opened)!=identity(info):
+                            raise Failed("Missed-event owner identity record changed before open.")
+                        payload=file.read(513)
+                        if len(payload)!=info.st_size or identity(os.fstat(file.fileno()))!=identity(info) or identity(record.lstat())!=identity(info):
+                            raise Failed("Missed-event owner identity record changed during read.")
+                        peer=json.loads(payload)
+                    pid=peer.get("pid")
+                    if (type(pid) is not int or pid<=1 or peer.get("workspace")!=f"{root_info.st_dev:x}:{root_info.st_ino:x}"
+                            or not re.fullmatch(r"[0-9a-f]{32}",peer.get("incarnation",""))):
+                        raise Failed("Missed-event owner identity does not bind this workspace.")
+                    def proc_stat(number):
+                        raw=(Path("/proc")/str(number)/"stat").read_text()
+                        fields=raw[raw.rfind(")")+2:].split()
+                        return int(fields[1]),fields[19]
+                    start=proc_stat(pid)[1];ancestor=pid
+                    for _ in range(4):
+                        if ancestor==proc.pid:break
+                        if ancestor<=1:raise Failed("Missed-event owner is not our launched app descendant.")
+                        ancestor=proc_stat(ancestor)[0]
+                    else:raise Failed("Missed-event owner ancestry unavailable.")
+                    procdir=Path("/proc")/str(pid)
+                    if procdir.stat().st_uid!=os.geteuid():raise Failed("Missed-event owner uid differs.")
+                    rows=[]
+                    for fd in (procdir/"fdinfo").iterdir():
+                        try:data=fd.read_text()
+                        except FileNotFoundError:continue
+                        rows.extend(kernel_leaf_watch_rows(data))
+                    if proc_stat(pid)[1]!=start or proc.poll() is not None:
+                        raise Failed("Missed-event owner identity changed during metadata inspection.")
+                    return (pid,start,peer["incarnation"]),tuple(rows)
+                def watch_key(path):
+                    info=path.lstat()
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.geteuid():
+                        raise Failed("Exact disposable selected leaf not regular and owned.")
+                    return (info.st_ino,info.st_dev)
+                def replace_monitored(raw):
+                    nonlocal watched_b
+                    # Monitor the new regular inode before rename: old watcher
+                    # receives IN_IGNORED, final content access remains visible.
+                    import tempfile
+                    old=watched_b
+                    fd,temp_name=tempfile.mkstemp(prefix=".editor-",dir=source.parent)
+                    with os.fdopen(fd,"wb") as output:output.write(raw)
+                    temp_path=Path(temp_name)
+                    try:
+                        new=libc.inotify_add_watch(read_fd,os.fsencode(temp_path),0x1)
+                        if new<0 or new in (old,watched_a):raise Failed("New selected inode monitor unavailable.")
+                        os.replace(temp_path,source)
+                    finally:
+                        if temp_path.exists():temp_path.unlink()
+                    watched_b=new
+                    return old
+                def retired_reads(old):
+                    # The tester's prior inode monitor is intentionally
+                    # invalidated by atomic replacement. No access permitted.
+                    ignored=False
+                    while True:
+                        try:data=os.read(read_fd,64*1024)
+                        except BlockingIOError:break
+                        offset=0
+                        while offset<len(data):
+                            wd,mask,cookie,length=struct.unpack_from("iIII",data,offset)
+                            if mask&1 or wd!=old or mask!=0x8000 or length:
+                                raise Failed("Atomic replacement opened source or lost exact monitor identity.")
+                            ignored=True;offset+=16+length
+                    if not ignored:raise Failed("Old exact source monitor was not invalidated.")
                 with launched(binary,cwd) as process:
                     window,keyboard=enter(ui,process)
                     select_current()
@@ -6322,9 +6500,48 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
                     time.sleep(1.25)
                     if ui.button(window,"Run queued refresh",enabled=True) is not None or any(reads().values()):
                         raise Failed("An unrelated file change queued or read scoped work.")
-                    source.write_bytes(b"Intermediate selected change.\r\n")
                     corrected=b"Final selected change requires review.\r\n"
-                    source.write_bytes(corrected)
+                    if missed_local_watch:
+                        identity,registered=owner_watches(process)
+                        original_inode=watch_key(source)
+                        if registered.count((*original_inode,0xc0e))!=1:
+                            raise Failed("Exact installed leaf listener was not identified.")
+                        retired=replace_monitored(b"Intermediate selected change.\r\n")
+                        ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"First atomic replacement did not settle.")
+                        retired_reads(retired)
+                        actual,registered=owner_watches(process)
+                        if actual!=identity or any(row[2]==0xc0e for row in registered):
+                            raise Failed("Installed selected leaf listener did not disappear.")
+                        intermediate_inode=watch_key(source)
+                        retired=replace_monitored(corrected)
+                        # Begin observing immediately: the periodic metadata
+                        # tick must invalidate the previously settled action.
+                        def renewed_wait():
+                            doc=ui.document(window)
+                            label="File edit detected or refresh requested. Waiting for edits to settle."
+                            waiting=None
+                            for node in ui.nodes(doc) if doc else ():
+                                if node.getRoleName() not in {"status bar","paragraph","static","text","label"}:continue
+                                node.clearCache()
+                                if not ui.has(node,api.STATE_VISIBLE):continue
+                                try:exact=(ui.label(node)==label or ui.value(node).strip()==label)
+                                except Unsupported:exact=ui.label(node)==label
+                                if exact:waiting=node;break
+                            action=ui.button(window,"Run queued refresh")
+                            if waiting is not None and action is not None:
+                                action.clearCache()
+                                if not ui.has(action,api.STATE_SENSITIVE):return waiting
+                            return None
+                        ui.wait(process,renewed_wait,"Missed leaf edit did not reopen settled metadata queue.",seconds=5)
+                        ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Missed leaf edit did not settle.")
+                        retired_reads(retired)
+                        actual,registered=owner_watches(process)
+                        if (actual!=identity or watch_key(source) in (original_inode,intermediate_inode)
+                                or any(row[2]==0xc0e for row in registered)):
+                            raise Failed("Missed edit unexpectedly had an active leaf notification registration.")
+                    else:
+                        source.write_bytes(b"Intermediate selected change.\r\n")
+                        source.write_bytes(corrected)
                     ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Two selected file edits did not coalesce into one ready action.")
                     ui.wait(process,lambda:exact_review_text("Refresh reads attempted: 0"),"Metadata-only watch changed the read counter.")
                     if any(reads().values()) or bytes_of_stores()!=baseline_bytes:
@@ -6461,6 +6678,8 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None):
             if verify_correction(corrected)!=new_ref or bytes_of_stores()[:2]!=baseline_bytes[:2]:
                 raise Failed("Cold re-selection changed exact history.")
             print("PRODUCTBRAIN_ORDINARY_LINKED_LOCAL_WATCH_PASS",flush=True)
+            if missed_local_watch:
+                print("PRODUCTBRAIN_ORDINARY_MISSED_LOCAL_WATCH_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_EXPIRY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_RETAINED_PAIR_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_DISCOVERY_PICKER_PASS",flush=True)
@@ -6593,6 +6812,15 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                 ui.wait(process,lambda:text(expected),"Native overview omitted exact independently scoped wording.")
             if text("Read only") or text("Unapproved proposal"):
                 raise Failed("Overview rendered unapproved or stale behavior as current knowledge.")
+            # Before the owner records purpose, goal, or feature membership,
+            # these ordinary sections must show exact unknown/empty wording,
+            # rather than an invented onboarding narrative.
+            for empty in ("Not recorded.","Not recorded. No observed result established.",
+                          "No reviewed feature membership recorded."):
+                ui.wait(process,lambda: text(empty),"Ordinary empty product section did not remain explicitly unknown.")
+            for opener_label in ("Record purpose","Record goal"):
+                ui.wait(process,lambda:ui.button(window,opener_label,enabled=True),
+                        "Ordinary unrecorded product intent unexpectedly lacked explicit owner action.")
             opener="Read source for Team overview case: Overview Team.md"
             ui.activate(process,window,keyboard,opener)
             ui.wait(process,lambda:text("Exact source for Team overview case",{"heading"}),"Exact citation reader unavailable.")
@@ -7044,6 +7272,263 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
             if process.wait(timeout=9)!=0:raise Failed("Ordinary history did not Quit normally.")
         if statement_path.read_bytes()!=sealed_history or tuple(path.read_bytes() for path in paths)!=preserved_sources or feature_path.read_bytes()!=feature_bytes:
             raise Failed("Reading statement history changed local authority or exact source files.")
+        # A populated ordinary fallback uses the same authenticated disposable
+        # owner and actual saved case index. Keep this after the four-case
+        # understanding/history proof; only the explicit draft save may change
+        # the prior journal boundary.
+        with owner(workspace,runtime) as send:
+            prior=send("read_draft",None)["record"]
+            if len(prior["body"]["cases"])!=6:
+                raise Failed("Browse pagination requires the exact six joined prior cases.")
+            extra=[{"id":uuid4().hex,"name":f"Browse noise {i:02d}" if i<27 else f"Browse other {i:02d}",
+                    "condition":"Unknown eligibility","outcome":"Draft only; no approval"} for i in range(44)]
+            body={**prior["body"],"cases":prior["body"]["cases"]+extra}
+            if send("save_draft",{"revision":prior["revision"],"body":body}).get("state")!="saved":
+                raise Failed("Exact 50-case draft save failed.")
+            after=send("read_draft",None)["record"]
+            if after["body"]!=body or after["revision"]!=prior["revision"]+1:
+                raise Failed("Exact 50-case head changed.")
+        if (tuple(path.read_bytes() for path in paths[1:])!=preserved_sources[1:] or
+                statement_path.read_bytes()!=sealed_history or feature_path.read_bytes()!=feature_bytes):
+            raise Failed("Browse setup modified independent authority.")
+        browse_files=tuple(sorted(workspace.glob("*.sqlite3")))
+        if any(p.is_symlink() or not p.is_file() for p in browse_files):
+            raise Failed("Browse requires exact private journal files.")
+        browse_bytes={p.name:p.read_bytes() for p in browse_files}
+        suffix=" · Saved case"
+        wanted=[row["name"]+suffix for row in reversed(extra[:27])]
+        all_labels=[row["name"]+suffix for row in sorted(body["cases"],key=lambda r:r["name"].casefold(),reverse=True)]
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Browse product items")
+            def result_labels():
+                document=ui.document(window)
+                sections=[] if document is None else [node for node in ui.nodes(document)
+                    if ui.label(node)=="Product overview" and node.getRoleName() in
+                    {"landmark","region","section","panel","grouping"} and ui.has(node,api.STATE_VISIBLE)
+                    and any(ui.label(child)=="Search saved cases" and child.getRoleName() in {"entry","text"}
+                            for child in ui.nodes(node))]
+                if len(sections)!=1:return None
+                return [ui.label(n) for n in ui.nodes(sections[0]) if n.getRoleName()=="push button"
+                        and ui.has(n,api.STATE_VISIBLE) and ui.label(n).endswith(suffix)]
+            def exact_page(expected):
+                actual=result_labels()
+                return actual if actual==expected else None
+            search_label="Search saved cases"
+            search="Browse noise"
+            ui.owner_field_edit(process,window,keyboard,search_label,search,
+                authorized_values={search_label:search})
+            ui.activate(process,window,keyboard,"Apply filters")
+            ui.wait(process,lambda:ui.has_status(window,"Page 1 · 24 saved cases · more results available"),
+                    "First bounded Browse page unavailable.")
+            def sort_control():
+                doc=ui.document(window)
+                return ui.find(doc,"Sort",{"combo box","popup button"}) if doc else None
+            ui.tab_to(process,window,keyboard,sort_control,"Sort",required=True)
+            keyboard.key("End");keyboard.key("Tab")
+            ui.wait(process,lambda:exact_page(wanted[:24]),"Browse first exact descending page unavailable.")
+            ui.activate(process,window,keyboard,"Next page")
+            ui.wait(process,lambda:ui.has_status(window,"Page 2 · 3 saved cases"),
+                    "Second bounded Browse page unavailable.")
+            ui.wait(process,lambda:exact_page(wanted[24:]),"Browse second exact page unavailable.")
+            if ui.button(window,"Next page",enabled=True) is not None:
+                raise Failed("Final filtered page permitted duplicate continuation.")
+            target=wanted[-1]
+            ui.activate(process,window,keyboard,target)
+            ui.wait(process,lambda:text("Saved draft · not an approval",{"heading"}),
+                    "Saved-draft heading was missing in the ordinary Browse detail.")
+            ui.wait(process,lambda:ui.has_status(window,"No current approved baseline was established for this case."),
+                    "Unreviewed case lacked its exact unknown approval boundary.")
+            if text("Approved baseline",{"heading"}) is not None:
+                raise Failed("Unreviewed case represented as approved.")
+            ui.activate(process,window,keyboard,"Back to results")
+            ui.wait(process,lambda:exact_page(wanted[24:]),"Returned page identity changed.")
+            def focused_target():
+                node=ui.button(window,target,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
+                return None
+            ui.wait(process,focused_target,"Browse page-two keyboard return did not regain exact row.")
+            field=ui.owner_named_field(window,search_label)
+            if field is None or ui.value(field)!=search:
+                raise Failed("Page-two return changed the applied search.")
+            ui.activate(process,window,keyboard,"Reset filters")
+            ui.wait(process,lambda:exact_page(all_labels[:24]),"Reset discarded explicit descending sort or row membership.")
+            field=ui.owner_named_field(window,search_label)
+            if field is None or ui.value(field)!="":
+                raise Failed("Reset filters retained old search text.")
+            ui.activate(process,window,keyboard,"Return to workspace")
+            def focused_launcher():
+                node=focused_button("Browse product items")
+                return node if node is not None and ui.has(node,api.STATE_SHOWING) else None
+            ui.wait(process,focused_launcher,"Paged Browse return did not focus its exact launcher.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Browse pagination did not Quit normally.")
+        with owner(workspace,runtime) as send:
+            if send("read_draft",None)["record"]!=after:raise Failed("Cold Browse changed saved draft.")
+        if {p.name:p.read_bytes() for p in sorted(workspace.glob("*.sqlite3"))}!=browse_bytes:
+            raise Failed("Browse read changed private journals.")
+        print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PAGINATION_PASS",flush=True)
+        # A second installed pass explicitly changes one draft name through the
+        # running owner while the UI still holds its old page cursor. This is
+        # a single fixed disposable-owner action; not a generic IPC gateway,
+        # product feature, or an agent authorization.
+        changed_body={**after["body"],"cases":[dict(case) for case in after["body"]["cases"]]}
+        changed=next(case for case in changed_body["cases"] if case["id"]==extra[26]["id"])
+        if changed["name"]!="Browse noise 26":
+            raise Failed("Stale pagination mutation did not identify its exact disposable case.")
+        changed["name"]="Browse noise 00 revised"
+        def change_disposable_browse_head(proc):
+            import json
+            import socket
+            from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, _pair_map, _read_frame, _require_peer, _send_frame
+            # All directories are this function's own fresh TemporaryDirectory,
+            # not an environment-selected product or any external recipient.
+            if (root.parent!=cwd.resolve().parent or not root.name.startswith("pbu-") or
+                    workspace!=root/"data"/"org.productbrain.desktop"/"workspace-v1" or
+                    runtime!=root/"run"/"productbrain" or proc.poll() is not None):
+                raise Failed("Independent Browse owner path or process changed.")
+            def identity(info):
+                return (info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_nlink,info.st_size)
+            def private_directory(path):
+                info=path.lstat()
+                if (path.resolve(strict=True)!=path or not stat.S_ISDIR(info.st_mode) or
+                        info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700):
+                    raise Failed("Independent Browse owner directory is not private.")
+                return info
+            workspace_info=private_directory(workspace)
+            runtime_info=private_directory(runtime)
+            record=workspace/".productbrain.owner.json"
+            try:
+                info=record.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or
+                        stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1 or not 1<=info.st_size<=512):
+                    raise Failed("Independent Browse owner record is not private.")
+                with os.fdopen(os.open(record,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC),"rb") as file:
+                    if identity(os.fstat(file.fileno()))!=identity(info):
+                        raise Failed("Independent Browse owner record changed.")
+                    payload=file.read(513)
+                    if (len(payload)!=info.st_size or identity(os.fstat(file.fileno()))!=identity(info) or
+                            identity(record.lstat())!=identity(info)):
+                        raise Failed("Independent Browse owner record changed during read.")
+                peer=json.loads(payload.decode("utf-8"),object_pairs_hook=_pair_map)
+                if (not isinstance(peer,dict) or set(peer)!={"workspace","incarnation","pid","desktop_key"} or
+                        peer["workspace"]!=f"{workspace_info.st_dev:x}:{workspace_info.st_ino:x}" or
+                        type(peer["pid"]) is not int or peer["pid"]<=1 or
+                        any(not isinstance(peer[k],str) or not re.fullmatch(r"[0-9a-f]{32}",peer[k])
+                            for k in ("incarnation","desktop_key"))):
+                    raise Failed("Independent Browse owner did not bind this exact workspace.")
+                pid=peer["pid"]
+                def proc_stat(number):
+                    raw=(Path("/proc")/str(number)/"stat").read_text()
+                    fields=raw[raw.rfind(")")+2:].split()
+                    return int(fields[1]),fields[19]
+                start=proc_stat(pid)[1]
+                ancestor=pid
+                for _ in range(4):
+                    if ancestor==proc.pid:break
+                    if ancestor<=1:raise Failed("Independent Browse owner is not the launched app's descendant.")
+                    ancestor=proc_stat(ancestor)[0]
+                else:raise Failed("Independent Browse owner ancestry unavailable.")
+                if (Path("/proc")/str(pid)).stat().st_uid!=os.geteuid():
+                    raise Failed("Independent Browse owner UID differs.")
+                endpoint=runtime/(peer["incarnation"]+".sock")
+                socket_info=endpoint.lstat()
+                if (not stat.S_ISSOCK(socket_info.st_mode) or socket_info.st_uid!=os.geteuid() or
+                        stat.S_IMODE(socket_info.st_mode)!=0o600 or len(os.fsencode(endpoint))>107):
+                    raise Failed("Independent Browse owner endpoint is not exact and private.")
+                nonce=uuid4().hex
+                binding={"version":1,"workspace":peer["workspace"],"incarnation":peer["incarnation"],"nonce":nonce}
+                with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+                    conn.settimeout(5)
+                    conn.connect(str(endpoint))
+                    _require_peer(conn,pid=pid)
+                    if (proc.poll() is not None or proc_stat(pid)[1]!=start or
+                            identity(record.lstat())!=identity(info) or identity(endpoint.lstat())!=identity(socket_info) or
+                            identity(private_directory(workspace))[:2]!=identity(workspace_info)[:2] or
+                            identity(private_directory(runtime))[:2]!=identity(runtime_info)[:2]):
+                        raise Failed("Independent Browse owner changed before the single save.")
+                    _send_frame(conn,{**binding,"operation":"save_draft","key":peer["desktop_key"],
+                        "value":{"revision":after["revision"],"body":changed_body}},MAX_DESKTOP_FRAME)
+                    reply=_read_frame(conn,MAX_DESKTOP_FRAME)
+                if (type(reply) is not dict or set(reply)!=(set(binding)|{"operation","value"}) or
+                        type(reply["version"]) is not int or any(reply[k]!=v for k,v in binding.items()) or
+                        reply["operation"]!="save_draft_result" or
+                        proc.poll() is not None or proc_stat(pid)[1]!=start):
+                    raise Failed("Independent Browse owner save reply did not bind the same operation.")
+                result=reply["value"]
+                if (type(result) is not dict or set(result)!={"state","product","draft","revision","receipt"} or
+                        result["state"]!="saved" or type(result["revision"]) is not int or
+                        result["revision"]!=after["revision"]+1 or result["product"]!=after["product"] or
+                        result["draft"]!=after["draft"] or
+                        not re.fullmatch(r"[0-9a-f]{32}",result.get("receipt","")) or result["receipt"]==after["receipt"]):
+                    raise Failed("Independent Browse owner did not confirm its exact next draft revision.")
+                return result["receipt"]
+            except (OSError,ValueError,KeyError,TypeError,IndexError):
+                # Never put the rendezvous token, frame, identifiers or raw
+                # error content in a hosted log.
+                raise Failed("Independent Browse fixed owner save could not be qualified.") from None
+        changed_wanted=[case["name"]+suffix for case in sorted(
+            (case for case in changed_body["cases"] if case["name"].startswith("Browse noise")),
+            key=lambda case:case["name"].casefold(),reverse=True)]
+        changed_all=[case["name"]+suffix for case in sorted(changed_body["cases"],
+            key=lambda case:case["name"].casefold(),reverse=True)]
+        if len(changed_wanted)!=27 or changed_wanted==wanted:
+            raise Failed("Independent Browse stale fixture does not change exact pagination order.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Browse product items")
+            ui.owner_field_edit(process,window,keyboard,search_label,search,authorized_values={search_label:search})
+            ui.activate(process,window,keyboard,"Apply filters")
+            ui.wait(process,lambda:ui.has_status(window,"Page 1 · 24 saved cases · more results available"),
+                    "Stale Browse first old page unavailable.")
+            ui.tab_to(process,window,keyboard,sort_control,"Sort",required=True)
+            keyboard.key("End");keyboard.key("Tab")
+            ui.wait(process,lambda:exact_page(wanted[:24]),"Stale Browse first old page order differed.")
+            ui.activate(process,window,keyboard,"Next page")
+            ui.wait(process,lambda:exact_page(wanted[24:]),"Stale Browse second old page order differed.")
+            # The old page is actually on-screen at the time of this owner
+            # transaction. No app restart, simulated response, or direct DB edit.
+            current_receipt=change_disposable_browse_head(process)
+            after_edit_bytes={p.name:p.read_bytes() for p in sorted(workspace.glob("*.sqlite3"))}
+            if (set(after_edit_bytes)!=set(browse_bytes) or
+                    any(after_edit_bytes[name]!=original for name,original in browse_bytes.items()
+                        if name!="drafts-v1.sqlite3") or
+                    after_edit_bytes["drafts-v1.sqlite3"]==browse_bytes["drafts-v1.sqlite3"]):
+                raise Failed("The deliberate draft edit changed independent authority or did not persist.")
+            ui.activate(process,window,keyboard,"Previous page")
+            ui.wait(process,lambda:ui.has_alert(window,"Saved results changed. Showing the first page of the current search."),
+                    "Installed Browse accepted its old page cursor after a real owner save.")
+            ui.wait(process,lambda:exact_page(changed_wanted[:24]),"Installed Browse did not refresh exact first page.")
+            field=ui.owner_named_field(window,search_label)
+            if field is None or ui.value(field)!=search:
+                raise Failed("Stale Browse refresh discarded the applied search.")
+            ui.activate(process,window,keyboard,"Next page")
+            ui.wait(process,lambda:exact_page(changed_wanted[24:]),"Refreshed next page duplicated or omitted exact rows.")
+            ui.activate(process,window,keyboard,"Reset filters")
+            ui.wait(process,lambda:exact_page(changed_all[:24]),"Reset after stale refresh discarded explicit sort.")
+            field=ui.owner_named_field(window,search_label)
+            if field is None or ui.value(field)!="":
+                raise Failed("Reset after stale refresh did not clear the search.")
+            ui.activate(process,window,keyboard,"Return to workspace")
+            ui.wait(process,focused_launcher,"Stale Browse return lost exact launcher.")
+            ui.wait(process,lambda:text("Owner-recorded goal · no observed result established"),
+                    "Draft-only Browse refresh changed the existing, unmeasured goal presentation.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Stale Browse pagination did not Quit normally.")
+        with owner(workspace,runtime) as send:
+            cold_browse=send("read_draft",None)["record"]
+            if (cold_browse["body"]!=changed_body or cold_browse["receipt"]!=current_receipt or
+                    cold_browse["revision"]!=after["revision"]+1 or cold_browse["product"]!=after["product"] or
+                    cold_browse["draft"]!=after["draft"]):
+                raise Failed("Cold Browse did not preserve the exact deliberate owner revision.")
+        final_browse_bytes={p.name:p.read_bytes() for p in sorted(workspace.glob("*.sqlite3"))}
+        if final_browse_bytes!=after_edit_bytes:
+            raise Failed("Stale Browse browsing or restart changed a post-save private journal.")
+        print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_STALE_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_HISTORY_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_UNDERSTANDING_JOINED_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_SUPERSESSION_PASS",flush=True)
@@ -7860,6 +8345,18 @@ def qualify_rule_billing_relationships(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_RULE_BILLING_RELATIONSHIPS_PASS",flush=True)
 
 
+@contextmanager
+def qualification_timing(phase):
+    # Monotonic duration stays meaningful when parallel lane stdout is buffered.
+    # No paths, identities, raw sources or success markers; never catch a gate error.
+    start=time.monotonic()
+    print(f"Native phase start: {phase}",flush=True)
+    try:
+        yield
+    finally:
+        print(f"Native phase elapsed: {phase} {time.monotonic()-start:.3f}s",flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -7873,7 +8370,10 @@ def main():
     parser.add_argument("--discovery-picker-only",action="store_true",
                         help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
     parser.add_argument("--linked-watch-engine",type=Path,help="Exact installed owner for the isolated discovery-profile linked watch witness.")
+    parser.add_argument("--missed-local-watch-only",action="store_true",help="Separate fresh hosted discovery and missed leaf notification witness.")
     args = parser.parse_args()
+    if args.missed_local_watch_only and (not args.discovery_picker_only or not args.linked_watch_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
+        parser.error("Missed local watch requires a separate fresh hosted discovery profile and exact installed owner.")
     if args.linked_watch_engine and (not args.discovery_picker_only or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Linked watch requires the isolated hosted discovery profile.")
     if args.legacy_picker_only and (args.discovery_picker_only or args.baseline_engine or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment or os.environ.get("GITHUB_ACTIONS")!="true"):
@@ -7919,26 +8419,36 @@ def main():
         pyatspi.setTimeout(1200, 4000)
         binary=args.binary.resolve(strict=True)
         if args.legacy_picker_only:
-            qualify_legacy_picker(pyatspi,GLib.Error,binary,Path.cwd())
+            with qualification_timing("legacy-picker"):
+                qualify_legacy_picker(pyatspi,GLib.Error,binary,Path.cwd())
             return 0
         if args.discovery_picker_only:
-            qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd(),args.linked_watch_engine.resolve(strict=True) if args.linked_watch_engine else None)
+            with qualification_timing("missed-local-watch" if args.missed_local_watch_only else "discovery-picker"):
+                qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd(),args.linked_watch_engine.resolve(strict=True) if args.linked_watch_engine else None,missed_local_watch=args.missed_local_watch_only)
             return 0
-        qualify(pyatspi, GLib.Error, binary, Path.cwd())
+        with qualification_timing("ordinary-draft"):
+            qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
-            qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
-                             args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
+            with qualification_timing("baseline-and-build"):
+                qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
+                                 args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
         if args.native_first_attachment:
-            qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("native-attachment"):
+                qualify_native_attachment(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.build_results:
                 print("PRODUCTBRAIN_ORDINARY_OWNER_FIELD_NAMES_PASS",flush=True)
         if args.baseline_engine:
-            qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            qualify_product_case_understanding(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("rename-recovery"):
+                qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("product-understanding"):
+                qualify_product_case_understanding(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.build_results:
-                qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            qualify_measurement_watch(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            qualify_rule_billing_relationships(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+                with qualification_timing("claim-conflict"):
+                    qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("measurement-watch"):
+                qualify_measurement_watch(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("literal-billing-relationships"):
+                qualify_rule_billing_relationships(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

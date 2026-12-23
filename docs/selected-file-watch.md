@@ -15,3 +15,30 @@ No file watcher subprocess, OS event listener, background timer, full-root descr
 ## Sealed packaged check
 
 `--draft-smoke-selected-file-watch` requires the existing isolated native fixture marker and exact fixed arguments. It uses the shared sealed replay runner (verified packaged engine, empty stdin, private directory, bounded output/time, successful boolean allowlist) before entering the ordinary workspace path. Its engine stage owns only a temporary synthetic selected folder and an in-memory EvidenceStore. It verifies a coalesced edit with byte-exact retained history, rejects a change during read and a symlink, reconciles the missed edit using the preselected opaque source, verifies old authority cannot stage after revocation, and records no enumeration or unrelated-file open. The output contains no path, bytes or evidence handles. No ACL, installed watcher daemon, UI, alternate account or real case alert is enabled by this replay.
+
+### Missed leaf notifications in ordinary Settings
+
+The explicit notification grant now reconciles stat metadata for its single
+already selected regular leaf at most every two seconds while the ordinary
+visible Settings poll/resume is active. Real notification hints may trigger
+an earlier metadata check. The owner reopens the original directory chain
+without following symlinks or enumerating names, verifies the already pinned
+root and parent identities, and compares device, inode, size, mtime and ctime.
+Changed stamps queue a fresh bounded debounce; repeated same-stamp polls do
+not postpone it. An invalid or substituted root, parent, symlink or hardlink
+withdraws the local source grant, with no new path disclosure. Atomic editor
+replacement of the exact regular selected leaf remains a queued hint; only
+an explicit Run reads and verifies the actual stable bytes and hashes before
+staging the linked source change. Nothing runs automatically when Settings is
+closed or during suspend; on visible resume the ordinary poll performs the
+bounded metadata check. No background content reads, inferred behavior,
+automatic approval, or real provider integration.
+
+Disposable source tests exercise an intentionally missed real leaf event,
+atomic replacement, repeated polls, inode replacement denial, revoke, stable
+hash dedupe and linked case-only staging. The ordinary browser test
+`--linked-local-watch --missed-local-notification` closes the disposable
+test bridge listener before writing the selected leaf and checks the normal
+Settings polling path, explicit refresh, exact correction and original
+passage, no unrelated case mutation, and revoke. This is not installed
+native missed-event qualification.

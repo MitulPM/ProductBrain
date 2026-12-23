@@ -24,6 +24,56 @@ class NativeProofInputs(TestCase):
                 self.assertTrue(any(fnmatch.fnmatchcase(path,item) for item in patterns),path)
             self.assertFalse(any(fnmatch.fnmatchcase("tests/test_native_proof_ci_paths.py",item) for item in patterns))
 
+    def test_unsaved_trial_and_incumbent_private_variant_markers_are_required(self):
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"',shell)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS "$1/ordinary-baseline.log"',shell)
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        self.assertIn('print("PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS",flush=True)',witness)
+        self.assertIn('print("PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS",flush=True)',witness)
+
+    def test_bounded_native_browse_marker_is_required_with_incumbent(self):
+        import ast
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        for marker in ("PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS",
+                       "PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PAGINATION_PASS",
+                       "PRODUCTBRAIN_ORDINARY_PRODUCT_CASE_UNDERSTANDING_PASS"):
+            self.assertIn(f'grep -qx {marker} "$1/ordinary-baseline.log"',shell)
+            self.assertIn(f'print("{marker}",flush=True)',witness)
+        native=next(n for n in ast.parse(witness).body if isinstance(n,ast.FunctionDef) and
+                    n.name=="qualify_product_case_understanding")
+        source=ast.get_source_segment(witness,native)
+        self.assertIn('range(44)',source)
+        self.assertIn('wanted[:24]',source)
+        self.assertIn('wanted[24:]',source)
+        self.assertIn('all_labels[:24]',source)
+        self.assertIn('!=browse_bytes',source)
+        self.assertIn('parent_snapshot()!=parent_before',source)
+
+    def test_stale_browse_marker_requires_fixed_running_owner_save(self):
+        import ast
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        marker="PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_STALE_PASS"
+        self.assertIn(f'grep -qx {marker} "$1/ordinary-baseline.log"',shell)
+        self.assertIn(f'print("{marker}",flush=True)',witness)
+        native=next(n for n in ast.parse(witness).body if isinstance(n,ast.FunctionDef) and
+                    n.name=="qualify_product_case_understanding")
+        fixed=next(n for n in ast.walk(native) if isinstance(n,ast.FunctionDef) and n.name=="change_disposable_browse_head")
+        self.assertEqual([arg.arg for arg in fixed.args.args],["proc"])
+        source=ast.get_source_segment(witness,fixed)
+        self.assertEqual(source.count('_send_frame(conn,'),1)
+        self.assertIn('"operation":"save_draft"',source)
+        self.assertIn('_require_peer(conn,pid=pid)',source)
+        self.assertIn('proc_stat(pid)[1]!=start',source)
+        self.assertIn('os.O_NOFOLLOW',source)
+        self.assertNotIn('print(',source)
+        self.assertNotIn('sqlite3',source)
+        qualified=ast.get_source_segment(witness,native)
+        self.assertIn('current_receipt=change_disposable_browse_head(process)',qualified)
+        self.assertIn('final_browse_bytes!=after_edit_bytes',qualified)
+
     @skipUnless(which("bash") and which("git"), "Requires Bash and Git for the workflow shell check")
     def test_build_classifier_ignores_unrelated_changes_and_fails_on_incorrect_base(self):
         block=WORKFLOW.split("- name: Detect changed native build proof inputs\n",1)[1].split("\n      - ",1)[0]
@@ -58,3 +108,59 @@ class NativeProofInputs(TestCase):
             status, emitted=run(base)
             self.assertNotEqual(status,0)
             self.assertEqual(emitted,"")
+
+    def test_missed_local_watch_has_separate_mandatory_profile_and_kernel_metadata(self):
+        import ast
+        from scripts.smoke_linux_ordinary_gui import kernel_leaf_watch_rows
+        script=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        ast.parse(script)
+        self.assertIn('--missed-local-watch-only',script)
+        self.assertIn('--missed-local-watch-only',wrapper)
+        self.assertIn('ordinary-missed-watch.log',wrapper)
+        # Representative hosted RUNNER_TEMP, incumbent nested path exceeded
+        # Linux sockaddr_un.sun_path before reaching any app verification.
+        parent=Path("/home/runner/work/_temp")
+        existing=parent/"PB ordinary discovery"
+        nested=existing/"missed-watch-ABCDEF"/"run/productbrain"/("0"*32+".sock")
+        sibling=parent/"pbm-ABCDEF"/"run/productbrain"/("0"*32+".sock")
+        self.assertGreater(len(os.fsencode(nested)),107)
+        self.assertLessEqual(len(os.fsencode(sibling)),107)
+        self.assertIn('missed_parent="$(dirname "$PWD")"',wrapper)
+        self.assertIn('mktemp -d "$missed_parent/pbm-XXXXXX"',wrapper)
+        self.assertNotIn('$PWD/missed-watch-XXXXXX',wrapper)
+        self.assertIn('"$missed_socket_bytes" -le 107',wrapper)
+        self.assertIn('== "$missed_identity"',wrapper)
+        self.assertIn('[[ ! -e "$missed" && ! -L "$missed" ]] || exit 1',wrapper)
+        self.assertIn('identity(opened)!=identity(info)',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_LINKED_LOCAL_WATCH_PASS "$1/ordinary-discovery.log"',wrapper)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_MISSED_LOCAL_WATCH_PASS "$1/ordinary-missed-watch.log"',wrapper)
+        self.assertEqual(kernel_leaf_watch_rows("pos:\t0\ninotify wd:1 ino:140c sdev:27 mask:c0e ignored_mask:0\n"),((0x140c,0x27,0xc0e),))
+        self.assertEqual(kernel_leaf_watch_rows("pos:\t0\n"),())
+
+    @skipUnless(os.name=="posix" and Path("/proc/self/fdinfo").exists(),"Linux kernel metadata required")
+    def test_kernel_atomic_replace_invalidates_real_leaf_registration(self):
+        import ctypes
+        import struct
+        from scripts.smoke_linux_ordinary_gui import kernel_leaf_watch_rows
+        with TemporaryDirectory() as temp:
+            leaf=Path(temp)/"selected.md"
+            leaf.write_bytes(b"Original.")
+            libc=ctypes.CDLL(None,use_errno=True)
+            fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            self.assertGreaterEqual(fd,0)
+            try:
+                self.assertGreaterEqual(libc.inotify_add_watch(fd,os.fsencode(leaf),0xc0e),0)
+                before=leaf.stat()
+                info=Path("/proc/self/fdinfo")/str(fd)
+                self.assertEqual(kernel_leaf_watch_rows(info.read_text()),((before.st_ino,before.st_dev,0xc0e),))
+                edit=leaf.with_name("new.md");edit.write_bytes(b"Corrected.")
+                os.replace(edit,leaf)
+                raw=os.read(fd,4096)
+                masks=[mask for _,mask,_,length in struct.iter_unpack("iIII",raw)]
+                self.assertIn(0x400,masks)
+                self.assertIn(0x8000,masks)
+                self.assertNotEqual(leaf.stat().st_ino,before.st_ino)
+                self.assertEqual(kernel_leaf_watch_rows(info.read_text()),())
+            finally:
+                os.close(fd)

@@ -24,6 +24,7 @@ else:
     from selected_files import Entry, MAX_ENTRIES, MAX_FILE, MAX_TOTAL, _DIR, _open_at, _parts, _stamp, owner_selected, read_approved
 
 WINDOW_MAX = 4
+METADATA_RECONCILE_SECONDS = 2.0
 DIGEST = re.compile(r"[a-f0-9]{64}\Z")
 OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 EVIDENCE_REF = re.compile(r"[A-Za-z0-9:_-]{1,128}#text\Z")
@@ -176,6 +177,8 @@ class SelectedFileWatch:
         self._expiry_timer = None
         self._needs_rearm = False
         self._last_read_stamp = {}
+        self._observed_stamp = {target.source_id:target.selected.stamp for target in targets}
+        self._next_metadata = self._clock() + METADATA_RECONCILE_SECONDS
         self.fetch_attempts = 0 # Actual post-authorize file-read attempts, not queued hints.
         self._stopped = False
         self._lock = RLock()
@@ -236,20 +239,64 @@ class SelectedFileWatch:
             # read rather than silently missing it or reading in background.
             self.notify(target.source_id)
 
+    def _metadata_stamp(self, target):
+        """Re-resolve exactly one already selected leaf; never open its content."""
+        with owner_selected(self._root) as (fd,fingerprint):
+            if fingerprint!=self._grant.root_fingerprint:
+                raise RootWithdrawn("The selected folder is unavailable.")
+            parts=_parts(target.selected.path)
+            with _open_at(fd,parts[:-1],_DIR) as parent:
+                if _fingerprint_parent(os.fstat(parent))!=self._parents[target.source_id]:
+                    raise WatchUnavailable("The selected parent is unavailable.")
+                info=os.stat(parts[-1],dir_fd=parent,follow_symlinks=False)
+                if not _stamp_is_file(info):
+                    raise WatchUnavailable("The selected file is unavailable.")
+                return _stamp(info)
+
     def poll_notifications(self):
-        """Observe metadata only. No source read or stage, even on overflow."""
+        """Drain hints and periodically check only the selected leaf metadata.
+
+        The existing ordinary visible Settings poll/resume drives this check.
+        It never reads file contents, enumerates a directory or stages data.
+        """
         with self._lock:
             if not self._allowed():
                 self.disable()
                 return False
+            if not self._notifications:return bool(self._queue)
+            target=next(iter(self._targets.values()))
+            hint=rearm=False
             if self._notice is not None:
                 hint,rearm=self._notice.drain()
                 if rearm:
                     self._notice.close()
                     self._notice=None
                     self._needs_rearm=True
-                if hint:self.notify(next(iter(self._targets)))
+            now=self._clock()
+            if hint or now>=self._next_metadata:
+                try:
+                    stamp=self._metadata_stamp(target)
+                except (OSError,ValueError):
+                    self.disable()
+                    return False
+                if not self._allowed():
+                    self.disable()
+                    return False
+                self._next_metadata=now+METADATA_RECONCILE_SECONDS
+                if stamp!=self._observed_stamp[target.source_id]:
+                    self._observed_stamp[target.source_id]=stamp
+                    # A new stamp restarts debounce; repeated polls or duplicate
+                    # hints for the same stamp never postpone an existing read.
+                    self.notify(target.source_id)
+                elif (hint or rearm) and target.source_id not in self._queue:
+                    # A genuine hint without a new stamp remains an
+                    # explicit read suggestion, not proof of changed bytes.
+                    self.notify(target.source_id)
             return bool(self._queue)
+
+    def active(self):
+        with self._lock:
+            return self._allowed()
 
     def pending_delay(self):
         with self._lock:
@@ -321,6 +368,7 @@ class SelectedFileWatch:
                         or _stamp(os.stat(parts[-1],dir_fd=parent,follow_symlinks=False))!=entry.stamp):
                     raise WatchUnavailable("The selected file changed while reading.")
         self._last_read_stamp[target.source_id]=entry.stamp
+        self._observed_stamp[target.source_id]=entry.stamp
         return raw
 
     def tick(self, *, reconcile=False, limit=WINDOW_MAX):

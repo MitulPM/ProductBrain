@@ -19,3 +19,43 @@ python -c 'from engine.python.dependency_impact_fixture import exercise; print(e
 ```
 
 The fixture uses the actual engine stores over in-memory SQLite with synthetic, scoped evidence. It covers exact two-hop billing, unrelated cancellation, foreign tenant, incompatible scope, late record, future-effective, expired or unknown intervals, absent proof, a cycle, stable replay, truncation, stale generation and direct fallback. These source tests are not an installed WebView test. The owner IPC/actual graph-source binding and separate Relationships presentation (including high-degree repeated-expand focus and identical small-screen list semantics) need their own marked installed run. Historical graph/API capabilities are unchanged. Rollback is removal of this helper/tests; no data migration or format change is introduced.
+
+### Unsaved alternative preview
+
+The ordinary private-model editor can now preview one proposed outcome and its
+explicit overlapping-cohort exclusion before the owner saves a variant. It
+reuses the exact selected approval, confirmed model inputs, deterministic
+private variant evaluator, and bounded direct-link review. Changing the
+alternative or cohort exclusion updates the preview without writing a variant,
+draft, evidence, decision, or authority record. The current approval and exact
+scope are rechecked; a changed basis or invalid option hides the previous
+result. Only the latest input's response is displayed. Keyboard focus remains
+on the input, and an explicit save is still required to retain a private
+variant. Loading and previewing the explicitly mapped model is read-only. Explicit Save retains
+the reviewed mapping and variant in one SQLite transaction with a stable
+attempt; the historical owner-only model/fork API remains unchanged.
+
+Rows describe assumptions (selected case, overlapping modeled cohort,
+recorded protections, unknown cohort, and different extent), not observed
+customer effects or actual membership. Exclusions and preserved simulated
+wording do not establish unaffected customers or fulfillment of protections.
+Direct links describe the reviewed baseline rather than predicted downstream
+effects. The existing exact-source Impact review remains the location for
+citation inspection; incomplete links stay disclosed. Neither this preview nor
+a saved variant changes approved knowledge, grants model/host access, measures
+customer outcomes, or establishes a complete causal impact analysis.
+
+The real local SQLite/ordinary browser witness covers explicit input changes,
+no variant write, late-response isolation, corrected evidence, foreign scope,
+the existing two-variant workflow, and 1280/320 layouts. Hosted native
+qualification and observed customer value remain separate.
+
+The separate required hosted marker `PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS`
+checks the actual ordinary keyboard model review, outcome and overlapping condition
+controls, exact scoped simulated rows, restored focus, absent private journal and
+unchanged approved/draft/evidence bytes before Save, and rejection of prior
+approved receipt/foreign draft scope by the installed owner. It restores the
+original control state before the existing two-variant native comparison,
+expiry and discard proof. Late reply ordering remains separately exercised in
+the ordinary browser with real SQLite results; the native marker does not
+simulate stale network responses or establish observed customer behavior.
