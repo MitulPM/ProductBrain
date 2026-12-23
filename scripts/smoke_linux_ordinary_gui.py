@@ -151,6 +151,23 @@ class Desktop:
                 return node
         return None
 
+    def visible_exact_text(self, root, label):
+        """Read literal text within a known surface, including unnamed AT-SPI paragraphs."""
+        roles = {"paragraph", "static", "text", "label", "description term",
+                 "description value", "term", "definition", "list item"}
+        for node in self.nodes(root):
+            node.clearCache()
+            if node.getRoleName() not in roles or not self.has(node, self.api.STATE_VISIBLE):
+                continue
+            if self.label(node) == label:
+                return node
+            try:
+                if " ".join(self.value(node).split()) == label:
+                    return node
+            except Unsupported:
+                pass
+        return None
+
     def button(self, window, label, *, prefix=False, enabled=False):
         document = self.document(window)
         if document is None:
@@ -2684,8 +2701,11 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         check_correction_text("Exact memo text",memo_raw)
         ui.activate(process,window,keyboard,"Return to now")
         ui.wait(process,lambda:memo_view("Current recorded view",True),"Return to now omitted the selected memo.")
-        ui.wait(process,lambda:text_node("Unreviewed memo",{"paragraph","text","static","label"}),
-                "Memo history did not distinguish its unreviewed event type.")
+        def exact_unreviewed_memo():
+            region=memo_view("Current recorded view",True)
+            return ui.visible_exact_text(region,"Unreviewed memo") if region is not None else None
+        ui.wait(process,exact_unreviewed_memo,
+                "Memo history did not expose its exact unreviewed event type in the current recorded view.")
         check_correction_text("Memo citation reference",memo_ref.encode("ascii"))
         check_correction_text("Exact memo text",memo_raw)
         ui.wait(process,lambda:ui.button(window,"Hide decision for baseline 2",enabled=True),
