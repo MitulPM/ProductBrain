@@ -1255,6 +1255,58 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                 require_text("Persists after the change")
                 require_text("10")
                 private_capture(capture_dir,keyboard,"04-implementation-packet")
+                # Export reviewed expectations from the same ordinary packet;
+                # not the observed pilot, an agent grant or new approval.
+                from tempfile import TemporaryDirectory
+                from engine.python.approval_owner import ApprovalOwner
+                from engine.python.local_artifact_document import LocalArtifactDocument
+                from verify_reviewed_contract_files import verify_reviewed_contract_files
+                protected={path.name:path.read_bytes() for path in workspace.glob("*.sqlite3")}
+                info=workspace.stat()
+                witness=LocalArtifactDocument(ApprovalOwner(workspace,workspace_identity=f"{info.st_dev:x}:{info.st_ino:x}",session="f"*32))
+                with TemporaryDirectory(prefix="Owner-checked-contracts-",dir=Path(os.environ["HOME"])) as temp:
+                    folder=Path(temp).resolve(strict=True)
+                    ui.activate(process,window,keyboard,"Save build checks to a file")
+                    formats=(("engineering-markdown","engineering","Markdown","ProductBrain-checks.md"),
+                             ("coding-agent-json","coding-agent","JSON","ProductBrain-checks.json"),
+                             ("qa-csv","qa","CSV","ProductBrain-checks.csv"))
+                    for index,(fmt,audience,name,filename) in enumerate(formats):
+                        if index:select_item("Contract format",1)
+                        ui.activate(process,window,keyboard,"Prepare checked contract")
+                        ui.wait(process,lambda:text_node("Review private checked contract",{"heading"}),"Native typed contract preview unavailable.")
+                        require_text("Expected: 10 seats")
+                        require_text("Forbidden: Any count other than 10 seats")
+                        exact=witness.prepare({**scope,"kind":"reviewed_check_contract","draft":latest["draft"],
+                            "revision":latest["revision"],"receipt":latest["receipt"],"baseline_receipt":visible,
+                            "baseline_version":1,"citation":{"reference":reference,"start_line":None,"end_line":None},
+                            "check_receipt":expected_check,"format":fmt,"audience":audience})
+                        if exact.get("state")!="document_preview":raise Failed("Independent exact checked contract could not be reconstructed.")
+                        select_native_artifact_folder(ui,process,window,keyboard,folder,name,trigger="Save reviewed contract…")
+                        ui.wait(process,lambda:ui.has_status(window,f"Saved {filename} privately. Nothing was executed or sent."),
+                                "Native private checked file did not save.")
+                        path=folder/filename
+                        details=path.lstat()
+                        import stat
+                        if (not stat.S_ISREG(details.st_mode) or stat.S_IMODE(details.st_mode)!=0o600
+                                or details.st_uid!=os.geteuid() or details.st_nlink!=1 or details.st_size>65536
+                                or sha256(path.read_bytes()).hexdigest()!=exact["digest"]):
+                            raise Failed("Native checked contract was not the exact owner-reviewed private file.")
+                    try:
+                        verify_reviewed_contract_files(folder/"ProductBrain-checks.md",folder/"ProductBrain-checks.json",folder/"ProductBrain-checks.csv",spreadsheet=True)
+                    except (ValueError,KeyError,TypeError,OSError,subprocess.SubprocessError):
+                        raise Failed("Native checked contract readers did not preserve the same literal scope and typed seat inequality.") from None
+                    originals={path.name:path.read_bytes() for path in folder.iterdir()}
+                    ui.activate(process,window,keyboard,"Prepare checked contract")
+                    ui.wait(process,lambda:text_node("Review private checked contract",{"heading"}),"Native duplicate contract preview unavailable.")
+                    select_native_artifact_folder(ui,process,window,keyboard,folder,"CSV",trigger="Save reviewed contract…")
+                    ui.wait(process,lambda:ui.has_status(window,"No copy confirmed. Choose an empty private folder and prepare a fresh review."),
+                            "Native checked contract overwrote an existing file.")
+                    if originals!={path.name:path.read_bytes() for path in folder.iterdir()}:
+                        raise Failed("Checked contract replay changed prior private files.")
+                    ui.activate(process,window,keyboard,"Hide checked contract")
+                if protected!={path.name:path.read_bytes() for path in workspace.glob("*.sqlite3")}:
+                    raise Failed("Checked contract export changed the approved owner or build evidence journals.")
+                print("PRODUCTBRAIN_ORDINARY_REVIEWED_CHECK_CONTRACTS_PASS",flush=True)
             ui.activate(process,window,keyboard,"Show citation and receipts")
             require_text(visible)
             require_text(reference,f"{reference} · Whole source")
@@ -5970,7 +6022,7 @@ class DiscoveryPicker(ManagedWindow):
             raise Failed("Picker destination lost editable focus after typing.")
 
 
-def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,*,cancel=False):
+def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,*,cancel=False,trigger="Save reviewed copy…"):
     """Purpose-specific native Save chooser; no unverified keys or paths."""
     api=ui.api
     home=Path(os.environ["HOME"]).resolve(strict=True)
@@ -5989,7 +6041,7 @@ def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,
                     or x11("getwindowname",active)!=title or dialog() is None):return None
             return DiscoveryPicker(process,active,folder,title=title)
         except Unsupported:return None
-    ui.activate(process,window,keyboard,"Save reviewed copy…")
+    ui.activate(process,window,keyboard,trigger)
     picker=ui.wait(process,picker_instance,"No verified native local document folder chooser.",unsupported=True)
     if cancel:
         picker.key("Escape")
@@ -8959,6 +9011,140 @@ def qualify_fixed_case_matrix(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS",flush=True)
 
 
+def qualify_project_skill_setup(api,bus_error,binary,cwd,codex_executable):
+    """Native local project selection, reviewed install/remove and real host discovery."""
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from engine.python.skill_install import ASSETS,BUNDLE,RECEIPT
+    from probe_codex_skill_discovery import probe
+    import stat
+    import json
+    profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    workspace=profile/"org.productbrain.desktop"/"workspace-v1"
+    home=Path(os.environ["HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd.resolve()/"data" or home!=cwd.resolve()/"home"
+            or (profile/".productbrain-draft-smoke").exists() or not codex_executable.is_file()):
+        raise Failed("Skill setup requires the exact disposable unmarked hosted profile and pinned real host.")
+    def snapshot():
+        result={}
+        for path in sorted(workspace.rglob("*")):
+            info=path.lstat()
+            if path.is_symlink() or info.st_uid!=os.geteuid() or path.name.startswith(".productbrain.owner"):
+                raise Failed("Unexpected live or linked owner workspace entry.")
+            relative=str(path.relative_to(workspace))
+            if stat.S_ISDIR(info.st_mode):result[relative]=("directory",stat.S_IMODE(info.st_mode))
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_size<=64*1024*1024:
+                result[relative]=("file",stat.S_IMODE(info.st_mode),path.read_bytes())
+            else:raise Failed("Unexpected private workspace inventory.")
+        if not {"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}<=set(result):
+            raise Failed("Native skill witness lacks actual parent workspace journals.")
+        return result
+    before=snapshot()
+    ui=Desktop(api,bus_error)
+    with TemporaryDirectory(prefix="Owner-codex-project-",dir=home) as selected, TemporaryDirectory(prefix="pbc-",dir=cwd.resolve().parent) as cold:
+        project=Path(selected).resolve(strict=True);isolated=Path(cold).resolve(strict=True)
+        host_env={"PATH":os.defpath,"HOME":str(isolated),"CODEX_HOME":str(isolated)}
+        other=isolated/"other-project/.agents/skills/productbrain"
+        other.mkdir(parents=True,mode=0o700)
+        (other/"SKILL.md").write_bytes(b"Unrelated same-name skill.")
+        subprocess.run(["git","init","-q",str(project)],env=host_env,check=True,timeout=8)
+        skills=project/".agents/skills";legacy=skills/"productbrain-graph";legacy.mkdir(parents=True,mode=0o700)
+        graph=b"---\nname: productbrain-graph\ndescription: Use for legacy graph-only requests.\n---\n"
+        (legacy/"SKILL.md").write_bytes(graph)
+        unrelated=project/".agents/settings.json";settings=b'{"unrelated":true}';unrelated.write_bytes(settings)
+        if set(probe(str(codex_executable),host_env,project))!={"productbrain-graph"}:
+            raise Failed("Real host did not establish the legacy-only initial project.")
+        def pick(process,window,keyboard):
+            title="Choose Codex project folder"
+            def dialog():
+                apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                nodes=[node for app in apps for node in ui.nodes(app) if node.getRoleName() in {"file chooser","dialog","frame"}
+                       and ui.label(node)==title and ui.has(node,api.STATE_VISIBLE)]
+                return nodes[0] if len(nodes)==1 else None
+            def picker_instance():
+                try:
+                    active=x11("getactivewindow")
+                    if (not re.fullmatch(r"[1-9][0-9]*",active) or x11("getwindowpid",active)!=str(process.pid)
+                            or x11("getwindowname",active)!=title or dialog() is None):return None
+                    return DiscoveryPicker(process,active,project,title=title)
+                except Unsupported:return None
+            ui.activate(process,window,keyboard,"Choose Codex project folder")
+            picker=ui.wait(process,picker_instance,"Exact owned Codex project picker unavailable.",unsupported=True)
+            if picker.root.parent!=home or picker.directory_identity(home)!=picker.parent_identity:raise Failed("Project home identity changed.")
+            picker.key("alt+Home")
+            def row(selected=False):
+                picker.check();return gtk_discovery_folder_row(ui,dialog(),home.name,project.name,selected=selected)
+            def guard():
+                return row() is not None and picker.directory_identity(home)==picker.parent_identity and picker.directory_identity()==picker.root_identity
+            def bounds(node):return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
+            ui.wait(process,row,"Exact selected disposable Codex folder unavailable.",unsupported=True)
+            picker.click_verified(row,guard,bounds)
+            ui.wait(process,lambda:row(True),"Exact project folder was not selected.")
+            def accept():
+                picker.check();return gtk_discovery_accept_button(ui,dialog(),label="Preview skill setup")
+            ui.wait(process,accept,"Exact project preview action unavailable.",unsupported=True)
+            picker.click_verified(accept,lambda:guard() and row(True) is not None,bounds)
+            ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,"Project chooser did not return to app.")
+            keyboard.check()
+        def start(process,window,keyboard,heading):
+            ui.activate(process,window,keyboard,"Settings")
+            ui.activate(process,window,keyboard,"Set up Codex project skill")
+            pick(process,window,keyboard)
+            def exact_heading(name):
+                document=ui.document(window)
+                return ui.find(document,name,{"heading"}) if document else None
+            ui.wait(process,lambda:exact_heading(heading),"Owner project review unavailable.")
+            ui.wait(process,lambda:ui.has_status(window,"Existing graph skill detected. It stays unchanged and retains its own triggers.")
+                    or exact_text(window,"Existing graph skill detected. It stays unchanged and retains its own triggers."),
+                    "Existing legacy graph was not identified in project review.")
+            ui.activate(process,window,keyboard,"Review exact file differences")
+            for name in (*ASSETS,RECEIPT):
+                relative=".agents/skills/productbrain/"+name
+                ui.wait(process,lambda:exact_heading(relative),"Exact fixed skill file diff was missing.")
+        def exact_text(window,expected):
+            document=ui.document(window)
+            for node in ui.nodes(document) if document else ():
+                if not ui.has(node,api.STATE_VISIBLE):continue
+                if ui.label(node)==expected:return node
+                try:
+                    if ui.value(node).strip()==expected:return node
+                except Unsupported:pass
+            return None
+        target=skills/"productbrain"
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process);start(process,window,keyboard,"Review skill installation")
+            ui.activate(process,window,keyboard,"Install project skill")
+            ui.wait(process,lambda:ui.has_status(window,"ProductBrain skill installed in this project. No host settings or data access changed."),
+                    "Actual local project skill was not installed.")
+            receipt=json.loads((target/RECEIPT).read_bytes())
+            hashes={name:sha256((BUNDLE/name).read_bytes()).hexdigest() for name in ASSETS}
+            if receipt!={"version":"1","host":"codex","project":str(project),"files":hashes} or any((target/name).read_bytes()!=(BUNDLE/name).read_bytes() for name in ASSETS):
+                raise Failed("Actual project skill bytes or version receipt differed from exact bundle.")
+            discovered=probe(str(codex_executable),host_env,project)
+            if (set(discovered)!={"productbrain","productbrain-graph"} or discovered["productbrain"].get("enabled") is not True
+                    or discovered["productbrain"].get("path")!=str(target/"SKILL.md") or "CSS-only" not in discovered["productbrain"].get("description","")):
+                raise Failed("Real offline Codex discovery did not preserve separate skill names and exact path.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after local skill installation failed.")
+        if snapshot()!=before:raise Failed("Local skill install changed the ordinary owner workspace.")
+        receipt_bytes=(target/RECEIPT).read_bytes()
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process);start(process,window,keyboard,"Review skill removal")
+            if (target/RECEIPT).read_bytes()!=receipt_bytes:raise Failed("Cold project inspection changed its installed receipt.")
+            ui.activate(process,window,keyboard,"Remove unchanged project skill")
+            ui.wait(process,lambda:ui.has_status(window,"ProductBrain skill removed. Other project skills and settings are unchanged."),
+                    "Exact reviewed local project skill did not uninstall.")
+            if target.exists() or set(probe(str(codex_executable),host_env,project))!={"productbrain-graph"}:
+                raise Failed("Real offline Codex did not return to legacy-only discovery.")
+            if ((legacy/"SKILL.md").read_bytes()!=graph or unrelated.read_bytes()!=settings
+                    or (other/"SKILL.md").read_bytes()!=b"Unrelated same-name skill."):
+                raise Failed("Unrelated or legacy project files changed.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Cold project removal quit failed.")
+        if snapshot()!=before:raise Failed("Skill removal modified ordinary owner data.")
+    print("PRODUCTBRAIN_ORDINARY_PROJECT_SKILL_SETUP_PASS",flush=True)
+
+
 def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
     """A normal installed unsent packet survives cold launch without re-prepare."""
     from tempfile import TemporaryDirectory
@@ -9255,6 +9441,9 @@ def main():
                 qualify_pending_investigation(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("fixed-case-matrix"):
                 qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            if args.same_profile_codex:
+                with qualification_timing("project-skill-setup"):
+                    qualify_project_skill_setup(pyatspi,GLib.Error,binary,Path.cwd(),args.same_profile_codex.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
         return 77

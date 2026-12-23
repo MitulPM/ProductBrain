@@ -130,4 +130,15 @@ jobs:
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop')) && '1' || '0' }}
         shell: bash
-        run: bash scripts/verify_desktop_linux.sh
+        run: |
+          # Real spreadsheet reader is verifier-only, never bundled in the
+          # desktop or required by ordinary users. Avoid duplicate installs.
+          if [[ "$PB_ORDINARY_BUILD_CHAIN_SMOKE" == 1 ]]; then
+            readers=()
+            command -v soffice >/dev/null || readers+=(libreoffice-calc)
+            /usr/bin/python3 -c 'import openpyxl' >/dev/null 2>&1 || readers+=(python3-openpyxl)
+            if (( ${#readers[@]} )); then
+              sudo apt-get install -y --no-install-recommends "${readers[@]}"
+            fi
+          fi
+          bash scripts/verify_desktop_linux.sh

@@ -5,6 +5,7 @@ import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
 import { LocalSourceAccess } from './local-source-access';
 import { RecoveryConfiguration } from './recovery-configuration';
+import { ProjectSkillSetup } from './project-skill-setup';
 
 type Theme = 'system'|'light'|'dark';
 type Props = {
@@ -92,6 +93,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
           <button className="quiet" type="button" onClick={()=>{confirm(null);document.getElementById(jump('access'))?.focus();}}>Cancel</button>
         </div> : <button className="quiet" type="button" onClick={()=>confirm(index)}>Revoke future access</button>)}
       </li>)}</ul>}
+      {inspectLegacyArchive&&<ProjectSkillSetup/>}
       <h4>Background work</h4>
       <p role="status">{state.background==='enabled' ? 'On' : 'Off'}
         {state.background==='unsupported' && ' · This build does not start background work.'}</p>

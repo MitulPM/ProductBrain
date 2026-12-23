@@ -18,3 +18,11 @@
 
 .pb-recovery-configuration { margin-block-start: var(--space-3,.75rem); padding-block-start: var(--space-2,.5rem); border-block-start: 1px solid var(--rule); min-inline-size:0; overflow-wrap:anywhere; }
 .pb-recovery-configuration pre { white-space:pre-wrap; overflow-wrap:anywhere; max-inline-size:100%; overflow:auto; padding:var(--space-2,.5rem); border-block:1px solid var(--rule); }
+
+.project-skill-setup { border-block-start:1px solid var(--rule); margin-block:var(--space-3); padding-block:var(--space-3); min-inline-size:0; }
+.project-skill-review { margin-block:var(--space-3); }
+.project-skill-review h5 { font:550 1.1rem/1.2 var(--font-title); margin:0 0 var(--space-2); }
+.project-skill-setup code,.project-skill-diff { overflow-wrap:anywhere; }
+.project-skill-diff { max-block-size:24rem; overflow:auto; border:1px solid var(--rule); border-block-start:2px solid var(--iris); padding:var(--space-2); margin-block:var(--space-2); }
+.project-skill-diff h6 { font:600 .85rem/1.3 var(--font-reading); margin-block:var(--space-2); overflow-wrap:anywhere; }
+.project-skill-diff pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.75rem; line-height:1.4; }

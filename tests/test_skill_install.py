@@ -73,3 +73,49 @@ class ProjectSkillTests(unittest.TestCase):
             self.assertTrue(all((target / "references" / name).is_file() for name in linked))
             saved = json.loads((target / ".productbrain-install.json").read_bytes())
             self.assertEqual(set(saved["files"]), set(ASSETS))
+
+    def test_same_path_replacement_and_existing_parent_replacement_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            parent=Path(folder);project=parent/"project";project.mkdir()
+            args=("codex",str(project))
+            preview=install("preview",*args)
+            project.rename(parent/"old-project");project.mkdir()
+            with self.assertRaisesRegex(ValueError,"preview again"):install("install",*args,preview["confirmation"])
+            self.assertEqual(list(project.iterdir()),[])
+            skills=project/".agents/skills";skills.mkdir(parents=True)
+            preview=install("preview",*args)
+            skills.rename(project/".agents/old-skills");skills.mkdir()
+            with self.assertRaisesRegex(ValueError,"preview again"):install("install",*args,preview["confirmation"])
+            self.assertEqual(list(skills.iterdir()),[])
+
+    def test_atomic_no_replace_and_owned_stage_cleanup(self):
+        from unittest.mock import patch
+        import engine.python.skill_install as module
+        with tempfile.TemporaryDirectory() as folder:
+            project=Path(folder);skills=project/".agents/skills";skills.mkdir(parents=True)
+            preview=install("preview","codex",folder)
+            original=module._rename_noreplace
+            def race(parent,old,new):
+                target=skills/new;target.mkdir()
+                (target/"owner-content").write_text("not ours")
+                return original(parent,old,new)
+            with patch.object(module,"_rename_noreplace",side_effect=race):
+                with self.assertRaises(OSError):install("install","codex",folder,preview["confirmation"])
+            self.assertEqual([entry.name for entry in skills.iterdir()],["productbrain"])
+            self.assertEqual((skills/"productbrain/owner-content").read_text(),"not ours")
+
+    def test_exact_uninstall_preview_refuses_changed_receipt_and_added_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args=("codex",folder)
+            install("install",*args,install("preview",*args)["confirmation"])
+            target=Path(folder)/".agents/skills/productbrain"
+            review=install("preview_uninstall",*args)
+            self.assertTrue(all("+++ /dev/null" in value for value in review["diff"].values()))
+            (target/"owner-note.md").write_text("keep")
+            with self.assertRaisesRegex(ValueError,"skill files changed"):
+                install("uninstall",*args,review["confirmation"])
+            self.assertEqual((target/"owner-note.md").read_text(),"keep")
+            (target/"owner-note.md").unlink()
+            fresh=install("preview_uninstall",*args)
+            self.assertEqual(install("uninstall",*args,fresh["confirmation"])["state"],"uninstalled")
+            self.assertFalse(target.exists())

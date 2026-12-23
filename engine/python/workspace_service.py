@@ -39,6 +39,7 @@ if __package__:
     from .local_case_alias import action as case_alias
     from .local_implementation_packet import preview_implementation_packet
     from .local_artifact_document import LocalArtifactDocument
+    from .local_skill_owner import LocalSkillOwner
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -87,6 +88,7 @@ else:
     from local_case_alias import action as case_alias
     from local_implementation_packet import preview_implementation_packet
     from local_artifact_document import LocalArtifactDocument
+    from local_skill_owner import LocalSkillOwner
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -260,6 +262,7 @@ def run(stream=None, report=None):
                 statements=ProductStatementOwner(approvals)
                 check_reviews=CheckReviewOwner(approvals)
                 artifact_document=LocalArtifactDocument(approvals)
+                local_skill=LocalSkillOwner(workspace_root)
                 features=FeatureOwner(approvals)
                 relationships=RelationshipOwner(approvals)
 
@@ -281,6 +284,10 @@ def run(stream=None, report=None):
                             correction_preview=name == "preview_diff_source_correction")
                     if name=="preview_implementation_packet":
                         return preview_implementation_packet(approvals,payload)
+                    if name=="select_project_skill_folder":return local_skill.select(payload)
+                    if name=="inspect_project_skill":return local_skill.inspect() if payload is None else {"state":"unavailable"}
+                    if name=="apply_project_skill":return local_skill.apply(payload)
+                    if name=="close_project_skill":return local_skill.close() if payload is None else {"state":"unavailable"}
                     if name=="prepare_local_artifact_document":
                         return artifact_document.prepare(payload)
                     if name=="cancel_local_artifact_document":

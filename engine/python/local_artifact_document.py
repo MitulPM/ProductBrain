@@ -21,6 +21,7 @@ if __package__:
     from .evidence_api import _private_file
     from .evidence_store import EvidenceReader, MissingRevision
     from .local_approval_store import _exact, _hex, _metadata, _require
+    from .local_reviewed_contract import reviewed_contract
     from .stakeholder_document import AUDIENCE_TITLES, KIND, DocumentBinding, Provenance, render_document
 else:
     from approval_owner import ApprovalOwner
@@ -30,6 +31,7 @@ else:
     from evidence_api import _private_file
     from evidence_store import EvidenceReader, MissingRevision
     from local_approval_store import _exact, _hex, _metadata, _require
+    from local_reviewed_contract import reviewed_contract
     from stakeholder_document import AUDIENCE_TITLES, KIND, DocumentBinding, Provenance, render_document
 
 _UNAVAILABLE={"state":"unavailable"}
@@ -37,6 +39,8 @@ _LIMIT=64*1024
 _FIELDS={"product","case_id","draft","revision","receipt","baseline_receipt","baseline_version",
          "citation","audience","format","include_quote"}
 _LOCATOR={"reference","start_line","end_line"}
+_FILENAMES={"html":"ProductBrain-brief.html","markdown":"ProductBrain-brief.md",
+            "engineering-markdown":"ProductBrain-checks.md","coding-agent-json":"ProductBrain-checks.json","qa-csv":"ProductBrain-checks.csv"}
 _FAILURES=(ValueError,TypeError,KeyError,OverflowError,RecursionError,OSError,sqlite3.Error,MissingRevision)
 
 
@@ -122,6 +126,12 @@ def _document(owner,request,*,with_preview=False):
     return (content,rendered.markdown,display) if with_preview else content
 
 
+def _render(owner,request,*,with_preview=False):
+    if type(request) is dict and request.get("kind")=="reviewed_check_contract":
+        return reviewed_contract(owner,request,with_preview=with_preview)
+    return _document(owner,request,with_preview=with_preview) if with_preview else _document(owner,request)
+
+
 class LocalArtifactDocument:
     """Session-bound, one-use document review. Only owner dispatcher may call."""
     def __init__(self,owner):
@@ -133,7 +143,7 @@ class LocalArtifactDocument:
         self._pending=None
         try:
             request=json.loads(_canonical(request))
-            content,review,display=_document(self.owner,request,with_preview=True)
+            content,review,display=_render(self.owner,request,with_preview=True)
             ticket=uuid4().hex
             digest=sha256(content).hexdigest()
             result={"state":"document_preview","ticket":ticket,"digest":digest,"format":request["format"],
@@ -163,7 +173,7 @@ class LocalArtifactDocument:
             _require(pending is not None and request["choice"]=="save_reviewed_copy"
                      and (_hex(request["ticket"]),_hex(request["digest"],64),request["format"])==(pending[0],pending[2],pending[1]["format"]),
                      "Review this exact private document before saving.")
-            content=_document(self.owner,pending[1])
+            content=_render(self.owner,pending[1])
             _require(sha256(content).hexdigest()==pending[2],"The reviewed document changed.")
             return pending[1],content
         except _FAILURES:
@@ -186,7 +196,7 @@ class LocalArtifactDocument:
         identity=None
         published=False
         digest=sha256(content).hexdigest()
-        filename="ProductBrain-brief.html" if request["format"]=="html" else "ProductBrain-brief.md"
+        filename=_FILENAMES[request["format"]]
         try:
             _exact(destination,{"path","device","inode"})
             _require(type(destination["path"]) is str and type(destination["device"]) is int
@@ -216,7 +226,7 @@ class LocalArtifactDocument:
                 stream.write(content)
                 stream.flush()
                 os.fsync(stream.fileno())
-            _require(_document(self.owner,request)==content and exact_parent(),"Review or selected folder changed before save.")
+            _require(_render(self.owner,request)==content and exact_parent(),"Review or selected folder changed before save.")
             info=os.stat(temporary,dir_fd=fd,follow_symlinks=False)
             _require((info.st_dev,info.st_ino)==identity and info.st_size==len(content) and info.st_nlink==1
                      and info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o600,"The private temporary file changed.")

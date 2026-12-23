@@ -17,3 +17,16 @@
 .draft .implementation-packet__heading p {font-weight:400;color:var(--muted);}
 .implementation-packet > button + button {margin-inline-start:var(--space-2);}
 @container (max-width:26rem) {.implementation-packet > button + button {margin-inline-start:0;margin-block-start:var(--space-2);}}
+
+.reviewed-contract-export { margin-block:var(--space-3); border-block-start:1px solid var(--rule); padding-block-start:var(--space-2); }
+.reviewed-contract-paper { min-inline-size:0; background:var(--color-canvas); padding:var(--space-3); border-block-start:2px solid var(--iris); overflow-wrap:anywhere; }
+.reviewed-contract-paper h6 { margin:0 0 var(--space-2); font:550 1.1rem/1.2 var(--font-title); }
+.reviewed-contract-paper dl { display:grid; gap:var(--space-2); }
+.reviewed-contract-paper dl > div { border-inline-start:2px solid var(--iris); padding-inline-start:var(--space-2); }
+.reviewed-contract-paper dt { font-weight:650; }
+.reviewed-contract-paper dd { margin:var(--space-1) 0 0; }
+.reviewed-contract-paper ul { padding-inline-start:1.15rem; }
+.reviewed-contract-paper li { margin-block:var(--space-1); }
+.reviewed-contract-paper details { margin-block:var(--space-2); }
+.reviewed-contract-paper details dd { color:var(--muted); font-size:.875rem; }
+.reviewed-contract-paper code { overflow-wrap:anywhere; }

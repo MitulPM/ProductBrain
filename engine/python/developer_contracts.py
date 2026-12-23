@@ -191,11 +191,16 @@ def _markdown(artifact):
 
 
 def _csv(artifact):
-    shared = {key:value for key,value in artifact.items() if key != "checks"}
     meta_columns = ["scope","decision","decisionRevision","audience","templateRevision",
                     "createdAt","expiresAt","handoffDigest","handoffPreviewDigest","checksDigest",
                     "schema","digest","transferAllowed","executionAllowed"]
     check_columns = ["id","kind","wording","status","expected","forbidden","refs","risks","blockedReason","protected"]
+    return _csv_columns(artifact, meta_columns, check_columns)
+
+
+def _csv_columns(artifact, meta_columns, check_columns):
+    """Shared deterministic spreadsheet formula protection for authorized schemas."""
+    shared = {key:value for key,value in artifact.items() if key != "checks"}
     target = StringIO(newline="")
     writer = csv.DictWriter(target,fieldnames=meta_columns+check_columns+["neutralizedColumns"],quoting=csv.QUOTE_ALL,lineterminator="\r\n")
     writer.writeheader()
