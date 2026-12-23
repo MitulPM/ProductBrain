@@ -7,10 +7,12 @@ from engine.python.local_skill_owner import LocalSkillOwner
 class LocalSkillOwnerTests(TestCase):
     def test_native_selected_project_review_install_replay_inspect_remove(self):
         with TemporaryDirectory() as folder:
-            root=Path(folder);workspace=root/"workspace";workspace.mkdir()
-            project=root/"project";project.mkdir()
-            other=root/"other";other.mkdir()
-            legacy=project/".agents/skills/productbrain-graph";legacy.mkdir(parents=True)
+            root=Path(folder);workspace=root/"workspace";workspace.mkdir(mode=0o700)
+            project=root/"project";project.mkdir(mode=0o700)
+            other=root/"other";other.mkdir(mode=0o700)
+            legacy=project/".agents/skills/productbrain-graph"
+            for directory in (legacy.parent.parent,legacy.parent,legacy):
+                directory.mkdir(mode=0o700)
             (legacy/"SKILL.md").write_text("legacy only")
             settings=project/".agents/settings.json";settings.write_text("unrelated")
             info=project.stat()
@@ -36,8 +38,8 @@ class LocalSkillOwnerTests(TestCase):
 
     def test_wrong_project_identity_current_workspace_cancel_and_root_exchange(self):
         with TemporaryDirectory() as folder:
-            root=Path(folder);workspace=root/"workspace";workspace.mkdir()
-            project=root/"project";project.mkdir()
+            root=Path(folder);workspace=root/"workspace";workspace.mkdir(mode=0o700)
+            project=root/"project";project.mkdir(mode=0o700)
             owner=LocalSkillOwner(workspace)
             info=project.stat()
             chosen={"path":str(project),"device":info.st_dev,"inode":info.st_ino,
@@ -48,7 +50,7 @@ class LocalSkillOwnerTests(TestCase):
             self.assertEqual(owner.select(None),{"state":"cancelled"})
             self.assertEqual(owner.apply({key:preview[key] for key in ("ticket","confirmation","choice")}),{"state":"unavailable"})
             preview=owner.select(chosen)
-            project.rename(root/"moved");project.mkdir()
+            project.rename(root/"moved");project.mkdir(mode=0o700)
             self.assertEqual(owner.apply({key:preview[key] for key in ("ticket","confirmation","choice")}),{"state":"unavailable"})
             self.assertEqual(list(project.iterdir()),[])
             self.assertEqual(list((root/"moved").iterdir()),[])

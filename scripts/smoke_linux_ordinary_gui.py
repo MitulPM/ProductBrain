@@ -9048,7 +9048,11 @@ def qualify_project_skill_setup(api,bus_error,binary,cwd,codex_executable):
         other.mkdir(parents=True,mode=0o700)
         (other/"SKILL.md").write_bytes(b"Unrelated same-name skill.")
         subprocess.run(["git","init","-q",str(project)],env=host_env,check=True,timeout=8)
-        skills=project/".agents/skills";legacy=skills/"productbrain-graph";legacy.mkdir(parents=True,mode=0o700)
+        skills=project/".agents/skills";legacy=skills/"productbrain-graph"
+        # Only the leaf receives the supplied mode with parents=True.
+        # Every disposable host-directory component must be owner-controlled,
+        # independent of the ambient runner umask.
+        for directory in (skills.parent,skills,legacy):directory.mkdir(mode=0o700)
         graph=b"---\nname: productbrain-graph\ndescription: Use for legacy graph-only requests.\n---\n"
         (legacy/"SKILL.md").write_bytes(graph)
         unrelated=project/".agents/settings.json";settings=b'{"unrelated":true}';unrelated.write_bytes(settings)

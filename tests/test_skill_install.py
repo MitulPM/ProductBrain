@@ -1,4 +1,6 @@
 import json
+import os
+import stat
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,7 +14,8 @@ class ProjectSkillTests(unittest.TestCase):
             with self.subTest(host=host), tempfile.TemporaryDirectory() as folder:
                 project = Path(folder)
                 legacy = project / prefix / "productbrain-graph"
-                legacy.mkdir(parents=True)
+                for directory in (legacy.parent.parent,legacy.parent,legacy):
+                    directory.mkdir(mode=0o700)
                 original = legacy / "SKILL.md"
                 original.write_text("legacy graph instructions")
                 settings = project / prefix.split("/")[0] / "settings.json"
@@ -76,15 +79,15 @@ class ProjectSkillTests(unittest.TestCase):
 
     def test_same_path_replacement_and_existing_parent_replacement_refused(self):
         with tempfile.TemporaryDirectory() as folder:
-            parent=Path(folder);project=parent/"project";project.mkdir()
+            parent=Path(folder);project=parent/"project";project.mkdir(mode=0o700)
             args=("codex",str(project))
             preview=install("preview",*args)
-            project.rename(parent/"old-project");project.mkdir()
+            project.rename(parent/"old-project");project.mkdir(mode=0o700)
             with self.assertRaisesRegex(ValueError,"preview again"):install("install",*args,preview["confirmation"])
             self.assertEqual(list(project.iterdir()),[])
-            skills=project/".agents/skills";skills.mkdir(parents=True)
+            skills=project/".agents/skills";skills.parent.mkdir(mode=0o700);skills.mkdir(mode=0o700)
             preview=install("preview",*args)
-            skills.rename(project/".agents/old-skills");skills.mkdir()
+            skills.rename(project/".agents/old-skills");skills.mkdir(mode=0o700)
             with self.assertRaisesRegex(ValueError,"preview again"):install("install",*args,preview["confirmation"])
             self.assertEqual(list(skills.iterdir()),[])
 
@@ -92,7 +95,7 @@ class ProjectSkillTests(unittest.TestCase):
         from unittest.mock import patch
         import engine.python.skill_install as module
         with tempfile.TemporaryDirectory() as folder:
-            project=Path(folder);skills=project/".agents/skills";skills.mkdir(parents=True)
+            project=Path(folder);skills=project/".agents/skills";skills.parent.mkdir(mode=0o700);skills.mkdir(mode=0o700)
             preview=install("preview","codex",folder)
             original=module._rename_noreplace
             def race(parent,old,new):
@@ -119,3 +122,35 @@ class ProjectSkillTests(unittest.TestCase):
             fresh=install("preview_uninstall",*args)
             self.assertEqual(install("uninstall",*args,fresh["confirmation"])["state"],"uninstalled")
             self.assertFalse(target.exists())
+
+    def test_packaged_entry_fixture_under_permissive_umask_and_real_denial(self):
+        import shlex
+        import subprocess
+        import sys
+        from scripts.smoke_linux_skill import run
+        engine=Path(__file__).resolve().parents[1]/"engine/python/handshake.py"
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            wrapper=root/"engine-entry"
+            wrapper.write_text("#!/bin/sh\n[ \"$1\" = skill ] || exit 2\nshift\nexec "+
+                shlex.quote(sys.executable)+" "+shlex.quote(str(engine))+" --skill \"$@\"\n")
+            wrapper.chmod(0o700)
+            previous=os.umask(0o002)
+            try:
+                # Run the existing real CLI smoke function under the exact
+                # permissive ambient mask using the actual source engine
+                # dispatch. Native packaging remains a hosted obligation.
+                run(str(wrapper),str(root))
+                foreign=root/"owner-project";foreign.mkdir(mode=0o700)
+                host=foreign/".agents";host.mkdir(mode=0o775)
+                skills=host/"skills";skills.mkdir(mode=0o700)
+                (skills/"unrelated.txt").write_text("unrelated owner data")
+                result=subprocess.run([str(wrapper),"skill","preview","codex",str(foreign)],
+                    capture_output=True,text=True,check=False,timeout=10)
+                self.assertEqual(result.returncode,2)
+                self.assertEqual(json.loads(result.stdout),{"state":"refused","reason":"choose owner-controlled skill directories"})
+                self.assertEqual(stat.S_IMODE(host.stat().st_mode),0o775)
+                self.assertEqual({p.name for p in skills.iterdir()},{"unrelated.txt"})
+                self.assertEqual((skills/"unrelated.txt").read_text(),"unrelated owner data")
+            finally:
+                os.umask(previous)

@@ -15,13 +15,20 @@ def run(binary, root):
         def call(action, host, *extra, code=0):
             result = subprocess.run([binary, "skill", action, host, folder, *extra], env=env,
                                     capture_output=True, text=True, timeout=30)
-            assert result.returncode == code, (action, host, result.returncode, result.stderr)
-            return json.loads(result.stdout)
+            reply=json.loads(result.stdout)
+            assert result.returncode == code, (action,host,result.returncode,
+                {key:reply.get(key) for key in ("state","reason")})
+            return reply
 
         for host, location in locations.items():
             parent = project / location
             legacy = parent / "productbrain-graph"
-            legacy.mkdir(parents=True)
+            # mkdir(parents=True, mode=0o700) sets that mode only on
+            # the leaf; ambient umask 0002 can make implicit ancestors
+            # group-writable. Build each disposable host directory
+            # explicitly, without changing the installer's refusal policy.
+            for directory in (parent.parent,parent,legacy):
+                directory.mkdir(mode=0o700)
             (legacy / "SKILL.md").write_text("Existing graph workflow.")
             settings = parent.parent / "settings.json"
             settings.write_text("{}")
