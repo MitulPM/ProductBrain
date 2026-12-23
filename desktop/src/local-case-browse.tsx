@@ -26,6 +26,9 @@ function browseRecords(data:Browse):ProductRecord[]{
     perspectives:{observed:missing,intended:missing,implemented:missing,verified:missing,measured:missing}}));
 }
 
+const REFRESHED_RESULTS='Saved results changed. Showing the first page of the current search.';
+class BrowseScopeChanged extends Error {}
+
 export function LocalCaseBrowse({product,visible,onClose}:{product:string;visible:boolean;onClose:()=>void}){
   const [data,setData]=useState<Browse>();
   const [draft,setDraft]=useState('');
@@ -77,7 +80,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
   },[product,visible]);
   useLayoutEffect(()=>{if(visible)heading.current?.focus();},[visible]);
   useLayoutEffect(()=>{
-    if(!visible||!returnTo.current)return;
+    if(!visible||busy||!returnTo.current)return;
     const action=returnTo.current;returnTo.current=null;
     if(action==='heading')heading.current?.focus();
     else if(action==='results')results.current?.focus();
@@ -94,15 +97,15 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
     const fresh=await read(query);
     if(!current(ticket))throw Error('Superseded');
     if(fresh.snapshot!==data.snapshot){
-      accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage('Saved results changed. Showing the first page of the current search.');
-      returnTo.current='results';throw Error('Changed scope');
+      returnTo.current='results';accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage(REFRESHED_RESULTS);
+      throw new BrowseScopeChanged();
     }
     return fresh;
   }
   async function move(to:(string|null)[]){
     const ticket=++serial.current;setBusy(true);setMessage('');
     try{await checked(ticket);if(current(ticket)){returnTo.current='results';setPages(to);setLast(undefined);}}
-    catch{if(current(ticket)&&!returnTo.current)clear('Could not recheck the saved results. Try again.');}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear('Could not recheck the saved results. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   async function open(id:string){
@@ -110,13 +113,13 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
     try{const fresh=await checked(ticket);if(!fresh.binding||!fresh.rows.some(r=>r.id===id))throw Error('Case unavailable');
       const reply=await detail(id,fresh.binding);if(reply.case.name!==fresh.rows.find(r=>r.id===id)?.name)throw Error('Case name changed');await checked(ticket);
       if(current(ticket)){returnTo.current='heading';setSelected(reply);setLast(id);}}
-    catch{if(current(ticket)&&!returnTo.current)clear('Could not recheck the selected case. Try again.');}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear('Could not recheck the selected case. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   async function back(){
     const ticket=++serial.current;setBusy(true);setSource(undefined);setMessage('');
     try{await checked(ticket);if(current(ticket)){returnTo.current='row';setSelected(undefined);}}
-    catch{if(current(ticket)&&!returnTo.current)clear('Could not recheck the saved results. Try again.');}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear('Could not recheck the saved results. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   async function inspect(pin:Pin){
@@ -131,7 +134,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
       const fresh=await detail(selected.case.id,selected.binding);await checked(ticket);
       if(digest!==pin.digest||!same(fresh.review,selected.review)||!same(fresh.case,selected.case))throw Error('Citation changed');
       if(current(ticket)){returnTo.current='heading';sourceReturn.current=JSON.stringify(pin);setSource({pin,text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)});}
-    }catch{if(current(ticket)&&!returnTo.current){setSelected(undefined);setSource(undefined);setMessage('The exact current citation changed or is unavailable. No other source was opened.');returnTo.current='row';}}
+    }catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged)){setSelected(undefined);setSource(undefined);setMessage('The exact current citation changed or is unavailable. No other source was opened.');returnTo.current='row';}}
     finally{if(current(ticket))setBusy(false);}
   }
   async function closeSource(){
@@ -139,12 +142,12 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
     try{await checked(ticket);const refreshed=await detail(selected.case.id,selected.binding);await checked(ticket);
       if(!same(refreshed.review,selected.review)||!same(refreshed.case,selected.case))throw Error('Review changed');
       if(current(ticket)){returnTo.current='source';setSource(undefined);}}
-    catch{if(current(ticket)&&!returnTo.current){setSelected(undefined);setSource(undefined);setMessage('The case or citation changed. Reopen the saved case to review it.');returnTo.current='row';}}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged)){setSelected(undefined);setSource(undefined);setMessage('The case or citation changed. Reopen the saved case to review it.');returnTo.current='row';}}
     finally{if(current(ticket))setBusy(false);}
   }
   return <section className="pb-product-explorer local-case-browse" aria-labelledby="local-browse-title">
     <div className="explorer-heading"><h2 id="local-browse-title" ref={heading} tabIndex={-1}>{source?source.pin.caption:selected?selected.case.name||'Untitled case':'Product overview'}</h2></div>
-    {busy&&<p role="status">Checking current saved cases…</p>}{message&&<p role="alert">{message}</p>}
+    {busy&&<p role="status">Checking current saved cases…</p>}{message&&<p role={message===REFRESHED_RESULTS?'status':'alert'}>{message}</p>}
     {!selected&&<>
       <form className="explorer-filter" onSubmit={e=>{e.preventDefault();void search(draft);}}>
         <div><label id="local-browse-search-label" htmlFor="local-browse-search">Search saved cases</label><input id="local-browse-search" aria-labelledby="local-browse-search-label" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or reviewed alias" maxLength={160}/></div>
@@ -154,7 +157,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
       <div className="explorer-toolbar"><label id="local-browse-sort-label" htmlFor="local-browse-sort">Sort</label><select id="local-browse-sort" aria-labelledby="local-browse-sort-label" disabled={busy} value={sort} onChange={e=>{setSort(e.target.value as Sort);setPages([null]);setLast(undefined);}}><option value="name-a-z">Name A–Z</option><option value="name-z-a">Name Z–A</option></select></div>
       {data?.query&&<p className="explorer-unknown">Search: {data.query}</p>}
       {data?.partial&&<p role="status">Reviewed aliases could not be fully checked. Name matches only.</p>}
-      {data&&<div ref={results} tabIndex={-1} aria-label="Product search results" className="explorer-results">
+      {data&&<div ref={results} role="region" tabIndex={-1} aria-label="Product search results" className="explorer-results">
         <p role="status">{rows.length?`Page ${pages.length} · ${rows.length} saved cases${next?' · more results available':''}`:'No saved cases match this search.'}</p>
         <ul className="explorer-records">{rows.map(({record})=>{const row=data.rows.find(r=>r.id===record.id)!;return <li key={record.id}>
           <button disabled={busy} className="quiet" aria-label={record.label+' · Saved case'+(row.alias?' · Reviewed alias: '+row.alias:'')} data-identity={record.id} aria-current={last===record.id||undefined} onClick={()=>void open(record.id)}><strong>{record.label}</strong><span>Saved case{row.alias?' · Reviewed alias: '+row.alias:''}</span></button>

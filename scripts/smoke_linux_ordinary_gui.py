@@ -7557,9 +7557,37 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                     after_edit_bytes["drafts-v1.sqlite3"]==browse_bytes["drafts-v1.sqlite3"]):
                 raise Failed("The deliberate draft edit changed independent authority or did not persist.")
             ui.activate(process,window,keyboard,"Previous page")
-            ui.wait(process,lambda:ui.has_alert(window,"Saved results changed. Showing the first page of the current search."),
-                    "Installed Browse accepted its old page cursor after a real owner save.")
+            refreshed_message="Saved results changed. Showing the first page of the current search."
+            # This is a non-destructive refresh status, not an error alert.
+            # Observe the exact message and the independently calculated
+            # replacement page, never infer successful refresh from a click.
+            try:
+                ui.wait(process,lambda:ui.has_status(window,refreshed_message),
+                        "Installed Browse did not announce the exact refreshed saved results.")
+            except Failed:
+                document=ui.document(window)
+                roles={}
+                if document is not None:
+                    for node in ui.nodes(document):
+                        node.clearCache()
+                        if not ui.has(node,api.STATE_VISIBLE):continue
+                        if ui.label(node)==refreshed_message:roles[node.getRoleName()]=roles.get(node.getRoleName(),0)+1
+                print("Browse refresh diagnostic: "+f"message_roles={roles} fresh_page={exact_page(changed_wanted[:24]) is not None} "
+                      +f"old_page={exact_page(wanted[:24]) is not None} pending={bool(ui.has_status(window,'Checking current saved cases…'))} "
+                      +f"error={bool(ui.has_alert(window,'Could not recheck the saved results. Try again.'))}",flush=True)
+                raise
             ui.wait(process,lambda:exact_page(changed_wanted[:24]),"Installed Browse did not refresh exact first page.")
+            def focused_results():
+                document=ui.document(window)
+                hits=[]
+                if document is not None:
+                    for node in ui.nodes(document):
+                        node.clearCache()
+                        if ui.label(node)=="Product search results" and all(ui.has(node,state) for state in
+                                (api.STATE_VISIBLE,api.STATE_FOCUSED,api.STATE_SHOWING)):
+                            hits.append(node)
+                return hits[0] if len(hits)==1 else None
+            ui.wait(process,focused_results,"Stale Browse did not restore keyboard focus to refreshed results.")
             field=ui.owner_named_field(window,search_label)
             if field is None or ui.value(field)!=search:
                 raise Failed("Stale Browse refresh discarded the applied search.")

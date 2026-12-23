@@ -4578,8 +4578,9 @@ with own_workspace(sys.argv[1]) as fd:
     assert.equal(expected.length,26);
     const visibleIds=()=>browse.locator('button[data-identity]').evaluateAll(nodes=>nodes.map(n=>n.dataset.identity));
     await browse.getByRole('button',{name:'Previous page',exact:true}).press('Enter');
-    await visible(browse.getByText('Saved results changed. Showing the first page of the current search.',{exact:true}));
+    await visible(browse.getByRole('status').filter({hasText:'Saved results changed. Showing the first page of the current search.'}));
     await visible(browse.getByText('Page 1 · 24 saved cases · more results available',{exact:true}));
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Product search results');
     assert.equal(await field.inputValue(),'NOISE');
     assert.equal(await browse.getByRole('combobox',{name:'Sort',exact:true}).inputValue(),'name-z-a');
     assert.deepEqual(await visibleIds(),expected.slice(0,24));
