@@ -1,0 +1,13 @@
+.pending-investigations { margin-block: 1rem; padding-block-start: var(--space-3,.75rem); border-block-start: 1px solid var(--rule); min-inline-size: 0; overflow-wrap: anywhere; }
+.pending-investigations h3, .pending-investigations h4 { margin-block: .15rem .65rem; scroll-margin-block-start: 1rem; }
+.pending-investigations__list { list-style: none; margin: var(--space-2,.5rem) 0; padding: 0; }
+.pending-investigations__list li { border-block-end: 1px solid var(--rule); }
+.pending-investigations__list button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2,.5rem); text-align: start; padding: .7rem .25rem; border: 0; background: transparent; }
+.pending-investigations__list button span { min-inline-size: 0; }
+.pending-investigations__list button svg { flex: none; color: var(--iris); }
+.pending-investigations > .investigation-preview { margin-block: var(--space-2,.5rem); padding: 0; border: 0; background: transparent; }
+.pending-investigations .investigation-preview dl > div { display: grid; grid-template-columns: minmax(0,6rem) minmax(0,1fr); gap: var(--space-2,.5rem); margin-block: .5rem; }
+.pending-investigations .investigation-preview dd { margin: 0; overflow-wrap: anywhere; }
+.pending-investigations pre { max-inline-size: 100%; box-sizing: border-box; }
+.pending-investigations :focus-visible { outline: 2px solid var(--iris); outline-offset: 3px; }
+@media (max-width: 520px) { .pending-investigations .investigation-preview dl > div { grid-template-columns: minmax(0,1fr); gap: .2rem; } }

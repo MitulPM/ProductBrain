@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceReader } from './evidence';
 import { InvestigationPreview } from './investigation-preview';
+import {PendingInvestigations} from './pending-investigations';
 import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
 import { SavedCaseReview } from './saved-case-review';
@@ -431,6 +432,10 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
       {preparing ? 'Preparing…' : 'Prepare investigation'}
     </button>
     {investigationStatus && <p role="alert">{investigationStatus}</p>}
+    {evidenceLibrary&&!investigation&&!preparing&&investigationScope&&draft.receipt&&draft.revision>0&&
+      <PendingInvestigations key={investigationScope} scope={{product:draft.product,draft:draft.draft,
+        revision:draft.revision,receipt:draft.receipt,case:body.active_case}}/>}
+
     {investigation && investigation.scopeKey === investigationScope &&
       <InvestigationPreview title={investigation.case} packet={investigation.packet} titleRef={packetTitle} packetRef={packetField}
         context={`Saved case · Revision ${investigation.revision}`} task={investigation.question}

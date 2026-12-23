@@ -77,7 +77,7 @@ export function HistoricalMemos({product,caseId}:{product:string;caseId:string})
     {view&&<section aria-label="Memo cutoff view">
       <p>{historical?'Earlier recorded view':'Current recorded view'}</p>
       <p>Recorded through <time dateTime={view.recorded_at}>{view.recorded_at}</time></p>
-      {view.memos.length===0?<p>No matching memos at these cutoffs.</p>:view.memos.map(m=><p key={m.reference}><button className="quiet" type="button" aria-pressed={choice?.reference===m.reference} onClick={()=>void select(m)}>{m.caption}</button><br/>Stated effective {m.asserted_effective_from}<br/>Recorded {m.recorded_at}</p>)}
+      {view.memos.length===0?<p>No matching memos at these cutoffs.</p>:view.memos.map(m=><article key={m.reference}><button className="quiet" type="button" aria-pressed={choice?.reference===m.reference} onClick={()=>void select(m)}>{m.caption}</button><p className="history-event-kind">Unreviewed memo</p><p>Stated effective {m.asserted_effective_from}<br/>Recorded {m.recorded_at}</p></article>)}
       {view.partial&&<p>Only the first 20 matching memos are shown.</p>}
     </section>}
     {choice&&<section aria-label="Selected exact memo">

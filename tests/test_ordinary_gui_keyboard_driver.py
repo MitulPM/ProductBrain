@@ -83,3 +83,31 @@ class SearchLauncherTests(TestCase):
         with mock.patch.object(driver.time, "monotonic", side_effect=[1, 13]):
             with self.assertRaisesRegex(driver.Failed, "Missing keyboard target: Search"):
                 ui.tab_to(process, mock.sentinel.window, mock.Mock(), lambda: None, "Search", required=True)
+
+
+class VisibleExactTextTests(TestCase):
+    def test_unreviewed_memo_requires_exact_visible_text_inside_current_surface(self):
+        api = mock.Mock(STATE_VISIBLE=1)
+        ui = driver.Desktop(api, RuntimeError)
+        def node(name, role, value, visible=True):
+            obj = mock.Mock()
+            obj.name = name
+            obj.getRoleName.return_value = role
+            obj.getState.return_value.contains.return_value = visible
+            obj.queryText.return_value.getText.return_value = value
+            return obj
+        hidden = node("Unreviewed memo", "paragraph", "", False)
+        other = node("", "paragraph", "Previously unreviewed memo")
+        button = node("Unreviewed memo", "push button", "")
+        exact = node("", "paragraph", "Unreviewed memo")
+        # WebKit AT-SPI exposes some paragraph text only via queryText,
+        # not Accessible.name. The old label-only witness missed it.
+        with mock.patch.object(ui, "nodes", return_value=[hidden, other, button, exact]):
+            self.assertIsNone(ui.find(mock.sentinel.surface, "Unreviewed memo",
+                                      {"paragraph", "text", "static", "label"}))
+            self.assertIs(ui.visible_exact_text(mock.sentinel.surface, "Unreviewed memo"), exact)
+        with mock.patch.object(ui, "nodes", return_value=[hidden, other, button]):
+            self.assertIsNone(ui.visible_exact_text(mock.sentinel.surface, "Unreviewed memo"))
+        named = node("Unreviewed memo", "static", "")
+        with mock.patch.object(ui, "nodes", return_value=[named]):
+            self.assertIs(ui.visible_exact_text(mock.sentinel.surface, "Unreviewed memo"), named)
