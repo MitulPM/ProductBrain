@@ -21,7 +21,8 @@ if __package__:
     from .evidence_api import _private_file
     from .evidence_store import EvidenceReader, MissingRevision
     from .local_approval_store import _exact, _hex, _metadata, _require
-    from .local_reviewed_contract import reviewed_contract
+    from .investigation import pending as pending_investigation
+    from .local_reviewed_contract import ReviewedSerializerUnavailable, reviewed_contract
     from .stakeholder_document import AUDIENCE_TITLES, KIND, DocumentBinding, Provenance, render_document
 else:
     from approval_owner import ApprovalOwner
@@ -31,7 +32,8 @@ else:
     from evidence_api import _private_file
     from evidence_store import EvidenceReader, MissingRevision
     from local_approval_store import _exact, _hex, _metadata, _require
-    from local_reviewed_contract import reviewed_contract
+    from investigation import pending as pending_investigation
+    from local_reviewed_contract import ReviewedSerializerUnavailable, reviewed_contract
     from stakeholder_document import AUDIENCE_TITLES, KIND, DocumentBinding, Provenance, render_document
 
 _UNAVAILABLE={"state":"unavailable"}
@@ -40,7 +42,7 @@ _FIELDS={"product","case_id","draft","revision","receipt","baseline_receipt","ba
          "citation","audience","format","include_quote"}
 _LOCATOR={"reference","start_line","end_line"}
 _FILENAMES={"html":"ProductBrain-brief.html","markdown":"ProductBrain-brief.md",
-            "engineering-markdown":"ProductBrain-checks.md","coding-agent-json":"ProductBrain-checks.json","qa-csv":"ProductBrain-checks.csv"}
+            "engineering-markdown":"ProductBrain-checks.md","coding-agent-json":"ProductBrain-checks.json","qa-csv":"ProductBrain-checks.csv", "investigation-markdown":"ProductBrain-investigation.md"}
 _FAILURES=(ValueError,TypeError,KeyError,OverflowError,RecursionError,OSError,sqlite3.Error,MissingRevision)
 
 
@@ -126,7 +128,25 @@ def _document(owner,request,*,with_preview=False):
     return (content,rendered.markdown,display) if with_preview else content
 
 
+def _investigation_document(owner,request,*,with_preview=False):
+    # Exact current saved draft + retained never-claimed packet; no renderer
+    # document bytes, recipient, agent credentials, approval or send operation.
+    _exact(request,{"kind","format","audience","product","draft","case","revision","receipt","id","packet_receipt"})
+    _require(request["format"]=="investigation-markdown" and request["audience"]=="private-owner",
+             "Only an unsent private local investigation may be exported.")
+    scope={k:request[k] for k in ("product","draft","case","revision","receipt")}
+    result=pending_investigation(owner.root,{**scope,"scope":"pending-investigation","request":uuid4().hex,"id":request["id"]})
+    packet=result.get("packet",{})
+    _require(result.get("state")=="pending_investigation" and packet.get("state")=="current"
+             and packet.get("receipt")==request["packet_receipt"],"The current retained packet changed.")
+    content=packet["packet"].encode("utf-8")
+    _require(sha256(content).hexdigest()==packet["packet_sha256"],"The retained packet digest changed.")
+    return (content,content,{"title":"Private local investigation"}) if with_preview else content
+
+
 def _render(owner,request,*,with_preview=False):
+    if type(request) is dict and request.get("kind")=="pending_investigation":
+        return _investigation_document(owner,request,with_preview=with_preview)
     if type(request) is dict and request.get("kind")=="reviewed_check_contract":
         return reviewed_contract(owner,request,with_preview=with_preview)
     return _document(owner,request,with_preview=with_preview) if with_preview else _document(owner,request)
@@ -152,6 +172,8 @@ class LocalArtifactDocument:
             _require(len(_canonical(result))<=220*1024,"The exact preview exceeds the local reply budget.")
             self._pending=(ticket,request,digest)
             return result
+        except ReviewedSerializerUnavailable as error:
+            return {"state":"serializer_unavailable","format":error.format,"reason":error.reason}
         except _FAILURES:
             return dict(_UNAVAILABLE)
 

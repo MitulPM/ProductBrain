@@ -59,9 +59,9 @@ def read_feature_summary(workspace,request,approval_owner):
                     return _UNAVAILABLE
                 behaviors=[r for r in current["view"]["rows"] if r["kind"]=="behavior"]
                 conflict=current["conflict"]
-                if len(behaviors)!=2 or len({r["id"] for r in behaviors})!=2 or not current["case_locators"] or len(current["report_locators"])!=2 or conflict["state"]!="open_question" or conflict["policy_changed"] is not False:
+                if len(behaviors)!=2 or len({r["id"] for r in behaviors})!=2 or not current["case_locators"] or (len(current["report_locators"]),conflict["state"]) not in ((2,"open_question"),(0,"no_reports")) or conflict["policy_changed"] is not False:
                     return _UNAVAILABLE
-                row.update(state="current",reviewed_cases=2,case_scopes=[r["cohort"] for r in behaviors],open_question="conflicting_reports",
+                row.update(state="current",reviewed_cases=2,case_scopes=[r["cohort"] for r in behaviors],open_question="conflicting_reports" if conflict["state"]=="open_question" else "no_reports",
                            promise="unknown",measured_outcome="not_checked")
             rows.append(row)
         # All details use the identical recorded/effective cutoff, and every

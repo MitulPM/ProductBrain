@@ -7,6 +7,7 @@ are typed; all untyped approved conditions, outcomes and boundaries stay blocked
 No build observation, execution, recipient grant, or external transfer.
 """
 from hashlib import sha256
+import csv
 import json
 
 if __package__:
@@ -35,6 +36,14 @@ _LOCATOR={"reference","start_line","end_line"}
 _META=["schema","scope","decision","typedReview","source","accepted","scopeDigest","checksDigest",
        "audience","format","templateRevision","transferAllowed","executionAllowed","digest"]
 _CHECK=["id","kind","wording","status","expected","forbidden","blockedReason","protected"]
+
+
+class ReviewedSerializerUnavailable(ValueError):
+    """Only a selected serializer failed after the exact authority was rechecked."""
+    def __init__(self,fmt,reason):
+        super().__init__("Reviewed serializer unavailable")
+        self.format=fmt
+        self.reason=reason
 
 
 def _digest(value):
@@ -110,13 +119,22 @@ def reviewed_contract(owner,request,*,with_preview=False):
     artifact={**body,"digest":_digest(body)}
     renderer={"engineering-markdown":_markdown,"coding-agent-json":_wire,
               "qa-csv":lambda value:_csv_columns(value,_META,_CHECK)}[fmt]
-    data=renderer(artifact)
-    _require(len(data)<=LIMIT,"The exact typed contract exceeds the local file budget.")
+    failure=None
+    try:
+        data=renderer(artifact)
+        if len(data)>LIMIT:failure="file_budget"
+    except (ValueError,TypeError,OverflowError,csv.Error):
+        failure="serializer_error"
     # Re-read the full exact case and the selected typed review before a
     # preview can be admitted, and again when the private save re-renders.
     _require(read_local_product_diff(owner.root,owner,scope)==projection
              and active_identity(resolved._resolve(product,case))==identity
              and preview_implementation_packet(owner,packet_request)==packet,"The exact reviewed check scope changed.")
+    if failure:raise ReviewedSerializerUnavailable(fmt,failure)
     display={"title":"Reviewed build-check expectations","scope":scoped,"decision":decision,
              "source":source,"typedReview":typed_review,"accepted":meta,"checks":rows,"checksDigest":body["checksDigest"]}
-    return (data,_markdown(artifact),display) if with_preview else data
+    # The reviewed-contract renderer uses the exact selected document and
+    # structured display. Non-Markdown formats do not depend on Markdown.
+    # Keep the existing preview_text string field; Markdown remains exact.
+    preview=data if fmt=="engineering-markdown" else b"Review the selected private file and its exact checked details."
+    return (data,preview,display) if with_preview else data

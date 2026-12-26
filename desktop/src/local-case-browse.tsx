@@ -27,9 +27,10 @@ function browseRecords(data:Browse):ProductRecord[]{
 }
 
 const REFRESHED_RESULTS='Saved results changed. Showing the first page of the current search.';
+const REQUESTED_UNAVAILABLE='The saved case changed or is unavailable. Return to Search and select it again.';
 class BrowseScopeChanged extends Error {}
 
-export function LocalCaseBrowse({product,visible,onClose}:{product:string;visible:boolean;onClose:()=>void}){
+export function LocalCaseBrowse({product,visible,onClose,requested}:{product:string;visible:boolean;onClose:()=>void;requested?:{caseId:string;receipt:string}}){
   const [data,setData]=useState<Browse>();
   const [draft,setDraft]=useState('');
   const [query,setQuery]=useState('');
@@ -41,6 +42,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const serial=useRef(0), heading=useRef<HTMLHeadingElement>(null), results=useRef<HTMLDivElement>(null);
+  const requestedOpened=useRef(false);
   const returnTo=useRef<'row'|'results'|'heading'|'source'|null>(null),sourceReturn=useRef<string|undefined>(undefined);
   const index=useMemo(()=>data?createProductIndex(browseRecords(data),JSON.stringify([data.product,data.snapshot,data.query])):null,[data]);
   const page=index?.read(emptyFilters,sort,pages.at(-1)??null);
@@ -68,12 +70,12 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
   async function search(value:string,reset=true){
     const ticket=++serial.current;setBusy(true);
     try{const fresh=await read(value);if(current(ticket))accept(fresh,value,reset);}
-    catch{if(current(ticket))clear('Could not read current saved cases. Try again.');}
+    catch{if(current(ticket))clear(requested?REQUESTED_UNAVAILABLE:'Could not read current saved cases. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   useEffect(()=>{
     if(visible){void search(query,false);}
-    else{setData(undefined);setPages([null]);setLast(undefined);setSelected(undefined);setSource(undefined);setBusy(false);returnTo.current=null;}
+    else{requestedOpened.current=false;setData(undefined);setPages([null]);setLast(undefined);setSelected(undefined);setSource(undefined);setBusy(false);returnTo.current=null;}
     return ()=>{serial.current++;};
     // Opening a hidden surface rechecks the same query before showing old results.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,7 +99,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
     const fresh=await read(query);
     if(!current(ticket))throw Error('Superseded');
     if(fresh.snapshot!==data.snapshot){
-      returnTo.current='results';accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage(REFRESHED_RESULTS);
+      returnTo.current=requested?'heading':'results';accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage(requested?REQUESTED_UNAVAILABLE:REFRESHED_RESULTS);
       throw new BrowseScopeChanged();
     }
     return fresh;
@@ -110,10 +112,10 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
   }
   async function open(id:string){
     const ticket=++serial.current;setBusy(true);setMessage('');
-    try{const fresh=await checked(ticket);if(!fresh.binding||!fresh.rows.some(r=>r.id===id))throw Error('Case unavailable');
+    try{const fresh=await checked(ticket);if(!fresh.binding||!fresh.rows.some(r=>r.id===id)||(requested&&fresh.binding.receipt!==requested.receipt))throw Error('Case unavailable');
       const reply=await detail(id,fresh.binding);if(reply.case.name!==fresh.rows.find(r=>r.id===id)?.name)throw Error('Case name changed');await checked(ticket);
       if(current(ticket)){returnTo.current='heading';setSelected(reply);setLast(id);}}
-    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear('Could not recheck the selected case. Try again.');}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear(requested?REQUESTED_UNAVAILABLE:'Could not recheck the selected case. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   async function back(){
@@ -145,10 +147,22 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
     catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged)){setSelected(undefined);setSource(undefined);setMessage('The case or citation changed. Reopen the saved case to review it.');returnTo.current='row';}}
     finally{if(current(ticket))setBusy(false);}
   }
+  useEffect(()=>{
+    if(!visible||!requested||requestedOpened.current||!data||busy)return;
+    requestedOpened.current=true;
+    if(data.binding?.receipt!==requested.receipt||!data.rows.some(row=>row.id===requested.caseId)){
+      setMessage(REQUESTED_UNAVAILABLE);
+      heading.current?.focus();
+      return;
+    }
+    void open(requested.caseId);
+  },[visible,requested,data,busy]);
+  function closeRequested(){serial.current++;setSelected(undefined);setSource(undefined);onClose();}
   return <section className="pb-product-explorer local-case-browse" aria-labelledby="local-browse-title">
-    <div className="explorer-heading"><h2 id="local-browse-title" ref={heading} tabIndex={-1}>{source?source.pin.caption:selected?selected.case.name||'Untitled case':'Product overview'}</h2></div>
+    <div className="explorer-heading"><h2 id="local-browse-title" ref={heading} tabIndex={-1}>{source?source.pin.caption:selected?selected.case.name||'Untitled case':requested?'Saved product case':'Product overview'}</h2></div>
     {busy&&<p role="status">Checking current saved cases…</p>}{message&&<p role={message===REFRESHED_RESULTS?'status':'alert'}>{message}</p>}
-    {!selected&&<>
+    {!selected&&requested&&<>{!message&&!busy&&<p role="status">Opening saved case…</p>}<button className="quiet" onClick={closeRequested}>Return to previous view</button></>}
+    {!selected&&!requested&&<>
       <form className="explorer-filter" onSubmit={e=>{e.preventDefault();void search(draft);}}>
         <div><label id="local-browse-search-label" htmlFor="local-browse-search">Search saved cases</label><input id="local-browse-search" aria-labelledby="local-browse-search-label" value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Name or reviewed alias" maxLength={160}/></div>
         <button type="submit" className="quiet" disabled={busy}>Apply filters</button>
@@ -173,7 +187,7 @@ export function LocalCaseBrowse({product,visible,onClose}:{product:string;visibl
         {([['Protected behavior',selected.review.protected],['Exclusions',selected.review.excluded],['Open questions',selected.review.open_questions]] as const).map(([label,group])=><section key={label} aria-label={label}><h4>{label}</h4>{group?.rows.length?group.rows.map((row,i)=><p key={i}>{row.text}</p>):<p>{group?.coverage==='none'?'None recorded.':'Not established.'}</p>}</section>)}
         {selected.review.citations?.map(pin=><button key={JSON.stringify(pin)} data-citation={JSON.stringify(pin)} className="quiet" disabled={busy} onClick={()=>void inspect(pin)}>Read source: {pin.caption}</button>)}
       </>:<p role="status">{selected.review.state==='needs_review'?'Earlier approval needs review. Old intent and citations withheld.':selected.review.state==='detail_unavailable'?'Reviewed detail exceeds this view’s limit.':'No current approved baseline was established for this case.'}</p>}
-      <button className="quiet" disabled={busy} onClick={()=>void back()}>Back to results</button>
+      <button className="quiet" disabled={busy} onClick={()=>requested?closeRequested():void back()}>{requested?'Return to previous view':'Back to results'}</button>
     </article>}
     {selected&&source&&<section className="explorer-proof" aria-label="Exact approved source"><pre role="region" tabIndex={0} aria-label="Exact approved source text">{source.text}</pre><button className="quiet" disabled={busy} onClick={()=>void closeSource()}>Back to product record</button></section>}
   </section>;

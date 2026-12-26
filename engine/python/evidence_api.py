@@ -9,11 +9,11 @@ from heapq import nsmallest
 
 if __package__:
     from .draft_store import DraftStore, _id, _readonly
-    from .evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
+    from .evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, IngestionPaused, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
     from .scoped_retrieval import words
 else:
     from draft_store import DraftStore, _id, _readonly
-    from evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
+    from evidence_store import DamagedRevision, EvidenceReader, EvidenceStore, IngestionPaused, InvalidLocator, MAX_SOURCE, MissingRevision, _PRODUCT, _VERSION, _line_offsets, _validate
 
     from scoped_retrieval import words
 
@@ -44,6 +44,37 @@ def _existing_product(path):
         if row is None:
             raise MissingRevision("The active local product has not been set up.")
         return tuple(_id(item) for item in row)[0]
+
+
+def ingestion_policy(workspace):
+    """Read the actual active product policy without initializing either store."""
+    root = Path(workspace)
+    product = _existing_product(_private_file(root,"drafts-v1.sqlite3"))
+    path = _private_file(root,"evidence-v1.sqlite3")
+    if not path.exists():
+        return {"product":product,"generation":0,"paused":False}
+    with closing(_readonly(path)) as db:
+        return EvidenceReader(db).ingestion_policy(product)
+
+
+def change_ingestion_policy(workspace, value):
+    """The IPC dispatcher restricts this operation to the authenticated owner.
+    A stale confirmation is refused, even when it repeats a previous action."""
+    root = Path(workspace)
+    if (type(value) is not dict or value.keys()!={"product","generation","choice"}
+            or value["choice"] not in ("pause_new_ingestion","resume_new_ingestion")
+            or type(value["generation"]) is not int):
+        return {"state":"invalid"}
+    current = ingestion_policy(root)
+    paused = value["choice"]=="pause_new_ingestion"
+    if (current["product"]!=value["product"] or current["generation"]!=value["generation"]
+            or current["paused"]==paused):
+        return {"state":"ingestion_policy_stale"}
+    path = _private_file(root,"evidence-v1.sqlite3")
+    with closing(sqlite3.connect(path,isolation_level=None)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        result = EvidenceStore(db).set_ingestion_policy(current["product"],current["generation"],paused)
+        return {"state":"ingestion_policy",**result} if result is not None else {"state":"ingestion_policy_stale"}
 
 
 def _parse_search(value):
@@ -119,6 +150,10 @@ def action(workspace, name, value):
     if not isinstance(value, dict):
         return {"state": "invalid"}
     try:
+        if name == "read_ingestion_policy":
+            return {"state":"ingestion_policy",**ingestion_policy(root)} if value=={} else {"state":"invalid"}
+        if name == "change_ingestion_policy":
+            return change_ingestion_policy(root,value)
         if name == "search_evidence_attachments":
             return _search_attachments(root, value)
         if name == "list_retained_sources":
@@ -197,6 +232,8 @@ def action(workspace, name, value):
                 result["prior"] = store.prior_of(product, reference)
             result["bytes"] = base64.b64encode(result.pop("raw")).decode("ascii")
             return {"state": "passage", "passage": result}
+    except IngestionPaused:
+        return {"state":"ingestion_paused"}
     except MissingRevision:
         return {"state": "missing"}
     except DamagedRevision:

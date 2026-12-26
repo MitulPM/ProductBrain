@@ -13,6 +13,7 @@ type Basis=Pick<Accepted,'conditions'|'outcome'|'protections'|'exclusions'|'ques
 type Display={title:string;scope:Scope;decision:{receipt:string;version:number;selectionDigest:string};
   source:{reference:string;start_line:number|null;end_line:number|null;source_id:string;digest:string;attribution:string};
   typedReview:{receipt:string;expectedComment:boolean;expectedSeats:number};accepted:Accepted;checks:Row[];checksDigest:string};
+type SerializerFailure={state:'serializer_unavailable';format:Format;reason:'file_budget'|'serializer_error'};
 type Review={state:'document_preview';ticket:string;digest:string;audience:string;format:Format;document:string;preview_text:string;display:Display};
 const formats={ 'engineering-markdown':{audience:'engineering',label:'Engineering · MD',filename:'ProductBrain-checks.md'},
   'coding-agent-json':{audience:'coding-agent',label:'Agent · JSON (local)',filename:'ProductBrain-checks.json'},
@@ -60,16 +61,27 @@ const displayValue=(value:Assertion)=>value.unit==='seats'?value.value+' seats':
 export function ReviewedCheckContractExport({scope,selection,typed,basis,recheck}:{scope:Scope;selection:ImplementationPacketSelection;typed:Typed;basis:Basis;recheck:()=>Promise<boolean>}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null),ticket=useRef<string|undefined>(undefined),epoch=useRef(0);
   const [format,setFormat]=useState<Format>('engineering-markdown'),[review,setReview]=useState<Review>(),[pending,setPending]=useState(false),[status,setStatus]=useState('');
+  const [disabledFormats,setDisabledFormats]=useState<Partial<Record<Format,SerializerFailure['reason']>>>({});
   function reset(){epoch.current++;if(ticket.current)revoke(ticket.current);ticket.current=undefined;setReview(undefined);setPending(false);setStatus('');}
   useLayoutEffect(()=>()=>{epoch.current++;if(ticket.current)revoke(ticket.current);},[]);
   useLayoutEffect(()=>{if(review)heading.current?.focus();},[review]);
   async function prepare(){
-    if(pending)return;reset();const current=++epoch.current;setPending(true);let acquired:string|undefined;
+    if(pending||disabledFormats[format])return;reset();const current=++epoch.current;setPending(true);let acquired:string|undefined;
     try{
       if(!await recheck()||current!==epoch.current){if(current===epoch.current)setStatus('The exact reviewed checks are no longer current.');return;}
-      const response=await invoke<Partial<Review>>('edit_draft',{operation:'prepare_local_artifact_document',value:{
+      const response=await invoke<Partial<Review>|SerializerFailure>('edit_draft',{operation:'prepare_local_artifact_document',value:{
         kind:'reviewed_check_contract',...scope,baseline_receipt:selection.baseline_receipt,baseline_version:selection.baseline_version,
         citation:selection.citation,check_receipt:typed.receipt,format,audience:formats[format].audience}});
+      if(response.state==='serializer_unavailable'){
+        if(current!==epoch.current)return;
+        if(response.format!==format||!['file_budget','serializer_error'].includes(response.reason)||!await recheck()){
+          if(current===epoch.current)setStatus('The exact reviewed checks are unavailable. Reopen the current review.');return;
+        }
+        if(current!==epoch.current)return;
+        setDisabledFormats(previous=>({...previous,[format]:response.reason}));
+        setStatus(formats[format].label+(response.reason==='file_budget'?' exceeds the file size limit for these reviewed checks.':' could not be rendered for these reviewed checks.')+' Choose another available format.');
+        return;
+      }
       acquired=hex(response.ticket,32)?response.ticket:undefined;
       if(current!==epoch.current){if(acquired)revoke(acquired);return;}
       if(response.state!=='document_preview'||!acquired||!hex(response.digest,64)||response.format!==format||
@@ -105,11 +117,11 @@ export function ReviewedCheckContractExport({scope,selection,typed,basis,recheck
   return <section className="reviewed-contract-export" aria-labelledby={id}>
     <h5 id={id}>Save reviewed build checks</h5>
     <label htmlFor={id+'-format'}>Contract format<select id={id+'-format'} aria-label="Contract format" value={format} disabled={pending}
-      onChange={event=>{reset();if(Object.hasOwn(formats,event.target.value))setFormat(event.target.value as Format);}}>
-      {Object.entries(formats).map(([value,info])=><option key={value} value={value}>{info.label}</option>)}
+      onChange={event=>{reset();if(Object.hasOwn(formats,event.target.value)&&!disabledFormats[event.target.value as Format])setFormat(event.target.value as Format);}}>
+      {Object.entries(formats).map(([value,info])=><option key={value} value={value} disabled={!!disabledFormats[value as Format]}>{info.label}{disabledFormats[value as Format]?' · unavailable for these checks':''}</option>)}
       <option value="gherkin" disabled>Gherkin · not qualified</option>
     </select></label>
-    {!review?<button type="button" disabled={pending} onClick={()=>void prepare()}>Prepare checked contract</button>:<>
+    {!review?<button type="button" disabled={pending||!!disabledFormats[format]} onClick={()=>void prepare()}>Prepare checked contract</button>:<>
       <article className="reviewed-contract-paper" aria-label="Reviewed contract contents">
         <h6 ref={heading} tabIndex={-1}>Review private checked contract</h6>
         <p>Private expectations, not build results. Nothing is run or sent.</p>

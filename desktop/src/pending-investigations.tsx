@@ -74,7 +74,8 @@ export function PendingInvestigations({scope}:{scope:Scope}){
       <h4 ref={packetHead} tabIndex={-1}>Packet unavailable</h4><p role="status">This exact saved packet could not be verified.</p>
       <button className="quiet" type="button" onClick={back}>Back to pending investigations</button></>:
     selected?.state==='current'?<InvestigationPreview title={selected.case} context={`Saved case · Revision ${selected.revision}`}
-      titleRef={packetHead} packet={selected.packet} task={selected.question} onClose={back}/>:
+      titleRef={packetHead} packet={selected.packet} task={selected.question} onClose={back}
+      exportScope={{...scope,id:selected.id,packet_receipt:selected.receipt}}/>:
     selected?.state==='historical'?<>
       <h4 ref={packetHead} tabIndex={-1}>{selected.case} · Earlier saved revision {selected.revision}</h4>
       <p>Historical local packet. It is not current context. Prepare a fresh investigation before any transfer.</p>

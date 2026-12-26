@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, keptEvidenceRoute, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
+import { accessibleSnapshot, allowedReturn, exactEvidenceRequest, keptEvidenceRoute, savedCaseRoute, parseWorkspacePath, scopedPins, workspacePath } from '../src/workspace-navigation.ts';
 
 test('legacy review, decisions and reader map explicitly to three routes', () => {
   for (const [input, expected] of [
@@ -57,4 +57,16 @@ test('evidence target binds exact source, revision and bounded locator without a
   assert.equal(exactEvidenceRequest({ ...route, revision: 'latest' }), null);
   assert.deepEqual(exactEvidenceRequest(parseWorkspacePath('/p/a/reader/' + version)),
     { reference: version + '#text', source: undefined, start: null, end: null });
+});
+
+
+test('a direct saved case route is bound to its exact receipt, never an alias or fallback',()=>{
+  const product='a'.repeat(32),id='b'.repeat(32),recordReceipt='c'.repeat(32);
+  const item={kind:'decision',id,recordReceipt,label:'Reviewed case'};
+  const route=savedCaseRoute(product,item);
+  assert.deepEqual(route,{product,destination:'product',kind:'decision',object:id,revision:recordReceipt});
+  assert.equal(workspacePath(parseWorkspacePath(workspacePath(route))),workspacePath(route));
+  for(const bad of [{...item,id:'Former name'},{...item,recordReceipt:'3'},{...item,kind:'evidence'},{...item,recordReceipt:undefined}])
+    assert.equal(savedCaseRoute(product,bad),null);
+  assert.equal(savedCaseRoute('foreign/product',item),null);
 });

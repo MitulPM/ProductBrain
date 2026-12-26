@@ -61,9 +61,25 @@ class NativeProofInputs(TestCase):
         native=next(n for n in ast.parse(witness).body if isinstance(n,ast.FunctionDef) and
                     n.name=="qualify_product_case_understanding")
         fixed=next(n for n in ast.walk(native) if isinstance(n,ast.FunctionDef) and n.name=="change_disposable_browse_head")
-        self.assertEqual([arg.arg for arg in fixed.args.args],["proc"])
+        self.assertEqual([arg.arg for arg in fixed.args.args],["proc","step"])
+        self.assertEqual([default.value for default in fixed.args.defaults],["browse"])
+        calls=[node for node in ast.walk(native) if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=="change_disposable_browse_head"]
+        self.assertEqual(len(calls),3)
+        selected=[]
+        for call in calls:
+            self.assertEqual(call.keywords,[])
+            self.assertIsInstance(call.args[0],ast.Name)
+            self.assertEqual(call.args[0].id,"process")
+            self.assertIn(len(call.args),(1,2))
+            if len(call.args)==2:
+                self.assertIsInstance(call.args[1],ast.Constant)
+                selected.append(call.args[1].value)
+            else:selected.append("browse")
+        self.assertEqual(sorted(selected),["browse","search-first","search-second"])
         source=ast.get_source_segment(witness,fixed)
         self.assertEqual(source.count('_send_frame(conn,'),1)
+        for step in ('step=="browse"','step=="search-first"','step=="search-second"','Unexpected disposable owner edit.'):
+            self.assertIn(step,source)
         self.assertIn('"operation":"save_draft"',source)
         self.assertIn('_require_peer(conn,pid=pid)',source)
         self.assertIn('proc_stat(pid)[1]!=start',source)
@@ -278,3 +294,99 @@ class NativeProofInputs(TestCase):
         self.assertIn('set(discovered)!={"productbrain","productbrain-graph"}',proof)
         self.assertIn('if snapshot()!=before',proof)
         self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_PROJECT_SKILL_SETUP_PASS "$1/ordinary-baseline.log"',wrapper)
+
+
+    def test_local_backup_requires_exact_native_integrity_and_cold_recovery(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        proof=script[script.index("def qualify_local_backup_recovery("):script.index("def qualify_pending_investigation(")]
+        for exact in ('"create_backup"','"Choose sealed product backup"','"Choose recovery parent folder"',
+                      'review_again','snapshot(active)!=before','snapshot(backup)!=backup_before',
+                      'snapshot(target)!=recovered_before','authenticated=False','focused_heading','focused_opener'):
+            self.assertIn(exact,proof)
+        for exact in ('"authorize_local_connector",old_grant','"run_local_connector",old_key','drain_opens()==0',
+                      '"connector-token.json"','"credential-backup"','new_owner["workspace"]==old_identity[0]',
+                      'status["state"]!="unselected"','drain_opens()', '"fetch_attempts"'):
+            self.assertIn(exact,proof)
+        self.assertIn('qualify_local_backup_recovery(pyatspi,GLib.Error,binary,Path.cwd()',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_BACKUP_RECOVERY_PASS "$1/ordinary-baseline.log"',wrapper)
+
+
+    def test_ordinary_disposable_home_can_hold_a_sealed_backup(self):
+        from engine.python.workspace_recovery import _path
+        wrapper=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        start=wrapper.index('mkdir -p "$work"/{home,cache,data,config,run,tmp}',wrapper.index("smoke_ordinary_gui()"))
+        setup=wrapper[start:wrapper.index("\n(\n",start)]
+        # Execute the real disposable directory setup, with the standard
+        # hosted umask. The offline backup writer requires a private parent.
+        with TemporaryDirectory() as disposable:
+            work=Path(disposable).resolve()/"ordinary profile"
+            subprocess.run(["bash","-c","set -e; umask 022; work=$1; "+setup,"setup",str(work)],check=True)
+            destination=work/"home"/"Owner-sealed-backup"
+            self.assertEqual(_path(destination),destination)
+
+
+    def test_unsaved_draft_file_native_proof_is_required(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        body=script[script.index("def qualify_rename_recovery("):script.index("def qualify_rename_recovery(")+20000]
+        for exact in ("BEGIN IMMEDIATE","Save private draft copy","expected_copy","exported.read_bytes()", "Draft copy or editor blur changed the locked saved revision"):
+            self.assertIn(exact,body)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS "$1/ordinary-baseline.log"',wrapper)
+
+
+    def test_feature_retrieval_marker_requires_exact_owner_scope_and_rank(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        proof=script[script.index("def qualify_feature_approved_retrieval("):script.index("def qualify_fixed_case_matrix(")]
+        for exact in ('"prepare_baseline"','"approve_feature"','"search_feature_approved_passages"',
+                      'found["hits"][0]["reference"]!=winner',"authenticated=False",'"Recorded case scope"',
+                      '"Exact approved search passage text"','journals(workspace)!=before','"query":"secret"',
+                      'send("search_feature_approved_passages",scope)!={"state":"unavailable"}'):
+            self.assertIn(exact,proof)
+        self.assertIn('for _launch in range(2):\n            with launched(binary,root,env=env) as process:',proof)
+        self.assertIn('            if journals(workspace)!=before:',proof)
+        self.assertIn('sorted(labels)!=sorted(expected_labels)',proof)
+        self.assertIn('qualify_feature_approved_retrieval(pyatspi,GLib.Error,binary,Path.cwd()',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_APPROVED_RETRIEVAL_PASS "$1/ordinary-baseline.log"',wrapper)
+
+    def test_scoped_search_action_marker_requires_actual_repeat_owner_changes(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        start=script.index("# Search uses a live exact owner receipt")
+        proof=script[start:script.index('print("PRODUCTBRAIN_ORDINARY_SCOPED_SEARCH_ACTIONS_PASS"',start)]
+        for exact in ('change_disposable_browse_head(process,"search-first")','change_disposable_browse_head(process,"search-second")',
+                      '"Open saved case"','"Back to results"','"The saved case changed or is unavailable. Return to Search and select it again."','"Prepared locally. Nothing sent."',
+                      'latest["receipt"]!=final_search_receipt','after_search[name]!=raw'):
+            self.assertIn(exact,proof)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_SCOPED_SEARCH_ACTIONS_PASS "$1/ordinary-baseline.log"',wrapper)
+
+
+    def test_ingestion_pause_native_proof_cannot_replace_source_revoke(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        start=script.index("# Ordinary owner settings, not a fixture flag.")
+        proof=script[start:script.index('print("PRODUCTBRAIN_ORDINARY_INGESTION_PAUSE_PASS"',start)]
+        for exact in ('"Queue local refresh"', '"Pause new evidence"', '"Confirm pause new evidence"',
+                      'read_fd=libc.inotify_init1', 'send("add_evidence",denied)', '"ingestion_paused"',
+                      'send("discover_preview"', 'evidence_read_both(process,window,keyboard,receipts)',
+                      'authenticated=False','"Resume new evidence"','"Confirm resume new evidence"',
+                      'send("change_ingestion_policy",change)', 'retained_snapshot()!=receipts'):
+            self.assertIn(exact,proof)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_INGESTION_PAUSE_PASS "$1/ordinary-discovery.log"',wrapper)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_CONNECTOR_REVOKE_PASS "$1/ordinary-discovery.log"',wrapper)
+
+    def test_no_report_feature_requires_ordinary_cold_scope_and_marker(self):
+        shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        witness=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_NO_REPORTS_PASS "$1/ordinary-baseline.log"',shell)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_CLAIM_CONFLICT_PASS "$1/ordinary-baseline.log"',shell)
+        self.assertIn('no_reports=True)',witness)
+        self.assertIn('No-report feature substituted unrelated observations.',witness)
+        self.assertIn('Cold no-report feature changed protected or scoped behavior.',witness)
+        self.assertIn('No-report feature read changed private authority.',witness)

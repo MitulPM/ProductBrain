@@ -14,7 +14,7 @@ import { LocalCaseBrowse } from './local-case-browse';
 import { WorkspaceShell, type WorkspaceSurface } from './workspace-shell';
 import { CommandPalette } from './command-palette';
 import { matchScoped, type Lookup } from './command-search';
-import { exactEvidenceRequest, keptEvidenceRoute } from './workspace-navigation';
+import { exactEvidenceRequest, keptEvidenceRoute, savedCaseRoute } from './workspace-navigation';
 
 type LocalCase = { id: string; name: string; condition: string; outcome: string | null };
 type LocalDraft = {
@@ -57,6 +57,11 @@ function RequestedEvidence({ surface }: { surface: WorkspaceSurface }) {
 }
 
 function RequestedProduct({ surface }: { surface: WorkspaceSurface }) {
+  const id=/^[a-f0-9]{32}$/;
+  if(surface.route.kind==='decision'&&surface.route.object&&surface.route.revision&&id.test(surface.route.object)&&id.test(surface.route.revision)){
+    return <LocalCaseBrowse key={surface.route.object+':'+surface.route.revision} product={surface.product.product} visible={surface.visible}
+      requested={{caseId:surface.route.object,receipt:surface.route.revision}} onClose={surface.goBack}/>;
+  }
   return <section aria-label="Requested product item">
     <p role="status">This exact item cannot be opened here yet.</p>
     <button className="quiet" type="button" onClick={() => surface.navigate({
@@ -186,27 +191,40 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
 
   const lookup: Lookup = useMemo(() => async (scope, query, signal) => {
     const saved = await readLocalDraft();
-    if (signal.aborted || saved.product !== scope.product) return [];
+    if(signal.aborted)return [];
+    if(saved.product!==scope.product)throw new Error('Search scope changed');
     const retained=await listRetained(scope.product);
     if(signal.aborted)return [];
     let aliasRows:{case_id:string;alias:string;current_name:string}[]=[];
     let aliasPartial=false;
+    let aliasProof:string|undefined;
     if(saved.receipt&&saved.revision>0&&query.trim()){
       try{
         const reply=await invoke<{state:string;rows:typeof aliasRows;ambiguous:boolean}>('edit_draft',{operation:'read_case_aliases',value:{product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,query}});
         if(signal.aborted)return [];
         const fresh=await readLocalDraft();
-        if(signal.aborted||fresh.product!==saved.product||fresh.receipt!==saved.receipt)return [];
+        if(signal.aborted)return [];
+        if(fresh.product!==saved.product||fresh.receipt!==saved.receipt)throw new Error('Search scope changed');
         if(reply.state==='case_alias_matches'&&Array.isArray(reply.rows)&&reply.rows.length<=50&&reply.ambiguous===(reply.rows.length>1)&&
           new Set(reply.rows.map(row=>row.case_id)).size===reply.rows.length&&
-          reply.rows.every(row=>typeof row.alias==='string'&&saved.body.cases.some(savedCase=>savedCase.id===row.case_id&&savedCase.name===row.current_name)))aliasRows=reply.rows;else aliasPartial=true;
+          reply.rows.every(row=>typeof row.alias==='string'&&saved.body.cases.some(savedCase=>savedCase.id===row.case_id&&savedCase.name===row.current_name))){aliasRows=reply.rows;aliasProof=JSON.stringify(reply);}else aliasPartial=true;
       }catch{aliasPartial=true;}
     }
+    const retainedAgain=await listRetained(scope.product);
+    if(aliasProof){
+      try{const again=await invoke('edit_draft',{operation:'read_case_aliases',value:{product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,query}});
+        if(JSON.stringify(again)!==aliasProof)throw new Error('Search alias changed');
+      }catch{throw new Error('Search alias unavailable');}
+    }
+    const final=await readLocalDraft();
+    if(signal.aborted)return [];
+    if(final.product!==saved.product||final.draft!==saved.draft||final.revision!==saved.revision||final.receipt!==saved.receipt||
+      JSON.stringify(retainedAgain)!==JSON.stringify(retained))throw new Error('Search scope changed');
     const title = saved.body.title.trim();
     return {rows:matchScoped(scope, [
       ...(title ? [{...scope,id:saved.product,kind:'product' as const,label:title,context:'Saved draft'}] : []),
       ...saved.body.cases.filter(row=>row.name.trim()).map(row=>({
-        ...scope,id:row.id,kind:'decision' as const,label:row.name,exactAliasQuery:aliasRows.some(alias=>alias.case_id===row.id)?query:undefined,context:'Saved draft case',
+        ...scope,id:row.id,kind:'decision' as const,label:row.name,recordReceipt:saved.receipt??undefined,exactAliasQuery:aliasRows.some(alias=>alias.case_id===row.id)?query:undefined,context:'Saved draft case',
       })),
       ...(retained?.rows??[]).map(row=>({
         ...scope,id:row.reference,kind:'evidence' as const,label:row.caption,
@@ -227,11 +245,12 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
   return <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
     readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Product' }]} quit={quit}
     search={navigate=><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
-      scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} prepare={setPrepared}
+      scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} recheckLocalResults prepare={setPrepared}
       inspect={(row,close) => {
-        const target=keptEvidenceRoute(identity.product,row);
-        return target ? <button type="button" onClick={()=>close(navigate(target))}>Open exact source</button>
-          : <p>{row.context}. Open the saved draft in Home to continue.</p>;
+        const target=keptEvidenceRoute(identity.product,row)??savedCaseRoute(identity.product,row);
+        return target ? <button type="button" onClick={()=>close(navigate(target))}>{row.kind==='decision'?'Open saved case':'Open exact source'}</button>
+          : row.kind==='product'?<button type="button" onClick={()=>close(navigate({product:identity.product,destination:'product'}))}>Open Product overview</button>
+          : <p>{row.context}. The exact item is unavailable.</p>;
       }} />}
     notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
       <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}

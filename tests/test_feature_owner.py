@@ -78,6 +78,106 @@ class FeatureMembershipTest(TestCase):
                             "receipt":recorded["receipt"],"recorded_at":"2026-12-22T13:00:00Z",
                             "effective_at":"2026-12-22T13:00:00Z",**overrides})
 
+    def test_typed_reviewed_feature_retrieval_filters_before_ranking_and_limit(self):
+        # Real owner-approved passages: late highest-ranked general scope,
+        # a narrower scope full of tempting stronger matches, unrelated text,
+        # and a pin which excludes otherwise stronger surrounding lines.
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            store=EvidenceStore(db)
+            general=[self.refs[0]]+[store.ingest(self.product,f"General {index:02d}.md",b"Guest only.\r\n")
+                                   for index in range(12)]
+            winner=store.ingest(self.product,"Exact late safeguard.md",b"Not the pin: secret.\r\nGuest safeguard safeguard.\r\n")
+            general.append(winner)
+            narrow=[self.refs[1]]+[store.ingest(self.product,f"Enterprise {index:02d}.md",
+                   b"Guest guest guest safeguard safeguard safeguard.\r\n") for index in range(13)]
+            outside=store.ingest(self.product,"Unrelated high score.md",b"Guest guest guest safeguard safeguard safeguard.")
+        for index,refs in enumerate((general,narrow)):
+            self.now=datetime(2026,12,22,13+index,tzinfo=timezone.utc)
+            data={"product":self.product,"case_id":self.cases[index],"draft":self.saved["draft"],
+                "draft_revision":self.saved["revision"],"draft_receipt":self.saved["receipt"],
+                "locators":[{"reference":ref,"start_line":2 if ref==winner else None,"end_line":2 if ref==winner else None} for ref in refs],
+                "metadata":{"conditions":[{"role":"guest"} if index==0 else {"role":"guest","plan":"enterprise"}],
+                "outcome":"Guests may comment" if index==0 else "Enterprise approval is required",
+                "protections":{"state":"recorded","items":["Existing editor stays."]} if index==0 else {"state":"none","items":[]},
+                "exclusions":{"state":"none","items":[]},"questions":{"state":"unknown","items":[]},
+                "effective_from":"2026-12-22T09:00:00Z" if index==0 else "2026-12-22T10:30:00Z",
+                "effective_end":{"state":"open"}}}
+            reviewed=self.owner("prepare_baseline",data)
+            self.assertEqual(reviewed["state"],"review_required")
+            added=self.owner("approve_baseline",{**data,"choice":"approve_selected","attempt":str(index+7)*32,"review_digest":reviewed["review_digest"]})
+            self.assertEqual(added["state"],"recorded")
+            self.request["general" if index==0 else "exception"]["baseline_receipt"]=added["receipt"]
+        self.now=datetime(2026,12,22,15,tzinfo=timezone.utc)
+        recorded=self.confirm(self.preview())
+        self.assertEqual(recorded["state"],"recorded")
+        scope={"product":self.product,"feature":recorded["feature"],"receipt":recorded["receipt"],"case_id":self.cases[0],"query":"guest safeguard"}
+        before={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
+        found=self.features("search_feature_approved_passages",scope)
+        self.assertEqual((found["state"],len(found["hits"]),found["truncated"],found["withheld_cases"]),("feature_passage_matches",12,True,1))
+        self.assertEqual((found["hits"][0]["reference"],found["hits"][0]["start_line"],found["hits"][0]["end_line"]),(winner,2,2))
+        self.assertTrue(all(hit["reference"] in general and hit["case_id"]==self.cases[0] for hit in found["hits"]))
+        self.assertEqual(self.features("search_feature_approved_passages",{**scope,"query":"secret"})["hits"],[])
+        narrow_result=self.features("search_feature_approved_passages",{**scope,"case_id":self.cases[1]})
+        self.assertEqual((narrow_result["withheld_cases"],narrow_result["truncated"]),(0,True))
+        self.assertTrue(all(hit["reference"] in narrow and hit["case_id"]==self.cases[1] for hit in narrow_result["hits"]))
+        self.assertNotIn(outside,[hit["reference"] for hit in narrow_result["hits"]])
+        for mutation in ({"product":"1"*32},{"receipt":"1"*32},{"feature":"1"*32},{"case_id":self.cases[2]},{"query":" "},{"query":"()"}):
+            self.assertEqual(self.features("search_feature_approved_passages",{**scope,**mutation}),{"state":"unavailable"})
+        # Same ordinary authenticated desktop selector: no unauthenticated
+        # recipient can read even an otherwise valid exact scope.
+        import os,socket
+        from engine.python.workspace_ipc import Identity,LocalPeerError,serve_hello,_base,_send_frame,_read_frame
+        identity=Identity("1:1","a"*32,os.getpid())
+        key="b"*32
+        class SocketPair:
+            def __init__(self,peer):self.peer=peer
+            def accept(self):return self.peer,None
+        frame={**_base(identity),"operation":"search_feature_approved_passages","nonce":"d"*32,"value":scope}
+        for credentials in ({},{"key":"c"*32},{"key":key}):
+            client,server=socket.socketpair(socket.AF_UNIX,socket.SOCK_STREAM)
+            with client,server:
+                _send_frame(client,{**frame,**credentials},limit=274432)
+                if credentials.get("key")!=key:
+                    with self.assertRaises(LocalPeerError):
+                        serve_hello(SocketPair(server),identity,desktop_key=key,draft_action=self.features)
+                else:
+                    serve_hello(SocketPair(server),identity,desktop_key=key,draft_action=self.features)
+                    self.assertEqual(_read_frame(client,274432)["value"],found)
+        fresh=FeatureOwner(ApprovalOwner(self.root,workspace_identity="1:1",session="b"*32,clock=lambda:self.now))
+        self.assertEqual(fresh("search_feature_approved_passages",scope),found)
+        self.assertEqual({p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")},before)
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.product,"Correction.md",b"Corrected.",winner)
+        self.assertEqual(fresh("search_feature_approved_passages",scope),{"state":"unavailable"})
+
+    def _unclassified_exclusion(self,exclusions):
+        self.now=datetime(2026,12,22,14,tzinfo=timezone.utc)
+        data={"product":self.product,"case_id":self.cases[1],"draft":self.saved["draft"],
+              "draft_revision":self.saved["revision"],"draft_receipt":self.saved["receipt"],
+              "locators":[{"reference":self.refs[1],"start_line":None,"end_line":None}],
+              "metadata":{"conditions":[{"role":"guest","plan":"enterprise"}],"outcome":"Enterprise approval is required",
+                          "protections":{"state":"none","items":[]},"exclusions":exclusions,
+                          "questions":{"state":"unknown","items":[]},"effective_from":"2026-12-22T10:30:00Z",
+                          "effective_end":{"state":"open"}}}
+        review=self.owner("prepare_baseline",data)
+        record=self.owner("approve_baseline",{**data,"choice":"approve_selected","attempt":"7"*32,"review_digest":review["review_digest"]})
+        self.assertEqual(record["state"],"recorded")
+        self.request["exception"]["baseline_receipt"]=record["receipt"]
+        self.now=datetime(2026,12,22,15,tzinfo=timezone.utc)
+        feature=self.confirm(self.preview())
+        self.assertEqual(feature["state"],"recorded")
+        scope={"product":self.product,"feature":feature["feature"],"receipt":feature["receipt"],"case_id":self.cases[0],"query":"guest"}
+        search=self.features("search_feature_approved_passages",scope)
+        self.assertEqual(search["withheld_cases"],1)
+        self.assertTrue(search["hits"] and all(hit["case_id"]==self.cases[0] for hit in search["hits"]))
+        self.assertEqual(self.features("search_feature_approved_passages",{**scope,"case_id":self.cases[1]}),{"state":"unavailable"})
+
+    def test_unknown_exclusions_are_not_inferred_empty(self):
+        self._unclassified_exclusion({"state":"unknown","items":[]})
+
+    def test_recorded_free_text_exclusions_are_not_parsed_or_assumed_absent(self):
+        self._unclassified_exclusion({"state":"recorded","items":["Enterprise invitations before change."]})
+
     def test_current_conflict_origin_and_context_is_read_only_and_scope_bound(self):
         from engine.python.ordinary_evidence_lineage import action
         record=self.confirm(self.preview())
@@ -219,6 +319,36 @@ class FeatureMembershipTest(TestCase):
             "revision":self.saved["revision"],"receipt":self.saved["receipt"]})
         self.assertEqual(diff["outcomes"][0]["status"],"unknown")
         self.assertEqual(diff["outcomes"][0]["reason"],"conditions_not_exactly_comparable")
+
+    def test_membership_without_observations_preserves_reviewed_scope_and_no_substitute(self):
+        self.request={**self.request,"reports":[]}
+        original={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
+        preview=self.preview()
+        self.assertEqual(preview["state"],"review_required")
+        self.assertEqual(preview["selection"]["comparison"],{"state":"no_reports","policy_changed":False})
+        self.assertFalse(self.journal.exists())
+        record=self.confirm(preview)
+        self.assertEqual(record["state"],"recorded")
+        self.assertEqual(self.confirm(preview),record)
+        scope={"product":self.product,"feature":record["feature"],"receipt":record["receipt"]}
+        cold=FeatureOwner(ApprovalOwner(self.root,workspace_identity="1:1",session="b"*32,clock=lambda:self.now))
+        sealed=self.journal.read_bytes()
+        view=cold("read_current_feature",scope)
+        self.assertEqual(view["conflict"],{"state":"no_reports","policy_changed":False})
+        self.assertEqual(view["report_locators"],[])
+        self.assertEqual(view["report_contexts"],[])
+        self.assertEqual([row["statement"] for row in view["view"]["rows"] if row["kind"]=="behavior"],
+                         ["Guests may comment","Enterprise approval is required"])
+        self.assertEqual([row["statement"] for row in view["view"]["rows"] if row["kind"]=="protection"],["Existing editor stays."])
+        self.assertNotIn(self.refs[3],str(view))
+        self.assertNotIn(self.refs[4],str(view))
+        self.assertEqual(cold("read_current_feature",{**scope,"product":"f"*32}),{"state":"unavailable"})
+        self.assertEqual(cold("read_current_feature",{**scope,"receipt":"f"*32}),{"state":"unknown"})
+        self.assertEqual(self.journal.read_bytes(),sealed)
+        self.assertTrue(all((self.root/name).read_bytes()==raw for name,raw in original.items()))
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.product,"General.md",b"Changed policy.\n",prior_reference=self.refs[0])
+        self.assertEqual(cold("read_current_feature",scope),{"state":"needs_review"})
 
     def test_catalog_current_read_and_unknown_schema_fail_closed(self):
         initial=self.features("list_features",{"product":self.product})

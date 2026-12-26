@@ -26,6 +26,113 @@ def contender(target,queue):
 
 
 class Recovery(unittest.TestCase):
+    def test_cold_backup_does_not_restore_a_real_queued_local_grant(self):
+        """Same ordinary discovery/retention/authorization API, real SQLite and source reads."""
+        import base64,ctypes
+        from engine.python.discovery_api import Discovery
+        from engine.python.evidence_api import action as evidence
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary).resolve()
+            workspace=root/"source";workspace.mkdir(mode=0o700)
+            chosen=root/"selected";chosen.mkdir(mode=0o700)
+            source=chosen/"policy.md";raw=b"Retained exact policy.\r\n"
+            source.write_bytes(raw);source.chmod(0o600)
+            initial=action(workspace,"read_draft",None)["record"]
+            libc=ctypes.CDLL(None,use_errno=True)
+            monitor=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+            self.assertGreaterEqual(monitor,0)
+            def drain():
+                count=0
+                while True:
+                    try:count+=len(os.read(monitor,64*1024))
+                    except BlockingIOError:return count
+            try:
+                self.assertGreaterEqual(libc.inotify_add_watch(monitor,os.fsencode(source),0x20|0x1),0)
+                with own_workspace(workspace):
+                    ordinary=Discovery(workspace)
+                    folder=ordinary("discover_preview",{"path":str(chosen)})["selection"]
+                    staged=ordinary("discover_step",{"selection":folder})["files"][0]["staged"]
+                    selection={"selection":folder,"staged":staged}
+                    ordinary("inspect_staged_source",{**selection,"start_line":None,"end_line":None})
+                    ref=ordinary("retain_staged_source",{**selection,"choice":"keep_as_evidence"})["reference"]
+                    key={"selection":ordinary("read_local_connector",{})["selection"]}
+                    grant={**key,"choice":"authorize_one_local_source"}
+                    self.assertEqual(ordinary("authorize_local_connector",grant)["state"],"active")
+                    drain()
+                    self.assertEqual(ordinary("queue_local_connector",key)["state"],"queued")
+                    self.assertEqual(ordinary("run_local_connector",key)["fetch_attempts"],1)
+                    self.assertGreater(drain(),0)
+                    self.assertEqual(ordinary("queue_local_connector",key)["state"],"queued")
+                    source.write_bytes(b"Changed after queued owner grant.\r\n");drain()
+                    with self.assertRaises(WorkspaceBusy):
+                        r.create_backup(workspace,root/"live-backup")
+                    self.assertFalse((root/"live-backup").exists())
+                    self.assertEqual(drain(),0)
+                    del ordinary
+                credential=workspace/"connector-token.json"
+                credential.write_text(json.dumps(grant));credential.chmod(0o600)
+                with self.assertRaises(ValueError):
+                    r.create_backup(workspace,root/"rejected")
+                self.assertFalse((root/"rejected").exists())
+                credential.unlink()
+                backup=root/"backup";target=root/"restored"
+                self.assertEqual(r.create_backup(workspace,backup),"backup_created")
+                for path in backup.iterdir():
+                    self.assertNotIn(key["selection"].encode(),path.read_bytes())
+                self.assertEqual(r.restore_backup(backup,target,r._hash(backup/r.MANIFEST)),"recovered_without_authority")
+                history=target/"historical-not-authority"/r.STAGING_FILE
+                self.assertEqual(history.read_bytes(),(workspace/r.STAGING_FILE).read_bytes())
+                self.assertEqual(history.stat().st_mode&0o777,0o400)
+                self.assertEqual((backup/r.STAGING_FILE).read_bytes(),history.read_bytes())
+                self.assertFalse((target/r.STAGING_FILE).exists())
+                self.assertNotEqual(workspace.stat().st_ino,target.stat().st_ino)
+                self.assertEqual(action(target,"read_draft",None)["record"],initial)
+                cold=Discovery(target);status=cold("read_local_connector",{})
+                self.assertEqual((status["state"],status["health"],status["fetch_attempts"]),("unselected","not_current",0))
+                self.assertNotIn("selection",status)
+                before=(target/"evidence-v1.sqlite3").read_bytes()
+                for name,payload in (("run_local_connector",key),("queue_local_connector",key),("authorize_local_connector",grant)):
+                    self.assertEqual(cold(name,payload),{"state":"unavailable"})
+                response=evidence(target,"read_evidence",{"reference":ref,"start_line":None,"end_line":None})
+                self.assertEqual(base64.b64decode(response["passage"]["bytes"]),raw)
+                self.assertEqual(cold("read_local_connector",{}),status)
+                self.assertEqual((target/"evidence-v1.sqlite3").read_bytes(),before)
+                self.assertEqual(drain(),0)
+            finally:os.close(monitor)
+
+    def test_staging_history_refuses_unreviewed_or_incompatible_workspace_without_mutation(self):
+        from engine.python.discovery_api import Discovery
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary).resolve()
+            workspace=root/"source";workspace.mkdir(mode=0o700)
+            chosen=root/"selected";chosen.mkdir(mode=0o700)
+            (chosen/"policy.md").write_bytes(b"# Allowed policy\r\nKept exact wording.\r\n")
+            (chosen/"unreviewed.md").write_bytes(b"Not yet kept.\r\n")
+            action(workspace,"read_draft",None)
+            ordinary=Discovery(workspace)
+            folder=ordinary("discover_preview",{"path":str(chosen)})["selection"]
+            staged=ordinary("discover_step",{"selection":folder})["files"][0]["staged"]
+            selection={"selection":folder,"staged":staged}
+            before=(workspace/r.STAGING_FILE).read_bytes()
+            with self.assertRaises((ValueError,OSError,sqlite3.Error)):
+                r.create_backup(workspace,root/"unreviewed")
+            self.assertFalse((root/"unreviewed").exists())
+            self.assertEqual((workspace/r.STAGING_FILE).read_bytes(),before)
+            ordinary("inspect_staged_source",{**selection,"start_line":None,"end_line":None})
+            self.assertEqual(ordinary("retain_staged_source",{**selection,"choice":"keep_as_evidence"})["state"],"retained_evidence")
+            before=(workspace/r.STAGING_FILE).read_bytes()
+            with self.assertRaisesRegex(ValueError,"Unreviewed staged bytes"):
+                r.create_backup(workspace,root/"partially-reviewed")
+            self.assertFalse((root/"partially-reviewed").exists())
+            self.assertEqual((workspace/r.STAGING_FILE).read_bytes(),before)
+            with closing(sqlite3.connect(workspace/r.STAGING_FILE)) as db:
+                db.execute("CREATE TABLE secret_token(id TEXT)");db.commit()
+            before=(workspace/r.STAGING_FILE).read_bytes()
+            with self.assertRaises(ValueError):
+                r.create_backup(workspace,root/"unknown-schema")
+            self.assertFalse((root/"unknown-schema").exists())
+            self.assertEqual((workspace/r.STAGING_FILE).read_bytes(),before)
+
     def test_read_only_configuration_is_actual_cli_contract_without_workspace_access(self):
         from engine.python.overview_api import action as overview
         with tempfile.TemporaryDirectory() as temporary:

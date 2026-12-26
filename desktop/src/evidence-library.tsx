@@ -165,7 +165,7 @@ function LibraryWithinAuthority({ snapshot, visible = true, refresh, initialCita
     <div className="evidence-library__listing" hidden={full}>
       <header>
         <h2 ref={heading} tabIndex={-1}>Evidence</h2>
-        {onReturn && <button type="button" className="quiet" onClick={onReturn}>Return to {callerLabel}</button>}
+        {onReturn && !(initialCitation&&readerOpen) && <button type="button" className="quiet" onClick={onReturn}>Return to {callerLabel}</button>}
       </header>
       {scopeLabel && !initialCitation && <p>{scopeLabel}</p>}
       {!initialCitation && <div className="evidence-library__toolbar">

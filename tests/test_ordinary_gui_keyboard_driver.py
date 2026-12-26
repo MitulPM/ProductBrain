@@ -111,3 +111,51 @@ class VisibleExactTextTests(TestCase):
         named = node("Unreviewed memo", "static", "")
         with mock.patch.object(ui, "nodes", return_value=[named]):
             self.assertIs(ui.visible_exact_text(mock.sentinel.surface, "Unreviewed memo"), named)
+
+
+class ScopedAlertTests(TestCase):
+    def test_requested_case_refusal_requires_unique_visible_scope_and_exact_alert(self):
+        api = mock.Mock(STATE_VISIBLE=1)
+        ui = driver.Desktop(api, RuntimeError)
+        expected = "The saved case changed or is unavailable. Return to Search and select it again."
+
+        def node(name, role, value="", visible=True):
+            obj = mock.Mock()
+            obj.name = name
+            obj.getRoleName.return_value = role
+            obj.getState.return_value.contains.return_value = visible
+            obj.queryText.return_value.getText.return_value = value
+            return obj
+
+        region = node("Saved product case", "landmark")
+        unrelated = node("Unrelated surface", "landmark")
+        alert = node("", "alert")
+        exact = node("", "static", expected)
+        near = node("", "static", expected + " Extra")
+        hidden = node(expected, "static", visible=False)
+        wrong_alert = node("", "paragraph", expected)
+        tree = {
+            mock.sentinel.document: [unrelated, region],
+            unrelated: [unrelated, alert, exact],
+            region: [region, alert, exact],
+            alert: [alert, exact],
+        }
+        with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
+                mock.patch.object(ui, "nodes", side_effect=lambda root: tree[root]):
+            self.assertIs(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected), True)
+            # WebKitGTK maps HTML role=alert to AT-SPI notification, not
+            # alert (which maps HTML alertdialog). Both native representations
+            # must require the same unique surface and exact visible content.
+            alert.getRoleName.return_value = "notification"
+            self.assertIs(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected), True)
+            tree[alert] = [alert, near, hidden]
+            self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))
+            tree[alert] = [alert, exact]
+            tree[region] = [region, wrong_alert]
+            self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))
+            tree[region] = [region, alert, exact]
+            tree[mock.sentinel.document] = [unrelated, region, region]
+            self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))
+            tree[mock.sentinel.document] = [unrelated, region]
+            region.getState.return_value.contains.return_value = False
+            self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))

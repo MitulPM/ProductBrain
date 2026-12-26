@@ -13,14 +13,14 @@ from math import ceil
 if __package__:
     from .draft_store import DraftStore, _readonly
     from .draft_api import action as draft_action
-    from .evidence_api import _existing_product, _private_file
+    from .evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
     from .evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from .selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
     from .selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 else:
     from draft_store import DraftStore, _readonly
     from draft_api import action as draft_action
-    from evidence_api import _existing_product, _private_file
+    from evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
     from evidence_store import DamagedRevision, EvidenceStore, MAX_LINES, MissingRevision, _validate
     from selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
     from selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
@@ -258,8 +258,48 @@ class Discovery:
             self._stop_connector("expired")
         return self._connector_status()
 
+    def stop_for_ingestion_pause(self):
+        # A later resume never restores a previously eligible or granted read.
+        # Staged bytes stay inspectable and discardable; no source is reread.
+        if self._choice is not None:
+            self._choice["ingestion_fenced"] = True
+        if self._eligible is not None or self._watch is not None or self._grant is not None:
+            self._stop_connector("revoked")
+
     def __call__(self, name, value):
         try:
+            if name == "change_ingestion_policy":
+                result = evidence_action(self.workspace,name,value)
+                if (result.get("state")=="ingestion_policy" and result.get("paused") is True
+                        or result.get("state")=="unavailable" and type(value) is dict
+                        and value.keys()=={"product","generation","choice"}
+                        and value.get("choice")=="pause_new_ingestion"):
+                    # A storage failure cannot establish a durable pause.
+                    # Cancel existing in-memory read authority anyway for a
+                    # well-formed pause request; the UI must report uncertainty.
+                    self.stop_for_ingestion_pause()
+                return result
+            # Before exposing an existing grant or a source read, not merely
+            # when its bytes reach SQLite. A broken policy must not present a
+            # healthy last probe as active authority.
+            if name == "read_local_connector" and (self._eligible is not None or self._grant is not None):
+                try:
+                    if ingestion_policy(self.workspace)["paused"]:
+                        self.stop_for_ingestion_pause()
+                except (MissingRevision, OSError, sqlite3.Error, ValueError):
+                    self.stop_for_ingestion_pause()
+            if name in {"discover_preview","discover_step","retain_staged_source",
+                        "authorize_local_connector","queue_local_connector","run_local_connector"}:
+                try:
+                    paused = ingestion_policy(self.workspace)["paused"]
+                except (MissingRevision, OSError, sqlite3.Error, ValueError):
+                    self.stop_for_ingestion_pause()
+                    return {"state":"unavailable"}
+                if paused:
+                    self.stop_for_ingestion_pause()
+                    return {"state":"ingestion_paused"}
+                if name=="discover_step" and self._choice is not None and self._choice.get("ingestion_fenced"):
+                    return {"state":"unavailable"}
             return self._handle(name, value)
         except (DamagedRevision, MissingRevision, OSError, sqlite3.Error, ValueError):
             return {"state":"unavailable"}
@@ -341,7 +381,7 @@ class Discovery:
         # retained selection for a separate explicit session grant in Settings.
         self._stop_connector("unselected")
         matches=[row for row in choice["rows"] if row.path==path and row.state=="selected"]
-        if len(matches)==1 and current:
+        if len(matches)==1 and current and not choice.get("ingestion_fenced"):
             self._eligible={"selection":uuid4().hex,"root":choice["path"],"key":choice["key"],"product":choice["product"],
                 "target":WatchTarget(source,matches[0],reference,sha256(raw).hexdigest(),())}
             self._connector_state="eligible"

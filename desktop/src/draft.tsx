@@ -7,6 +7,7 @@ import { WorkspaceEvidence } from './workspace-evidence';
 import { ProductOverview } from './overview';
 import { SavedCaseReview } from './saved-case-review';
 import { ReadFirstCanvas } from './read-first-canvas';
+import { UnsavedDraftCopy } from './unsaved-draft-copy';
 import { captureInteractionReturn, restoreInteractionReturn, type InteractionReturn } from './interaction-return';
 import { verifyReadFirstCanvas } from './read-first-canvas-smoke';
 import { committedSave, type CanvasBody, type CanvasRevision, type PinnedEvidence, type SessionEvidencePin } from './read-first-canvas-model';
@@ -23,7 +24,7 @@ type Reply =
   | { state: 'invalid' | 'unavailable' };
 
 type Investigation =
-  | { state: 'prepared'; case: string; question: string; packet: string; revision: number }
+  | { state: 'prepared'; case: string; question: string; packet: string; revision: number; id:string; receipt:string }
   | { state: 'conflict' | 'too_large' | 'incomplete' | 'invalid' | 'unavailable' };
 
 export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdoptionCandidate = false }: { evidenceLibrary?: boolean; visible?:boolean; enableAdoptionCandidate?:boolean } = {}) {
@@ -417,7 +418,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     <p role="status">{saving ? 'Saving…' : dirty ? 'Unsaved changes' : note}</p>
     <button onClick={() => void save()} disabled={saving || preparing || (!dirty && draft.revision > 0)}>Save draft</button>
     <button className="quiet" onClick={() => setRecovery(!recovery)}>{recovery ? 'Hide portable copy' : 'Show portable copy'}</button>
-    {recovery && <label>Portable copy<textarea aria-label="Portable copy" readOnly rows={6} value={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} /></label>}
+    {recovery && <UnsavedDraftCopy buffer={JSON.stringify({ format: 'productbrain-draft-copy-v1', based_on_revision: draft.revision, body }, null, 2)} />}
     </>}
     <button className="quiet" ref={evidenceButton} onClick={event => { setExactReopen(undefined); openEvidence(event.currentTarget,true); }}>Inspect evidence</button>
     <button className="quiet" ref={overviewButton} onClick={() => setOverviewOpen(true)}>Product overview</button>
@@ -439,6 +440,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     {investigation && investigation.scopeKey === investigationScope &&
       <InvestigationPreview title={investigation.case} packet={investigation.packet} titleRef={packetTitle} packetRef={packetField}
         context={`Saved case · Revision ${investigation.revision}`} task={investigation.question}
+        exportScope={draft.receipt&&evidenceLibrary?{product:draft.product,draft:draft.draft,case:body.active_case,revision:draft.revision,receipt:draft.receipt,id:investigation.id,packet_receipt:investigation.receipt}:undefined}
         onClose={() => { setInvestigation(null); prepareButton.current?.focus(); }} />}
     </div>
     {reviewOpen && <SavedCaseReview basis={draft} transferred={reviewCitation} visible={visible}

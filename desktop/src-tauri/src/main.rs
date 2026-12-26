@@ -1,3 +1,4 @@
+mod local_draft_copy;
 use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MAX_ENGINE_BYTES, MAX_HANDSHAKE_BYTES};
 use serde::{Deserialize, Serialize};
 use gtk::prelude::{DialogExt, FileChooserExt, GtkWindowExt, NativeDialogExt};
@@ -846,16 +847,20 @@ enum DraftOperation {
     PrepareLocalArtifactDocument, CancelLocalArtifactDocument,
     #[serde(skip_deserializing)]
     SaveLocalArtifactDocument,
-    InspectProjectSkill, ApplyProjectSkill, CloseProjectSkill,
+    InspectProjectSkill, ApplyProjectSkill, CloseProjectSkill, CloseLocalBackup,
+    #[serde(skip_deserializing)]
+    SelectLocalBackup,
+    #[serde(skip_deserializing)]
+    RestoreLocalBackup,
     #[serde(skip_deserializing)]
     SelectProjectSkillFolder,
-    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
+    ReadDraft, SaveDraft, AddEvidence, ReadEvidence, ReadIngestionPolicy, ChangeIngestionPolicy, RecordHistoricalMemo, ReadHistoricalMemos, SearchEvidenceAttachments, ReadOverview, AttentionObservations, ReadAttention, ReadCurrentCorrectionDeferral, DeferCurrentCorrection, AttentionFixture, PrivateAlternativesFixture, LocalWhatIf, ExplorerFixture, DiscoverStep, DiscoverDiscard,
     InspectStagedSource, RetainStagedSource, ListRetainedSources,
     ListEvidenceLineage, ReadEvidenceLineage, RecordEvidenceLineage,
     ReadLocalConnector, AuthorizeLocalConnector, QueueLocalConnector, RunLocalConnector, RevokeLocalConnector,
     ReadProductStatements, ReadProductStatementHistory, ListProductStatementSources, PrepareProductStatement, ConfirmProductStatement, DeclineProductStatement,
     ListRelationshipContext, PrepareRelationship, ApproveRelationship, ReadRelationship, RecoverRelationshipReceipt, PrepareRelationshipView, ReadRelationshipPage, ReadRelationshipCitation,
-    ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt,
+    ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt, SearchFeatureApprovedPassages,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
     PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadProductImpact, ReadOtherSavedCases, ReadCaseAliases, ReviewCaseAlias, RecordCaseAlias, ReviewCaseAliasWithdrawal, WithdrawCaseAlias, PreviewDiffSourceCorrection, ReadCorrectionRoute, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
@@ -962,7 +967,7 @@ fn draft_request(
     {
         return Err(OFFLINE);
     }
-    let limit = Some(Duration::from_secs(5));
+    let limit = Some(Duration::from_secs(if matches!(operation,DraftOperation::SelectLocalBackup|DraftOperation::RestoreLocalBackup) { 120 } else { 5 }));
     socket.set_read_timeout(limit).map_err(|_| OFFLINE)?;
     socket.set_write_timeout(limit).map_err(|_| OFFLINE)?;
     let mut random = [0u8; 16];
@@ -977,6 +982,9 @@ fn draft_request(
         DraftOperation::ApplyProjectSkill => "apply_project_skill",
         DraftOperation::CloseProjectSkill => "close_project_skill",
         DraftOperation::SelectProjectSkillFolder => "select_project_skill_folder",
+        DraftOperation::SelectLocalBackup => "select_local_backup",
+        DraftOperation::RestoreLocalBackup => "restore_local_backup",
+        DraftOperation::CloseLocalBackup => "close_local_backup",
         DraftOperation::ReadLegacyArchiveRecord => "read_legacy_archive_record",
         DraftOperation::RecheckLegacyArchive => "recheck_legacy_archive",
         DraftOperation::CloseLegacyArchive => "close_legacy_archive",
@@ -1014,6 +1022,7 @@ fn draft_request(
         DraftOperation::PrepareFeature => "prepare_feature",
         DraftOperation::ApproveFeature => "approve_feature",
         DraftOperation::ReadCurrentFeature => "read_current_feature",
+        DraftOperation::SearchFeatureApprovedPassages => "search_feature_approved_passages",
         DraftOperation::ReadFeature => "read_feature",
         DraftOperation::RecoverFeatureReceipt => "recover_feature_receipt",
         DraftOperation::ReadCaseAliases => "read_case_aliases",
@@ -1029,6 +1038,8 @@ fn draft_request(
         DraftOperation::SaveDraft => "save_draft",
         DraftOperation::AddEvidence => "add_evidence",
         DraftOperation::ReadEvidence => "read_evidence",
+        DraftOperation::ReadIngestionPolicy => "read_ingestion_policy",
+        DraftOperation::ChangeIngestionPolicy => "change_ingestion_policy",
         DraftOperation::RecordHistoricalMemo => "record_historical_memo",
         DraftOperation::ReadHistoricalMemos => "read_historical_memos",
         DraftOperation::ReadLocalMeasurements => "read_local_measurements",
@@ -1851,14 +1862,14 @@ async fn choose_local_artifact_destination(app: AppHandle, review: LocalArtifact
     -> Result<serde_json::Value, String> {
     if !is_hex_id(&review.ticket) || review.digest.len()!=64
         || !review.digest.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        || !matches!(review.format.as_str(), "html" | "markdown" | "engineering-markdown" | "coding-agent-json" | "qa-csv") {
+        || !matches!(review.format.as_str(), "html" | "markdown" | "engineering-markdown" | "coding-agent-json" | "qa-csv" | "investigation-markdown") {
         return Ok(serde_json::json!({"state":"unavailable"}));
     }
     let (send, receive) = mpsc::sync_channel(1);
     let handle = app.clone();
     let format_name = match review.format.as_str() {
         "html" => "HTML",
-        "markdown" | "engineering-markdown" => "Markdown",
+        "markdown" | "engineering-markdown" | "investigation-markdown" => "Markdown",
         "coding-agent-json" => "JSON",
         "qa-csv" => "CSV",
         _ => unreachable!("format validated above"),
@@ -1932,6 +1943,95 @@ async fn choose_project_skill_folder(app: AppHandle) -> Result<serde_json::Value
         }
         draft_request(&app,DraftOperation::SelectProjectSkillFolder,value).map_err(String::from)
     }).await.map_err(|_| "Could not preview the selected project skill.".to_string())?
+}
+
+
+fn private_backup_folder(app: &AppHandle, title: &'static str, accept: &'static str)
+    -> Result<mpsc::Receiver<Option<PathBuf>>, String> {
+    let (send, receive) = mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let Some(parent) = handle.get_webview_window("main").and_then(|window| window.gtk_window().ok()) else {
+            let _ = send.send(None); return;
+        };
+        let dialog = gtk::FileChooserDialog::with_buttons(Some(title), Some(&parent),
+            gtk::FileChooserAction::SelectFolder, &[("Cancel",gtk::ResponseType::Cancel),(accept,gtk::ResponseType::Accept)]);
+        dialog.set_modal(true); dialog.set_local_only(true); dialog.set_select_multiple(false); dialog.set_create_folders(false);
+        let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+        GtkWindowExt::close(&dialog);
+        let _ = send.send(chosen);
+    }).map_err(|_| "Could not open the local recovery folder picker.".to_string())?;
+    Ok(receive)
+}
+
+fn backup_folder_identity(path: &Path) -> Option<serde_json::Value> {
+    let info = fs::symlink_metadata(path).ok()?;
+    if !info.is_dir() || info.file_type().is_symlink() || info.permissions().mode() & 0o7777 != 0o700
+        || fs::canonicalize(path).ok().as_deref() != Some(path) { return None; }
+    path.to_str().map(|name| serde_json::json!({"path":name,"device":info.dev(),"inode":info.ino(),
+        "uid":info.uid(),"mode":info.permissions().mode() & 0o7777}))
+}
+fn valid_backup_fingerprint(fingerprint: &str) -> bool {
+    fingerprint.len()==64 && fingerprint.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+#[tauri::command]
+async fn choose_local_backup(app: AppHandle, fingerprint: String) -> Result<serde_json::Value,String> {
+    if !valid_backup_fingerprint(&fingerprint) {
+        let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
+    let receive = private_backup_folder(&app,"Choose sealed product backup","Check backup integrity")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen=receive.recv().map_err(|_| "The backup picker closed.".to_string())?;
+        let Some(path)=chosen else {return draft_request(&app,DraftOperation::CloseLocalBackup,None).map_err(String::from);};
+        let Some(selection)=backup_folder_identity(&path) else {
+            let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        };
+        draft_request(&app,DraftOperation::SelectLocalBackup,Some(serde_json::json!({"selection":selection,"fingerprint":fingerprint}))).map_err(String::from)
+    }).await.map_err(|_| "Could not inspect the selected backup.".to_string())?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocalBackupReview { ticket: String, fingerprint: String }
+#[tauri::command]
+async fn choose_backup_recovery_destination(app: AppHandle, review: LocalBackupReview) -> Result<serde_json::Value,String> {
+    if !is_hex_id(&review.ticket) || !valid_backup_fingerprint(&review.fingerprint) {
+        let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+        return Ok(serde_json::json!({"state":"unavailable"}));
+    }
+    let receive=private_backup_folder(&app,"Choose recovery parent folder","Restore new private copy")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen=receive.recv().map_err(|_| "The recovery picker closed.".to_string())?;
+        let Some(path)=chosen else {return draft_request(&app,DraftOperation::CloseLocalBackup,None).map_err(String::from);};
+        let Some(destination)=backup_folder_identity(&path) else {
+            let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        };
+        draft_request(&app,DraftOperation::RestoreLocalBackup,Some(serde_json::json!({"ticket":review.ticket,
+            "fingerprint":review.fingerprint,"choice":"restore_private_copy","destination":destination}))).map_err(String::from)
+    }).await.map_err(|_| "Could not confirm the recovery copy.".to_string())?
+}
+
+#[tauri::command]
+async fn save_unsaved_draft_copy(app: AppHandle, buffer: String) -> Result<serde_json::Value,String> {
+    // An ordinary editable buffer may be unsavable to SQLite. This explicitly
+    // requested private copy is not an approval, saved revision or workspace write.
+    if !local_draft_copy::validate(&buffer){return Ok(serde_json::json!({"state":"unavailable"}));}
+    let app_data=app.path().app_data_dir().ok().and_then(|path|fs::canonicalize(path).ok());
+    let Some(app_data)=app_data else{return Ok(serde_json::json!({"state":"unavailable"}));};
+    let receive=private_backup_folder(&app,"Save unsaved draft copy","Save private draft copy")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen=receive.recv().map_err(|_|"The draft copy picker closed.".to_string())?;
+        let Some(path)=chosen else{return Ok(serde_json::json!({"state":"cancelled"}));};
+        let Ok(metadata)=fs::symlink_metadata(&path) else{return Ok(serde_json::json!({"state":"unavailable"}));};
+        if local_draft_copy::save(&buffer,&path,&metadata,&app_data).is_err(){
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
+        Ok(serde_json::json!({"state":"saved_private_copy","filename":local_draft_copy::FILENAME}))
+    }).await.map_err(|_|"Could not confirm the private draft copy.".to_string())?
 }
 
 fn draft_fixture_enabled(app: &AppHandle) -> bool {
@@ -2734,7 +2834,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, choose_project_skill_folder, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

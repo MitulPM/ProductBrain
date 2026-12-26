@@ -7,6 +7,7 @@ import type {
   CanvasBody, CanvasField, CanvasRevision, PinnedEvidence, SessionEvidencePin,
 } from './read-first-canvas-model';
 import './read-first-canvas.css';
+import { UnsavedDraftCopy } from './unsaved-draft-copy';
 
 type SaveReply =
   | { state: 'saved'; record: CanvasRevision }
@@ -193,7 +194,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
         </div>
         <p className="read-first__label">Saving a draft doesn’t approve it.</p>
         <div id={recoveryId} hidden={!recovery}>
-          {recovery && <label>Local copy<textarea readOnly rows={8} value={portableCopy(saved, editingBody)} /></label>}
+          {recovery && <UnsavedDraftCopy label="Local copy" buffer={portableCopy(saved, editingBody)} />}
         </div>
         {earlier && <details className="read-first__history">
           <summary>Compare with saved revision {earlier.revision}</summary>

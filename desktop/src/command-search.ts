@@ -1,6 +1,6 @@
 export type SearchKind = 'product' | 'decision' | 'evidence';
 export type SearchScope = Readonly<{ product: string; cohort: string; authority: string }>;
-export type SearchItem = Readonly<{ id: string; kind: SearchKind; label: string; aliases?: readonly string[]; exactAliasQuery?:string; context?: string; exactSource?:string }>;
+export type SearchItem = Readonly<{ id: string; kind: SearchKind; label: string; aliases?: readonly string[]; exactAliasQuery?:string; context?: string; exactSource?:string; recordReceipt?:string }>;
 export type ScopedSearchItem = SearchItem & Readonly<{ product: string; cohort: string; authority: string }>;
 export type LookupResult = readonly ScopedSearchItem[] | {rows:readonly ScopedSearchItem[];partial:boolean};
 export type Lookup = (scope: SearchScope, query: string, signal: AbortSignal) => Promise<LookupResult>;

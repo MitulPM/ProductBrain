@@ -22,3 +22,8 @@
   .read-first__layout { grid-template-columns: minmax(0, 1fr); }
   .read-first__reference { border-inline-start: 0; border-block-start: 1px solid var(--rule); padding: 1rem 0 0; }
 }
+
+.unsaved-draft-copy { display:grid; gap:var(--space-2,.5rem); min-inline-size:0; }
+.unsaved-draft-copy textarea { box-sizing:border-box; width:100%; min-width:0; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:.8rem; }
+.unsaved-draft-copy button { justify-self:start; }
+.unsaved-draft-copy p { margin:0; }
