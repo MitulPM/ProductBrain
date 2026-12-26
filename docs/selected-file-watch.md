@@ -42,3 +42,23 @@ test bridge listener before writing the selected leaf and checks the normal
 Settings polling path, explicit refresh, exact correction and original
 passage, no unrelated case mutation, and revoke. This is not installed
 native missed-event qualification.
+
+### Suspend-inclusive local source permission
+
+For ordinary single-source permission, the owner service uses Linux
+CLOCK_BOOTTIME (seconds since boot, including suspended time) instead of
+CLOCK_MONOTONIC for the 60/600-second authority deadline. The same clock is
+used at grant creation, status, metadata and content gates and the existing pre-ingest
+fence. The existing debounce and reconciliation clock remains separate and
+unchanged. UTC timestamps explain when permission was granted; they are not
+an authority clock. An unavailable suspend-inclusive clock withdraws the
+selection rather than silently extending or restoring its grant.
+
+This is a targeted permission safety change, not an operating-system
+lifecycle monitor. Threading timer cleanup may resume late after suspend;
+every subsequent owner request and every observation gate still denies the
+expired grant before use. Kernel notifications remain hints only; an
+expiration callback never reads or queues content. Physical sleep, closed
+window monitoring, host networking changes, automatic provider scheduling,
+expiry during the storage transaction itself and installed resume
+qualification are not claimed.

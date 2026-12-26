@@ -9,6 +9,8 @@ import { installInvestigationSmoke } from './investigation-smoke';
 import { MaterialReviewFixture } from './material-review';
 import { RecordMark } from './start-choices';
 import { OnboardingFlow } from './onboarding-flow';
+import {WorkspaceProfileChoice} from './workspace-profile-choice';
+import {defaultProfile,type WorkspaceProfile} from './workspace-profile-model';
 import type { RelationshipFixturePacket } from './relationships-native-fixture';
 const RelationshipNativeFixture = React.lazy(() => import('./relationships-native-fixture')
   .then(module => ({default:module.RelationshipNativeFixture})));
@@ -184,8 +186,17 @@ function FirstLaunch() {
   }, []);
 
   const [opened, setOpened] = useState(false);
+  const [profile,setProfile]=useState<WorkspaceProfile>(defaultProfile);
+  const [profileFrozen,setProfileFrozen]=useState(false),[profileBusy,setProfileBusy]=useState(false);
 
+  function chooseProfile(next:WorkspaceProfile){
+    // Explicitly entering another profile must not reuse a prior product
+    // route. Unknown/deep links still fail closed in normal default opening.
+    window.history.replaceState(null,'',window.location.pathname+window.location.search);
+    setProfile(next);
+  }
   async function prepareLocal() {
+    setProfileFrozen(true);
     const workspace = await invoke<Workspace>('open_workspace');
     if (workspace.phase === 'unavailable') return false;
     const draft = await invoke<{ state: string }>('edit_draft', { operation: 'read_draft', value: null });
@@ -234,6 +245,9 @@ function FirstLaunch() {
   if (navigationFixture) return <main className="welcome-shell welcome-shell--workspace"><React.Suspense fallback={null}><WorkspaceNavigationFixture /></React.Suspense></main>;
   if (materialFixture) return <main><MaterialReviewFixture /></main>;
   const quit = () => { void invoke('quit').catch(() => {}); };
+  if (opened && profile.id!=='local-default') return <main className="productbrain-app" aria-label="ProductBrain">
+    <NativeWorkspaceShell key={profile.id} enabled={!new URLSearchParams(location.search).has("classic")} quit={quit} allowAgentSetup={false} profileLabel={profile.label} />
+  </main>;
   if (opened) return <main className="productbrain-app" aria-label="ProductBrain">
     <NativeWorkspaceShell enabled={!new URLSearchParams(location.search).has("classic")} quit={quit} />
   </main>;
@@ -241,7 +255,8 @@ function FirstLaunch() {
     <main className="welcome-shell">
       <header className="welcome-wordmark"><RecordMark /> ProductBrain</header>
       <section className="welcome-body" aria-labelledby="title">
-        <OnboardingFlow profile="local-default" localReady={launch?.state === 'ready'} prepareLocal={prepareLocal}
+        {!profileFrozen&&launch?.state==='ready'&&<WorkspaceProfileChoice selected={profile} onSelect={chooseProfile} onBusy={setProfileBusy} disabled={profileFrozen}/>}
+        <OnboardingFlow key={profile.id} profile={profile.id} localReady={launch?.state === 'ready'&&!profileBusy} prepareLocal={prepareLocal}
           onEnter={() => setOpened(true)} />
         {launch?.state === 'unavailable' && <p role="alert">{launch.reason}</p>}
         {!launch && <p className="welcome-status" role="status">Opening ProductBrain…</p>}

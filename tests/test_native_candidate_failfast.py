@@ -22,7 +22,7 @@ class CandidateOrder(TestCase):
         self.assertEqual(Counter(names),Counter({
             'qualify_legacy_picker':1,'qualify_discovery_picker':1,'qualify':1,
             'qualify_stable_case_edit':1,'qualify_exact_reader_error_return':1,
-            'qualify_baseline':1,'qualify_native_attachment':1,
+            'qualify_baseline':1,'qualify_native_attachment':1,'qualify_managed_workspace_profiles':1,
             'qualify_rename_recovery':1,'qualify_product_case_understanding':1,'qualify_claim_conflict':2,
             'qualify_measurement_watch':1,'qualify_rule_billing_relationships':1,
             'qualify_pending_investigation':1,'qualify_local_backup_recovery':1,
@@ -30,9 +30,9 @@ class CandidateOrder(TestCase):
             'qualify_fixed_case_matrix':1,'qualify_feature_approved_retrieval':1,'qualify_project_skill_setup':1
         }))
         i=names.index('qualify')
-        self.assertEqual(names[i:i+4],['qualify','qualify_stable_case_edit','qualify_exact_reader_error_return','qualify_baseline'])
+        self.assertEqual(names[i:i+5],['qualify','qualify_stable_case_edit','qualify_exact_reader_error_return','qualify_managed_workspace_profiles','qualify_baseline'])
         self.assertLess(names.index('qualify_baseline'),names.index('qualify_scoped_temporal_history'))
-        for call in ordered[i+1:i+4]:
+        for call in ordered[i+1:i+5]:
             with_parent=parent[parent[call]]
             self.assertIsInstance(with_parent,ast.With)
             gate=parent[with_parent]

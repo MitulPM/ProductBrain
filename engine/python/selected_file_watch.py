@@ -141,9 +141,10 @@ def _validate_target(target):
 
 
 class SelectedFileWatch:
-    def __init__(self, root, targets, grant, resolve_grant, stage, *, clock=monotonic, coalesce=0.25, notifications=False):
+    def __init__(self, root, targets, grant, resolve_grant, stage, *, clock=monotonic, coalesce=0.25, notifications=False, authority_clock=None):
         if (not isinstance(targets,tuple) or not 1<=len(targets)<=MAX_ENTRIES or not isinstance(grant,WatchGrant)
                 or not callable(resolve_grant) or not callable(stage) or not callable(clock)
+                or (authority_clock is not None and not callable(authority_clock))
                 or type(notifications) is not bool or (notifications and len(targets)!=1)
                 or type(coalesce) not in {int,float} or not isfinite(coalesce) or not 0<=coalesce<=5
                 or type(grant.expires_at) not in {int,float} or not isfinite(grant.expires_at)):
@@ -161,6 +162,9 @@ class SelectedFileWatch:
         self._stage = stage
         self._coalesce = coalesce
         self._clock = clock
+        # Keep debounce in its original clock domain; grants may use a
+        # separately supplied suspend-inclusive deadline clock.
+        self._authority_clock = clock if authority_clock is None else authority_clock
         self._targets = {target.source_id:target for target in targets}
         self._known = {target.source_id:(target.original_digest,target.original_ref) for target in targets}
         self._parents = {}
@@ -208,9 +212,13 @@ class SelectedFileWatch:
             # The Settings pane may close while the owner is still running.
             # This timer only releases metadata descriptors/queued hints at
             # the known grant deadline; it never reads a file or stages data.
-            self._expiry_timer=Timer(max(0,self._grant.expires_at-self._clock()),self.disable)
-            self._expiry_timer.daemon=True
-            self._expiry_timer.start()
+            try:
+                self._expiry_timer=Timer(max(0,self._grant.expires_at-self._authority_clock()),self.disable)
+                self._expiry_timer.daemon=True
+                self._expiry_timer.start()
+            except (OSError,ValueError):
+                self.disable()
+                raise WatchUnavailable("Local file notification expiry is unavailable.") from None
 
     def _arm_notice(self, parent, leaf, expected_stamp):
         if not self._allowed():
@@ -319,7 +327,7 @@ class SelectedFileWatch:
         if self._stopped:
             return False
         try:
-            now = self._clock()
+            now = self._authority_clock()
             return bool(type(now) in {int,float} and isfinite(now) and now < self._grant.expires_at and self._resolve() == self._grant)
         except Exception:
             return False

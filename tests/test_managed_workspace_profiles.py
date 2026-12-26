@@ -1,0 +1,51 @@
+"""Profile boundaries which can be checked without a Rust/native runner."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import unittest
+from engine.python.workspace_service import _is_fixture
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+class ProfileBoundaries(unittest.TestCase):
+    def test_managed_profile_cannot_enable_default_fixture_marker(self):
+        with TemporaryDirectory() as folder:
+            data=Path(folder)
+            default=data/"org.productbrain.desktop"/"workspace-v1"
+            default.mkdir(parents=True)
+            marker=data/".productbrain-draft-smoke";marker.write_bytes(b"fixture!\n")
+            self.assertTrue(_is_fixture(default))
+            alternate=default.parent/"profiles-v1"/("a"*32)/"workspace-v1"
+            alternate.mkdir(parents=True)
+            (alternate.parent.parent/".productbrain-draft-smoke").write_bytes(b"fixture!\n")
+            self.assertFalse(_is_fixture(alternate))
+
+    def test_native_profile_commands_are_narrow_frozen_and_scope_bound(self):
+        rust=(ROOT/"desktop/src-tauri/src/main.rs").read_text()
+        registry=(ROOT/"desktop/src-tauri/src/workspace_profiles.rs").read_text()
+        capabilities=json.loads((ROOT/"desktop/src-tauri/capabilities/first-launch.json").read_text())["permissions"]
+        manifest=(ROOT/"desktop/src-tauri/build.rs").read_text()
+        for action in ("list_workspace_profiles","select_workspace_profile","create_workspace_profile"):
+            self.assertIn("allow-"+action.replace("_","-"),capabilities);self.assertIn('"'+action+'"',manifest)
+        self.assertIn('fn select_workspace_profile(app:AppHandle,id:String)',rust)
+        self.assertIn('choice.frozen||choice.closed',rust)
+        self.assertIn('choice.frozen=true;',rust)
+        self.assertIn('let workspace=&binding.path;',rust)
+        self.assertIn('format!("{:x}:{:x}",ws.dev(),ws.ino())!=binding.identity',rust)
+        self.assertIn('managed.is_none() && check(&owner_workspace',rust)
+        self.assertIn('binding.profile!=workspace_profiles::DEFAULT',rust)
+        self.assertIn('PB_CONTEXT_WORKSPACE", data.join("org.productbrain.desktop/workspace-v1")',rust)
+        self.assertIn('libc::RENAME_NOREPLACE',registry)
+        self.assertIn('if fs::read_dir(&path).map_err(|_|ERR)?.next().is_some()',registry)
+        self.assertIn('PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS',(ROOT/"scripts/verify_desktop_linux.sh").read_text())
+
+class ProfileNativeSelectionRole(unittest.TestCase):
+    def test_native_profile_row_requires_exact_toggle_or_push_and_keyboard_focus(self):
+        source=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        proof=source[source.index("def qualify_managed_workspace_profiles("):source.index("def main()",source.index("def qualify_managed_workspace_profiles("))]
+        self.assertIn('node.getRoleName() in {"push button","toggle button"} and ui.label(node)==label',proof)
+        self.assertIn('api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE',proof)
+        self.assertIn('return matches[0] if len(matches)==1 else None',proof)
+        self.assertIn('ui.tab_to(process,window,keyboard,lambda:profile_control(window,label),label,required=True)',proof)
+        self.assertNotIn('ui.activate(process,window,keyboard,label)',proof)

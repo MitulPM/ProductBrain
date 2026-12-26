@@ -1,4 +1,5 @@
 mod local_draft_copy;
+mod workspace_profiles;
 use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MAX_ENGINE_BYTES, MAX_HANDSHAKE_BYTES};
 use serde::{Deserialize, Serialize};
 use gtk::prelude::{DialogExt, FileChooserExt, GtkWindowExt, NativeDialogExt};
@@ -697,7 +698,12 @@ struct WorkspaceStatus {
     phase: &'static str,
     message: &'static str,
     incarnation: Option<String>,
+    #[serde(skip)]
+    binding: Option<BoundWorkspace>,
 }
+
+#[derive(Clone)]
+struct BoundWorkspace { path: PathBuf, identity: String, incarnation: String, profile: String, product:Option<workspace_profiles::ProductBinding> }
 
 struct WorkspaceChild {
     child: Child,
@@ -725,7 +731,46 @@ impl Drop for WorkspaceChild {
 struct WorkspaceSupervisor(Mutex<Option<WorkspaceChild>>);
 
 #[derive(Default)]
-struct DraftAccess(Mutex<Option<String>>);
+struct DraftAccess(Mutex<Option<BoundWorkspace>>);
+struct ProfileChoice { id: String, target:Option<workspace_profiles::Target>, frozen: bool, closed: bool }
+struct ProfileSelection(Mutex<ProfileChoice>);
+impl Default for ProfileSelection {
+    fn default()->Self {Self(Mutex::new(ProfileChoice{id:workspace_profiles::DEFAULT.into(),target:None,frozen:false,closed:false}))}
+}
+fn profile_selection_allowed(app:&AppHandle)->bool {
+    let state=app.state::<LaunchState>();
+    !state.smoke && !state.workspace_smoke && state.draft_smoke.is_empty() && matches!(state.result,Launch::Ready{..})
+}
+#[tauri::command]
+fn list_workspace_profiles(app:AppHandle)->Result<workspace_profiles::ProfileCatalog,String>{
+    if !profile_selection_allowed(&app){return Err("Profile selection is unavailable.".into());}
+    let state=app.state::<ProfileSelection>();let choice=state.0.lock().map_err(|_|"Profile selection unavailable.")?;
+    if choice.frozen||choice.closed{return Err("Quit and reopen ProductBrain to choose a workspace.".into());}
+    let data=app.path().app_data_dir().map_err(|_|"Profile selection unavailable.")?;
+    workspace_profiles::list(&data).map_err(String::from)
+}
+#[tauri::command]
+fn select_workspace_profile(app:AppHandle,id:String)->Result<String,String>{
+    if !profile_selection_allowed(&app){return Err("Profile selection is unavailable.".into());}
+    let state=app.state::<ProfileSelection>();let mut choice=state.0.lock().map_err(|_|"Profile selection unavailable.")?;
+    if choice.frozen||choice.closed{return Err("Quit and reopen ProductBrain to choose a workspace.".into());}
+    let target=if id!=workspace_profiles::DEFAULT {
+        let data=app.path().app_data_dir().map_err(|_|"Profile selection unavailable.")?;
+        Some(workspace_profiles::resolve(&data,&id).map_err(String::from)?)
+    }else{None};
+    choice.id=id.clone();choice.target=target;Ok(id)
+}
+#[tauri::command]
+fn create_workspace_profile(app:AppHandle,label:String)->Result<workspace_profiles::ProfileInfo,String>{
+    if !profile_selection_allowed(&app){return Err("Profile selection is unavailable.".into());}
+    let state=app.state::<ProfileSelection>();let mut choice=state.0.lock().map_err(|_|"Profile selection unavailable.")?;
+    if choice.frozen||choice.closed{return Err("Quit and reopen ProductBrain to choose a workspace.".into());}
+    let data=app.path().app_data_dir().map_err(|_|"Profile selection unavailable.")?;
+    let profile=workspace_profiles::create(&data,label.trim()).map_err(String::from)?;
+    let target=workspace_profiles::resolve(&data,&profile.id).map_err(String::from)?;
+    choice.id=profile.id.clone();choice.target=Some(target);Ok(profile)
+}
+
 
 fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
     let mut builder = fs::DirBuilder::new();
@@ -742,7 +787,7 @@ fn ensure_private_dir(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
+fn start_workspace(app: &AppHandle, profile: &str, chosen:Option<&workspace_profiles::Target>) -> Result<WorkspaceStatus, &'static str> {
     let state = app.state::<LaunchState>();
     if !matches!(state.result, Launch::Ready { .. }) {
         return Err("The bundled engine must start before the workspace can open.");
@@ -758,8 +803,17 @@ fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
 
     let data = app.path().app_data_dir().map_err(|_| "The app data directory is unavailable.")?;
     fs::create_dir_all(&data).map_err(|_| "Could not prepare the app data directory.")?;
-    let workspace = data.join("workspace-v1");
-    ensure_private_dir(&workspace)?;
+    let managed=if profile!=workspace_profiles::DEFAULT {
+        let selected=chosen.ok_or("Selected workspace identity unavailable.")?;
+        let live=workspace_profiles::resolve(&data,profile)?;
+        if live.path!=selected.path||live.identity!=selected.identity||live.product!=selected.product{return Err("Selected workspace changed.");}
+        Some(live)
+    }else{None};
+    let workspace=managed.as_ref().map(|target|target.path.clone()).unwrap_or_else(||data.join("workspace-v1"));
+    if managed.is_none(){ensure_private_dir(&workspace)?;}
+    let before_meta=fs::symlink_metadata(&workspace).map_err(|_|"The workspace directory cannot be opened.")?;
+    let frozen_identity=format!("{:x}:{:x}",before_meta.dev(),before_meta.ino());
+    if let Some(target)=managed.as_ref(){if target.identity!=frozen_identity{return Err("Selected workspace moved.");}}
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from)
         .filter(|path| path.is_absolute()).ok_or("The private desktop session directory is unavailable.")?
         .join("productbrain");
@@ -773,7 +827,7 @@ fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
         .stderr(Stdio::null()).spawn().map_err(|_| "Could not start the workspace engine.")?;
     let mut worker = WorkspaceChild {
         child, _executable: temp,
-        status: WorkspaceStatus { phase: "unavailable", message: "Workspace startup is incomplete.", incarnation: None },
+        status: WorkspaceStatus { phase: "unavailable", message: "Workspace startup is incomplete.", incarnation: None, binding:None },
     };
     let body = serde_json::json!({"workspace": workspace, "runtime": runtime});
     let input = worker.child.stdin.as_mut().ok_or("Workspace startup input is unavailable.")?;
@@ -790,21 +844,35 @@ fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
         .ok_or("The workspace engine did not return a recognized reply.")?;
     let meta = fs::metadata(&workspace).map_err(|_| "The workspace moved during startup.")?;
     let expected = format!("{:x}:{:x}", meta.dev(), meta.ino());
+    if expected!=frozen_identity{return Err("The selected workspace moved during startup.");}
     let check = |kind: &str, inc: &str, pid: u32| {
         kind == expected && pid > 0 && inc.len() == 32
             && inc.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
     };
     match reply {
-        OwnerReply::Owned { workspace, incarnation, pid, endpoint }
-            if check(&workspace, &incarnation, pid) && Path::new(&endpoint) == runtime.join(format!("{incarnation}.sock")) =>
+        OwnerReply::Owned { workspace:owner_workspace, incarnation, pid, endpoint }
+            if check(&owner_workspace, &incarnation, pid) && Path::new(&endpoint) == runtime.join(format!("{incarnation}.sock")) =>
         {
-            let status = WorkspaceStatus { phase: "owned", message: "This session is ready to use the local workspace.", incarnation: Some(incarnation) };
+            let mut binding=BoundWorkspace{path:workspace.clone(),identity:frozen_identity.clone(),incarnation:incarnation.clone(),profile:profile.into(),product:managed.as_ref().and_then(|target|target.product.clone())};
+            if let Some(target)=managed.as_ref(){
+                let reply=draft_request_bound(app,&binding,DraftOperation::ReadDraft, None)?;
+                let record=reply.get("record").ok_or("Could not verify the selected workspace product.")?;
+                if reply.get("state").and_then(|s|s.as_str())!=Some("draft"){return Err("Could not verify the selected workspace product.");}
+                let observed=workspace_profiles::ProductBinding{
+                    product:record.get("product").and_then(|v|v.as_str()).ok_or("Invalid product identity.")?.into(),
+                    draft:record.get("draft").and_then(|v|v.as_str()).ok_or("Invalid draft identity.")?.into()};
+                if target.product.is_none() && (record.get("revision").and_then(|v|v.as_u64())!=Some(0)
+                    || record.get("receipt")!=Some(&serde_json::Value::Null)){return Err("A new workspace must be empty.");}
+                workspace_profiles::bind_product(target,&observed)?;binding.product=Some(observed);
+            }
+            let status = WorkspaceStatus { phase: "owned", message: "This session is ready to use the local workspace.", incarnation: Some(incarnation), binding:Some(binding) };
             worker.status = status.clone();
             *manager = Some(worker);
             Ok(status)
         }
-        OwnerReply::Joined { workspace, incarnation, pid } if check(&workspace, &incarnation, pid) => {
-            Ok(WorkspaceStatus { phase: "joined", message: "Connected to the workspace already open in another session.", incarnation: Some(incarnation) })
+        OwnerReply::Joined { workspace:owner_workspace, incarnation, pid } if managed.is_none() && check(&owner_workspace, &incarnation, pid) => {
+            let binding=BoundWorkspace{path:workspace.clone(),identity:frozen_identity.clone(),incarnation:incarnation.clone(),profile:profile.into(),product:None};
+            Ok(WorkspaceStatus { phase: "joined", message: "Connected to the workspace already open in another session.", incarnation: Some(incarnation), binding:Some(binding) })
         }
         OwnerReply::Busy => Err("The workspace is in use but could not be reached. Try again or restart the other ProductBrain session."),
         _ => Err("The workspace engine could not prove its identity. No workspace was opened."),
@@ -812,11 +880,22 @@ fn start_workspace(app: &AppHandle) -> Result<WorkspaceStatus, &'static str> {
 }
 
 fn open_workspace_inner(app: &AppHandle) -> WorkspaceStatus {
-    let result = start_workspace(app).unwrap_or_else(|message| WorkspaceStatus {
-        phase: "unavailable", message, incarnation: None,
-    });
+    let state=app.state::<ProfileSelection>();
+    let unavailable=|message|WorkspaceStatus{phase:"unavailable",message,incarnation:None,binding:None};
+    let Ok(mut choice)=state.0.lock() else{return unavailable("Workspace selection unavailable.");};
+    if choice.closed{return unavailable("Workspace session is closed.");}
+    choice.frozen=true;
+    let result=start_workspace(app,&choice.id,choice.target.as_ref()).unwrap_or_else(unavailable);
+    if result.binding.is_some()&&choice.id!=workspace_profiles::DEFAULT {
+        if let (Some(selected),Ok(data))=(choice.target.as_ref(),app.path().app_data_dir()) {
+            if let Ok(target)=workspace_profiles::resolve(&data,&choice.id){
+                if target.path==selected.path&&target.identity==selected.identity&&
+                    result.binding.as_ref().and_then(|b|b.product.as_ref())==target.product.as_ref(){choice.target=Some(target);}
+            }
+        }
+    }
     if let Ok(mut grant) = app.state::<DraftAccess>().0.lock() {
-        *grant = result.incarnation.clone();
+        *grant = result.binding.clone();
     }
     result
 }
@@ -892,6 +971,8 @@ enum DraftOperation {
     #[serde(skip_deserializing)]
     ContextPacketFixture,
     PrepareInvestigation,
+    ReviewInvestigationDrain,
+    ConfirmInvestigationDrain,
     #[serde(skip_deserializing)]
     InvestigationFixture,
     #[serde(skip_deserializing)]
@@ -916,7 +997,6 @@ fn draft_request(
     app: &AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, &'static str> {
     const OFFLINE: &str = "The workspace is unavailable. Your unsaved edit has not been applied.";
-    const LIMIT: usize = 274432;
     // There is no production owner-confirmation ceremony for these grants.
     // Only existing native, marker-gated fixture flows may reach the owner IPC.
     if matches!(operation, DraftOperation::IssueEvidenceGrant | DraftOperation::RevokeEvidenceGrant)
@@ -926,11 +1006,25 @@ fn draft_request(
 
     let state = app.state::<DraftAccess>();
     let guard = state.0.lock().map_err(|_| OFFLINE)?;
-    let incarnation = guard.as_deref().ok_or("Open a local workspace before editing a draft.")?;
-    let workspace = app.path().app_data_dir().map_err(|_| OFFLINE)?.join("workspace-v1");
-    let ws = fs::symlink_metadata(&workspace).map_err(|_| OFFLINE)?;
+    let binding=guard.as_ref().ok_or("Open a local workspace before editing a draft.")?;
+    draft_request_bound(app,binding,operation,value)
+}
+
+fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOperation,value:Option<serde_json::Value>)
+    ->Result<serde_json::Value,&'static str>{
+    const OFFLINE:&str="The workspace is unavailable. Your unsaved edit has not been applied.";
+    const LIMIT:usize=274432;
+    if binding.profile!=workspace_profiles::DEFAULT && matches!(operation,
+        DraftOperation::IssueEvidenceGrant | DraftOperation::RevokeEvidenceGrant | DraftOperation::FixtureGrantedRead |
+        DraftOperation::SelectProjectSkillFolder | DraftOperation::InspectProjectSkill | DraftOperation::ApplyProjectSkill | DraftOperation::CloseProjectSkill){
+        return Err("Agent setup is available only in the default workspace.");
+    }
+    let incarnation=binding.incarnation.as_str();
+    let workspace=&binding.path;
+    if binding.profile!=workspace_profiles::DEFAULT && fs::canonicalize(workspace).map_err(|_|OFFLINE)?.as_path()!=workspace.as_path(){return Err(OFFLINE);}
+    let ws = fs::symlink_metadata(workspace).map_err(|_| OFFLINE)?;
     let uid = unsafe { libc::geteuid() };
-    if !ws.is_dir() || ws.uid() != uid || ws.mode() & 0o777 != 0o700 {
+    if !ws.is_dir() || ws.uid() != uid || ws.mode() & 0o777 != 0o700 || format!("{:x}:{:x}",ws.dev(),ws.ino())!=binding.identity {
         return Err(OFFLINE);
     }
     let record = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -1075,6 +1169,8 @@ fn draft_request(
         DraftOperation::OperationFixture => "operation_fixture",
         DraftOperation::ContextPacketFixture => "context_packet_fixture",
         DraftOperation::PrepareInvestigation => "prepare_investigation",
+        DraftOperation::ReviewInvestigationDrain => "review_investigation_drain",
+        DraftOperation::ConfirmInvestigationDrain => "confirm_investigation_drain",
         DraftOperation::InvestigationFixture => "investigation_fixture",
         DraftOperation::MaterialReviewFixture => "material_review_fixture",
         DraftOperation::AgentReplyFixture => "agent_reply_fixture",
@@ -1121,7 +1217,17 @@ fn draft_request(
     {
         return Err(OFFLINE);
     }
-    reply.get("value").cloned().ok_or(OFFLINE)
+    let current=fs::symlink_metadata(workspace).map_err(|_|OFFLINE)?;
+    if !current.is_dir()||format!("{:x}:{:x}",current.dev(),current.ino())!=binding.identity{return Err(OFFLINE);}
+    let value=reply.get("value").cloned().ok_or(OFFLINE)?;
+    if matches!(operation,DraftOperation::ReadDraft)&&value.get("state").and_then(|v|v.as_str())==Some("draft"){
+        if let Some(product)=binding.product.as_ref(){
+            let record=value.get("record").ok_or(OFFLINE)?;
+            if record.get("product").and_then(|v|v.as_str())!=Some(product.product.as_str())
+                || record.get("draft").and_then(|v|v.as_str())!=Some(product.draft.as_str()){return Err(OFFLINE);}
+        }
+    }
+    Ok(value)
 }
 
 #[tauri::command]
@@ -1781,6 +1887,13 @@ fn investigation_observed(app: AppHandle, ok: Option<bool>, step: String, case_i
     true
 }
 
+fn external_profile_folder(app:&AppHandle,path:&Path,include_ancestors:bool)->bool {
+    let Ok(data)=app.path().app_data_dir() else{return false;};
+    let Ok(data)=fs::canonicalize(data) else{return false;};
+    let Ok(candidate)=fs::canonicalize(path) else{return false;};
+    !candidate.starts_with(&data)&&(!include_ancestors||!data.starts_with(&candidate))
+}
+
 #[tauri::command]
 async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, String> {
     let (send, receive) = mpsc::sync_channel(1);
@@ -1811,6 +1924,7 @@ async fn choose_discovery_folder(app: AppHandle) -> Result<serde_json::Value, St
     tauri::async_runtime::spawn_blocking(move || {
         let choice = receive.recv().map_err(|_| "The folder picker closed.".to_string())?;
         let Some(path) = choice else { return Ok(serde_json::json!({"state":"cancelled"})); };
+        if !external_profile_folder(&app,&path,true){return Ok(serde_json::json!({"state":"unavailable"}));}
         let path = path.to_str().ok_or_else(|| "That folder has an unsupported name.".to_string())?;
         draft_request(&app, DraftOperation::DiscoverPreview, Some(serde_json::json!({"path":path})))
             .map_err(String::from)
@@ -1841,6 +1955,10 @@ async fn choose_legacy_archive(app: AppHandle) -> Result<serde_json::Value, Stri
     }).map_err(|_| "Could not open the backup picker.".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
         let chosen = receive.recv().map_err(|_| "The backup picker closed.".to_string())?.map_err(String::from)?;
+        if chosen.as_ref().is_some_and(|path|!external_profile_folder(&app,path,false)){
+            let _=draft_request(&app,DraftOperation::SelectLegacyArchive,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
         let value = chosen.as_ref().and_then(|path| path.to_str())
             .map(|path| serde_json::json!({"path":path}));
         // Cancellation also revokes any earlier selection. The renderer can
@@ -1898,7 +2016,7 @@ async fn choose_local_artifact_destination(app: AppHandle, review: LocalArtifact
         let Some(path)=chosen else { return cancel(); };
         let Ok(metadata)=fs::symlink_metadata(&path) else { let _=cancel(); return Ok(serde_json::json!({"state":"unavailable"})); };
         let Some(path_text)=path.to_str() else { let _=cancel(); return Ok(serde_json::json!({"state":"unavailable"})); };
-        if !metadata.is_dir() || metadata.file_type().is_symlink() || fs::canonicalize(&path).ok().as_ref()!=Some(&path)
+        if !external_profile_folder(&app,&path,false) || !metadata.is_dir() || metadata.file_type().is_symlink() || fs::canonicalize(&path).ok().as_ref()!=Some(&path)
             || metadata.permissions().mode() & 0o777 != 0o700 {
             let _=cancel();
             return Ok(serde_json::json!({"state":"unavailable"}));
@@ -1912,6 +2030,14 @@ async fn choose_local_artifact_destination(app: AppHandle, review: LocalArtifact
 
 #[tauri::command]
 async fn choose_project_skill_folder(app: AppHandle) -> Result<serde_json::Value, String> {
+    {
+        let state=app.state::<DraftAccess>();
+        let grant=state.0.lock().map_err(|_|"Agent setup is unavailable.")?;
+        if !grant.as_ref().is_some_and(|binding|binding.profile==workspace_profiles::DEFAULT){
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
+    }
+
     let (send,receive)=mpsc::sync_channel(1);
     let handle=app.clone();
     app.run_on_main_thread(move || {
@@ -1931,6 +2057,10 @@ async fn choose_project_skill_folder(app: AppHandle) -> Result<serde_json::Value
         let Some(path)=chosen else {
             return draft_request(&app,DraftOperation::SelectProjectSkillFolder,None).map_err(String::from);
         };
+        if !external_profile_folder(&app,&path,true){
+            let _=draft_request(&app,DraftOperation::SelectProjectSkillFolder,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
         let metadata=fs::symlink_metadata(&path).ok();
         let value=metadata.as_ref().and_then(|info|{
             if !info.is_dir()||info.file_type().is_symlink()||fs::canonicalize(&path).ok().as_ref()!=Some(&path){return None;}
@@ -1985,6 +2115,10 @@ async fn choose_local_backup(app: AppHandle, fingerprint: String) -> Result<serd
     tauri::async_runtime::spawn_blocking(move || {
         let chosen=receive.recv().map_err(|_| "The backup picker closed.".to_string())?;
         let Some(path)=chosen else {return draft_request(&app,DraftOperation::CloseLocalBackup,None).map_err(String::from);};
+        if !external_profile_folder(&app,&path,true){
+            let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
         let Some(selection)=backup_folder_identity(&path) else {
             let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
             return Ok(serde_json::json!({"state":"unavailable"}));
@@ -2006,6 +2140,10 @@ async fn choose_backup_recovery_destination(app: AppHandle, review: LocalBackupR
     tauri::async_runtime::spawn_blocking(move || {
         let chosen=receive.recv().map_err(|_| "The recovery picker closed.".to_string())?;
         let Some(path)=chosen else {return draft_request(&app,DraftOperation::CloseLocalBackup,None).map_err(String::from);};
+        if !external_profile_folder(&app,&path,false){
+            let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
         let Some(destination)=backup_folder_identity(&path) else {
             let _=draft_request(&app,DraftOperation::CloseLocalBackup,None);
             return Ok(serde_json::json!({"state":"unavailable"}));
@@ -2658,6 +2796,9 @@ fn draft_focus_observed(
 }
 
 fn stop_workspace(app: &AppHandle) {
+    let profile=app.try_state::<ProfileSelection>();
+    let _choice=profile.as_ref().and_then(|state|state.0.lock().ok()).map(|mut choice|{choice.closed=true;choice});
+    if let Some(state)=app.try_state::<DraftAccess>(){if let Ok(mut grant)=state.0.lock(){*grant=None;}}
     if let Some(state) = app.try_state::<WorkspaceSupervisor>() {
         if let Ok(mut guard) = state.0.lock() {
             drop(guard.take());
@@ -2825,6 +2966,7 @@ fn main() {
     tauri::Builder::default()
         .manage(WorkspaceSupervisor::default())
         .manage(DraftAccess::default())
+        .manage(ProfileSelection::default())
         .setup(move |app| {
             let app_version = app.package_info().version.to_string();
             let result = app.path().resolve(RESOURCE, BaseDirectory::Resource)
@@ -2834,7 +2976,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, list_workspace_profiles, select_workspace_profile, create_workspace_profile, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

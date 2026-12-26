@@ -270,6 +270,8 @@ chmod 700 "$work/home" "$work/run"
             PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
@@ -332,6 +334,7 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS "$1/ordinary-baseline.log"
@@ -339,6 +342,7 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_INVESTIGATION_DRAIN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_INVESTIGATION_EXPORT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS "$1/ordinary-baseline.log"
@@ -375,6 +379,7 @@ chmod 700 "$work/home" "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-sample.log"
         fi
       ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$mode"
 )
@@ -435,7 +440,11 @@ dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
 }
 
 rehearse() {
-python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile"
+python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile" | tee "$root/installer-rehearsal.log"
+grep -qx PRODUCTBRAIN_INSTALLED_LOW_DISK_WORKSPACE_PRESERVED_PASS "$root/installer-rehearsal.log"
+if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
+  grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+fi
 # Wrong-architecture rejection uses a metadata-only package copy.
 dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
 sed -i 's/^Architecture: .*/Architecture: arm64/' "$root/wrong-arch-tree/DEBIAN/control"
@@ -449,7 +458,7 @@ grep -F "does not match system" "$root/arch.log"
 empty="$root/empty-package-root"
 mkdir -p "$empty/var/lib/dpkg"
 touch "$empty/var/lib/dpkg/status"
-sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
+sudo dpkg --root="$empty" --force-script-chrootless --log="$empty/var/lib/dpkg/dpkg.log" --unpack "$root/candidate.deb"
 if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidate.deb" Package)" > "$root/webview.log" 2>&1; then
   echo "Missing WebView unexpectedly accepted"; exit 1
 fi

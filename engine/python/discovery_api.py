@@ -5,10 +5,10 @@ from hashlib import sha256
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
-from time import monotonic
+import time
 from datetime import datetime, timezone, timedelta
 from dataclasses import replace
-from math import ceil
+from math import ceil, isfinite
 
 if __package__:
     from .draft_store import DraftStore, _readonly
@@ -30,6 +30,22 @@ else:
 # 500ms status poll. Manual one-shot refresh is unchanged; metadata still
 # cannot read source bytes or stage evidence without the owner's Run.
 LOCAL_NOTIFICATION_SETTLE_SECONDS = 1.25
+
+
+class GrantClockUnavailable(ValueError):
+    """No suspend-inclusive deadline can be established on this host."""
+
+
+def grant_clock():
+    # CLOCK_MONOTONIC on Linux excludes host suspend. Owner duration must
+    # not be extended by sleep, nor by wall-clock corrections.
+    try:
+        now=time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError,OSError,ValueError) as exc:
+        raise GrantClockUnavailable("Local source permission clock is unavailable.") from exc
+    if not isfinite(now) or now<0:
+        raise GrantClockUnavailable("Local source permission clock is unavailable.")
+    return now
 
 
 class Discovery:
@@ -117,7 +133,7 @@ class Discovery:
         review=self._change_review()
         if review is not None:result["staged_change"]=review
         if state in {"active","queued"} and self._grant:
-            result["remaining_ms"]=max(0,ceil((self._grant.expires_at-monotonic())*1000))
+            result["remaining_ms"]=max(0,ceil((self._grant.expires_at-grant_clock())*1000))
             if self._notification_mode:
                 result["mode"]="notifications"
                 if state=="queued" and self._watch is not None:
@@ -146,7 +162,7 @@ class Discovery:
                 valid=_existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))==eligible["product"]
             except (MissingRevision,OSError,sqlite3.Error,ValueError):
                 valid=False
-            if not valid or self._grant and monotonic()>=self._grant.expires_at:
+            if not valid or self._grant and grant_clock()>=self._grant.expires_at:
                 self._stop_connector("expired")
                 eligible=None
         if name=="read_local_connector":
@@ -170,7 +186,7 @@ class Discovery:
             and name in {"read_local_connector","queue_local_connector","run_local_connector"}):
             queued=self._watch.poll_notifications()
             if not self._watch.active():
-                self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+                self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
                 return self._connector_status()
             if queued:self._connector_state="queued"
         if name=="revoke_local_connector":
@@ -185,7 +201,7 @@ class Discovery:
             duration=value.get("duration_seconds",600)
             notifications=value["choice"]=="watch_one_local_source"
             grant=WatchGrant(self._session,eligible["product"],uuid4().hex,1,
-                selection_digest((target,)),eligible["key"],monotonic()+duration)
+                selection_digest((target,)),eligible["key"],grant_clock()+duration)
             self._expires_utc=self._utc(datetime.now(timezone.utc)+timedelta(seconds=duration))
             self._last_success_utc=None
             self._grant=grant
@@ -213,9 +229,9 @@ class Discovery:
                     return reference
             try:
                 self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,
-                    coalesce=LOCAL_NOTIFICATION_SETTLE_SECONDS if notifications else 0,notifications=notifications)
+                    coalesce=LOCAL_NOTIFICATION_SETTLE_SECONDS if notifications else 0,notifications=notifications,authority_clock=grant_clock)
             except (OSError,ValueError):
-                self._stop_connector("expired" if monotonic()>=grant.expires_at else "unavailable")
+                self._stop_connector("expired" if grant_clock()>=grant.expires_at else "unavailable")
             else:
                 self._connector_state="active"
                 self._notification_mode=notifications
@@ -228,7 +244,7 @@ class Discovery:
                 return {"state":"unavailable"}
             if self._watch.notify(eligible["target"].source_id):
                 self._connector_state="queued"
-            else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+            else:self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
         elif name=="run_local_connector":
             if self._connector_state=="queued" and self._watch is not None:
                 result=self._watch.tick(reconcile=True,limit=1)
@@ -238,23 +254,23 @@ class Discovery:
                     self._last_change={"product":eligible["product"],"reference":changed.evidence_ref,
                                        "original":eligible["target"].original_ref,"links":eligible.get("links",())}
                 if result.state=="checked":
-                    if monotonic()>=self._grant.expires_at:self._stop_connector("expired")
+                    if grant_clock()>=self._grant.expires_at:self._stop_connector("expired")
                     else:
                         queued=self._notification_mode and self._watch.poll_notifications()
                         if not self._watch.active():
-                            self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+                            self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
                         else:
                             self._connector_state="queued" if queued else "active"
                             self._last_success_utc=self._utc(datetime.now(timezone.utc))
                 elif result.state=="waiting" and self._notification_mode:
                     self._connector_state="queued"
-                else:self._stop_connector("expired" if monotonic()>=self._grant.expires_at else "unavailable")
+                else:self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
             elif self._connector_state not in {"expired","revoked"}:
                 return {"state":"unavailable"}
         elif name!="read_local_connector":
             return {"state":"unavailable"}
         # A status response can arrive just as the real grant expires.
-        if self._grant is not None and monotonic()>=self._grant.expires_at:
+        if self._grant is not None and grant_clock()>=self._grant.expires_at:
             self._stop_connector("expired")
         return self._connector_status()
 
@@ -301,6 +317,11 @@ class Discovery:
                 if name=="discover_step" and self._choice is not None and self._choice.get("ingestion_fenced"):
                     return {"state":"unavailable"}
             return self._handle(name, value)
+        except GrantClockUnavailable:
+            # A failed clock cannot keep or later restore this selection's
+            # authority. The user must review a fresh source selection.
+            self._stop_connector("unavailable")
+            return {"state":"unavailable"}
         except (DamagedRevision, MissingRevision, OSError, sqlite3.Error, ValueError):
             return {"state":"unavailable"}
 

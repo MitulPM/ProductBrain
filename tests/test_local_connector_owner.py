@@ -65,7 +65,7 @@ class LocalConnector(TestCase):
 
     def test_short_authorization_status_expiry_fences_old_queue_without_read(self):
         from datetime import datetime
-        from time import monotonic
+        from engine.python.discovery_api import grant_clock
         with TemporaryDirectory() as temp:
             base=Path(temp);workspace=base/"workspace";workspace.mkdir()
             selected=base/"selected";selected.mkdir();source=selected/"policy.md"
@@ -94,7 +94,7 @@ class LocalConnector(TestCase):
                 self.assertEqual(owner("read_local_connector",{})["fetch_attempts"],0)
                 # This is a source-level boundary/clock challenge. The actual
                 # installed native witness waits a real owner-authorized minute.
-                with patch("engine.python.discovery_api.monotonic",return_value=monotonic()+61):
+                with patch("engine.python.discovery_api.grant_clock",return_value=grant_clock()+61):
                     expired=owner("read_local_connector",{})
                     self.assertEqual((expired["state"],expired["health"]),("expired","not_current"))
                     self.assertEqual(expired["last_success_utc"],active["last_success_utc"])

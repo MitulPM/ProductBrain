@@ -17,6 +17,7 @@
   "bundle": {
     "active": true,
     "targets": ["deb"],
+    "linux": {"deb": {"preInstallScript": "linux/preinst.sh"}},
     "icon": ["icons/128x128.png"],
     "resources": {"generated/productbrain-engine": "engine/productbrain-engine", "../notices/": "notices/"}
   }

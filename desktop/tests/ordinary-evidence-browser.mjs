@@ -14,10 +14,12 @@ const {chromium}=await import(pathToFileURL(modulePath).href);
 const project=fileURLToPath(new URL('../../',import.meta.url));
 const desktop=join(project,'desktop');
 const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
-const dist=join(temp,'bundle'), workspace=join(temp,'workspace');
+const dist=join(temp,'bundle'), defaultWorkspace=join(temp,'workspace');
+let workspace=defaultWorkspace;
+const managedProfileTest=process.argv.includes('--managed-profiles');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
-const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','attention_observations']);
+const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','review_investigation_drain','confirm_investigation_drain','attention_observations']);
 const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_product_impact','read_other_saved_cases','preview_diff_source_correction','read_correction_route','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
 const featureMembership=process.argv.includes('--feature-membership');
 const featureRetrieval=process.argv.includes('--feature-approved-retrieval');
@@ -142,6 +144,10 @@ elif operation == 'qualification_canary_runs':
                                      {'product':data['product'],'case_id':data['case_id']},data['check_receipt'])
 elif operation == 'prepare_investigation':
     result = prepare_investigation(root, data)
+elif operation in ('review_investigation_drain','confirm_investigation_drain'):
+    from engine.python.investigation_drain import action as drain
+    result=drain(ApprovalOwner(root,workspace_identity='1:1',session='a'*32),data,confirm=operation=='confirm_investigation_drain')
+
 elif operation == 'read_overview':
     if data.get('scope') in ('current-case-understanding','current-case-browse','current-case-browse-detail'):
         import os
@@ -448,9 +454,28 @@ for line in sys.stdin:
   });
   let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage, afterBrowseSnapshot;
   let workspaceOpens=0;
+  const browserProfiles=[{id:'local-default',label:'Default workspace',path:defaultWorkspace}];
+  let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
-    if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
+    if(managedProfileTest&&command==='list_workspace_profiles'){
+      if(browserProfileFrozen)throw Error('Profile already open');
+      return {profiles:browserProfiles.map(({id,label})=>({id,label})),unavailable:browserProfileUnavailable};
+    }
+    if(managedProfileTest&&command==='create_workspace_profile'){
+      if(browserProfileFrozen||browserProfileUnavailable)throw Error('Profile catalog unavailable');
+      const id=String(browserProfiles.length).repeat(32),path=join(temp,'managed-'+id);
+      await mkdir(path,{mode:0o700});const profile={id,label:args.label,path};browserProfiles.push(profile);selectedBrowserProfile=id;
+      return {id,label:profile.label};
+    }
+    if(managedProfileTest&&command==='select_workspace_profile'){
+      if(browserProfileFrozen||!browserProfiles.some(row=>row.id===args.id))throw Error('Invalid profile selection');
+      selectedBrowserProfile=args.id;return args.id;
+    }
+    if(command==='open_workspace'){
+      if(managedProfileTest){browserProfileFrozen=true;workspace=browserProfiles.find(row=>row.id===selectedBrowserProfile).path;}
+      workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};
+    }
     if(command==='first_launch_rendered') return;
     if(artifactTransport&&command==='edit_draft'&&['prepare_local_artifact_document','cancel_local_artifact_document'].includes(args?.operation)){
       assert.ok(!Object.hasOwn(args.value,'path'));
@@ -683,8 +708,124 @@ for line in sys.stdin:
     await page.getByLabel('Last line',{exact:true}).fill(String(line));
     await button('Open citation').click();
   }
+  if(managedProfileTest)page.setDefaultTimeout(12000);
   await page.goto(origin+'/index.html');
-  if(stableCaseEdit){
+  if(process.argv.includes('--ordinary-autostart-absence')){
+    page.setDefaultTimeout(10000);
+    const verify=async()=>{
+      await button('Settings').press('Enter');
+      const settings=page.getByRole('region',{name:'Settings',exact:true});
+      await visible(settings.getByRole('heading',{name:'Background work',exact:true}));
+      const status=settings.getByRole('status').filter({hasText:'Off · This build does not start background work.'});
+      await visible(status);assert.equal(await status.textContent(),'Off · This build does not start background work.');
+      assert.equal(await settings.getByRole('button',{name:/turn (on|off) background work|enable autostart/i}).count(),0);
+      console.log('Ordinary Settings accessible background status:',await status.ariaSnapshot());
+      await button('Close settings').press('Enter');await visible(button('Save draft'));
+    };
+    await openDraft();
+    const before=engine('read_draft',null).record;
+    const bytes=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    await verify();await page.reload();await openDraft();await verify();
+    assert.deepEqual(engine('read_draft',null).record,before);
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),bytes);
+    console.log('Ordinary Settings off/unsupported before and after cold renderer reentry; no toggle or draft mutation. Host startup registry requires native witness.');
+  } else if(managedProfileTest){
+    // The browser bridge only transports the selection to a disposable real
+    // independent SQLite workspace. Actual managed catalog/lock/native scope
+    // authority is a distinct installed witness, not simulated here.
+    async function choose(label,create){
+      await button('Choose a workspace').press('Enter');
+      if(create){await page.getByRole('textbox',{name:'New workspace name',exact:true}).fill(label);
+        await button('Create private workspace').press('Enter');}
+      else {
+        if(browserProfileUnavailable){
+          await visible(page.getByText('2 private workspace entries are unavailable. Healthy workspaces are still accessible; creating new workspaces is disabled until the catalog is intact.',{exact:true}));
+          assert(await button('Create private workspace').isDisabled());
+          assert(await page.getByRole('textbox',{name:'New workspace name',exact:true}).isDisabled());
+          assert(await button('Workspace A').isEnabled());assert(await button('Workspace B').isEnabled());
+        }
+        await button(label).press('Enter');
+      }
+      await visible(page.getByText(label,{exact:true}));
+      await page.waitForFunction(()=>document.querySelector('[data-pb-onboarding="open"]:not(:disabled)')!==null);
+      await page.locator('[data-pb-onboarding="open"]').click();
+      await visible(button('Open decision draft'));await button('Open decision draft').press('Enter');
+      assert.equal(await button('Choose a workspace').count(),0);
+      await visible(page.getByRole('textbox',{name:'Decision title',exact:true}));
+    }
+    async function fill(name,outcome){
+      const empty=engine('read_draft',null).record;assert.equal(empty.revision,0);assert.equal(empty.body.cases[0].outcome,null);
+      await page.getByRole('textbox',{name:'Decision title',exact:true}).fill('Same product title');
+      await page.getByRole('textbox',{name:'Case name',exact:true}).fill(name);
+      await page.getByRole('textbox',{name:'When',exact:true}).fill('Ordinary invited customer');
+      await page.getByRole('textbox',{name:'Expected outcome',exact:true}).fill(outcome);
+      await button('Save draft').press('Enter');await visible(page.getByText('Revision 1',{exact:true}));
+      return engine('read_draft',null).record;
+    }
+    await choose('Workspace A',true);const a=await fill('Case A','A retains access');
+    const aPath=workspace,aBytes=await readFile(join(aPath,'drafts-v1.sqlite3'));
+    assert.equal(await page.getByText(/Agent setup is available only in the default workspace/).count(),1);
+    browserProfileFrozen=false;selectedBrowserProfile='local-default';workspace=defaultWorkspace;await page.reload();
+    await choose('Workspace B',true);const b=await fill('Case B','B can read');
+    assert.notEqual(a.product,b.product);assert.notEqual(a.draft,b.draft);
+    const bPath=workspace,bBytes=await readFile(join(bPath,'drafts-v1.sqlite3'));
+    browserProfileUnavailable=2;
+    browserProfileFrozen=false;selectedBrowserProfile='local-default';workspace=defaultWorkspace;await page.reload();
+    await choose('Workspace A',false);
+    assert.deepEqual(engine('read_draft',null).record,a);
+    assert.equal(await page.getByRole('textbox',{name:'Case name',exact:true}).inputValue(),'Case A');
+    assert.equal(await page.getByRole('textbox',{name:'Expected outcome',exact:true}).inputValue(),'A retains access');
+    browserProfileFrozen=false;selectedBrowserProfile='local-default';workspace=defaultWorkspace;await page.reload();
+    await choose('Workspace B',false);assert.deepEqual(engine('read_draft',null).record,b);
+    assert.deepEqual(await readFile(join(aPath,'drafts-v1.sqlite3')),aBytes);
+    assert.deepEqual(await readFile(join(bPath,'drafts-v1.sqlite3')),bBytes);
+    assert(!(await readdir(defaultWorkspace)).includes('drafts-v1.sqlite3'));
+    console.log('Ordinary managed profile chooser: real separate SQLite A/B same title, distinct identities, cold renderer reselect A exact saved case and bytes, default untouched; bridge only, not native catalog authority.');
+  } else if(process.argv.includes('--reader-resize-focus-only')){
+    page.setDefaultTimeout(10000);
+    const initial=engine('read_draft',null).record;
+    const original='Guest invited before the change.';
+    const row={id:initial.body.active_case,name:'Earlier invitation',condition:original,outcome:'Keep access.'};
+    const saved=engine('save_draft',{revision:initial.revision,body:{title:'Exact citation review',active_case:row.id,cases:[row]}});
+    assert.equal(saved.state,'saved');
+    await page.setViewportSize({width:1200,height:800});
+    await openDraft();const exactId=await explicitField(conditionInput,'When');
+    await conditionInput.press('End');
+    await page.keyboard.type(' Unsaved caller at 1200 pixels.');
+    const dirty=original+' Unsaved caller at 1200 pixels.';
+    assert.equal(await conditionInput.inputValue(),dirty);
+    await button('Inspect evidence').press('Enter');
+    const opener=button('Open a citation or attach a file');await opener.press('Enter');
+    await page.keyboard.press('Escape');
+    await button('Return to draft').press('Enter');
+    const dimensions=async()=>conditionInput.evaluate(el=>{
+      const r=el.getBoundingClientRect(),o=el.closest('.pb-workspace__outlet'),p=o.getBoundingClientRect();
+      return {focused:document.activeElement===el,top:r.top,bottom:r.bottom,left:r.left,right:r.right,
+        clipTop:Math.max(0,p.top),clipBottom:Math.min(innerHeight,p.bottom),width:innerWidth,height:innerHeight};
+    });
+    assert.equal(await conditionInput.inputValue(),dirty);
+    const before=await dimensions();assert.equal(before.focused,true);
+    assert.ok(before.top>=before.clipTop&&before.bottom<=before.clipBottom,JSON.stringify(before));
+    await page.setViewportSize({width:320,height:800});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const after=await dimensions();console.log('Reader resize focus geometry',JSON.stringify({before,after}));
+    assert.equal(after.focused,true);
+    assert.ok(after.top>=after.clipTop&&after.bottom<=after.clipBottom,JSON.stringify(after));
+    assert.equal(await conditionInput.inputValue(),dirty);
+    assert.equal(await explicitField(conditionInput,'When'),exactId);
+    await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+    assert.equal(await conditionInput.inputValue(),'');
+    await page.keyboard.type('Unsaved caller at 320 pixels.');
+    assert.equal(await conditionInput.inputValue(),'Unsaved caller at 320 pixels.');
+    assert.equal(await explicitField(conditionInput,'When'),exactId);
+    await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');
+    assert.equal(await conditionInput.inputValue(),'');
+    await page.keyboard.type('Unsaved caller at 320 pixels.');
+    assert.equal(await conditionInput.inputValue(),'Unsaved caller at 320 pixels.');
+    assert.equal(await conditionInput.evaluate(el=>el===document.activeElement),true);
+    assert.equal(engine('read_draft',null).record.receipt,saved.receipt);
+    console.log('Exact focused When remains named, visible and editable across width change after real reader return.');
+  } else if(stableCaseEdit){
     page.setDefaultTimeout(10000);
     // A fresh ordinary editor, real owner SQLite operations on every save,
     // and an independent synthetic approved evidence baseline before edits.
@@ -880,6 +1021,63 @@ for line in sys.stdin:
     assert.deepEqual(await Promise.all(paths.map(path=>readFile(path))),authority);
     console.log('Ordinary stable historical version: the cold renamed/reordered case reopened original approval receipt, outcome, protection and exact original cited CRLF; read-only journals and stable semantic draft diff remain independent.');
     console.log('Ordinary stable case edit: actual SQLite saved one outcome, Escape cancelled the second with exact focus, cold reload retained it, rename/order changed presentation only; exact cases/receipts and earlier journal preserved, approved evidence unchanged. Browser bridge, not installed native.');
+    // This local browser regression is not installed native evidence. Clear
+    // browser-origin storage, reload from the actual saved SQLite workspace,
+    // then let a second real owner action win the same revision before Save.
+    await page.evaluate(async()=>{
+      localStorage.clear();sessionStorage.clear();
+      for(const key of await caches.keys())await caches.delete(key);
+      for(const db of await indexedDB.databases())if(db.name)await new Promise((resolve,reject)=>{
+        const remove=indexedDB.deleteDatabase(db.name);remove.onsuccess=resolve;remove.onerror=reject;remove.onblocked=reject;
+      });
+      if(localStorage.length||sessionStorage.length||(await indexedDB.databases()).length||(await caches.keys()).length)
+        throw Error('Browser-origin storage not empty');
+    });
+    await context.clearCookies();
+    await page.reload();await openDraft();
+    assert.equal(await fields.name.inputValue(),movedName);
+    assert.equal(await fields.condition.inputValue(),guestRow.condition);
+    assert.equal(await fields.outcome.inputValue(),changedOutcome);
+    assert.equal(await page.getByRole('combobox',{name:'Case',exact:true}).inputValue(),guestRow.id);
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-labelledby')?.endsWith('-name-label'));
+    const unsaved=structuredClone(reordered.body);unsaved.cases[1].outcome='Unsaved guest outcome in the reopened editor.';
+    const owner=structuredClone(reordered.body);owner.cases[1].outcome='Another owner window saved this guest outcome.';
+    await fields.outcome.fill(unsaved.cases[1].outcome);
+    await visible(page.getByRole('status').filter({hasText:'Unsaved changes'}));
+    assert.deepEqual(history(),records);
+    const ownerSave=engine('save_draft',{revision:reordered.revision,body:owner});
+    assert.equal(ownerSave.state,'saved');assert.equal(ownerSave.revision,reordered.revision+1);
+    assert.notEqual(ownerSave.receipt,reordered.receipt);
+    const ownerBytes=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    const ownerHistory=history();
+    assert.deepEqual(ownerHistory.slice(0,-1),records);assert.equal(ownerHistory.length,records.length+1);
+    await button('Save draft').press('Enter');
+    const conflict='Another window saved revision '+ownerSave.revision+'. Your unsaved edits are still here; copy them before reopening.';
+    const warning=page.getByRole('alert').filter({hasText:conflict});await visible(warning);
+    assert.equal(await warning.textContent(),conflict);
+    await visible(page.getByRole('status').filter({hasText:'Unsaved changes'}));
+    assert.equal(await fields.outcome.inputValue(),unsaved.cases[1].outcome);
+    await button('Show portable copy').press('Enter');
+    const copy=page.getByRole('textbox',{name:'Portable copy',exact:true});await visible(copy);
+    assert.deepEqual(JSON.parse(await copy.inputValue()),{format:'productbrain-draft-copy-v1',based_on_revision:reordered.revision,body:unsaved});
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),ownerBytes);
+    assert.deepEqual(history(),ownerHistory);
+    assert.deepEqual(await Promise.all(paths.map(path=>readFile(path))),authority);
+    await page.reload();await openDraft();
+    assert.equal(await fields.name.inputValue(),movedName);
+    assert.equal(await fields.outcome.inputValue(),owner.cases[1].outcome);
+    assert.equal(await page.getByRole('combobox',{name:'Case',exact:true}).inputValue(),guestRow.id);
+    await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-labelledby')?.endsWith('-name-label'));
+    assert.equal(await warning.count(),0);
+    const retained=engine('read_draft',null).record;
+    assert.deepEqual(retained.body,owner);assert.equal(retained.receipt,ownerSave.receipt);
+    assert.deepEqual(history(),ownerHistory);
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),ownerBytes);
+    assert.deepEqual(await Promise.all(paths.map(path=>readFile(path))),authority);
+    assert.deepEqual(engine('read_historical_decision',archivedScope),historical);
+    assert.deepEqual(engine('read_evidence',{reference,start_line:null,end_line:null}),exactSource);
+    console.log('Ordinary cleared-browser-storage draft conflict: exact same case focused, actual SQLite competing owner receipt wins, stale editor retains separate conflict/status and exact portable copy, cold owner revision and earlier history/authority unchanged. Browser bridge, installed native qualification remains pending.');
+
   } else if(scopedTemporalHistory){
     const initial=engine('read_draft',null).record;
     const cases=[{id:initial.body.active_case,name:'New guest',condition:'Guest invitation',outcome:'Guest can comment without a paid seat'},
@@ -1238,6 +1436,63 @@ assert (target/"evidence-v1.sqlite3").read_bytes()==before
     assert.equal(only.name,'');assert.equal(only.condition,'');assert.equal(only.outcome,null);
     assert(!(await readdir(workspace)).some(name=>/evidence|approval/i.test(name)));
     assert.equal(await page.evaluate(()=>localStorage.getItem('productbrain.onboarding.v1.local-default')),'complete');
+  } else if(pendingRecovery&&process.argv.includes('--investigation-drain-only')){
+    page.setDefaultTimeout(10000);
+    const initial=engine('read_draft',null).record;
+    const cases=[{id:initial.body.active_case,name:'Guest policy',condition:'New invitation',outcome:'Allow comment'},
+      {id:'f'.repeat(32),name:'Editor policy',condition:'Existing editor',outcome:'Keep access'}];
+    const saved=engine('save_draft',{revision:initial.revision,body:{title:'Local drain review',active_case:cases[0].id,cases}});
+    assert.equal(saved.state,'saved');
+    const scope={product:saved.product,draft:saved.draft,revision:saved.revision,receipt:saved.receipt,case:cases[0].id};
+    const selections=cases.map(row=>({product:scope.product,draft:scope.draft,revision:scope.revision,case:row.id}));
+    const descriptors=selections.map(selection=>engine('prepare_investigation',selection));assert.ok(descriptors.every(row=>row.state==='prepared'));
+    assert.notEqual(descriptors[0].id,descriptors[1].id);
+    const evidence=engine('add_evidence',{caption:'Private note.md',bytes:Buffer.from('PRIVATE LINKED EVIDENCE').toString('base64'),replaces:null});
+    assert.equal(evidence.state,'added');
+    const files=['drafts-v1.sqlite3','evidence-v1.sqlite3'].map(name=>join(workspace,name)),before=await Promise.all(files.map(path=>readFile(path)));
+    const job=join(workspace,'investigation-jobs-v1.sqlite3'),pendingBytes=await readFile(job);
+    await page.reload();await openDraft();
+    const pending=button('Pending local investigations'),region=page.getByRole('region',{name:'Pending local investigations',exact:true});
+    await pending.press('Enter');await visible(region);
+    const inspect=region.getByRole('button',{name:'Review cancellation of pending work',exact:true});
+    const confirm=region.getByRole('button',{name:'Cancel all reviewed pending investigations',exact:true});
+    await inspect.press('Enter');await visible(confirm);
+    const review=actions.findLast(row=>row.operation==='review_investigation_drain').answer;
+    assert.equal(review.pending,2);assert.deepEqual(review.descriptions.map(row=>row.id).sort(),descriptors.map(row=>row.id).sort());
+    const inventory=region.getByRole('list',{name:'Pending investigations to cancel',exact:true});
+    for(const item of cases){const row=inventory.getByRole('listitem').filter({hasText:item.name});
+      await visible(row);assert.ok((await row.innerText()).includes('Saved revision '+scope.revision));
+      assert.ok((await row.innerText()).includes(item.id===scope.case?'Selected case':'Other saved case'));}
+    const exactPending=region.getByRole('textbox',{name:'Exact pending job descriptions',exact:true});
+    const checkPending=async()=>{
+      await region.getByRole('button',{name:'Inspect exact pending descriptions',exact:true}).press('Enter');
+      await visible(exactPending);assert.deepEqual(JSON.parse(await exactPending.inputValue()),{version:1,purpose:'local cancellation review; not runnable or authorized for transfer',descriptions:review.descriptions});
+      await region.getByRole('button',{name:'Select exact pending descriptions',exact:true}).press('Enter');
+      assert.equal(await exactPending.evaluate(el=>el===document.activeElement&&el.readOnly&&el.selectionStart===0&&el.selectionEnd===el.value.length),true);
+      assert.ok(!(await exactPending.inputValue()).includes('PRIVATE LINKED EVIDENCE'));
+    };
+    await checkPending();
+    assert.deepEqual(await readFile(job),pendingBytes);
+    await region.getByRole('button',{name:'Close cancellation review',exact:true}).press('Enter');
+    assert.deepEqual(await readFile(job),pendingBytes);
+    await inspect.press('Enter');await visible(confirm);await checkPending();await confirm.press('Enter');
+    try{await visible(region.getByText('Pending investigations cancelled. Their private descriptions remain available. Nothing was sent.',{exact:true}));}catch(error){
+      console.log('Drain confirmation diagnostic',JSON.stringify({visible:await region.innerText(),review:actions.findLast(row=>row.operation==='review_investigation_drain')?.answer,confirm:actions.findLast(row=>row.operation==='confirm_investigation_drain')?.answer}));throw error;
+    }
+    await visible(region.getByText('No pending local investigations for this saved case.',{exact:true}));
+    const descriptions=region.getByRole('textbox',{name:'Retained private job descriptions',exact:true}),expected=review.descriptions.map(row=>({...row,state:'cancelled'}));
+    assert.deepEqual(JSON.parse(await descriptions.inputValue()).descriptions,expected);
+    await region.getByRole('button',{name:'Select private descriptions',exact:true}).press('Enter');
+    assert.equal(await descriptions.evaluate(el=>el===document.activeElement&&el.readOnly&&el.selectionStart===0&&el.selectionEnd===el.value.length),true);
+    assert.ok(!(await descriptions.inputValue()).includes('PRIVATE LINKED EVIDENCE'));
+    assert.equal(await region.getByRole('button',{name:/Reopen local packet|Read earlier local packet|Export private packet/}).count(),0);
+    const drained=await readFile(job);assert.notDeepEqual(drained,pendingBytes);
+    await page.reload();await openDraft();await pending.press('Enter');await inspect.press('Enter');
+    await visible(descriptions);assert.deepEqual(JSON.parse(await descriptions.inputValue()).descriptions,expected);assert.equal(await confirm.count(),0);
+    for(const selection of selections)assert.deepEqual(engine('prepare_investigation',selection),{state:'unavailable'});
+    assert.deepEqual(await readFile(job),drained);
+    assert.deepEqual(await Promise.all(files.map(path=>readFile(path))),before);
+    console.log('Ordinary drain: actual separate selected cases, explicit review/close without write and reviewed cancellation of whole pending inventory, private selectable descriptions cold, replay denied, no agent or other journal mutation.');
   } else if(pendingRecovery){
     await openDraft();
     for(const [name,value] of [['Decision title','Guest investigation'],['Case name','Earlier invitation'],['When','Invited before change'],['Expected outcome','Keep access']]){
@@ -1337,6 +1592,37 @@ assert (target/"evidence-v1.sqlite3").read_bytes()==before
     assert(!(await readdir(workspace)).some(name=>/approval|result/i.test(name)));
     assert.deepEqual(unexpected,[]);assert.deepEqual(requests,[]);
     console.log('Ordinary pending investigation recovery: exact cold unsent packet without re-prepare, dirty scope blocked, earlier packet retained without current transfer action, new explicit revision distinct; evidence unchanged and no approval or external request.');
+    if(process.argv.includes('--investigation-drain')){
+      const scope=Object.fromEntries(['product','draft','revision','receipt','case'].map(key=>[key,binding[key]]));
+      const jobFile=join(workspace,'investigation-jobs-v1.sqlite3'),previous=await readFile(jobFile);
+      const immutable=await Promise.all(files.slice(0,2).map(path=>readFile(path)));
+      const inspect=region.getByRole('button',{name:'Review cancellation of pending work',exact:true});
+      const confirm=region.getByRole('button',{name:'Cancel all reviewed pending investigations',exact:true});
+      await inspect.press('Enter');await visible(confirm);
+      const review=actions.findLast(row=>row.operation==='review_investigation_drain').answer;
+      assert.equal(review.pending,2);assert.equal(review.descriptions.length,2);
+      assert.deepEqual(await readFile(jobFile),previous);
+      await region.getByRole('button',{name:'Close cancellation review',exact:true}).press('Enter');
+      assert.deepEqual(await readFile(jobFile),previous);
+      await inspect.press('Enter');await visible(confirm);await confirm.press('Enter');
+      await visible(region.getByText('Pending investigations cancelled. Their private descriptions remain available. Nothing was sent.',{exact:true}));
+      await visible(region.getByText('No pending local investigations for this saved case.',{exact:true}));
+      const descriptions=region.getByRole('textbox',{name:'Retained private job descriptions',exact:true});
+      const expected=review.descriptions.map(row=>({...row,state:'cancelled'}));
+      assert.deepEqual(JSON.parse(await descriptions.inputValue()).descriptions,expected);
+      await region.getByRole('button',{name:'Select private descriptions',exact:true}).press('Enter');
+      assert.equal(await descriptions.evaluate(el=>el===document.activeElement&&el.readOnly&&el.selectionStart===0&&el.selectionEnd===el.value.length),true);
+      assert.equal(await region.getByRole('button',{name:/Reopen local packet|Read earlier local packet|Export private packet/}).count(),0);
+      assert.ok(!(await descriptions.inputValue()).includes('PRIVATE LINKED EVIDENCE'));
+      const drained=await readFile(jobFile);assert.notDeepEqual(drained,previous);
+      await page.reload();await openDraft();await pending.press('Enter');await inspect.press('Enter');
+      await visible(descriptions);assert.deepEqual(JSON.parse(await descriptions.inputValue()).descriptions,expected);
+      assert.equal(await confirm.count(),0);
+      assert.deepEqual(engine('prepare_investigation',{product:scope.product,draft:scope.draft,revision:scope.revision,case:scope.case}),{state:'unavailable'});
+      assert.deepEqual(await readFile(jobFile),drained);
+      assert.deepEqual(await Promise.all(files.slice(0,2).map(path=>readFile(path))),immutable);
+      console.log('Ordinary drain: explicit reviewed cancellation of both never-launched descriptors, no write on review/close, private selectable JSON retained cold, cancelled replay denied, no agent action or other journal mutation.');
+    }
   } else if(relationshipOwner){
     await openHome();
     const initial=engine('read_draft',null).record;
@@ -6316,7 +6602,7 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  if(!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!managedProfileTest&&!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,

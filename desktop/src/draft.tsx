@@ -72,6 +72,40 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
   const canvasFixtureFail = useRef(false);
   const canvasReplayStarted = useRef(false);
   const draftRoot = useRef<HTMLDivElement>(null);
+  const workingCopy = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(()=>{
+    // The compact shell moves the working copy from a scrolling outlet to
+    // page flow. A focused editor can remain focused but leave the viewport
+    // after a native resize, making both keyboard and accessibility editing
+    // unusable. Reveal only the same currently focused editable control.
+    let frame=0;
+    const reveal=()=>{
+      cancelAnimationFrame(frame);
+      const field=document.activeElement;
+      if(!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+         !workingCopy.current?.contains(field) || field.disabled || field.readOnly)return;
+      frame=requestAnimationFrame(()=>{
+        if(document.activeElement!==field || !field.isConnected || !workingCopy.current?.contains(field) ||
+           field.closest('[hidden], [inert]') || field.disabled || field.readOnly)return;
+        const bounds=field.getBoundingClientRect();
+        let top=0,bottom=window.innerHeight,left=0,right=window.innerWidth;
+        for(let parent=field.parentElement;parent&&parent!==document.body;parent=parent.parentElement){
+          const style=getComputedStyle(parent),clip=parent.getBoundingClientRect();
+          if(/^(auto|scroll|overlay|hidden|clip)$/.test(style.overflowY)){
+            top=Math.max(top,clip.top);bottom=Math.min(bottom,clip.bottom);
+          }
+          if(/^(auto|scroll|overlay|hidden|clip)$/.test(style.overflowX)){
+            left=Math.max(left,clip.left);right=Math.min(right,clip.right);
+          }
+        }
+        if(bounds.top<top || bounds.bottom>bottom || bounds.left<left || bounds.right>right)
+          field.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});
+      });
+    };
+    if(visible)window.addEventListener('resize',reveal);
+    return ()=>{window.removeEventListener('resize',reveal);cancelAnimationFrame(frame);};
+  },[visible]);
+
   const [canvasBusy, setCanvasBusy] = useState(false);
   const [pinned, setPinned] = useState<SessionEvidencePin>();
   const [canvasCase, setCanvasCase] = useState<string>();
@@ -379,7 +413,7 @@ export function DraftEditor({ evidenceLibrary = false, visible = true, enableAdo
     </button>
     {readFirst ? <ReadFirstCanvas key={canvasReload} initial={draft} reference={pinned} onEditing={setCanvasBusy} onSelectCase={setCanvasCase} save={saveCanvas}
       openReference={(reference,opener) => { setExactReopen(reference); openEvidence(opener,false); }} /> : <>
-    <fieldset disabled={saving || preparing}>
+    <fieldset ref={workingCopy} disabled={saving || preparing}>
       <legend>Working copy</legend>
       <div className="draft-field">
         <label id={`${fieldId}-title-label`} htmlFor={`${fieldId}-title`}>Decision title</label>

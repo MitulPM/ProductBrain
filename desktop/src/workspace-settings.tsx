@@ -20,6 +20,7 @@ type Props = {
   fixture?:boolean;
   inspectLegacyArchive?:boolean;
   localRecoveryConfiguration?:boolean;
+  allowAgentSetup?:boolean;
 };
 const backupCopy:Record<BackupStatus,{label:string;next:string}> = {
   'not-configured':{label:'No backup checked',next:'This screen has not verified any backup. Keep your existing workspace intact.'},
@@ -37,7 +38,7 @@ export async function readLocalDiagnostics() {
   catch { return redactDiagnostics(null); }
 }
 
-export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive,localRecoveryConfiguration}:Props) {
+export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive,localRecoveryConfiguration,allowAgentSetup=true}:Props) {
   const root=useId();
   const [clock,setClock]=useState(Date.now);
   useEffect(()=>{
@@ -94,7 +95,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
           <button className="quiet" type="button" onClick={()=>{confirm(null);document.getElementById(jump('access'))?.focus();}}>Cancel</button>
         </div> : <button className="quiet" type="button" onClick={()=>confirm(index)}>Revoke future access</button>)}
       </li>)}</ul>}
-      {inspectLegacyArchive&&<ProjectSkillSetup/>}
+      {inspectLegacyArchive&&(allowAgentSetup?<ProjectSkillSetup/>:<p>Agent setup is available only in the default workspace.</p>)}
       <h4>Background work</h4>
       <p role="status">{state.background==='enabled' ? 'On' : 'Off'}
         {state.background==='unsupported' && ' · This build does not start background work.'}</p>

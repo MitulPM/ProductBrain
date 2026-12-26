@@ -229,7 +229,11 @@ def _join_owner(target):
 def _is_fixture(workspace):
     # No general agent gateway at this checkpoint. Only an explicit marker in
     # the disposable profile allows the read-only adapter to start.
-    path = Path(workspace).parent.parent / ".productbrain-draft-smoke"
+    selected = Path(workspace)
+    # A managed alternate profile can never opt into old native fixtures.
+    if selected.name != "workspace-v1" or selected.parent.name != "org.productbrain.desktop":
+        return False
+    path = selected.parent.parent / ".productbrain-draft-smoke"
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as marker:
             info = os.fstat(marker.fileno())
@@ -325,6 +329,13 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name in {"review_investigation_drain","confirm_investigation_drain"}:
+                        if is_fixture:return {"state":"unavailable"}
+                        if __package__:
+                            from .investigation_drain import action as drain
+                        else:
+                            from investigation_drain import action as drain
+                        return drain(approvals,payload,confirm=name=="confirm_investigation_drain")
                     if name == "prepare_investigation":
                         return prepare_investigation(workspace_root, payload)
                     if name == "paired_entrances_fixture":

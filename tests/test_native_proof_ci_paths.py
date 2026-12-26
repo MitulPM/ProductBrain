@@ -366,6 +366,24 @@ class NativeProofInputs(TestCase):
         self.assertIn('and changed_outcome not in words)',stable)
         self.assertIn('lambda:proof_or_pending(geometry(width))',reader)
 
+    def test_cold_draft_conflict_requires_fresh_workspace_only_and_exact_owner_cas(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        witness=script[script.index("def qualify_stable_case_edit("):script.index("def qualify_rename_recovery(")]
+        for exact in ('origin_workspace.rename(workspace)','(relocated.st_dev,relocated.st_ino)',
+                      'fresh_xdg','exact_cold_fields(process,window,renamed["outcome"])',
+                      'api.STATE_FOCUSED','_require_peer(conn,pid=pid)','proc_stat(pid)[1]!=start',
+                      'owner_receipt=change_cold_disposable_head(process)',
+                      'append_exact(draft_before_conflict,owner_body,current["revision"]+1)',
+                      'ui.has_alert(window,conflict)','ui.has_status(window,"Unsaved changes")',
+                      '"based_on_revision":current["revision"],"body":unsaved_body',
+                      'rows()!=latest_rows or db.read_bytes()!=committed_bytes',
+                      'retained["receipt"]!=owner_receipt','exact_cold_fields(process,window,owner_outcome)',
+                      'authority_unchanged()','snapshot(parent)!=parent_before'):
+            self.assertIn(exact,witness)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS "$1/ordinary-baseline.log"',wrapper)
+
     def test_unsaved_draft_file_native_proof_is_required(self):
         root=Path(__file__).resolve().parents[1]
         script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
