@@ -27,6 +27,7 @@ function browseRecords(data:Browse):ProductRecord[]{
 }
 
 const REFRESHED_RESULTS='Saved results changed. Showing the first page of the current search.';
+const REQUESTED_UNAVAILABLE='The saved case changed or is unavailable. Return to Search and select it again.';
 class BrowseScopeChanged extends Error {}
 
 export function LocalCaseBrowse({product,visible,onClose,requested}:{product:string;visible:boolean;onClose:()=>void;requested?:{caseId:string;receipt:string}}){
@@ -69,7 +70,7 @@ export function LocalCaseBrowse({product,visible,onClose,requested}:{product:str
   async function search(value:string,reset=true){
     const ticket=++serial.current;setBusy(true);
     try{const fresh=await read(value);if(current(ticket))accept(fresh,value,reset);}
-    catch{if(current(ticket))clear('Could not read current saved cases. Try again.');}
+    catch{if(current(ticket))clear(requested?REQUESTED_UNAVAILABLE:'Could not read current saved cases. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   useEffect(()=>{
@@ -98,7 +99,7 @@ export function LocalCaseBrowse({product,visible,onClose,requested}:{product:str
     const fresh=await read(query);
     if(!current(ticket))throw Error('Superseded');
     if(fresh.snapshot!==data.snapshot){
-      returnTo.current=requested?'heading':'results';accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage(requested?'The saved case changed. Return to Search and select it again.':REFRESHED_RESULTS);
+      returnTo.current=requested?'heading':'results';accept(fresh,query,true);setSelected(undefined);setSource(undefined);setMessage(requested?REQUESTED_UNAVAILABLE:REFRESHED_RESULTS);
       throw new BrowseScopeChanged();
     }
     return fresh;
@@ -114,7 +115,7 @@ export function LocalCaseBrowse({product,visible,onClose,requested}:{product:str
     try{const fresh=await checked(ticket);if(!fresh.binding||!fresh.rows.some(r=>r.id===id)||(requested&&fresh.binding.receipt!==requested.receipt))throw Error('Case unavailable');
       const reply=await detail(id,fresh.binding);if(reply.case.name!==fresh.rows.find(r=>r.id===id)?.name)throw Error('Case name changed');await checked(ticket);
       if(current(ticket)){returnTo.current='heading';setSelected(reply);setLast(id);}}
-    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear('Could not recheck the selected case. Try again.');}
+    catch(error){if(current(ticket)&&!(error instanceof BrowseScopeChanged))clear(requested?REQUESTED_UNAVAILABLE:'Could not recheck the selected case. Try again.');}
     finally{if(current(ticket))setBusy(false);}
   }
   async function back(){
@@ -150,7 +151,7 @@ export function LocalCaseBrowse({product,visible,onClose,requested}:{product:str
     if(!visible||!requested||requestedOpened.current||!data||busy)return;
     requestedOpened.current=true;
     if(data.binding?.receipt!==requested.receipt||!data.rows.some(row=>row.id===requested.caseId)){
-      setMessage('The saved case changed or is unavailable. Return to Search and select it again.');
+      setMessage(REQUESTED_UNAVAILABLE);
       heading.current?.focus();
       return;
     }

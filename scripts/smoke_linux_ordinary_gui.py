@@ -412,6 +412,40 @@ class Desktop:
                 return True
         return None
 
+    def scoped_alert(self, window, scope, expected):
+        """Require one visible named surface and its exact semantic alert.
+
+        WebKit may flatten a paragraph to an unnamed alert with static text
+        children. Do not match an unrelated alert or hidden/stale cache entry.
+        """
+        document=self.document(window)
+        if document is None:
+            return None
+        regions=[]
+        for node in self.nodes(document):
+            node.clearCache()
+            if (node.getRoleName() in {"landmark","region","section","panel","grouping"}
+                    and self.label(node)==scope and self.has(node,self.api.STATE_VISIBLE)):
+                regions.append(node)
+        if len(regions)!=1:
+            return None
+        for alert in self.nodes(regions[0]):
+            alert.clearCache()
+            if alert.getRoleName()!="alert" or not self.has(alert,self.api.STATE_VISIBLE):
+                continue
+            for node in self.nodes(alert):
+                node.clearCache()
+                if not self.has(node,self.api.STATE_VISIBLE):
+                    continue
+                if self.label(node)==expected:
+                    return True
+                try:
+                    if self.value(node).strip()==expected:
+                        return True
+                except Unsupported:
+                    pass
+        return None
+
     def has_alert(self, window, expected):
         """An ARIA alert is not AT-SPI status bar; prove exact visible text."""
         document=self.document(window)
@@ -8167,7 +8201,16 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
             ui.wait(process,lambda:text("Browse noise 23 revised",{"heading"}),"Fresh renamed detail unavailable.")
             final_search_receipt=change_disposable_browse_head(process,"search-second")
             ui.activate(process,window,keyboard,"Open saved case")
-            ui.wait(process,lambda:text("The saved case changed or is unavailable. Return to Search and select it again.",{"alert","paragraph","text","static","label"}),"Stale search route did not withhold its record.")
+            refusal="The saved case changed or is unavailable. Return to Search and select it again."
+            try:
+                ui.wait(process,lambda:ui.scoped_alert(window,"Saved product case",refusal),
+                        "Stale search route did not withhold its record.")
+            except Failed:
+                print("Stale search route diagnostic: "+f"requested_heading={text('Saved product case',{'heading'}) is not None} "
+                      f"return_control={ui.button(window,'Return to previous view') is not None} "
+                      f"exact_alert={ui.has_alert(window,refusal) is not None} "
+                      f"draft_detail={text('Saved draft · not an approval',{'heading'}) is not None}",flush=True)
+                raise
             if text("Saved draft · not an approval",{"heading"}) is not None:
                 raise Failed("Search navigation used a stale saved receipt.")
             ui.activate(process,window,keyboard,"Return to previous view")

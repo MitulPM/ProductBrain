@@ -444,7 +444,7 @@ for line in sys.stdin:
     requests.push(url.origin+url.pathname);
     await route.abort('blockedbyclient');
   });
-  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage;
+  let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage, afterBrowseSnapshot;
   let workspaceOpens=0;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
@@ -547,6 +547,9 @@ for line in sys.stdin:
     const answer=engine(args.operation,args.value??null);
     actions.push({operation:args.operation,value:args.value,answer});
     if(args.operation==='local_what_if'&&args.value?.action==='trial'&&holdTrial){const wait=holdTrial;holdTrial=undefined;await wait;}
+    if(args.operation==='read_overview'&&args.value?.scope==='current-case-browse'&&afterBrowseSnapshot){
+      const between=afterBrowseSnapshot;afterBrowseSnapshot=undefined;between(answer,args.value);
+    }
     if(args.operation==='read_overview'&&holdOverview){const hold=holdOverview;holdOverview=undefined;await hold;}
     if(args.operation==='read_relationship_page'&&args.value?.cursor&&holdRelationshipPage){const hold=holdRelationshipPage;holdRelationshipPage=undefined;await hold();}
     if(args.operation==='list_retained_sources'&&holdRetained){const hold=holdRetained;holdRetained=undefined;return await hold();}
@@ -5642,13 +5645,50 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
       const unavailable=page.getByRole('region',{name:'Saved product case',exact:true});
       await visible(unavailable.getByText('The saved case changed or is unavailable. Return to Search and select it again.',{exact:true}));
       assert.equal(await unavailable.getByText('Saved draft · not an approval',{exact:true}).count(),0);
+      const axSession=await context.newCDPSession(page);
+      const {nodes:axNodes}=await axSession.send('Accessibility.getFullAXTree');
+      const staleText='The saved case changed or is unavailable. Return to Search and select it again.';
+      const matchingAX=axNodes.filter(node=>!node.ignored&&node.name?.value===staleText);
+      console.log('Stale requested case Chromium AX: '+JSON.stringify(matchingAX.map(n=>({role:n.role?.value,name:n.name?.value,parentRole:axNodes.find(a=>a.nodeId===n.parentId)?.role?.value}))));
+      assert.ok(matchingAX.length>0);
+      await axSession.detach();
       await unavailable.getByRole('button',{name:'Return to previous view',exact:true}).press('Enter');await visible(launcher);
       // Recent items need fresh exact checks after the search surface is
       // reopened; stale records must not be shown as their old titles.
       const empty=await openSearch('');assert.equal(await empty.inputValue(),'');
       await visible(modal.getByRole('button',{name:'Noise 23 revised · Saved draft case',exact:true}));
       assert.equal(await modal.getByRole('button',{name:'Noise 23 · Saved draft case',exact:true}).count(),0);
-      await page.keyboard.press('Escape');
+      // Real concurrent owner revision after the route's first fresh Browse
+      // snapshot and before its second receipt check. This must be the same
+      // precise requested-route refusal, never a different record or approval.
+      await modal.getByRole('button',{name:'Noise 23 revised · Saved draft case',exact:true}).press('Enter');
+      await visible(modal.getByRole('heading',{name:'Noise 23 revised',exact:true}));
+      const beforeRace=engine('read_draft',null).record;
+      const raceBody=structuredClone(beforeRace.body);raceBody.cases.find(row=>row.id===ids[22]).name='Noise 22 later revision';
+      const beforeRaceBytes=await Promise.all(files.slice(1).map(name=>readFile(join(workspace,name))));
+      let raceReceipt;
+      const routeStart=actions.length;
+      afterBrowseSnapshot=(snapshot,value)=>{
+        assert.equal(snapshot.binding.receipt,beforeRace.receipt);
+        assert.equal(value.query,'');
+        const changed=engine('save_draft',{revision:beforeRace.revision,body:raceBody});
+        assert.equal(changed.state,'saved');raceReceipt=changed.receipt;
+        assert.notEqual(raceReceipt,beforeRace.receipt);
+      };
+      await modal.getByRole('button',{name:'Open saved case',exact:true}).press('Enter');
+      await visible(unavailable.getByRole('alert').filter({hasText:staleText}));
+      assert.equal(await unavailable.getByRole('alert').textContent(),staleText);
+      assert.ok(raceReceipt);
+      const reads=actions.slice(routeStart).filter(action=>action.value?.scope==='current-case-browse');
+      assert.ok(reads.length>=2);
+      assert.equal(reads[0].answer.binding.receipt,beforeRace.receipt);
+      assert.equal(reads[1].answer.binding.receipt,raceReceipt);
+      assert.equal(actions.slice(routeStart).filter(action=>action.value?.scope==='current-case-browse-detail').length,0);
+      assert.equal(await unavailable.getByText('Saved draft · not an approval',{exact:true}).count(),0);
+      assert.deepEqual(engine('read_draft',null).record.body,raceBody);
+      assert.equal(engine('read_draft',null).record.receipt,raceReceipt);
+      assert.deepEqual(await Promise.all(files.slice(1).map(name=>readFile(join(workspace,name)))),beforeRaceBytes);
+      await unavailable.getByRole('button',{name:'Return to previous view',exact:true}).press('Enter');await visible(launcher);
       const free='What changed in guest policy?';
       await openSearch(free);assert.equal(await page.getByText('Prepared locally. Nothing sent.',{exact:true}).count(),0);
       await modal.getByRole('button',{name:'Prepare a request',exact:true}).press('Enter');
