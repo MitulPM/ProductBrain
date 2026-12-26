@@ -3,9 +3,9 @@ on:
   push:
     branches: [main, develop, 'release/**']
     tags: ['**']
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/smoke_linux_marker_registry.json, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
   pull_request:
-    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
+    paths: [desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/smoke_linux_marker_registry.json, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}-{1}', github.sha, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -20,6 +20,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+      - name: Shadow-report native proof selection (never gates)
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.sha }}
+        run: python3 scripts/smoke_linux_selection_shadow.py --base="$EXPECTED_BASE" --head="$EXPECTED_HEAD"
       - name: Detect changed native build proof inputs
         id: proof_inputs
         if: >-
@@ -45,6 +50,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Qualify desktop dependencies, tests and typecheck before native build
+        working-directory: desktop
+        run: |
+          npm ci --prefer-offline
+          npm test
+          npm run typecheck
       - name: Install Linux desktop build prerequisites
         run: |
           sudo apt-get update
@@ -62,9 +75,6 @@ jobs:
       - name: Build the development desktop installer
         working-directory: desktop
         run: |
-          npm ci --prefer-offline
-          npm test
-          npm run typecheck
           time npm run tauri -- build --bundles deb -- --locked
       - name: Prepare pinned Codex for the synthetic host qualification
         if: >-
@@ -94,6 +104,17 @@ jobs:
           fi
       - name: Verify the installed app and rehearse pinned rollback
         env:
+          # Phase 0 observational trial: only the same-repository integration
+          # preview. The actual merged check still runs the full default gate.
+          PB_NATIVE_PROFILE: >-
+            ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
+            && github.head_ref == 'feat/ordinary-product-understanding'
+            && github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
+          # Restricted preview only: actual develop retains the original AX path.
+          PB_NATIVE_FAST_AX: >-
+            ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
+            && github.head_ref == 'feat/ordinary-product-understanding'
+            && github.event.pull_request.head.repo.full_name == github.repository) && '1' || '0' }}
           PB_ORDINARY_BUILD_CHAIN_SMOKE: >-
             ${{ ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
             || (github.event_name == 'pull_request' && github.base_ref == 'develop' && (github.head_ref == 'feat/pcr001-combined-native' || github.head_ref == 'feat/ordinary-baseline-history-pair' || github.head_ref == 'feat/ordinary-correction-deferral' || github.head_ref == 'feat/pcr001-history-attention' || github.head_ref == 'feat/inspect-legacy-backups' || github.head_ref == 'feat/legacy-picker-accept-repair' || github.head_ref == 'feat/ordinary-artifact-roles' || github.head_ref == 'feat/ordinary-other-saved-cases' || github.head_ref == 'feat/pcr001-artifact-multicase' || github.head_ref == 'feat/ordinary-history-cutoffs' || github.head_ref == 'feat/legacy-integrity-recheck' || github.head_ref == 'feat/pcr001-artifact-history-integrity' || github.head_ref == 'feat/ordinary-historical-citations' || github.head_ref == 'feat/ordinary-correction-reawakening' || github.head_ref == 'feat/pcr001-citation-reawakening' || github.head_ref == 'feat/pcr001-four-workflows' || github.head_ref == 'test/rename-audience-on-actual82' || github.head_ref == 'test/independent-stale-review' || github.head_ref == 'feat/ordinary-backdated-memos' || github.head_ref == 'feat/ordinary-grouped-observations' || github.head_ref == 'feat/discovery-history-ordinary' || github.head_ref == 'feat/ordinary-local-source-revoke' || github.head_ref == 'feat/pcr001-offline-recovery' || github.head_ref == 'feat/pcr001-offline-recovery' || github.head_ref == 'feat/owner-offline-recovery' || github.head_ref == 'feat/ordinary-parallel-owner-reviews' || github.head_ref == 'test/rename-audience-on-actual81' || github.head_ref == 'feat/pcr001-rename-audience' || github.head_ref == 'feat/ordinary-rename-recovery' || github.head_ref == 'feat/ordinary-investor-preview' || github.head_ref == 'feat/ordinary-full-page-reader' || github.head_ref == 'feat/ordinary-case-alias' || github.head_ref == 'test/relationship-on-actual87' || github.head_ref == 'feat/ordinary-relationship-context' || github.head_ref == 'feat/ordinary-local-measurements' || github.head_ref == 'feat/ordinary-private-whatif' || github.head_ref == 'feat/ordinary-local-source-expiry' || github.head_ref == 'feat/ordinary-product-understanding' || github.head_ref == 'test/product-impact-full75' || github.head_ref == 'test/purpose-goal-history-after69' || github.head_ref == 'feat/ordinary-retained-pagination' || github.head_ref == 'test/product-diff-repaired63' || github.head_ref == 'feat/ordinary-linked-local-watch' || github.head_ref == 'feat/ordinary-measurement-watch' || github.head_ref == 'test/correction-routing-full72' || github.head_ref == 'feat/ordinary-evidence-lineage' || github.head_ref == 'feat/native-owner-field-names' || github.head_ref == 'test/feature-on-actual83' || github.head_ref == 'test/feature-membership-on-actual82' || github.head_ref == 'test/feature-membership-on-actual81' || github.head_ref == 'feat/ordinary-feature-context' || github.head_ref == 'chore/qualify-parallel-native') && github.event.pull_request.head.repo.full_name == github.repository)

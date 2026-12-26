@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { EvidenceCitationDetails } from './evidence-citation-details';
 import { evidenceCaption } from './evidence-library-model';
@@ -80,6 +80,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
   const [lineEnd, setLineEnd] = useState(initial?.endLine === undefined ? '' : String(initial.endLine));
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const errorNotice = useRef<HTMLParagraphElement>(null);
   const [pending, setPending] = useState(Boolean(initial));
   const [passage, setPassage] = useState<Exact | null>(null);
   const [comparison, setComparison] = useState<{ before: Exact; after: Exact } | null>(null);
@@ -98,6 +99,17 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
     if (comparison) compareHeading.current?.focus();
     else if (passage) passageHeading.current?.focus();
   }, [comparison, passage]);
+
+  useLayoutEffect(() => {
+    const notice = errorNotice.current;
+    // The read disables its fieldset; native and browser focus can fall
+    // back to the document when the active control becomes disabled. Give
+    // a failed exact read a keyboard target inside its own reader, without
+    // stealing focus from another control or a hidden/previous route.
+    if (!pending && error && notice?.getClientRects().length &&
+        !notice.closest('[hidden],[inert]') && document.activeElement === document.body)
+      notice.focus();
+  }, [error, pending]);
 
   async function attach() {
     if (pending || !file || readOnly) return;
@@ -245,7 +257,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
         <button disabled={!file} onClick={() => void attach()}>Attach selected file</button>
       </fieldset>
     </details>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" ref={errorNotice} tabIndex={-1}>{error}</p>}
     <p role="status">{pending ? 'Checking the source…' : status}</p>
     <button className="quiet" onClick={onClose}>{returnLabel}</button>
   </section>;

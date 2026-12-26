@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  behaviorChanges, committedSave, evidenceForCase, hasScope, portableCopy, updateCase,
+  behaviorChanges, committedSave, evidenceForCase, hasScope, moveCase, portableCopy, updateCase,
 } from '../src/read-first-canvas-model.ts';
 
 const before = Object.freeze({
@@ -14,7 +14,13 @@ const stored = Object.freeze({product: 'p', draft: 'd', body: before, revision: 
 
 test('rename, reorder, and select by stable ID do not introduce behavior changes', () => {
   const renamed = updateCase(before, 'old-invites', 'name', 'Earlier partner invitations');
-  const reordered = {...renamed, active_case: 'new-invites', cases: [...renamed.cases].reverse()};
+  const reordered = moveCase(renamed, 'old-invites', 1);
+  assert.deepEqual(reordered.cases.map(row=>row.id), ['new-invites','old-invites']);
+  assert.equal(reordered.active_case, before.active_case);
+  assert.equal(moveCase(reordered, 'new-invites', -1),reordered);
+  assert.equal(moveCase(reordered, 'old-invites', 1),reordered);
+  assert.equal(moveCase(reordered, 'missing', 1),reordered);
+  assert.deepEqual(moveCase(reordered, 'old-invites', -1),renamed);
   assert.deepEqual(behaviorChanges(before, reordered), []);
   const changed = updateCase(reordered, 'old-invites', 'outcome', 'Cannot create a paid seat');
   assert.deepEqual(behaviorChanges(before, changed), ['old-invites']);

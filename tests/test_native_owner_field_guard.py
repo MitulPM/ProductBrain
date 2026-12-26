@@ -1,4 +1,5 @@
 """Source-only native driver guards; exact real GTK/WebKit proof stays hosted."""
+import ast
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -29,6 +30,29 @@ class NativeOwnerFieldGuards(TestCase):
         driver.value = lambda n: n.text
         return driver, node, children
 
+    def test_literal_owner_field_calls_match_the_fixed_control_names(self):
+        # A native witness must not spend a full hosted installation run
+        # reaching a fixed literal that the strict input boundary refuses.
+        # Dynamic labels still undergo the original runtime check.
+        path = Path(__file__).resolve().parents[1] / "scripts/smoke_linux_ordinary_gui.py"
+        calls = []
+        invalid = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            method = node.func.attr
+            if method not in {"owner_field_edit", "owner_named_field"}:
+                continue
+            index = 3 if method == "owner_field_edit" else 1
+            label = (node.args[index] if len(node.args) > index else
+                     next((kw.value for kw in node.keywords if kw.arg == "label"), None))
+            if isinstance(label, ast.Constant) and isinstance(label.value, str):
+                calls.append(label.value)
+                if label.value not in Desktop.OWNER_FIELD_NAMES:
+                    invalid.append((node.lineno, method, label.value))
+        self.assertTrue(calls, "The native owner-field call inventory unexpectedly disappeared.")
+        self.assertEqual(invalid, [], "Literal native editing calls require deliberate fixed control names.")
+
     def test_offscreen_pre_tab_allowed_but_unique_name_required(self):
         driver, node, children = self.setup_driver()
         self.assertIs(driver.owner_named_field(None, self.label), node)
@@ -39,6 +63,37 @@ class NativeOwnerFieldGuards(TestCase):
         self.assertIsNone(driver.owner_named_field(None, self.label))
         with self.assertRaises(Failed):
             driver.owner_named_field(None, "Some other field")
+
+    def test_exact_reader_fields_require_the_same_strict_named_editable_control(self):
+        # The ordinary exact-reader error/recovery witness uses the saved
+        # condition textarea and citation input. Native WebKit may expose
+        # either edit control as text or entry; no other role is allowed.
+        for label,role in (("When","text"),("Citation","entry")):
+            with self.subTest(label=label):
+                driver,node,children=self.setup_driver()
+                node.title=label
+                node.getRoleName.return_value=role
+                self.assertIs(driver.owner_named_field(None,label),node)
+                children.append(node)
+                self.assertIsNone(driver.owner_named_field(None,label))
+                children.pop()
+                for state in (1,2,3,4):
+                    node.states.remove(state)
+                    self.assertIsNone(driver.owner_named_field(None,label))
+                    node.states.add(state)
+                node.getRoleName.return_value="push button"
+                self.assertIsNone(driver.owner_named_field(None,label))
+                node.getRoleName.return_value=role
+                node.title=label+" other"
+                self.assertIsNone(driver.owner_named_field(None,label))
+                node.title=label
+                keyboard=mock.Mock()
+                with self.assertRaises(Failed):
+                    driver.owner_field_edit(None,None,keyboard,label,"unapproved",
+                                            authorized_values={label:"approved"})
+                self.assertEqual(keyboard.mock_calls,[])
+        with self.assertRaises(Failed):
+            driver.owner_named_field(None,"Arbitrary field")
 
     def test_focused_exact_name_and_value_required_after_each_edit(self):
         for lost_state in ("name", "showing", "focus", "replacement"):
