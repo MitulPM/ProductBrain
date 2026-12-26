@@ -143,6 +143,11 @@ class ScopedAlertTests(TestCase):
         with mock.patch.object(ui, "document", return_value=mock.sentinel.document), \
                 mock.patch.object(ui, "nodes", side_effect=lambda root: tree[root]):
             self.assertIs(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected), True)
+            # WebKitGTK maps HTML role=alert to AT-SPI notification, not
+            # alert (which maps HTML alertdialog). Both native representations
+            # must require the same unique surface and exact visible content.
+            alert.getRoleName.return_value = "notification"
+            self.assertIs(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected), True)
             tree[alert] = [alert, near, hidden]
             self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))
             tree[alert] = [alert, exact]

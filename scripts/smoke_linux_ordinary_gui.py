@@ -415,8 +415,11 @@ class Desktop:
     def scoped_alert(self, window, scope, expected):
         """Require one visible named surface and its exact semantic alert.
 
-        WebKit may flatten a paragraph to an unnamed alert with static text
-        children. Do not match an unrelated alert or hidden/stale cache entry.
+        WebKit AT-SPI maps ApplicationAlert to notification (alert is the
+        ApplicationAlertDialog role); other bindings expose alert. Its exact
+        visible text may live in an unnamed container's text child. Do not
+        match an unrelated alert or hidden/stale cache entry.
+        See WebKit AccessibilityAtspi.cpp, roleNamesMap.
         """
         document=self.document(window)
         if document is None:
@@ -431,7 +434,7 @@ class Desktop:
             return None
         for alert in self.nodes(regions[0]):
             alert.clearCache()
-            if alert.getRoleName()!="alert" or not self.has(alert,self.api.STATE_VISIBLE):
+            if alert.getRoleName() not in {"alert","notification"} or not self.has(alert,self.api.STATE_VISIBLE):
                 continue
             for node in self.nodes(alert):
                 node.clearCache()
@@ -447,12 +450,12 @@ class Desktop:
         return None
 
     def has_alert(self, window, expected):
-        """An ARIA alert is not AT-SPI status bar; prove exact visible text."""
+        """Diagnostic only: ARIA alert may be AT-SPI notification, not status bar."""
         document=self.document(window)
         if document is None:
             return None
         for alert in self.nodes(document):
-            if alert.getRoleName()!="alert" or not self.has(alert,self.api.STATE_VISIBLE):
+            if alert.getRoleName() not in {"alert","notification"} or not self.has(alert,self.api.STATE_VISIBLE):
                 continue
             for node in (alert,*self.nodes(alert)):
                 if not self.has(node,self.api.STATE_VISIBLE):
