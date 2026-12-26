@@ -1,5 +1,8 @@
 """Qualification order may reject early; never skip a required witness."""
 import ast
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 from collections import Counter
 from pathlib import Path
 from unittest import TestCase
@@ -35,3 +38,23 @@ class CandidateOrder(TestCase):
             gate=parent[with_parent]
             self.assertIsInstance(gate,ast.If)
             self.assertEqual(ast.unparse(gate.test),'args.baseline_engine')
+
+    def test_isolated_import_available_before_early_owner_checks(self):
+        tree=ast.parse(SOURCE.read_text())
+        main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="main")
+        direct=sorted((n for n in ast.walk(main) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)
+                       and n.func.id in {"prepare_owner_test_imports","qualify_stable_case_edit","qualify_exact_reader_error_return","qualify_baseline"}),
+                      key=lambda n:n.lineno)
+        self.assertEqual([n.func.id for n in direct],["prepare_owner_test_imports","qualify_stable_case_edit","qualify_exact_reader_error_return","qualify_baseline"])
+        # Match the installed runner's fresh interpreter from an unrelated
+        # working directory: no inherited PYTHONPATH or test discovery paths.
+        program="""import runpy, pathlib
+script=pathlib.Path(__import__('sys').argv[1]).resolve()
+ns=runpy.run_path(str(script))
+ns['prepare_owner_test_imports']()
+import test_approval_owner_ipc
+assert pathlib.Path(test_approval_owner_ipc.__file__).resolve()==script.parents[1]/'tests'/'test_approval_owner_ipc.py'
+assert callable(test_approval_owner_ipc.owner)
+"""
+        with TemporaryDirectory() as cwd:
+            subprocess.run([sys.executable,"-I","-c",program,str(SOURCE)],cwd=cwd,check=True,timeout=15)

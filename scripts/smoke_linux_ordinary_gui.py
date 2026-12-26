@@ -777,6 +777,15 @@ def native_baseline_timing_record(phase, elapsed):
     }, sort_keys=True, separators=(",", ":")), flush=True)
 
 
+def prepare_owner_test_imports():
+    """Load exact checked-out owner helpers before any independent witness."""
+    root = Path(__file__).resolve().parents[1]
+    paths = [str(root / "tests"), str(root)]
+    # The baseline used to initialize these paths. Independent checks now
+    # run earlier, so give every owner witness the same explicit setup.
+    sys.path[:] = paths + [path for path in sys.path if path not in paths]
+
+
 def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None, build_results=False,capture_dir=None):
     """Use only normal UI for approval, real packaged owner for setup/recovery."""
     from base64 import b64encode
@@ -792,9 +801,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         baseline_phase_start = now
     # Reuse the ordinary owner protocol fixture's bounded, private, packaged
     # transport. No process or filesystem is accessed outside this CI profile.
-    paths = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(paths))
-    sys.path.insert(0, str(paths / "tests"))
+    prepare_owner_test_imports()
     from test_approval_owner_ipc import owner
     profile = Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve(strict=True) / "productbrain"
@@ -11198,6 +11205,7 @@ def main():
         with qualification_timing("ordinary-draft"):
             qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
+            prepare_owner_test_imports()
             # These two independent witnesses create their own disposable
             # workspace, and verify parent bytes unchanged. Run them before
             # the long shared baseline chain so a new keyboard failure is
