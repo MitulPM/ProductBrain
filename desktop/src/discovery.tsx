@@ -6,7 +6,7 @@ type FileRow = { file: string; state: string; size?: number; suggestions?: strin
 type Preview = { state: 'preview'; selection: string; folder: string; files: FileRow[];
   file_limit: number; total_limit: number; truncated: boolean };
 type Stage = { state: 'staging'; files: FileRow[]; done: boolean };
-type Reply = Preview | Stage | { state: 'cancelled' | 'unavailable' | 'discarded' };
+type Reply = Preview | Stage | { state: 'cancelled' | 'unavailable' | 'discarded' | 'ingestion_paused' };
 
 type StagedWording = { file: string; text: string; lines: number; staged:string; canRetain:boolean };
 
@@ -45,7 +45,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   const [reviewError, setReviewError] = useState(false);
   const [retaining,setRetaining]=useState(false);
   const [retained,setRetained]=useState('');
-  const [retentionError,setRetentionError]=useState(false);
+  const [retentionError,setRetentionError]=useState('');
   const paused = useRef(false);
   const reviewGeneration = useRef(0);
   const reviewOpener = useRef<HTMLButtonElement | null>(null);
@@ -59,7 +59,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   function clearReview(restoreFocus = false) {
     reviewGeneration.current += 1;
     setReviewBusy(''); setReview(null); setReviewError(false);
-    setRetaining(false);setRetained('');setRetentionError(false);
+    setRetaining(false);setRetained('');setRetentionError('');
     if (restoreFocus) reviewOpener.current?.focus();
   }
 
@@ -68,7 +68,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
     const generation = ++reviewGeneration.current;
     const staged = row.staged;
     setReview(null); setReviewError(false); setReviewBusy(staged);
-    setRetaining(false);setRetained('');setRetentionError(false);
+    setRetaining(false);setRetained('');setRetentionError('');
     reviewOpener.current = button;
     try {
       const reply = await invoke<unknown>('edit_draft', {
@@ -89,7 +89,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
   async function retain() {
     if (!preview||!review?.canRetain||retaining||retained) return;
     const generation=reviewGeneration.current;
-    setRetaining(true);setRetentionError(false);
+    setRetaining(true);setRetentionError('');
     try {
       const reply=await invoke<{state:string;reference?:string}>('edit_draft',{
         operation:'retain_staged_source',
@@ -98,8 +98,8 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
       if (generation!==reviewGeneration.current) return;
       if (reply.state==='retained_evidence'&&/^[0-9a-f]{32}#text$/.test(reply.reference??''))
         setRetained(reply.reference!);
-      else setRetentionError(true);
-    } catch {if (generation===reviewGeneration.current) setRetentionError(true);}
+      else setRetentionError(reply.state==='ingestion_paused'?'New evidence is paused. Resume in Settings → Sources.':'Couldn’t confirm that this source was kept. You can try again.');
+    } catch {if (generation===reviewGeneration.current) setRetentionError('Couldn’t confirm that this source was kept. You can try again.');}
     finally {if (generation===reviewGeneration.current) setRetaining(false);}
   }
 
@@ -110,7 +110,8 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
       const reply = await invoke<Reply>('choose_discovery_folder');
       if (reply.state === 'preview') {
         clearReview(); setPreview(reply); setResults([]); setDone(false); setStatus('');
-      } else if (reply.state !== 'cancelled') setStatus('Couldn’t preview this folder. Choose it again.');
+      } else if (reply.state === 'ingestion_paused') setStatus('New evidence is paused. Resume in Settings → Sources.');
+      else if (reply.state !== 'cancelled') setStatus('Couldn’t preview this folder. Choose it again.');
     } catch { setStatus('Couldn’t open the folder picker.'); }
     finally { setBusy(false); }
   }
@@ -125,7 +126,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
         const reply = await invoke<Reply>('edit_draft', {
           operation: 'discover_step', value: { selection: preview.selection },
         });
-        if (reply.state !== 'staging') { setStatus('Couldn’t continue. Preview this folder again.'); break; }
+        if (reply.state !== 'staging') { setStatus(reply.state==='ingestion_paused'?'New evidence is paused. Existing staged copies remain available. Resume in Settings → Sources.':'Couldn’t continue. Preview this folder again.'); break; }
         setResults(previous => [...previous, ...reply.files]);
         if (reply.done) { setDone(true); setStatus('Sources staged. No product knowledge was approved.'); break; }
         if (paused.current) { setStatus('Paused. Resume when you’re ready.'); break; }
@@ -182,7 +183,7 @@ export function SourceDiscovery({primary=false}:{primary?:boolean}={}) {
           {review.canRetain&&<button type="button" aria-disabled={retaining||Boolean(retained)}
             onClick={()=>void retain()}>{retained?'Kept as evidence':retaining?'Keeping source…':'Keep as evidence'}</button>}
           {retained&&<p role="status">Source is in Evidence. Its claims are not approved.</p>}
-          {retentionError&&<p role="alert">Couldn’t confirm that this source was kept. You can try again.</p>}
+          {retentionError&&<p role="alert">{retentionError}</p>}
           <button className="quiet" type="button" onClick={() => clearReview(true)}>Close staged wording</button>
         </section>}
       </details>}

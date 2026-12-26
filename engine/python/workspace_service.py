@@ -40,6 +40,7 @@ if __package__:
     from .local_implementation_packet import preview_implementation_packet
     from .local_artifact_document import LocalArtifactDocument
     from .local_skill_owner import LocalSkillOwner
+    from .local_backup_owner import LocalBackupOwner
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -89,6 +90,7 @@ else:
     from local_implementation_packet import preview_implementation_packet
     from local_artifact_document import LocalArtifactDocument
     from local_skill_owner import LocalSkillOwner
+    from local_backup_owner import LocalBackupOwner
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
@@ -263,6 +265,7 @@ def run(stream=None, report=None):
                 check_reviews=CheckReviewOwner(approvals)
                 artifact_document=LocalArtifactDocument(approvals)
                 local_skill=LocalSkillOwner(workspace_root)
+                local_backup=LocalBackupOwner(workspace_root)
                 features=FeatureOwner(approvals)
                 relationships=RelationshipOwner(approvals)
 
@@ -284,6 +287,9 @@ def run(stream=None, report=None):
                             correction_preview=name == "preview_diff_source_correction")
                     if name=="preview_implementation_packet":
                         return preview_implementation_packet(approvals,payload)
+                    if name=="select_local_backup":return local_backup.inspect(payload)
+                    if name=="restore_local_backup":return local_backup.restore(payload)
+                    if name=="close_local_backup":return local_backup.close() if payload is None else {"state":"unavailable"}
                     if name=="select_project_skill_folder":return local_skill.select(payload)
                     if name=="inspect_project_skill":return local_skill.inspect() if payload is None else {"state":"unavailable"}
                     if name=="apply_project_skill":return local_skill.apply(payload)
@@ -310,7 +316,7 @@ def run(stream=None, report=None):
                         return features(name,payload)
                     if name in approval_operations:
                         return approvals(name,payload)
-                    if name in {"discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source", "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector"}:
+                    if name in {"change_ingestion_policy", "discover_preview", "discover_step", "discover_discard", "inspect_staged_source", "retain_staged_source", "read_local_connector", "authorize_local_connector", "queue_local_connector", "run_local_connector", "revoke_local_connector"}:
                         return discovery(name, payload)
                     if name == "discovery_fixture":
                         if is_fixture and payload is None:
@@ -402,7 +408,7 @@ def run(stream=None, report=None):
                             from ordinary_evidence_lineage import action as lineage_action
                         return lineage_action(workspace_root, name, payload, approval_owner=approvals)
                     action = evidence_action if name in {"add_evidence", "read_evidence", "search_evidence_attachments",
-                                                         "list_retained_sources"} else draft_action
+                                                         "list_retained_sources", "read_ingestion_policy"} else draft_action
                     return action(workspace_root, name, payload)
 
                 _report(report, state="owned", workspace=identity.workspace,

@@ -5,7 +5,7 @@ import {ChevronRight} from 'lucide-react';
 export type FeatureSelection={feature:string;receipt:string;title:string};
 type FeatureRow={feature:string;receipt:string;recorded_title:string;state:'needs_review'|'unknown'}|
  {feature:string;receipt:string;recorded_title:string;state:'current';reviewed_cases:2;case_scopes:string[];
-  open_question:'conflicting_reports';promise:'unknown';measured_outcome:'not_checked'};
+  open_question:'conflicting_reports'|'no_reports';promise:'unknown';measured_outcome:'not_checked'};
 type Summary={state:'feature_understanding';product:string;request:string;rows:FeatureRow[];partial:boolean};
 export const featureKey=(selection:{feature:string;receipt:string})=>selection.feature+':'+selection.receipt;
 
@@ -45,7 +45,7 @@ export function ProductFeatureSummary({product,returnFeature,onRestored,onOpen}:
        <span>{row.recorded_title}</span><ChevronRight size={16} aria-hidden="true"/></button>
       {row.state==='current'?<>
        <p className="product-feature-summary__scopes">{row.case_scopes.map((scope,index)=><span key={index}>{scope}</span>)}</p>
-       <p className="product-feature-summary__state">Two reviewed cases · Conflicting reports; policy unchanged.</p>
+       <p className="product-feature-summary__state">{row.open_question==='no_reports'?'Two reviewed cases · No observational evidence linked.':'Two reviewed cases · Conflicting reports; policy unchanged.'}</p>
       </>:<p className="product-feature-summary__state">{row.state==='needs_review'?'Recorded membership needs review. Current feature wording is withheld.':'Recorded membership could not be verified. Current feature knowledge is unknown.'}</p>}
      </li>;
     })}</ul>

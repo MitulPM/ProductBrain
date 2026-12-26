@@ -106,7 +106,7 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
       </dl>:<p>No single reviewed set of build checks is available. Do not infer one.</p>}
       {packet.checks.state==='reviewed'&&draftScope&&<>
         <button className="quiet" type="button" aria-expanded={contractOpen} onClick={()=>setContractOpen(value=>!value)}>{contractOpen?'Hide checked contract':'Save build checks to a file'}</button>
-        {contractOpen&&<ReviewedCheckContractExport scope={draftScope} selection={selection} typed={packet.checks}
+        {contractOpen&&<ReviewedCheckContractExport key={JSON.stringify([draftScope,selection,packet.checks.receipt])} scope={draftScope} selection={selection} typed={packet.checks}
           basis={{conditions:packet.conditions,outcome:packet.outcome,protections:packet.protections,exclusions:packet.exclusions,questions:packet.questions}}
           recheck={async()=>{try{const current=await invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection});
             return current.state==='implementation_packet'&&matches(current,selection)&&current.packet_digest===reply.packet_digest;

@@ -5,14 +5,14 @@ import './onboarding-flow.css';
 type SourceRow = { file: string; state: string; suggestions?: string[] };
 type Preview = { state: 'preview'; selection: string; folder: string; files: SourceRow[]; truncated: boolean; file_limit?: number; total_limit?: number };
 type Step = { state: 'staging'; files: SourceRow[]; done: boolean };
-type FolderReply = Preview | { state: 'cancelled' | 'unavailable' };
+type FolderReply = Preview | { state: 'cancelled' | 'unavailable' | 'ingestion_paused' };
 type Ambiguity = { name: string; files: string[] };
 type Destination = 'start' | 'sample' | 'connect' | 'import' | 'review';
 type Entry = 'empty' | 'import';
 type Launcher = 'sample' | 'connect' | 'import';
 export type OnboardingOperations = {
   choose: () => Promise<FolderReply>;
-  stage: (selection: string) => Promise<Step | { state: 'unavailable' }>;
+  stage: (selection: string) => Promise<Step | { state: 'unavailable' | 'ingestion_paused' }>;
 };
 
 export const nativeOnboardingOperations: OnboardingOperations = {
@@ -149,7 +149,7 @@ export function OnboardingFlow({
     else if (reply.state === 'cancelled') setNotice(preview ? 'Folder selection cancelled. The previous preview is unchanged.' : 'No folder selected.');
     else {
       setPreview(null); setResults([]);
-      setError('This folder can’t be read. Try a folder you own. Your other settings are unchanged.');
+      setError(reply.state==='ingestion_paused'?'New evidence is paused. Open your product without importing, then resume in Settings → Sources.':'This folder can’t be read. Try a folder you own. Your other settings are unchanged.');
     }
   }
 
@@ -161,7 +161,7 @@ export function OnboardingFlow({
     setStaging(true);
     setNotice('Staging your reviewed files…');
     try { while (mounted.current) {
-      let reply: Step | { state: 'unavailable' };
+      let reply: Step | { state: 'unavailable' | 'ingestion_paused' };
       try { reply = await operations.stage(preview.selection); }
       catch { reply = { state: 'unavailable' }; }
       // A missing IPC reply cannot prove whether the last batch committed.
@@ -174,7 +174,7 @@ export function OnboardingFlow({
           (document.activeElement===document.body || document.activeElement===document.documentElement));
         setPreview(null); setResults([]);
         setNotice('');
-        setError('The folder is unavailable or changed. Choose it again to review what can be resumed.');
+        setError(reply?.state==='ingestion_paused'?'New evidence is paused. Staged files remain saved locally. Open your product, then resume in Settings → Sources.':'The folder is unavailable or changed. Choose it again to review what can be resumed.');
         return;
       }
       files = [...files, ...reply.files];

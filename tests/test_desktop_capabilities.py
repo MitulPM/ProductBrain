@@ -65,3 +65,29 @@ class DesktopCapabilitiesTests(unittest.TestCase):
         for exact in ("dialog.set_modal(true)","dialog.set_local_only(true)","dialog.set_select_multiple(false)",
                       "fs::symlink_metadata(&path)","fs::canonicalize(&path)","info.dev()","info.ino()","info.uid()"):
             self.assertIn(exact,chooser.group(1))
+
+
+    def test_backup_restore_is_native_folder_only(self):
+        source=(DESKTOP/"src/main.rs").read_text()
+        enum=re.search(r"enum DraftOperation \{(.*?)\n\}",source,re.S)
+        self.assertIsNotNone(enum)
+        for name in ("SelectLocalBackup","RestoreLocalBackup"):
+            self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+"+name+r",")
+        review=re.search(r"struct LocalBackupReview \{(.*?)\}",source,re.S)
+        self.assertEqual(review.group(1).strip(),"ticket: String, fingerprint: String")
+        picker=source[source.index("fn private_backup_folder("):source.index("fn draft_fixture_enabled(")]
+        for exact in ("gtk::FileChooserAction::SelectFolder","dialog.set_modal(true)","dialog.set_local_only(true)",
+                      "dialog.set_select_multiple(false)","fs::symlink_metadata(path)","fs::canonicalize(path)",
+                      "DraftOperation::SelectLocalBackup","DraftOperation::RestoreLocalBackup"):
+            self.assertIn(exact,picker)
+
+
+    def test_unsaved_draft_copy_is_native_only_selected_folder(self):
+        source=(DESKTOP/"src/main.rs").read_text()
+        writer=(DESKTOP/"src/local_draft_copy.rs").read_text()
+        cmd=source[source.index("async fn save_unsaved_draft_copy("):source.index("fn draft_fixture_enabled(")]
+        self.assertIn('private_backup_folder(&app,"Save unsaved draft copy","Save private draft copy")',cmd)
+        self.assertIn("local_draft_copy::validate(&buffer)",cmd)
+        self.assertNotIn("draft_request(",cmd)
+        for exact in ("serde(deny_unknown_fields)","O_NOFOLLOW","O_EXCL","RENAME_NOREPLACE","same_parent","parent.starts_with(app_data)"):
+            self.assertIn(exact,writer)

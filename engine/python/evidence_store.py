@@ -24,6 +24,20 @@ _TABLE = """CREATE TABLE IF NOT EXISTS evidence_revisions (
 )"""
 
 
+_INGESTION_TABLE = "evidence_ingestion_policy"
+# Kept optional: existing stores and unopened workspaces are not migrated by a
+# read. Only a confirmed local owner change creates this recovery metadata.
+_INGESTION_SCHEMA = """CREATE TABLE evidence_ingestion_policy (
+    product TEXT PRIMARY KEY NOT NULL,
+    generation INTEGER NOT NULL CHECK(generation BETWEEN 1 AND 9007199254740991),
+    paused INTEGER NOT NULL CHECK(paused IN (0,1))
+)"""
+
+
+class IngestionPaused(ValueError):
+    pass
+
+
 class InvalidLocator(ValueError):
     pass
 
@@ -87,6 +101,25 @@ class EvidenceReader:
         if row is not None and row != ("table",):
             raise sqlite3.DatabaseError("Unexpected evidence schema.")
         return row is not None
+
+    def ingestion_policy(self, product):
+        """An absent optional table is the legacy enabled state; malformed
+        policy is not an enabled state. Immutable reads never consult it."""
+        _product(product)
+        schema = self._db.execute("SELECT type,sql FROM sqlite_schema WHERE name=?",
+                                  (_INGESTION_TABLE,)).fetchone()
+        if schema is None:
+            return {"product":product, "generation":0, "paused":False}
+        if schema != ("table", _INGESTION_SCHEMA):
+            raise sqlite3.DatabaseError("Unexpected ingestion policy schema.")
+        rows = self._db.execute("SELECT product,generation,paused FROM evidence_ingestion_policy LIMIT 2").fetchall()
+        if len(rows) != 1:
+            raise sqlite3.DatabaseError("Ingestion policy identity unavailable.")
+        bound, generation, paused = rows[0]
+        if (bound != product or type(generation) is not int or not 1 <= generation < 2**53
+                or type(paused) is not int or paused not in (0,1)):
+            raise sqlite3.DatabaseError("Ingestion policy unavailable for this product.")
+        return {"product":product, "generation":generation, "paused":bool(paused)}
 
     def retained_sources(self, product):
         _product(product)
@@ -220,6 +253,32 @@ class EvidenceStore(EvidenceReader):
                 product TEXT NOT NULL, revision TEXT NOT NULL, prior TEXT NOT NULL,
                 PRIMARY KEY(product,revision))""")
 
+    def set_ingestion_policy(self, product, generation, paused):
+        """Compare-and-set a local owner's explicit pause or resume. There is
+        no implicit transition on restart and no authority grant in this row."""
+        _product(product)
+        if type(generation) is not int or type(paused) is not bool or not 0 <= generation < 2**53-1:
+            raise ValueError("Invalid ingestion policy confirmation.")
+        with _write(self._db):
+            current = self.ingestion_policy(product)
+            if current["generation"] != generation or current["paused"] == paused:
+                return None
+            if generation == 0:
+                self._db.execute(_INGESTION_SCHEMA)
+                self._db.execute("INSERT INTO evidence_ingestion_policy VALUES (?,?,?)",
+                                 (product,1,int(paused)))
+            else:
+                updated = self._db.execute("""UPDATE evidence_ingestion_policy SET generation=?,paused=?
+                    WHERE product=? AND generation=? AND paused=?""",
+                    (generation+1,int(paused),product,generation,int(current["paused"])))
+                if updated.rowcount != 1:
+                    raise sqlite3.DatabaseError("Ingestion policy changed.")
+            return {"product":product,"generation":generation+1,"paused":paused}
+
+    def _require_ingestion(self, product):
+        if self.ingestion_policy(product)["paused"]:
+            raise IngestionPaused("New evidence ingestion is paused.")
+
     def retain_selected_snapshot(self, product, origin, caption, raw):
         """Keep reviewed source bytes; this neither approves claims nor corrects older evidence."""
         _product(product)
@@ -230,6 +289,7 @@ class EvidenceStore(EvidenceReader):
         offsets = _validate(raw)
         digest = sha256(raw).hexdigest()
         with _write(self._db):
+            self._require_ingestion(product)
             self._db.execute("""CREATE TABLE IF NOT EXISTS retained_discovery_evidence (
                 product TEXT NOT NULL, origin TEXT NOT NULL, content_sha TEXT NOT NULL,
                 revision TEXT NOT NULL, PRIMARY KEY(product,origin,content_sha))""")
@@ -306,6 +366,7 @@ class EvidenceStore(EvidenceReader):
         offsets = _validate(raw)
         digest = sha256(raw).hexdigest()
         with _write(self._db):
+            self._require_ingestion(product)
             if prior_reference is None:
                 source = uuid4().hex
             else:

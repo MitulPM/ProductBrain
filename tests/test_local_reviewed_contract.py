@@ -132,6 +132,60 @@ class OrdinaryReviewedContractTests(TestCase):
         self.assertEqual(artifact["checksDigest"],preview["display"]["checksDigest"])
         self.assertEqual(artifact["scope"],preview["display"]["scope"])
 
+    def test_real_csv_budget_failure_is_format_only_and_scope_bound(self):
+        self.owner.clock=lambda:datetime(2026,12,20,18,tzinfo=timezone.utc)
+        r=self.request
+        source={"product":r["product"],"case_id":r["case_id"],"draft":r["draft"],"draft_revision":r["revision"],"draft_receipt":r["receipt"],
+                "locators":[r["citation"]],"metadata":{"conditions":[{"condition":"Next guest invitation"}],
+                "outcome":"Guest can comment without increasing paid seats.",
+                "protections":{"state":"recorded","items":[f"Protection {i+1}: "+("A restricted customer outcome must remain unchanged after this release. "*10) for i in range(8)]},
+                "exclusions":{"state":"recorded","items":["Older guest invitations."]},"questions":{"state":"recorded","items":["Earlier eligibility unresolved."]},
+                "effective_from":"2026-12-20T16:00:00Z","effective_end":{"state":"open"}}}
+        review=self.owner("prepare_baseline",source)
+        accepted=self.owner("approve_baseline",{**source,"choice":"approve_selected","attempt":"5"*32,"review_digest":review["review_digest"]})
+        self.assertEqual(accepted["state"],"recorded")
+        request={"product":r["product"],"case_id":r["case_id"],"baseline_receipt":accepted["receipt"],"expected_comment":True,"expected_seats":10}
+        review=self.check_owner("prepare_build_checks",request)
+        typed=self.check_owner("approve_build_checks",{**request,"choice":"approve_checks","attempt":"6"*32,"review_digest":review["review_digest"]})
+        self.assertEqual(typed["state"],"reviewed_checks")
+        self.request={**r,"baseline_receipt":accepted["receipt"],"baseline_version":accepted["version"],"check_receipt":typed["check_receipt"]}
+        before={path.name:path.read_bytes() for path in self.root.iterdir()}
+        prior=self.prepare("engineering-markdown","engineering")
+        csv_request={**self.request,"format":"qa-csv","audience":"qa"}
+        self.assertEqual(self.documents.prepare(csv_request),{"state":"serializer_unavailable","format":"qa-csv","reason":"file_budget"})
+        self.assertEqual(self.documents._consume_review({"ticket":prior["ticket"],"digest":prior["digest"],"format":prior["format"],"choice":"save_reviewed_copy"}),None)
+        self.assertEqual(list(self.destination.iterdir()),[])
+        self.assertEqual(self.documents.prepare({**csv_request,"receipt":"f"*32}),{"state":"unavailable"})
+        markdown=self.prepare("engineering-markdown","engineering")
+        agent=self.prepare_after_revoke(markdown)
+        self.assertEqual(agent["preview_text"],"Review the selected private file and its exact checked details.")
+        j=self.save(agent)
+        markdown=self.prepare("engineering-markdown","engineering")
+        self.assertEqual(markdown["preview_text"],markdown["document"])
+        m=self.save(markdown)
+        self.assertEqual(markdown["display"],agent["display"])
+        self.assertEqual(json.loads(j.read_bytes())["typedReview"]["expectedSeats"],10)
+        self.assertEqual({path.name:path.read_bytes() for path in self.root.iterdir()},before)
+        self.assertEqual({p.name for p in self.destination.iterdir()},{m.name,j.name})
+        with closing(sqlite3.connect(self.root/"evidence-v1.sqlite3")) as db:
+            EvidenceStore(db).ingest(self.request["product"],"Reviewed invitation.md",b"Corrected context.",self.ref)
+        self.assertEqual(self.documents.prepare(csv_request),{"state":"unavailable"})
+
+    def prepare_after_revoke(self,prior):
+        self.assertEqual(self.documents.cancel({"ticket":prior["ticket"]}),{"state":"cancelled"})
+        return self.prepare("coding-agent-json","coding-agent")
+
+    def test_markdown_failure_is_not_a_dependency_of_other_serializers(self):
+        # Inject only in this regression test to characterize renderer
+        # isolation, distinct from the real non-injected size failure above.
+        from unittest.mock import patch
+        with patch("engine.python.local_reviewed_contract._markdown",side_effect=ValueError("broken Markdown")):
+            self.assertEqual(self.documents.prepare(self.request),
+                {"state":"serializer_unavailable","format":"engineering-markdown","reason":"serializer_error"})
+            self.assertEqual(self.prepare("coding-agent-json","coding-agent")["format"],"coding-agent-json")
+            self.assertEqual(self.prepare("qa-csv","qa")["format"],"qa-csv")
+        self.assertEqual(self.prepare("engineering-markdown","engineering")["format"],"engineering-markdown")
+
     def test_scope_format_receipt_and_correction_deny(self):
         for change in ({"check_receipt":"e"*32},{"baseline_receipt":"e"*32},{"receipt":"e"*32},
                        {"product":"e"*32},{"format":"gherkin"},{"audience":"investor"},

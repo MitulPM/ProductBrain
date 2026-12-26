@@ -109,3 +109,11 @@ export function keptEvidenceRoute(product:string,item:{kind:string;id:string;exa
   const route:WorkspaceRoute={product,destination:'evidence',object:item.exactSource,revision:version,locator:'text'};
   return exactEvidenceRequest(route)?route:null;
 }
+
+
+/** A search-selected case can only open the exact current saved revision receipt. */
+export function savedCaseRoute(product:string,item:{kind:string;id:string;recordReceipt?:string}):WorkspaceRoute|null{
+  const id=/^[a-f0-9]{32}$/;
+  if(item.kind!=='decision'||!id.test(product)||!id.test(item.id)||!item.recordReceipt||!id.test(item.recordReceipt))return null;
+  return {product,destination:'product',kind:'decision',object:item.id,revision:item.recordReceipt};
+}

@@ -1,13 +1,13 @@
 import React,{useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {baselineKey,type Baseline,type FeatureRow,type FeatureView,type Kind} from './feature-detail-model';
 
-type Props={view:FeatureView|null; readExact:(ref:string)=>ReactNode; prepareWhatIf:(basis:Baseline)=>void; onBack:()=>void; objectReader?:ReactNode; sourceLabel?:(row:FeatureRow,index:number)=>string;backLabel?:string};
+type Props={view:FeatureView|null; readExact:(ref:string)=>ReactNode; prepareWhatIf:(basis:Baseline)=>void; onBack:()=>void; objectReader?:ReactNode; sourceLabel?:(row:FeatureRow,index:number)=>string;backLabel?:string; reportEmpty?:string};
 export function FeatureDetail({view,objectReader,onBack,...props}:Props) {
   if(!view)return <section aria-label="Feature unavailable"><p>This feature is unavailable in the current scope.</p>
     <button type="button" onClick={onBack}>Back</button>{objectReader}</section>;
   return <FeatureViewBody key={baselineKey(view.baseline)} view={view} onBack={onBack} {...props}/>;
 }
-function FeatureViewBody({view,readExact,prepareWhatIf,onBack,sourceLabel,backLabel}:Omit<Props,'view'|'objectReader'>&{view:FeatureView}) {
+function FeatureViewBody({view,readExact,prepareWhatIf,onBack,sourceLabel,backLabel,reportEmpty}:Omit<Props,'view'|'objectReader'>&{view:FeatureView}) {
   const id=useId(), title=useRef<HTMLHeadingElement>(null), sourceTitle=useRef<HTMLHeadingElement>(null);
   const trigger=useRef<HTMLButtonElement|null>(null), [source,setSource]=useState<string|null>(null);
   const visibleSource=source&&view.rows.some(row=>row.evidence?.includes(source))?source:null;
@@ -16,10 +16,10 @@ function FeatureViewBody({view,readExact,prepareWhatIf,onBack,sourceLabel,backLa
 
   function rows(kind:Kind, empty:string) {
     const found=view.rows.filter(row=>row.kind===kind);
-    return found.length?<ul>{found.map((row:FeatureRow)=><li key={JSON.stringify([row.kind,row.id,row.revision])}>
+    return found.length?<ul className="feature-record-list" role="list">{found.map((row:FeatureRow)=><li key={JSON.stringify([row.kind,row.id,row.revision])}>
       <h4>{row.cohort}</h4><p>{row.statement}</p>
       {row.window?<p>{row.window}</p>:kind==='report'&&<p>Observation window not recorded.</p>}
-      {row.evidence?.length?<ul aria-label="Exact sources">{row.evidence.map((ref,index)=><li key={ref}><button type="button"
+      {row.evidence?.length?<ul className="feature-source-list" role="list" aria-label="Exact sources">{row.evidence.map((ref,index)=><li key={ref}><button className="quiet" type="button"
         aria-label={sourceLabel?.(row,index)??`Open original source ${index+1} for ${row.cohort} ${row.revision}`}
         onClick={event=>{trigger.current=event.currentTarget;setSource(ref);}}>Open original source {index+1}</button></li>)}</ul>
         :<p>No accessible source for this record.</p>}
@@ -28,7 +28,7 @@ function FeatureViewBody({view,readExact,prepareWhatIf,onBack,sourceLabel,backLa
   const sections:readonly [Kind,string,string][]=[
     ['behavior','Accepted behavior','No accepted behavior is available in this scope.'],
     ['protection','What must stay true','No protection is available in this scope.'],
-    ['report','Reported behavior','No comparable observations are available.'],
+    ['report','Reported behavior',reportEmpty??'No comparable observations are available.'],
     ['decision','Linked decisions','No decision is available in this scope.'],
     ['metric','Measurements','No measurement is available for this baseline.'],
     ['effect','Dependencies and effects','The downstream effect is unknown.'],

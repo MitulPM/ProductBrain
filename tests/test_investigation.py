@@ -9,6 +9,7 @@ from engine.python.draft_store import DraftStore
 from engine.python.investigation import STORE, exercise, prepare, pending
 from engine.python.approval_owner import ApprovalOwner
 from engine.python.overview_api import action as overview
+from engine.python.local_artifact_document import LocalArtifactDocument
 
 
 class InvestigationTests(unittest.TestCase):
@@ -24,6 +25,53 @@ class InvestigationTests(unittest.TestCase):
             receipt = draft.save(loaded["product"], loaded["draft"], 0, body)
         return {"product": loaded["product"], "draft": loaded["draft"], "revision": receipt["revision"],
                 "case": case}, body
+
+    def test_private_export_exact_and_one_use(self):
+        with TemporaryDirectory() as folder, TemporaryDirectory() as copies:
+            root, dest = Path(folder), Path(copies)
+            selection, body = self.seed(folder)
+            first = prepare(folder,selection)
+            scope = self.pending_scope(folder,selection)
+            req = {"kind":"pending_investigation","format":"investigation-markdown","audience":"private-owner",
+                   **{k:scope[k] for k in ("product","draft","case","revision","receipt")},
+                   "id":first["id"],"packet_receipt":first["receipt"]}
+            owner = LocalArtifactDocument(ApprovalOwner(root,workspace_identity="1:1",session="a"*32))
+            destination = {"path":copies,"device":dest.stat().st_dev,"inode":dest.stat().st_ino}
+            def prepare_copy():
+                reviewed=owner.prepare(req)
+                self.assertEqual(reviewed["state"],"document_preview")
+                self.assertEqual(reviewed["document"],first["packet"])
+                self.assertEqual(reviewed["digest"],sha256(first["packet"].encode()).hexdigest())
+                return {"choice":"save_reviewed_copy",**{k:reviewed[k] for k in ("ticket","format","digest")}}
+            def journals():
+                return {p.name:p.read_bytes() for p in root.glob("*.sqlite3")}
+            before=journals()
+            for key,value in (("packet_receipt","d"*64),("receipt","e"*32),("id","investigation-"+"d"*64),
+                              ("product","e"*32),("audience","engineering"),("format","markdown")):
+                self.assertEqual(owner.prepare({**req,key:value}),{"state":"unavailable"})
+            self.assertEqual(owner.prepare({**req,"document":"forged"}),{"state":"unavailable"})
+            confirmation=prepare_copy()
+            self.assertEqual(owner.cancel({"ticket":confirmation["ticket"]}),{"state":"cancelled"})
+            self.assertEqual(owner.save_reviewed(confirmation,destination),{"state":"unavailable"})
+            self.assertEqual(list(dest.iterdir()),[])
+            confirmation=prepare_copy()
+            result=owner.save_reviewed(confirmation,destination)
+            self.assertEqual(result["state"],"saved_private_copy")
+            file=dest/result["filename"]
+            self.assertEqual(file.read_bytes(),first["packet"].encode())
+            self.assertEqual(file.stat().st_mode&0o777,0o600)
+            self.assertEqual(owner.save_reviewed(confirmation,destination),{"state":"unavailable"})
+            self.assertEqual(owner.save_reviewed(prepare_copy(),destination),{"state":"unavailable"})
+            self.assertEqual(file.read_bytes(),first["packet"].encode())
+            self.assertEqual(journals(),before)
+            file.unlink()
+            confirmation=prepare_copy()
+            with closing(DraftStore(root/"drafts-v1.sqlite3")) as draft:
+                body["cases"][0]["condition"]="Different current condition"
+                draft.save(selection["product"],selection["draft"],1,body)
+            self.assertEqual(owner.save_reviewed(confirmation,destination),{"state":"unavailable"})
+            self.assertEqual(owner.prepare(req),{"state":"unavailable"})
+            self.assertEqual(list(dest.iterdir()),[])
 
     def test_local_prepare_is_repeatable_and_one_case_only(self):
         with TemporaryDirectory() as folder:

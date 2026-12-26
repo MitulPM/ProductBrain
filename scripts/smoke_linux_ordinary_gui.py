@@ -317,7 +317,7 @@ class Desktop:
     OWNER_FIELD_NAMES = frozenset({
         "What must stay true", "Who or what is excluded", "Unresolved questions",
         "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
-        "Search saved cases",
+        "Search saved cases", "Search by name or ID", "Retained manifest fingerprint",
     })
 
     def owner_named_field(self, window, label):
@@ -4709,6 +4709,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
 def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
     """Real native editor save denial/retry; no product failure injection hook."""
     import sqlite3,stat,json
+    from tempfile import TemporaryDirectory
     from contextlib import closing
     from test_approval_owner_ipc import owner
     cwd=cwd.resolve(strict=True)
@@ -4799,6 +4800,62 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
                 copy=ui.wait(process,lambda:field("Portable copy"),"No accessible portable edit recovery copy.")
                 if json.loads(ui.value(copy))!={"format":"productbrain-draft-copy-v1","based_on_revision":before["revision"],"body":expected}:
                     raise Failed("The recovery copy did not preserve exact unsaved edits and base revision.")
+                expected_copy=ui.value(copy).encode("utf-8")
+                home=Path(os.environ["HOME"]).resolve(strict=True)
+                if home!=cwd/"home":raise Failed("Draft export requires the exact disposable home.")
+                with TemporaryDirectory(prefix="Owner-draft-copy-",dir=home) as private:
+                    folder=Path(private).resolve(strict=True)
+                    def pick(*,cancel=False):
+                        picker_title="Save unsaved draft copy"
+                        def dialog():
+                            apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                            nodes=[node for app in apps for node in ui.nodes(app) if node.getRoleName() in {"file chooser","dialog","frame"}
+                                   and ui.label(node)==picker_title and ui.has(node,api.STATE_VISIBLE)]
+                            return nodes[0] if len(nodes)==1 else None
+                        def instance():
+                            try:
+                                active=x11("getactivewindow")
+                                if (not re.fullmatch(r"[1-9][0-9]*",active) or x11("getwindowpid",active)!=str(process.pid)
+                                        or x11("getwindowname",active)!=picker_title or dialog() is None):return None
+                                return DiscoveryPicker(process,active,folder,title=picker_title)
+                            except Unsupported:return None
+                        ui.activate(process,window,keyboard,"Save private draft copy")
+                        picker=ui.wait(process,instance,"Exact owned unsaved copy picker unavailable.",unsupported=True)
+                        picker.key("alt+Home")
+                        def row(selected=False):
+                            picker.check();return gtk_discovery_folder_row(ui,dialog(),home.name,folder.name,selected=selected)
+                        def guard():
+                            return row() is not None and picker.directory_identity(home)==picker.parent_identity and picker.directory_identity()==picker.root_identity
+                        def bounds(node):return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
+                        ui.wait(process,row,"Exact disposable draft copy folder unavailable.",unsupported=True)
+                        picker.click_verified(row,guard,bounds)
+                        ui.wait(process,lambda:row(True),"Exact draft copy folder not selected.")
+                        if cancel:picker.key("Escape")
+                        else:
+                            def accept():
+                                picker.check();return gtk_discovery_accept_button(ui,dialog(),label="Save private draft copy")
+                            ui.wait(process,accept,"Exact draft copy confirmation unavailable.",unsupported=True)
+                            picker.click_verified(accept,lambda:guard() and row(True) is not None,bounds)
+                        ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,"Draft copy picker did not return.")
+                        keyboard.check()
+                    pick(cancel=True)
+                    ui.wait(process,lambda:ui.has_status(window,"No copy saved. Your unsaved text is still here."),"Draft copy cancellation unavailable.")
+                    if list(folder.iterdir()):raise Failed("Cancelled draft copy wrote a file.")
+                    pick()
+                    ui.wait(process,lambda:ui.has_status(window,"Private draft copy saved. It is not an approved or saved product revision."),"Exact private copy not confirmed.")
+                    exported=folder/"ProductBrain-unsaved-draft.json"
+                    if (exported.read_bytes()!=expected_copy or stat.S_IMODE(exported.stat().st_mode)!=0o600 or exported.stat().st_nlink!=1
+                            or list(folder.iterdir())!=[exported]):
+                        raise Failed("Private draft export did not match exact unsaved buffer bytes.")
+                    pick()
+                    ui.wait(process,lambda:ui.has_status(window,"Copy was not confirmed. Check the destination or choose a different private folder. Existing files are not replaced."),"Duplicate copy refusal unavailable.")
+                    if exported.read_bytes()!=expected_copy or list(folder.iterdir())!=[exported]:
+                        raise Failed("Repeated copy replaced or added a private file.")
+                    if identity()!=original_identity or db.read_bytes()!=db_bytes or rows()!=earlier:
+                        raise Failed("Draft copy or editor blur changed the locked saved revision.")
+                    if ui.value(field("Case name"))!=title or ui.value(field("Expected outcome"))!=outcome:
+                        raise Failed("Draft copy changed the unsaved editor buffer.")
+                    print("PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS",flush=True)
             finally:
                 lock.rollback()
         if identity()!=original_identity or db.read_bytes()!=db_bytes or rows()!=earlier:
@@ -6022,10 +6079,10 @@ class DiscoveryPicker(ManagedWindow):
             raise Failed("Picker destination lost editable focus after typing.")
 
 
-def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,*,cancel=False,trigger="Save reviewed copy…"):
+def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,*,cancel=False,trigger="Save reviewed copy…",selected_home=None):
     """Purpose-specific native Save chooser; no unverified keys or paths."""
     api=ui.api
-    home=Path(os.environ["HOME"]).resolve(strict=True)
+    home=Path(selected_home if selected_home is not None else os.environ["HOME"]).resolve(strict=True)
     if folder.parent!=home or folder.resolve(strict=True)!=folder:
         raise Failed("Document qualification requires an exact disposable HOME folder.")
     title=f"Save private {format_name} document"
@@ -6720,6 +6777,108 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
             source.write_bytes(expected_sources["B/Plan.md"])
             original_ref=receipts[0][2]+"#text"
             sibling_ref=receipts[1][2]+"#text"
+            if not missed_local_watch:
+                # Ordinary owner settings, not a fixture flag. A real queued
+                # source is revoked before any content read; a fresh packaged
+                # owner confirms the persisted restriction and exact citations.
+                with launched(binary,cwd) as process:
+                    window,keyboard=enter(ui,process)
+                    ui.activate(process,window,keyboard,"Product")
+                    trigger="Preview another folder" if ui.button(window,"Preview another folder",enabled=True) else "Preview a source folder"
+                    stage_in_product(trigger)
+                    keep("B/Plan.md")
+                    if retained_snapshot()!=receipts:
+                        raise Failed("Fresh source selection changed the original retained rows.")
+                    ui.activate(process,window,keyboard,"Settings")
+                    ui.wait(process,lambda:ui.button(window,"Authorize this local source",enabled=True),
+                            "The exact selected source could not be granted.")
+                    ui.activate(process,window,keyboard,"Authorize this local source")
+                    ui.wait(process,lambda:ui.button(window,"Queue local refresh",enabled=True),
+                            "Source permission was not active.")
+                    ui.activate(process,window,keyboard,"Queue local refresh")
+                    ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),
+                            "No real local refresh was queued.")
+                    # Cancel the first review. It must not alter the queue or
+                    # persist a policy. The second confirmation is deliberate.
+                    prior=(workspace/"evidence-v1.sqlite3").read_bytes()
+                    ui.activate(process,window,keyboard,"Pause new evidence")
+                    ui.wait(process,lambda:ui.button(window,"Confirm pause new evidence",enabled=True),
+                            "Explicit ingestion confirmation missing.")
+                    ui.activate(process,window,keyboard,"Cancel")
+                    ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),
+                            "Cancel changed the existing queued refresh.")
+                    if (workspace/"evidence-v1.sqlite3").read_bytes()!=prior:
+                        raise Failed("Cancel wrote a new ingestion policy.")
+                    source.write_bytes(b"Changed after queue; no content should be opened.\r\n")
+                    read_fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+                    if read_fd<0:raise Unsupported("Selected content-read observation unavailable.")
+                    try:
+                        wd_b=libc.inotify_add_watch(read_fd,os.fsencode(source),0x20|0x1)
+                        wd_a=libc.inotify_add_watch(read_fd,os.fsencode(other),0x20|0x1)
+                        if wd_a<0 or wd_b<0 or wd_a==wd_b:
+                            raise Unsupported("Exact selected/unrelated open observation unavailable.")
+                        ui.activate(process,window,keyboard,"Pause new evidence")
+                        ui.activate(process,window,keyboard,"Confirm pause new evidence")
+                        ui.wait(process,lambda:ui.has_status(window,"Pause confirmed. Queued reads and prior local permissions cannot resume."),
+                                "Owner-confirmed ingestion pause did not succeed.")
+                        if (ui.button(window,"Run queued refresh",enabled=True) is not None
+                                or ui.button(window,"Authorize this local source",enabled=True) is not None):
+                            raise Failed("Paused ingestion retained source grant or queue actions.")
+                        try: events=os.read(read_fd,64*1024)
+                        except BlockingIOError: events=b""
+                        if events:
+                            raise Failed("Pause opened a selected or unrelated disposable source.")
+                    finally:
+                        os.close(read_fd)
+                    keyboard.key("Escape")
+                    evidence_read_both(process,window,keyboard,receipts)
+                    ui.activate(process,window,keyboard,"Quit")
+                    if process.wait(timeout=9)!=0:raise Failed("Quit after ingestion pause failed.")
+                if retained_snapshot()!=receipts:
+                    raise Failed("Pausing changed immutable retained history.")
+                with owner(workspace,owned_runtime) as send:
+                    paused=send("read_ingestion_policy",{})
+                    if paused!={"state":"ingestion_policy","product":receipts[0][0],"generation":1,"paused":True}:
+                        raise Failed("The explicit pause did not survive a fresh packaged owner.")
+                    denied={"caption":"Must not keep.md","bytes":base64.b64encode(b"New bytes.").decode(),"replaces":original_ref}
+                    if send("add_evidence",denied)!={"state":"ingestion_paused"}:
+                        raise Failed("Direct authenticated owner attachment bypassed persisted pause.")
+                    if send("discover_preview",{"path":str(selected)})!={"state":"ingestion_paused"}:
+                        raise Failed("Direct native discovery bypassed persisted pause.")
+                    raw=send("read_evidence",{"reference":original_ref,"start_line":None,"end_line":None})
+                    if raw.get("state")!="passage" or base64.b64decode(raw["passage"]["bytes"])!=receipts[0][4]:
+                        raise Failed("Paused owner lost the exact immutable retained evidence.")
+                    from engine.python.workspace_ipc import LocalPeerError
+                    change={"product":receipts[0][0],"generation":1,"choice":"resume_new_ingestion"}
+                    try:send("change_ingestion_policy",change,authenticated=False)
+                    except (LocalPeerError,ConnectionError):pass
+                    else:raise Failed("An unauthenticated caller changed the ingestion policy.")
+                    if send("read_ingestion_policy",{})!=paused:
+                        raise Failed("Denied owner operation changed the pause.")
+                with launched(binary,cwd) as process:
+                    window,keyboard=enter(ui,process)
+                    ui.activate(process,window,keyboard,"Settings")
+                    ui.wait(process,lambda:ui.button(window,"Resume new evidence",enabled=True),
+                            "Cold ordinary Settings did not expose the persistent pause.")
+                    ui.activate(process,window,keyboard,"Resume new evidence")
+                    ui.activate(process,window,keyboard,"Confirm resume new evidence")
+                    ui.wait(process,lambda:ui.has_status(window,"Resume confirmed. Previous local read permissions were not restored."),
+                            "Explicit resume was not confirmed.")
+                    ui.wait(process,lambda:ui.has_status(window,"No local source has been selected for refresh. Discover and keep a copy, then return here."),
+                            "Resume resurrected prior local source permission.")
+                    keyboard.key("Escape")
+                    evidence_read_both(process,window,keyboard,receipts)
+                    ui.activate(process,window,keyboard,"Quit")
+                    if process.wait(timeout=9)!=0:raise Failed("Quit after ingestion resume failed.")
+                with owner(workspace,owned_runtime) as send:
+                    if send("read_ingestion_policy",{})!={**paused,"generation":2,"paused":False}:
+                        raise Failed("Resume did not persist the exact successor policy.")
+                    if send("change_ingestion_policy",change)!={"state":"ingestion_policy_stale"}:
+                        raise Failed("Stale resume confirmation was accepted.")
+                if retained_snapshot()!=receipts:
+                    raise Failed("Resume or cold exact reads changed immutable history.")
+                source.write_bytes(expected_sources["B/Plan.md"])
+                print("PRODUCTBRAIN_ORDINARY_INGESTION_PAUSE_PASS",flush=True)
             with owner(workspace,owned_runtime) as send:
                 old=send("read_draft",None)["record"]
                 linked={"id":old["body"]["active_case"],"name":"Guest comment decision",
@@ -7755,7 +7914,15 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
         if changed["name"]!="Browse noise 26":
             raise Failed("Stale pagination mutation did not identify its exact disposable case.")
         changed["name"]="Browse noise 00 revised"
-        def change_disposable_browse_head(proc):
+        def change_disposable_browse_head(proc,step="browse"):
+            # Three fixed, explicitly enumerated edits in the same disposable
+            # workspace; callers cannot supply arbitrary paths or payloads.
+            if step=="browse":base_record=after;new_body=changed_body
+            elif step=="search-first":
+                base_record={**after,"revision":after["revision"]+1,"receipt":current_receipt};new_body=search_first_body
+            elif step=="search-second":
+                base_record={**after,"revision":after["revision"]+2,"receipt":search_receipt};new_body=search_second_body
+            else:raise Failed("Unexpected disposable owner edit.")
             import json
             import socket
             from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, _pair_map, _read_frame, _require_peer, _send_frame
@@ -7826,7 +7993,7 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                             identity(private_directory(runtime))[:2]!=identity(runtime_info)[:2]):
                         raise Failed("Independent Browse owner changed before the single save.")
                     _send_frame(conn,{**binding,"operation":"save_draft","key":peer["desktop_key"],
-                        "value":{"revision":after["revision"],"body":changed_body}},MAX_DESKTOP_FRAME)
+                        "value":{"revision":base_record["revision"],"body":new_body}},MAX_DESKTOP_FRAME)
                     reply=_read_frame(conn,MAX_DESKTOP_FRAME)
                 if (type(reply) is not dict or set(reply)!=(set(binding)|{"operation","value"}) or
                         type(reply["version"]) is not int or any(reply[k]!=v for k,v in binding.items()) or
@@ -7836,9 +8003,9 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
                 result=reply["value"]
                 if (type(result) is not dict or set(result)!={"state","product","draft","revision","receipt"} or
                         result["state"]!="saved" or type(result["revision"]) is not int or
-                        result["revision"]!=after["revision"]+1 or result["product"]!=after["product"] or
-                        result["draft"]!=after["draft"] or
-                        not re.fullmatch(r"[0-9a-f]{32}",result.get("receipt","")) or result["receipt"]==after["receipt"]):
+                        result["revision"]!=base_record["revision"]+1 or result["product"]!=base_record["product"] or
+                        result["draft"]!=base_record["draft"] or
+                        not re.fullmatch(r"[0-9a-f]{32}",result.get("receipt","")) or result["receipt"]==base_record["receipt"]):
                     raise Failed("Independent Browse owner did not confirm its exact next draft revision.")
                 return result["receipt"]
             except (OSError,ValueError,KeyError,TypeError,IndexError):
@@ -7932,6 +8099,100 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
         if final_browse_bytes!=after_edit_bytes:
             raise Failed("Stale Browse browsing or restart changed a post-save private journal.")
         print("PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_STALE_PASS",flush=True)
+        # Search uses a live exact owner receipt, not the stale initial shell
+        # revision. No ambiguous match may auto-open a product case.
+        search_first_body={**changed_body,"cases":[dict(row) for row in changed_body["cases"]]}
+        first=next(row for row in search_first_body["cases"] if row["id"]==extra[23]["id"])
+        if first["name"]!="Browse noise 23":raise Failed("Unexpected search mutation source.")
+        first["name"]="Browse noise 23 revised"
+        search_second_body={**search_first_body,"cases":[dict(row) for row in search_first_body["cases"]]}
+        second=next(row for row in search_second_body["cases"] if row["id"]==extra[22]["id"])
+        if second["name"]!="Browse noise 22":raise Failed("Unexpected second search mutation source.")
+        second["name"]="Browse noise 22 revised"
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,"Product")
+            query_label="Search by name or ID"
+            def open_search(query,previous=""):
+                ui.tab_to(process,window,keyboard,lambda:ui.search_launcher(window),"Search",required=True)
+                keyboard.key("Return")
+                ui.wait(process,lambda:text("Find in ProductBrain",{"dialog"}),"Ordinary command search not open.")
+                if ui.button(window,"Use standard search form",enabled=True) is not None:
+                    ui.activate(process,window,keyboard,"Use standard search form")
+                if query:
+                    ui.owner_field_edit(process,window,keyboard,query_label,query,expected=previous,authorized_values={query_label:query})
+                else:
+                    field=ui.tab_to(process,window,keyboard,lambda:ui.owner_named_field(window,query_label),query_label,required=True)
+                    if ui.value(field)!=previous:raise Failed("Recent search query identity changed.")
+                    keyboard.key("ctrl+a");keyboard.key("BackSpace")
+                    ui.wait(process,lambda:field if ui.value(field)=="" else None,"Recent query did not clear.")
+                keyboard.key("Return")
+            def focused_hit(label):
+                node=ui.button(window,label,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
+                return None
+            open_search("Browse noise")
+            hit="Browse noise 21 · Saved draft case"
+            ui.wait(process,lambda:ui.button(window,hit,enabled=True),"Exact ordinary scoped result missing.")
+            ui.wait(process,lambda:ui.button(window,"Browse noise 23 · Saved draft case",enabled=True),"Ambiguous second ordinary result missing.")
+            if text("Browse noise 21",{"heading"}) is not None or ui.button(window,"Open saved case") is not None:
+                raise Failed("An ambiguous query auto-opened a case.")
+            ui.activate(process,window,keyboard,hit)
+            ui.wait(process,lambda:text("Browse noise 21",{"heading"}),"Selected result heading unavailable.")
+            ui.activate(process,window,keyboard,"Back to results")
+            ui.wait(process,lambda:focused_hit(hit),"Back did not restore exact search result focus.")
+            field=ui.owner_named_field(window,query_label)
+            if field is None or ui.value(field)!="Browse noise":raise Failed("Back changed exact search term.")
+            ui.activate(process,window,keyboard,hit)
+            ui.activate(process,window,keyboard,"Open saved case")
+            ui.wait(process,lambda:text("Browse noise 21",{"heading"}),"Exact saved-case destination missing.")
+            ui.wait(process,lambda:text("Saved draft · not an approval",{"heading"}),"Search route lost draft boundary.")
+            ui.wait(process,lambda:ui.has_status(window,"No current approved baseline was established for this case."),"Search route implied approval.")
+            ui.activate(process,window,keyboard,"Return to previous view")
+            ui.wait(process,lambda:ui.search_launcher(window),"Direct case return lost search access.")
+            if {p.name:p.read_bytes() for p in sorted(workspace.glob("*.sqlite3"))}!=final_browse_bytes:
+                raise Failed("Ordinary search route modified a private journal.")
+            open_search("Browse noise 23",previous="Browse noise")
+            old_hit="Browse noise 23 · Saved draft case"
+            ui.wait(process,lambda:ui.button(window,old_hit,enabled=True),"Old exact search candidate unavailable.")
+            search_receipt=change_disposable_browse_head(process,"search-first")
+            ui.activate(process,window,keyboard,old_hit)
+            ui.wait(process,lambda:ui.has_status(window,"Saved results changed. Select a freshly checked result."),"Search accepted an old displayed result after owner save.")
+            if ui.button(window,"Open saved case") is not None:raise Failed("Stale search candidate opened a detail.")
+            new_hit="Browse noise 23 revised · Saved draft case"
+            ui.wait(process,lambda:ui.button(window,new_hit,enabled=True),"Fresh renamed candidate unavailable.")
+            ui.activate(process,window,keyboard,new_hit)
+            ui.wait(process,lambda:text("Browse noise 23 revised",{"heading"}),"Fresh renamed detail unavailable.")
+            final_search_receipt=change_disposable_browse_head(process,"search-second")
+            ui.activate(process,window,keyboard,"Open saved case")
+            ui.wait(process,lambda:text("The saved case changed or is unavailable. Return to Search and select it again.",{"alert","paragraph","text","static","label"}),"Stale search route did not withhold its record.")
+            if text("Saved draft · not an approval",{"heading"}) is not None:
+                raise Failed("Search navigation used a stale saved receipt.")
+            ui.activate(process,window,keyboard,"Return to previous view")
+            open_search("",previous="Browse noise 23")
+            ui.wait(process,lambda:ui.button(window,new_hit,enabled=True),"Fresh recent item was not rechecked.")
+            if ui.button(window,old_hit) is not None:raise Failed("Old cached search name remained in recent items.")
+            keyboard.key("Escape")
+            query="What changed in guest policy?"
+            open_search(query)
+            if ui.has_status(window,"Prepared locally. Nothing sent."):
+                raise Failed("Typing a query automatically prepared a request.")
+            ui.activate(process,window,keyboard,"Prepare a request")
+            ui.wait(process,lambda:ui.has_status(window,"Prepared locally. Nothing sent."),"Explicit free-text request was not prepared locally.")
+            ui.wait(process,lambda:text(query),"Exact prepared local request text unavailable.")
+            ui.activate(process,window,keyboard,"Clear prepared request")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Scoped search witness did not Quit.")
+        with owner(workspace,runtime) as send:
+            latest=send("read_draft",None)["record"]
+            if latest["body"]!=search_second_body or latest["receipt"]!=final_search_receipt or latest["revision"]!=after["revision"]+3:
+                raise Failed("Cold search did not retain the exact deliberate owner edits.")
+        after_search={p.name:p.read_bytes() for p in sorted(workspace.glob("*.sqlite3"))}
+        if set(after_search)!=set(final_browse_bytes) or any(after_search[name]!=raw for name,raw in final_browse_bytes.items() if name!="drafts-v1.sqlite3"):
+            raise Failed("Search actions modified independent approval/evidence authority.")
+        print("PRODUCTBRAIN_ORDINARY_SCOPED_SEARCH_ACTIONS_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_HISTORY_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_UNDERSTANDING_JOINED_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_PRODUCT_STATEMENT_SUPERSESSION_PASS",flush=True)
@@ -7941,7 +8202,7 @@ def qualify_product_case_understanding(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_PRODUCT_CASE_UNDERSTANDING_PASS",flush=True)
 
 
-def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
+def qualify_claim_conflict(api,bus_error,binary,cwd,engine,*,no_reports=False):
     """Independent exact owner-approved reports, no mutation of parent profile."""
     from tempfile import TemporaryDirectory
     from uuid import uuid4
@@ -7997,28 +8258,77 @@ def qualify_claim_conflict(api,bus_error,binary,cwd,engine):
                         "reports":[{"citation":{"reference":refs[i],"start_line":1,"end_line":1},"statement":label,"cohort":["pilot-guests"],
                         "start":"2020-01-01T00:00:00Z","end":"2020-01-02T00:00:00Z","predicate":"comment-persisted","unit":"boolean","polarity":i==2}
                         for i,label in ((2,"Comment succeeded"),(3,"Comment failed"))]}
+            if no_reports:membership["reports"]=[]
             prepared=send("prepare_feature",membership)
             if prepared.get("state")!="review_required":raise Failed("Claim comparison feature review failed.")
             approved=send("approve_feature",{**membership,"choice":"approve_feature_membership","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
             if approved.get("state")!="recorded":raise Failed("Claim comparison feature record failed.")
             scope={"product":saved["product"],"feature":approved["feature"],"receipt":approved["receipt"]}
-            if send("read_current_feature",scope).get("conflict",{}).get("source_independence")!="unknown":
-                raise Failed("Distinct files were treated as independent origins without classification.")
-            choices=send("list_evidence_lineage",{"product":saved["product"]})
-            binding={**choices["binding"],"case_id":cases[0]["id"]}
-            for ref in refs[2:]:
-                item=next(row for row in choices["sources"] if row["reference"]==ref)
-                selected={k:item[k] for k in ("reference","source_id","content_sha")}
-                result=send("record_evidence_lineage",{"binding":binding,"source":selected,"relation":"independent","parent":None})
-                if result.get("state")!="lineage":raise Failed("Exact owner classified report origin unavailable.")
-            view=send("read_current_feature",scope)
-            if (view.get("conflict",{}).get("source_independence")!="distinct_recorded_origins" or
-                    view["conflict"].get("comparison")!={"predicate":"same","audience":"overlaps","time":"overlaps","unit":"same"} or
-                    view["conflict"].get("policy_changed") is not False or
-                    send("read_current_feature",{**scope,"product":"f"*32})!={"state":"unavailable"}):
-                raise Failed("Claim comparison scope/origin/dimension guard failed.")
+            if no_reports:
+                view=send("read_current_feature",scope)
+                if (view.get("conflict")!={"state":"no_reports","policy_changed":False} or view.get("report_locators")!=[] or
+                    view.get("report_contexts")!=[] or send("read_current_feature",{**scope,"product":"f"*32})!={"state":"unavailable"} or
+                    send("read_current_feature",{**scope,"receipt":"f"*32})!={"state":"unknown"}):
+                    raise Failed("No-report exact feature scope was not fail-closed.")
+            else:
+                if send("read_current_feature",scope).get("conflict",{}).get("source_independence")!="unknown":
+                    raise Failed("Distinct files were treated as independent origins without classification.")
+                choices=send("list_evidence_lineage",{"product":saved["product"]})
+                binding={**choices["binding"],"case_id":cases[0]["id"]}
+                for ref in refs[2:]:
+                    item=next(row for row in choices["sources"] if row["reference"]==ref)
+                    selected={k:item[k] for k in ("reference","source_id","content_sha")}
+                    result=send("record_evidence_lineage",{"binding":binding,"source":selected,"relation":"independent","parent":None})
+                    if result.get("state")!="lineage":raise Failed("Exact owner classified report origin unavailable.")
+                view=send("read_current_feature",scope)
+                if (view.get("conflict",{}).get("source_independence")!="distinct_recorded_origins" or
+                        view["conflict"].get("comparison")!={"predicate":"same","audience":"overlaps","time":"overlaps","unit":"same"} or
+                        view["conflict"].get("policy_changed") is not False or
+                        send("read_current_feature",{**scope,"product":"f"*32})!={"state":"unavailable"}):
+                    raise Failed("Claim comparison scope/origin/dimension guard failed.")
         before=snapshot(workspace)
         ui=Desktop(api,bus_error)
+        if no_reports:
+            for _ in range(2):
+                with launched(binary,root,env=env) as process:
+                    window,keyboard=enter(ui,process)
+                    def read_text(value):
+                        root_node=ui.document(window)
+                        for node in ui.nodes(root_node) if root_node else ():
+                            if not ui.has(node,api.STATE_VISIBLE):continue
+                            if ui.label(node)==value:return node
+                            try:
+                                if ui.value(node).strip()==value:return node
+                            except Unsupported:pass
+                        return None
+                    ui.activate(process,window,keyboard,"Product")
+                    ui.wait(process,lambda:read_text("Two reviewed cases · No observational evidence linked."),"No-report feature summary unavailable.")
+                    opener="Open feature: Pilot guest reports"
+                    ui.activate(process,window,keyboard,opener)
+                    for value in ("Guests may comment","Enterprise approval is required","Paid editor stays",
+                        "No observational evidence is linked to this feature."):
+                        ui.wait(process,lambda value=value:read_text(value),"No-report feature omitted "+value)
+                    if any(read_text(value) is not None for value in ("Comment succeeded","Comment failed")) or ui.button(window,"Inspect competing reports",enabled=True) is not None:
+                        raise Failed("No-report feature substituted unrelated observations.")
+                    ui.activate(process,window,keyboard,"Back to Product summary")
+                    def returned():
+                        node=ui.button(window,opener,enabled=True)
+                        if node is not None:
+                            node.clearCache()
+                            if ui.has(node,api.STATE_FOCUSED):return node
+                        return None
+                    ui.wait(process,returned,"No-report feature keyboard return lost exact opener.")
+                    ui.activate(process,window,keyboard,"Quit")
+                    if process.wait(timeout=9)!=0:raise Failed("No-report feature Quit failed.")
+            with owner(workspace,runtime) as send:
+                cold=send("read_current_feature",scope)
+                if (cold.get("conflict")!=view.get("conflict") or cold.get("view",{}).get("rows")!=view.get("view",{}).get("rows")
+                        or cold.get("report_locators")!=[]):
+                    raise Failed("Cold no-report feature changed protected or scoped behavior.")
+            if snapshot(workspace)!=before or snapshot(parent_workspace)!=parent_before:
+                raise Failed("No-report feature read changed private authority.")
+            print("PRODUCTBRAIN_ORDINARY_FEATURE_NO_REPORTS_PASS",flush=True)
+            return
         with launched(binary,root,env=env) as process:
             window,keyboard=enter(ui,process)
             def text(value):
@@ -8748,6 +9058,156 @@ def qualify_rule_billing_relationships(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_RULE_BILLING_RELATIONSHIPS_PASS",flush=True)
 
 
+def qualify_feature_approved_retrieval(api,bus_error,binary,cwd,engine):
+    """Separate ordinary approved feature scope; rank admitted pins before limit."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    from engine.python.workspace_ipc import LocalPeerError
+    profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd.resolve()/"data" or
+            engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or
+            (profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Scoped feature retrieval requires exact unmarked hosted profile.")
+    def journals(path):
+        return {p.name:p.read_bytes() for p in sorted(path.glob("*.sqlite3"))}
+    parent_before=journals(parent)
+    with TemporaryDirectory(prefix="pbt-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+            ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Scoped retrieval exceeds private socket path.")
+        env={**os.environ,**xdg}
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Expected independent fresh draft.")
+            cases=[{"id":initial["body"]["active_case"],"name":"General guest","condition":"Guest","outcome":"Guests may comment"},
+                   {"id":uuid4().hex,"name":"Enterprise exception","condition":"Enterprise guest","outcome":"Enterprise approval required"}]
+            saved=send("save_draft",{"revision":0,"body":{"title":"Scoped retrieval","active_case":cases[0]["id"],"cases":cases}})
+            if saved["state"]!="saved":raise Failed("Scoped retrieval seed did not save.")
+            def add(caption,raw):
+                result=send("add_evidence",{"caption":caption,"bytes":b64encode(raw).decode("ascii"),"replaces":None})
+                if result["state"]!="added":raise Failed("Exact retrieval source did not retain.")
+                return result["reference"]
+            general=[add(f"General {i:02d}.md",b"Guest only.\r\n") for i in range(13)]
+            winner=add("Exact late safeguard.md",b"Outside the pin: secret.\r\nGuest safeguard safeguard.\r\n")
+            general.append(winner)
+            narrow=[add(f"Enterprise {i:02d}.md",b"Guest guest guest safeguard safeguard safeguard.\r\n") for i in range(13)]
+            outside=add("Unrelated high score.md",b"Guest guest guest safeguard safeguard safeguard.\r\n")
+            endpoints=[]
+            for idx,refs in enumerate((general,narrow)):
+                case=cases[idx]
+                request={"product":saved["product"],"case_id":case["id"],"draft":saved["draft"],
+                    "draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                    "locators":[{"reference":ref,"start_line":2 if ref==winner else None,"end_line":2 if ref==winner else None} for ref in refs],
+                    "metadata":{"conditions":[{"role":"guest"} if idx==0 else {"role":"guest","plan":"enterprise"}],
+                        "outcome":case["outcome"],"protections":{"state":"none","items":[]},"exclusions":{"state":"none","items":[]},
+                        "questions":{"state":"unknown","items":[]},"effective_from":"2020-01-01T00:00:00Z","effective_end":{"state":"open"}}}
+                reviewed=send("prepare_baseline",request)
+                if reviewed["state"]!="review_required":raise Failed("Exact scoped references did not enter owner review.")
+                approved=send("approve_baseline",{**request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":reviewed["review_digest"]})
+                if approved["state"]!="recorded":raise Failed("Exact scoped reference approval not recorded.")
+                endpoints.append({"case_id":case["id"],"baseline_receipt":approved["receipt"]})
+            # A reviewed feature requires no invented observational reports.
+            membership={"product":saved["product"],"title":"Scoped guest feature","general":endpoints[0],"exception":endpoints[1],"reports":[]}
+            review=send("prepare_feature",membership)
+            if review["state"]!="review_required":raise Failed("Explicit scoped feature membership unavailable.")
+            feature=send("approve_feature",{**membership,"choice":"approve_feature_membership","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+            if feature["state"]!="recorded" or feature["selection"]["comparison"]!={"state":"no_reports","policy_changed":False}:
+                raise Failed("Scoped feature did not retain explicit no-report membership.")
+            scope={"product":saved["product"],"feature":feature["feature"],"receipt":feature["receipt"],"case_id":cases[0]["id"],"query":"guest safeguard"}
+            found=send("search_feature_approved_passages",scope)
+            if (found.get("state")!="feature_passage_matches" or found["withheld_cases"]!=1 or not found["truncated"] or
+                    len(found["hits"])!=12 or found["hits"][0]["reference"]!=winner or found["hits"][0]["start_line"]!=2 or
+                    any(hit["case_id"]!=cases[0]["id"] or hit["reference"] not in general for hit in found["hits"])):
+                raise Failed("Actual owner rank did not keep late admissible exact passage.")
+            if send("search_feature_approved_passages",{**scope,"product":"f"*32})!={"state":"unavailable"} or send("search_feature_approved_passages",{**scope,"case_id":"f"*32})!={"state":"unavailable"}:
+                raise Failed("Scoped retrieval admitted wrong identity.")
+            try:send("search_feature_approved_passages",scope,authenticated=False)
+            except (LocalPeerError,ConnectionError):pass
+            else:raise Failed("Unauthenticated recipient accessed approved scoped search.")
+        before=journals(workspace);ui=Desktop(api,bus_error)
+        def open_search(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Product")
+            ui.activate(process,window,keyboard,"Open product features")
+            ui.activate(process,window,keyboard,"Scoped guest feature")
+            ui.activate(process,window,keyboard,"Search reviewed feature evidence")
+        def scope_control(window):
+            doc=ui.document(window)
+            return ui.find(doc,"Recorded case scope",{"combo box","popup button"}) if doc else None
+        first="Read approved passage 1: Exact late safeguard.md"
+        expected_labels=[f"Read approved passage {index}: {hit['caption']}" for index,hit in enumerate(found["hits"],1)]
+        # Reopen the ordinary installed renderer from cold twice, using the
+        # same exact recorded scope and citation; neither run may write.
+        for _launch in range(2):
+            with launched(binary,root,env=env) as process:
+                window,keyboard=enter(ui,process);open_search(process,window,keyboard)
+                ui.tab_to(process,window,keyboard,lambda:scope_control(window),"Recorded case scope",required=True)
+                keyboard.key("Down");keyboard.key("Tab")
+                ui.fill(process,window,keyboard,"Terms in reviewed evidence",scope["query"],authorized_values={"Terms in reviewed evidence":scope["query"]},required=True)
+                ui.activate(process,window,keyboard,"Find reviewed passages")
+                ui.wait(process,lambda:ui.has_status(window,"Showing the 12 highest-ranked matching approved passages."),"Admitted scoped rank did not expose explicit limit.")
+                ui.wait(process,lambda:ui.button(window,first,enabled=True),"Late admissible exact source did not rank first.")
+                def visible_matches():
+                    doc=ui.document(window)
+                    region=next((node for node in ui.nodes(doc) if ui.label(node)=="Reviewed feature evidence search"
+                                 and ui.has(node,api.STATE_VISIBLE)),None) if doc else None
+                    if region is None:return None
+                    labels=[ui.label(node) for node in ui.nodes(region) if node.getRoleName()=="push button"
+                            and ui.has(node,api.STATE_VISIBLE) and ui.label(node).startswith("Read approved passage ")]
+                    return labels if len(labels)==12 else None
+                labels=ui.wait(process,visible_matches,"Exact native reviewed results were incomplete.")
+                if sorted(labels)!=sorted(expected_labels):
+                    raise Failed("Displayed ranked approved passages differ from the exact authenticated result.")
+                if any("Enterprise" in label or "Unrelated" in label for label in labels):
+                    raise Failed("Narrower or unrelated scope displaced applicable general passages.")
+                ui.activate(process,window,keyboard,first)
+                def original():
+                    doc=ui.document(window)
+                    node=ui.find(doc,"Exact approved search passage text",{"region","landmark","panel","section"}) if doc else None
+                    if node is None:return None
+                    expected="Guest safeguard safeguard."
+                    try:
+                        if " ".join(ui.value(node).split())==expected:return node
+                    except Unsupported:pass
+                    return node if ui.visible_exact_text(node,expected) is not None else None
+                ui.wait(process,original,"Scoped ranked result did not open exact approved span.")
+                keyboard.key("Escape")
+                def focused():
+                    node=ui.button(window,first,enabled=True)
+                    if node is not None:
+                        node.clearCache()
+                        if ui.has(node,api.STATE_FOCUSED) and ui.has(node,api.STATE_SHOWING):return node
+                    return None
+                ui.wait(process,focused,"Returning from approved passage lost exact result opener.")
+                ui.activate(process,window,keyboard,"Close reviewed evidence search")
+                ui.activate(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Scoped retrieval quit failed.")
+            if journals(workspace)!=before:raise Failed("Ordinary scoped retrieval changed saved records.")
+        with owner(workspace,runtime) as send:
+            if send("search_feature_approved_passages",scope)!=found:raise Failed("Cold scoped rank changed.")
+            if send("search_feature_approved_passages",{**scope,"query":"secret"})["hits"]:
+                raise Failed("Search read wording outside approved pin.")
+            narrower=send("search_feature_approved_passages",{**scope,"case_id":cases[1]["id"]})
+            if narrower.get("withheld_cases")!=0 or not narrower.get("truncated") or any(
+                    hit["case_id"]!=cases[1]["id"] or hit["reference"] not in narrow or hit["reference"]==outside for hit in narrower.get("hits",[])):
+                raise Failed("Narrow accepted scope did not admit its exact higher ranking pins.")
+            corrected=send("add_evidence",{"caption":"Corrected scope.md","bytes":b64encode(b"Correction.").decode("ascii"),"replaces":winner})
+            if corrected["state"]!="added" or send("search_feature_approved_passages",scope)!={"state":"unavailable"}:
+                raise Failed("Corrected basis retained stale scope rank.")
+        after=journals(workspace)
+        if set(after)!=set(before) or any(after[name]!=raw for name,raw in before.items() if name!="evidence-v1.sqlite3"):
+            raise Failed("Scoped exact correction changed draft or approval.")
+    if journals(parent)!=parent_before:raise Failed("Scoped retrieval changed parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_FEATURE_APPROVED_RETRIEVAL_PASS",flush=True)
+
+
 def qualify_fixed_case_matrix(api,bus_error,binary,cwd,engine):
     """Ordinary semantic comparison of four real saved cases, no effect inference."""
     from tempfile import TemporaryDirectory
@@ -8999,6 +9459,136 @@ def qualify_fixed_case_matrix(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS",flush=True)
 
 
+def qualify_serializer_recovery(api,bus_error,binary,cwd,engine):
+    """Ordinary exact contract whose actual CSV exceeds its supported byte budget."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from hashlib import sha256
+    from test_approval_owner_ipc import owner
+    from engine.python.approval_owner import ApprovalOwner
+    from engine.python.local_artifact_document import LocalArtifactDocument
+    import json,stat
+    profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Serializer recovery requires exact unmarked disposable hosted profile.")
+    def snapshot(root):
+        return {p.name:p.read_bytes() for p in sorted(root.glob("*.sqlite3"))}
+    parent_before=snapshot(parent)
+    with TemporaryDirectory(prefix="pbs-",dir=cwd.resolve().parent) as temp:
+        root=Path(temp).resolve(strict=True)
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+            ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Serializer witness socket path too long.")
+        home=Path(xdg["HOME"]);destination=home/"Owner-review-files";destination.mkdir(mode=0o700)
+        env={**os.environ,**xdg}
+        protections=[f"Protection {i+1}: "+("A restricted customer outcome must remain unchanged after this release. "*10) for i in range(8)]
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Expected new serializer witness profile.")
+            case=initial["body"]["active_case"]
+            row={"id":case,"name":"Guest comment","condition":"Next guest invitation","outcome":"Guest can comment without increasing paid seats."}
+            saved=send("save_draft",{"revision":0,"body":{"title":"Reviewed guest requirements","cases":[row],"active_case":case}})
+            if saved.get("state")!="saved":raise Failed("Serializer witness draft was not saved.")
+            ref=send("add_evidence",{"caption":"Invitation context.md","bytes":b64encode(b"Customer invitation context.\r\n").decode("ascii"),"replaces":None})["reference"]
+            citation={"reference":ref,"start_line":None,"end_line":None}
+            scope={"product":saved["product"],"case_id":case}
+            request={**scope,"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],"locators":[citation],
+                "metadata":{"conditions":[{"condition":row["condition"]}],"outcome":row["outcome"],"protections":{"state":"recorded","items":protections},
+                "exclusions":{"state":"recorded","items":["Older guest invitations."]},"questions":{"state":"recorded","items":["Earlier eligibility unresolved."]},
+                "effective_from":"2020-01-01T00:00:00Z","effective_end":{"state":"open"}}}
+            prepared=send("prepare_baseline",request)
+            if prepared.get("state")!="review_required":raise Failed("Long exact accepted protections did not enter review.")
+            approved=send("approve_baseline",{**request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":prepared["review_digest"]})
+            if approved.get("state")!="recorded":raise Failed("Long exact accepted protections not recorded.")
+            target={**scope,"baseline_receipt":approved["receipt"],"expected_comment":True,"expected_seats":10}
+            check=send("prepare_build_checks",target)
+            checked=send("approve_build_checks",{**target,"choice":"approve_checks","attempt":uuid4().hex,"review_digest":check["review_digest"]})
+            if checked.get("state")!="reviewed_checks":raise Failed("Serializer witness typed check not reviewed.")
+            export={**scope,"kind":"reviewed_check_contract","draft":saved["draft"],"revision":saved["revision"],"receipt":saved["receipt"],
+                "baseline_receipt":approved["receipt"],"baseline_version":approved["version"],"citation":citation,"check_receipt":checked["check_receipt"]}
+            unavailable=send("prepare_local_artifact_document",{**export,"format":"qa-csv","audience":"qa"})
+            if unavailable!={"state":"serializer_unavailable","format":"qa-csv","reason":"file_budget"}:
+                raise Failed("Actual CSV budget failure absent in installed owner.")
+            if send("prepare_local_artifact_document",{**export,"receipt":"f"*32,"format":"qa-csv","audience":"qa"})!={"state":"unavailable"}:
+                raise Failed("Wrong authority exposed serializer failure metadata.")
+        before=snapshot(workspace);ui=Desktop(api,bus_error)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            def select(label):
+                document=ui.document(window)
+                candidates=[node for node in ui.nodes(document) if node.getRoleName() in {"combo box","popup button"}
+                    and ui.label(node)==label and all(ui.has(node,state) for state in
+                    (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if document else []
+                return candidates[0] if len(candidates)==1 else None
+            def choose(label,key,count=1):
+                ui.tab_to(process,window,keyboard,lambda:select(label),label,required=True)
+                for _ in range(count):keyboard.key(key)
+                keyboard.key("Tab")
+            ui.activate(process,window,keyboard,"Review saved case")
+            choose("Saved case","Down")
+            ui.fill(process,window,keyboard,"Exact citation",ref,authorized_values={"Exact citation":ref},required=True)
+            ui.activate(process,window,keyboard,"Read case and citation")
+            ui.activate(process,window,keyboard,"Compare with approved baseline")
+            ui.activate(process,window,keyboard,"Preview approved implementation packet")
+            ui.activate(process,window,keyboard,"Save build checks to a file")
+            choose("Contract format","Down",2)
+            ui.activate(process,window,keyboard,"Prepare checked contract")
+            ui.wait(process,lambda:ui.has_status(window,"QA · CSV exceeds the file size limit for these reviewed checks. Choose another available format."),
+                "Ordinary actual CSV limit did not expose scoped recovery.")
+            def failed_control():
+                node=ui.button(window,"Prepare checked contract")
+                if node is None:return None
+                node.clearCache()
+                return node if not ui.has(node,api.STATE_SENSITIVE) else None
+            ui.wait(process,failed_control,"Failed selected serializer remained enabled.")
+            keyboard.check()
+            if ui.button(window,"Save reviewed contract…") is not None or list(destination.iterdir()):
+                raise Failed("Failed CSV exposed an output or created private bytes.")
+            info=workspace.stat()
+            independent=LocalArtifactDocument(ApprovalOwner(workspace,workspace_identity=f"{info.st_dev:x}:{info.st_ino:x}",session="f"*32))
+            for fmt,audience,display,filename,key in (
+                ("engineering-markdown","engineering","Markdown","ProductBrain-checks.md","Home"),
+                ("coding-agent-json","coding-agent","JSON","ProductBrain-checks.json","Down")):
+                choose("Contract format",key)
+                ui.activate(process,window,keyboard,"Prepare checked contract")
+                exact=independent.prepare({**export,"format":fmt,"audience":audience})
+                if (exact.get("state")!="document_preview" or exact["display"]["decision"]["receipt"]!=approved["receipt"]
+                        or exact["display"]["typedReview"]["receipt"]!=checked["check_receipt"]):
+                    raise Failed("Alternative exact installed serializer could not be reconstructed.")
+                select_native_artifact_folder(ui,process,window,keyboard,destination,display,trigger="Save reviewed contract…",selected_home=home)
+                ui.wait(process,lambda:ui.has_status(window,f"Saved {filename} privately. Nothing was executed or sent."),
+                    "Another supported format did not recover.")
+                path=destination/filename
+                mode=path.lstat()
+                if stat.S_IMODE(mode.st_mode)!=0o600 or mode.st_nlink!=1 or sha256(path.read_bytes()).hexdigest()!=exact["digest"]:
+                    raise Failed("Recovered format bytes differed from exact reviewed scope.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Serializer recovery did not quit normally.")
+        if {p.name for p in destination.iterdir()}!={"ProductBrain-checks.md","ProductBrain-checks.json"}:
+            raise Failed("Failed CSV produced an unexpected output.")
+        markdown=json.loads(subprocess.run(["pandoc","-f","gfm","-t","json",str(destination/"ProductBrain-checks.md")],capture_output=True,check=True,timeout=15).stdout)
+        blocks=[block for block in markdown["blocks"] if block["t"]=="CodeBlock"]
+        if len(blocks)!=1:raise Failed("Recovered Engineering format did not parse.")
+        md=json.loads(blocks[0]["c"][1]);agent=json.loads((destination/"ProductBrain-checks.json").read_bytes())
+        if any(md[key]!=agent[key] for key in ("scope","decision","typedReview","source","accepted","checks","scopeDigest","checksDigest")):
+            raise Failed("Recovered serializers changed the exact common scope.")
+        seats=next(row for row in agent["checks"] if row["id"]=="paid-seats")
+        if (seats["expected"]!={"unit":"seats","operator":"eq","value":10} or seats["forbidden"]!={"unit":"seats","operator":"ne","value":10}
+                or agent["accepted"]["protections"]["items"]!=protections):
+            raise Failed("Recovered serializers lost a protected check or exact owner clause.")
+        if snapshot(workspace)!=before or snapshot(parent)!=parent_before:
+            raise Failed("Serializer recovery changed approved authority or parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_SERIALIZER_RECOVERY_PASS",flush=True)
+
+
 def qualify_project_skill_setup(api,bus_error,binary,cwd,codex_executable):
     """Native local project selection, reviewed install/remove and real host discovery."""
     from tempfile import TemporaryDirectory
@@ -9137,6 +9727,270 @@ def qualify_project_skill_setup(api,bus_error,binary,cwd,codex_executable):
     print("PRODUCTBRAIN_ORDINARY_PROJECT_SKILL_SETUP_PASS",flush=True)
 
 
+def qualify_local_backup_recovery(api,bus_error,binary,cwd,engine):
+    """Native selected sealed backup, actual checked copy and cold authority denial."""
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from base64 import b64encode,b64decode
+    from datetime import datetime,timezone
+    from test_approval_owner_ipc import owner
+    from engine.python.workspace_ipc import LocalPeerError
+    import ctypes,json,stat,shutil
+    from uuid import uuid4
+    profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    home=Path(os.environ["HOME"]).resolve(strict=True)
+    active=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd.resolve()/"data" or home!=cwd.resolve()/"home"
+            or home.stat().st_uid!=os.geteuid() or stat.S_IMODE(home.stat().st_mode)!=0o700
+            or (profile/".productbrain-draft-smoke").exists() or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))):
+        raise Failed("Backup recovery requires exact unmarked disposable hosted profile and installed engine.")
+    def snapshot(root):
+        result={}
+        for path in sorted(root.rglob("*")):
+            info=path.lstat()
+            if path.is_symlink() or info.st_uid!=os.geteuid() or path.name.startswith(".productbrain.owner"):
+                raise Failed("Unexpected live or linked backup witness entry.")
+            relative=str(path.relative_to(root))
+            if stat.S_ISDIR(info.st_mode):result[relative]=("directory",stat.S_IMODE(info.st_mode))
+            elif stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_size<=64*1024*1024:
+                result[relative]=("file",stat.S_IMODE(info.st_mode),path.read_bytes())
+            else:raise Failed("Unexpected private backup witness inventory.")
+        return result
+    before=snapshot(active)
+    required={"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}
+    if not required<=set(before):raise Failed("Backup witness has no independent parent approval data.")
+    ui=Desktop(api,bus_error)
+    with TemporaryDirectory(prefix="pbr-",dir=cwd.resolve().parent) as temporary, TemporaryDirectory(prefix="Owner-recovery-parent-",dir=home) as selected:
+        base=Path(temporary).resolve(strict=True)
+        source=base/"source";source.mkdir(mode=0o700);runtime=base/"run";runtime.mkdir(mode=0o700)
+        destination=Path(selected).resolve(strict=True)
+        backup=home/("Owner-sealed-backup-"+uuid4().hex[:12])
+        # Monitor only this disposable source's kernel OPEN/ACCESS metadata;
+        # no payload recording, no account or external connection.
+        grant_folder=base/"selected";grant_folder.mkdir(mode=0o700)
+        grant_file=grant_folder/"Retained local policy.md"
+        grant_raw=b"Known retained local wording.\r\n"
+        grant_file.write_bytes(grant_raw);grant_file.chmod(0o600)
+        libc=ctypes.CDLL(None,use_errno=True)
+        monitor=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+        if monitor<0:raise Failed("Local recovery source-open monitor unavailable.")
+        def drain_opens():
+            count=0
+            while True:
+                try:count+=len(os.read(monitor,64*1024))
+                except BlockingIOError:return count
+        try:
+            if libc.inotify_add_watch(monitor,os.fsencode(grant_file),0x20|0x1)<0:
+                raise Failed("Cannot monitor exact local recovery source.")
+            with owner(source,runtime) as send:
+                initial=send("read_draft",None)["record"]
+                case={"id":initial["body"]["active_case"],"name":"Recovered guest","condition":"New invitation","outcome":"No extra paid seat"}
+                saved=send("save_draft",{"revision":initial["revision"],"body":{**initial["body"],"title":"Archived decision","cases":[case]}})
+                if saved["state"]!="saved":raise Failed("Backup source draft did not save.")
+                raw=b"Original guest policy.\r\nNo extra paid seat.\r\n"
+                ref=send("add_evidence",{"caption":"Policy.md","bytes":b64encode(raw).decode(),"replaces":None})["reference"]
+                request={"product":saved["product"],"case_id":case["id"],"draft":saved["draft"],"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
+                         "locators":[{"reference":ref,"start_line":2,"end_line":2}],
+                         "metadata":{"conditions":[{"condition":case["condition"]}],"outcome":case["outcome"],
+                         "protections":{"state":"recorded","items":["Existing paid editor access"]},"exclusions":{"state":"none","items":[]},
+                         "questions":{"state":"unknown","items":[]},"effective_from":datetime.now(timezone.utc).isoformat().replace("+00:00","Z"),
+                         "effective_end":{"state":"open"}}}
+                approved=send("prepare_baseline",request)
+                intent={**request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":approved["review_digest"]}
+                if send("approve_baseline",intent)["state"]!="recorded":raise Failed("Backup source lacks actual historical approval.")
+                old_record=send("read_draft",None)["record"]
+                # Real ordinary selected-file retention gives no continuing
+                # capability; explicitly authorize a separate session grant.
+                folder=send("discover_preview",{"path":str(grant_folder)})["selection"]
+                staged=send("discover_step",{"selection":folder})["files"][0]["staged"]
+                selection={"selection":folder,"staged":staged}
+                send("inspect_staged_source",{**selection,"start_line":None,"end_line":None})
+                retained=send("retain_staged_source",{**selection,"choice":"keep_as_evidence"})
+                if retained["state"]!="retained_evidence":raise Failed("Backup connector source was not retained.")
+                connector_ref=retained["reference"]
+                eligible=send("read_local_connector",{})
+                if eligible["state"]!="eligible":raise Failed("Retained connector source was not eligible.")
+                old_key={"selection":eligible["selection"]}
+                old_grant={**old_key,"choice":"authorize_one_local_source"}
+                active_grant=send("authorize_local_connector",old_grant)
+                if active_grant["state"]!="active" or active_grant["health"]!="checked_local":
+                    raise Failed("Owner-authorized local grant not active.")
+                drain_opens()
+                if send("queue_local_connector",old_key)["state"]!="queued" or send("run_local_connector",old_key)["fetch_attempts"]!=1 or drain_opens()==0:
+                    raise Failed("Positive owner-authorized read did not actually open the selected file.")
+                if send("queue_local_connector",old_key)["state"]!="queued":
+                    raise Failed("Expected a second pending old-grant refresh.")
+                grant_file.write_bytes(b"Changed after the original grant.\r\n");drain_opens()
+                old_owner=json.loads((source/".productbrain.owner.json").read_text())
+                old_identity=(old_owner["workspace"],old_owner["incarnation"])
+                # A live workspace cannot be a backup source.
+                live_backup=base/"live-backup"
+                refused=subprocess.run([str(engine),"--workspace-recovery"],input=json.dumps({"choice":"create_backup",
+                    "source":str(source),"destination":str(live_backup)})+"\n",text=True,capture_output=True,timeout=30)
+                if refused.returncode==0 or live_backup.exists() or drain_opens():
+                    raise Failed("Live workspace or queued grant was copied/read.")
+            source_before=snapshot(source)
+            if any(old_key["selection"].encode() in entry[2] for entry in source_before.values() if entry[0]=="file"):
+                raise Failed("Session-only connector selection leaked into cold workspace files.")
+            # Explicitly reject rather than silently include an unexpected
+            # credential file containing the actual disposable stale handle.
+            unexpected=source/"connector-token.json";unexpected.write_text(json.dumps(old_grant));unexpected.chmod(0o600)
+            denied=base/"credential-backup"
+            try:
+                refused=subprocess.run([str(engine),"--workspace-recovery"],input=json.dumps({"choice":"create_backup",
+                    "source":str(source),"destination":str(denied)})+"\n",text=True,capture_output=True,timeout=30)
+                if refused.returncode==0 or denied.exists() or drain_opens():
+                    raise Failed("Unknown credential file was accepted or opened source.")
+            finally:unexpected.unlink()
+            if snapshot(source)!=source_before:raise Failed("Rejected credential backup altered the source workspace.")
+            result=subprocess.run([str(engine),"--workspace-recovery"],input=json.dumps({"choice":"create_backup",
+                "source":str(source),"destination":str(backup)})+"\n",text=True,capture_output=True,timeout=30)
+            if result.returncode!=0:raise Failed("Installed offline backup creation failed.")
+            manifest=json.loads(result.stdout)
+            fingerprint=sha256((backup/"recovery-manifest.json").read_bytes()).hexdigest()
+            if manifest.get("state")!="backup_created" or manifest.get("manifest_sha256")!=fingerprint:
+                raise Failed("Independent installed backup fingerprint differs.")
+            backup_before=snapshot(backup)
+            if not required<=set(backup_before) or any(old_key["selection"].encode() in entry[2] for entry in backup_before.values() if entry[0]=="file"):
+                raise Failed("Sealed backup lacks reviewed data or contains old connector capability.")
+            if drain_opens():raise Failed("Sealing backup read the selected external source.")
+            def pick(process,window,keyboard,path,title,launcher,action,*,cancel=False):
+                def dialog():
+                    apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                    nodes=[node for app in apps for node in ui.nodes(app) if node.getRoleName() in {"file chooser","dialog","frame"}
+                           and ui.label(node)==title and ui.has(node,api.STATE_VISIBLE)]
+                    return nodes[0] if len(nodes)==1 else None
+                def picker_instance():
+                    try:
+                        active_win=x11("getactivewindow")
+                        if (not re.fullmatch(r"[1-9][0-9]*",active_win) or x11("getwindowpid",active_win)!=str(process.pid)
+                                or x11("getwindowname",active_win)!=title or dialog() is None):return None
+                        return DiscoveryPicker(process,active_win,path,title=title)
+                    except Unsupported:return None
+                ui.activate(process,window,keyboard,launcher)
+                picker=ui.wait(process,picker_instance,"Exact owned backup folder picker unavailable.",unsupported=True)
+                if picker.root.parent!=home or picker.directory_identity(home)!=picker.parent_identity:
+                    raise Failed("Backup picker home identity changed.")
+                picker.key("alt+Home")
+                def row(selected=False):
+                    picker.check();return gtk_discovery_folder_row(ui,dialog(),home.name,path.name,selected=selected)
+                def guard():
+                    return row() is not None and picker.directory_identity(home)==picker.parent_identity and picker.directory_identity()==picker.root_identity
+                def bounds(node):return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
+                ui.wait(process,row,"Exact disposable backup folder row unavailable.",unsupported=True)
+                picker.click_verified(row,guard,bounds)
+                ui.wait(process,lambda:row(True),"Backup folder not selected.")
+                if cancel:
+                    picker.key("Escape")
+                else:
+                    def accept():
+                        picker.check();return gtk_discovery_accept_button(ui,dialog(),label=action)
+                    ui.wait(process,accept,"Exact backup action unavailable.",unsupported=True)
+                    picker.click_verified(accept,lambda:guard() and row(True) is not None,bounds)
+                ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,"Recovery chooser did not return to app.")
+                keyboard.check()
+            def status(process,window,label):
+                ui.wait(process,lambda:ui.has_status(window,label),"Exact backup recovery status unavailable.",seconds=25)
+            def focused_heading(window,name):
+                doc=ui.document(window)
+                node=ui.find(doc,name,{"heading"}) if doc else None
+                if node is None:return None
+                node.clearCache()
+                return node if all(ui.has(node,value) for value in (api.STATE_FOCUSED,api.STATE_VISIBLE,api.STATE_SHOWING)) else None
+            with launched(binary,cwd) as process:
+                window,keyboard=enter(ui,process)
+                ui.activate(process,window,keyboard,"Settings")
+                ui.activate(process,window,keyboard,"Check a backup")
+                field="Retained manifest fingerprint"
+                wrong="0"*64
+                ui.owner_field_edit(process,window,keyboard,field,wrong,authorized_values={field:wrong})
+                pick(process,window,keyboard,backup,"Choose sealed product backup","Choose sealed backup","Check backup integrity")
+                status(process,window,"Backup could not be verified. Check the independently retained fingerprint and sealed folder. Nothing was restored.")
+                ui.owner_field_edit(process,window,keyboard,field,fingerprint,expected=wrong,authorized_values={field:fingerprint})
+                pick(process,window,keyboard,backup,"Choose sealed product backup","Choose sealed backup","Check backup integrity")
+                ui.wait(process,lambda:focused_heading(window,"Backup integrity verified"),"Exact verified backup review did not receive focus.")
+                if list(destination.iterdir()):raise Failed("Inspect wrote a recovery destination.")
+                pick(process,window,keyboard,destination,"Choose recovery parent folder","Choose recovery destination","Restore new private copy",cancel=True)
+                status(process,window,"Recovery cancelled. Inspect the backup again before restoring.")
+                if list(destination.iterdir()):raise Failed("Cancelled native recovery created output.")
+                pick(process,window,keyboard,backup,"Choose sealed product backup","Choose sealed backup","Check backup integrity")
+                ui.wait(process,lambda:focused_heading(window,"Backup integrity verified"),"Backup reinspection unavailable.")
+                # The disposable sealed copy changes after its exact review.
+                # No production folder, live workspace or credential is touched.
+                altered=backup/"evidence-v1.sqlite3"
+                if altered.is_symlink() or altered.read_bytes()!=backup_before["evidence-v1.sqlite3"][2]:
+                    raise Failed("Disposable backup tamper precondition differs.")
+                with altered.open("ab") as file:file.write(b"Deliberate disposable corruption")
+                pick(process,window,keyboard,destination,"Choose recovery parent folder","Choose recovery destination","Restore new private copy")
+                status(process,window,"Recovery was not confirmed. Check the chosen parent for ProductBrain-recovered before retrying. No existing folder will be overwritten.")
+                if list(destination.iterdir()):raise Failed("Changed sealed bytes were published.")
+                altered.write_bytes(backup_before["evidence-v1.sqlite3"][2])
+                if snapshot(backup)!=backup_before:raise Failed("Disposable backup restoration differed.")
+                pick(process,window,keyboard,backup,"Choose sealed product backup","Choose sealed backup","Check backup integrity")
+                ui.wait(process,lambda:focused_heading(window,"Backup integrity verified"),"Repaired disposable backup was not freshly reviewed.")
+                pick(process,window,keyboard,destination,"Choose recovery parent folder","Choose recovery destination","Restore new private copy")
+                status(process,window,"Private recovery copy created in ProductBrain-recovered. Historical approvals are not active. Your current workspace is unchanged.")
+                target=destination/"ProductBrain-recovered"
+                recovered_before=snapshot(target)
+                expected={"drafts-v1.sqlite3","evidence-v1.sqlite3","historical-not-authority","historical-not-authority/local-approvals-v1.sqlite3",
+                          "historical-not-authority/discovery-staging-v1.sqlite3"}
+                if set(recovered_before)!=expected or recovered_before["historical-not-authority/local-approvals-v1.sqlite3"]!=("file",0o400,backup_before["local-approvals-v1.sqlite3"][2]):
+                    raise Failed("Recovered original approval was not exact historical non-authority.")
+                staging_name="discovery-staging-v1.sqlite3"
+                if (backup_before[staging_name][2]!=source_before[staging_name][2] or
+                        recovered_before["historical-not-authority/"+staging_name]!=("file",0o400,source_before[staging_name][2])):
+                    raise Failed("Staging history was discarded, modified or restored as active authority.")
+                for name in ("drafts-v1.sqlite3","evidence-v1.sqlite3"):
+                    if recovered_before[name]!=("file",0o600,backup_before[name][2]):
+                        raise Failed("Recovered exact active database differs.")
+                pick(process,window,keyboard,backup,"Choose sealed product backup","Choose sealed backup","Check backup integrity")
+                ui.wait(process,lambda:focused_heading(window,"Backup integrity verified"),"Repeat backup review unavailable.")
+                pick(process,window,keyboard,destination,"Choose recovery parent folder","Choose recovery destination","Restore new private copy")
+                status(process,window,"Recovery was not confirmed. Check the chosen parent for ProductBrain-recovered before retrying. No existing folder will be overwritten.")
+                if snapshot(target)!=recovered_before:raise Failed("Repeat recovery overwrote original bytes.")
+                ui.activate(process,window,keyboard,"Close backup recovery")
+                def focused_opener():
+                    node=ui.button(window,"Check a backup",enabled=True)
+                    if node is None:return None
+                    node.clearCache()
+                    return node if ui.has(node,api.STATE_FOCUSED) else None
+                ui.wait(process,focused_opener,"Backup recovery lost keyboard return.")
+                ui.activate(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Backup witness did not Quit.")
+            if snapshot(active)!=before or snapshot(backup)!=backup_before or snapshot(source)!=source_before:
+                raise Failed("Native recovery changed a previous workspace or sealed source.")
+            # Open the new copy through the genuine packaged owner only; do
+            # not switch or migrate the application's current workspace.
+            with owner(target,runtime) as send:
+                if send("read_draft",None)["record"]!=old_record:raise Failed("Cold recovered draft identity or receipt differs.")
+                new_owner=json.loads((target/".productbrain.owner.json").read_text())
+                if new_owner["workspace"]==old_identity[0] or new_owner["incarnation"]==old_identity[1]:
+                    raise Failed("Recovery reused previous workspace or owner incarnation.")
+                connector_before=(target/"evidence-v1.sqlite3").read_bytes()
+                status=send("read_local_connector",{})
+                if (status["state"]!="unselected" or status["health"]!="not_current" or status["fetch_attempts"]!=0 or "selection" in status):
+                    raise Failed("Recovery resurrected old connector state.")
+                for operation,payload in (("queue_local_connector",old_key),("run_local_connector",old_key),("authorize_local_connector",old_grant)):
+                    if send(operation,payload)!={"state":"unavailable"}:raise Failed("Cold old grant selection was usable: "+operation)
+                old_passage=send("read_evidence",{"reference":connector_ref,"start_line":None,"end_line":None})
+                if old_passage["state"]!="passage" or b64decode(old_passage["passage"]["bytes"])!=grant_raw:
+                    raise Failed("Retained original connector evidence did not survive recovery.")
+                if send("read_local_connector",{})!=status or (target/"evidence-v1.sqlite3").read_bytes()!=connector_before or drain_opens():
+                    raise Failed("Cold old connector request changed state, opened source or wrote evidence.")
+                recovered_source=send("read_evidence",{"reference":ref,"start_line":None,"end_line":None})
+                if recovered_source["state"]!="passage" or b64decode(recovered_source["passage"]["bytes"])!=raw:
+                    raise Failed("Cold recovered exact evidence bytes or revision differs.")
+                if send("approve_baseline",intent)!={"state":"review_again"}:raise Failed("Old approval replay gained active authority.")
+                try:send("select_local_backup",{"selection":None,"fingerprint":fingerprint},authenticated=False)
+                except (LocalPeerError,ConnectionError):pass
+                else:raise Failed("Unauthenticated recipient reached backup operation.")
+            if (target/"local-approvals-v1.sqlite3").exists() or (target/"historical-not-authority/local-approvals-v1.sqlite3").read_bytes()!=backup_before["local-approvals-v1.sqlite3"][2]:
+                raise Failed("Cold recovery resurrected approval authority or altered historical bytes.")
+        finally:
+            os.close(monitor)
+            if backup.exists():shutil.rmtree(backup)
+    print("PRODUCTBRAIN_ORDINARY_BACKUP_RECOVERY_PASS",flush=True)
+
 def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
     """A normal installed unsent packet survives cold launch without re-prepare."""
     from tempfile import TemporaryDirectory
@@ -9219,6 +10073,23 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
             first=current_markdown()
             if condition not in first or "PRIVATE LINKED EVIDENCE" in first:
                 raise Failed("First installed packet did not retain exact saved-only scope.")
+            export_folder=Path(xdg["HOME"])/"Local packet copies"
+            export_folder.mkdir(mode=0o700)
+            saved_file=export_folder/"ProductBrain-investigation.md"
+            def export_copy(cancel=False):
+                select_native_artifact_folder(ui,process,window,keyboard,export_folder,"Markdown",
+                    cancel=cancel,trigger="Export private packet…",selected_home=xdg["HOME"])
+            export_copy(cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"Export cancelled. Nothing was sent."),"Local packet cancel was not confirmed.")
+            if list(export_folder.iterdir()):raise Failed("Cancelled packet export wrote a file.")
+            export_copy()
+            ui.wait(process,lambda:ui.has_status(window,"Saved ProductBrain-investigation.md privately. Nothing was sent."),"Ordinary exact packet save was not confirmed.")
+            if saved_file.read_bytes()!=first.encode("utf-8") or saved_file.stat().st_mode&0o777!=0o600:
+                raise Failed("Saved investigation bytes or permissions changed.")
+            export_copy()
+            ui.wait(process,lambda:ui.has_status(window,"Copy not confirmed. Choose a private folder without an existing packet. Nothing was sent."),"Packet overwrite refusal unavailable.")
+            if saved_file.read_bytes()!=first.encode("utf-8") or list(export_folder.iterdir())!=[saved_file]:
+                raise Failed("A repeated export replaced or leaked a private packet.")
             keyboard.key("Escape")
             ui.wait(process,lambda:focused_button("Prepare investigation"),"First pending packet lost its opener.")
             ui.activate(process,window,keyboard,"Quit")
@@ -9246,6 +10117,12 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
             ui.activate(process,window,keyboard,pending_label)
             ui.activate(process,window,keyboard,current_label)
             if current_markdown()!=first:raise Failed("Cold ordinary reopen changed the retained packet.")
+            saved_file.unlink()
+            select_native_artifact_folder(ui,process,window,keyboard,export_folder,"Markdown",
+                trigger="Export private packet…",selected_home=xdg["HOME"])
+            ui.wait(process,lambda:ui.has_status(window,"Saved ProductBrain-investigation.md privately. Nothing was sent."),"Cold retained packet export did not confirm.")
+            if saved_file.read_bytes()!=first.encode("utf-8") or saved_file.stat().st_mode&0o777!=0o600:
+                raise Failed("Cold packet export changed exact bytes or permissions.")
             keyboard.key("Escape")
             ui.wait(process,lambda:focused_button(current_label),"Cold packet return did not restore exact row.")
             keyboard.key("Escape")
@@ -9265,7 +10142,7 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
             ui.activate(process,window,keyboard,old_label)
             ui.wait(process,lambda:ui.has_status(window,"Historical local packet. It is not current context. Prepare a fresh investigation before any transfer."),
                     "Older pending packet lacked its historical boundary.")
-            if ui.button(window,"Select Markdown",enabled=True) is not None:
+            if any(ui.button(window,label,enabled=True) is not None for label in ("Select Markdown","Export private packet…")):
                 raise Failed("Earlier packet received a current handoff control.")
             def exact_earlier():
                 doc=ui.document(window)
@@ -9323,6 +10200,7 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
     if journals(parent_workspace)!=parent_before:
         raise Failed("Independent pending investigation changed its existing parent workspace.")
     print("PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_PRIVATE_INVESTIGATION_EXPORT_PASS",flush=True)
 
 
 class LocalWatchQueueObservation:
@@ -9531,14 +10409,22 @@ def main():
             if args.build_results:
                 with qualification_timing("claim-conflict"):
                     qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+                    qualify_claim_conflict(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),no_reports=True)
             with qualification_timing("measurement-watch"):
                 qualify_measurement_watch(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("literal-billing-relationships"):
                 qualify_rule_billing_relationships(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("pending-investigation-recovery"):
                 qualify_pending_investigation(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("local-backup-recovery"):
+                qualify_local_backup_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            if args.build_results:
+                with qualification_timing("serializer-recovery"):
+                    qualify_serializer_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("fixed-case-matrix"):
                 qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("feature-approved-retrieval"):
+                qualify_feature_approved_retrieval(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.same_profile_codex:
                 with qualification_timing("project-skill-setup"):
                     qualify_project_skill_setup(pyatspi,GLib.Error,binary,Path.cwd(),args.same_profile_codex.resolve(strict=True))

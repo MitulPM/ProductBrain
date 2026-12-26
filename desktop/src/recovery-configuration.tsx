@@ -6,7 +6,7 @@ type Configuration={state:'recovery_configuration';request:string;command:'--wor
   source:'closed_workspace_only';destination:'new_private_directory';restore_authority:'none';unsupported_inventory:'refused'};
 const expectedActive=['drafts-v1.sqlite3','evidence-v1.sqlite3'];
 const expectedHistory=['local-approvals-v1.sqlite3','reviewed-checks-v1.sqlite3','local-build-verification-v1.sqlite3',
-  'correction-attention-v1.sqlite3','owner-pasted-proposals-v1.sqlite3','product-statements-v1.sqlite3'];
+  'correction-attention-v1.sqlite3','owner-pasted-proposals-v1.sqlite3','product-statements-v1.sqlite3','discovery-staging-v1.sqlite3'];
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 function valid(value:Configuration,request:string){
   return value?.state==='recovery_configuration'&&value.request===request&&
@@ -50,11 +50,11 @@ export function RecoveryConfiguration(){
         <dt>Per database file limit</dt><dd>{config.database_limit_bytes/1024/1024} MiB</dd>
         <dt>Source</dt><dd>Closed workspace only</dd><dt>Destination</dt><dd>New private directory only</dd>
         <dt>Existing approvals and grants</dt><dd>No current authority is restored.</dd></dl>
-      <p>Saved drafts and evidence are supported. Historical approval and verification records stay separate. Unsupported workspace files cause refusal; never remove them to force a backup.</p>
+      <p>Saved drafts and evidence are supported. Historical approval, verification and already-kept source staging stay separate. Unreviewed staging or unsupported workspace files cause refusal; never remove them to force a backup.</p>
       <h5>Local command-line recovery</h5>
         <p>Use the installed engine executable for this version. The read-only configuration request is:</p>
         <pre role="region" tabIndex={0} aria-label="Read-only recovery command">{`printf '%s\\n' '{"choice":"inspect_configuration"}' | /path/to/productbrain-engine ${config.command}`}</pre>
-        <p>The offline create_backup request requires source and destination. restore_backup also requires the independently retained manifest_sha256. Close the source workspace; use a new private destination. Settings does not execute these actions.</p>
+        <p>The offline create_backup request requires source and destination. restore_backup also requires the independently retained manifest_sha256. Close the source workspace; use a new private destination. This configuration view does not execute these actions. Use the separate backup recovery workflow to inspect and recover a reviewed sealed copy.</p>
         <details><summary>Supported store inventory</summary>
           <p>Active recovery files:</p><ul>{config.active_files.map(name=><li key={name}><code>{name}</code></li>)}</ul>
           <p>Sealed history only:</p><ul>{config.historical_files.map(name=><li key={name}><code>{name}</code></li>)}</ul>

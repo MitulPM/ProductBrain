@@ -40,6 +40,17 @@ class ProductFeatureUnderstanding(TestCase):
         self.assertEqual((self.root/"local-features-v1.sqlite3").read_bytes(),before["local-features-v1.sqlite3"])
         self.assertEqual((self.root/"local-approvals-v1.sqlite3").read_bytes(),before["local-approvals-v1.sqlite3"])
 
+    def test_no_report_membership_summary_does_not_infer_observations(self):
+        f=self.fixture
+        f.request={**f.request,"reports":[]}
+        record=f.confirm(f.preview())
+        before={p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")}
+        result=overview(self.root,self.query,approval_owner=self.owner)
+        row=result["rows"][0]
+        self.assertEqual((row["receipt"],row["state"],row["open_question"],row["measured_outcome"]),
+                         (record["receipt"],"current","no_reports","not_checked"))
+        self.assertEqual(before,{p.name:p.read_bytes() for p in self.root.glob("*.sqlite3")})
+
     def test_mid_read_correction_refuses_summary(self):
         f=self.fixture
         record=f.confirm(f.preview())

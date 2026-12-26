@@ -1,6 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {FeatureDetail} from './feature-detail';
+import {FeatureScopedSearch} from './feature-scoped-search';
 import {ClaimConflict} from './claim-conflict';
 import {type ConflictPair,type ConflictOriginal,type ConflictHandle,handleKey} from './claim-conflict-model';
 import type {FeatureView} from './feature-detail-model';
@@ -14,7 +15,7 @@ type Item=FeatureSelection;
 type Catalog={state:'feature_catalog';product:string;cases:Endpoint[];sources:Source[];features:Item[];partial:boolean};
 type Locator={reference:string;source_id:string;start_line:number|null;end_line:number|null;digest:string};
 type Report={reference:string;first:string;last:string;statement:string};
-type FeatureReply={state:'feature';feature:string;receipt:string;view:FeatureView;conflict:ConflictPair; report_contexts:{revision:string;predicate:string;cohort:string[];start:string;end:string;unit:string;polarity:boolean}[];
+type FeatureReply={state:'feature';feature:string;receipt:string;view:FeatureView;conflict:ConflictPair|{state:'no_reports';policy_changed:false}; report_contexts:{revision:string;predicate:string;cohort:string[];start:string;end:string;unit:string;polarity:boolean}[];
   case_locators:Locator[];report_locators:Locator[]};
 type Request={product:string;title:string;general:{case_id:string;baseline_receipt:string};exception:{case_id:string;baseline_receipt:string};reports:unknown[]};
 const emptyReport=():Report=>({reference:'',first:'1',last:'1',statement:''});
@@ -50,12 +51,12 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
   const [catalog,setCatalog]=useState<Catalog>(),[mode,setMode]=useState<'list'|'edit'|'detail'>('list');
   const [item,setItem]=useState<Item>(),[detail,setDetail]=useState<FeatureReply>(),[message,setMessage]=useState(''),[busy,setBusy]=useState(false);
   const [title,setTitle]=useState(''),[general,setGeneral]=useState(''),[exception,setException]=useState('');
-  const [reports,setReports]=useState([emptyReport(),emptyReport()]);
+  const [reports,setReports]=useState([emptyReport(),emptyReport()]),[noReports,setNoReports]=useState(false);
   const [audience,setAudience]=useState(''),[start,setStart]=useState(''),[end,setEnd]=useState(''),[predicate,setPredicate]=useState(''),[unit,setUnit]=useState('');
   const [verified,setVerified]=useState<string[]>([]);
   const [prepared,setPrepared]=useState<{request:Request;digest:string;proofs:Locator[]}>(),[attempt,setAttempt]=useState('');
   const heading=useRef<HTMLHeadingElement>(null),opener=useRef<HTMLButtonElement|null>(null),epoch=useRef(0),inflight=useRef(false);
-  const reset=()=>{setVerified([]);setPrepared(undefined);setAttempt('');setTitle('');setGeneral('');setException('');setReports([emptyReport(),emptyReport()]);setAudience('');setStart('');setEnd('');setPredicate('');setUnit('');};
+  const reset=()=>{setVerified([]);setPrepared(undefined);setAttempt('');setTitle('');setGeneral('');setException('');setReports([emptyReport(),emptyReport()]);setNoReports(false);setAudience('');setStart('');setEnd('');setPredicate('');setUnit('');};
   async function refresh(ticket:number){
     try{const result=await call<Catalog>('list_features',{product});
       if(result.state!=='feature_catalog'||result.product!==product)throw Error();
@@ -79,7 +80,7 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
     const reply=await call<FeatureReply>('read_current_feature',{product,feature:selected.feature,receipt:selected.receipt});
     if(reply.state!=='feature'||reply.feature!==selected.feature||reply.receipt!==selected.receipt||
       reply.view.baseline.product!==product||reply.view.baseline.feature!==selected.feature||reply.view.baseline.revision!==selected.receipt||
-      reply.conflict.state!=='open_question'||reply.conflict.policy_changed!==false)throw Error();
+      !(reply.conflict.state==='open_question'&&reply.report_locators.length===2||reply.conflict.state==='no_reports'&&reply.report_locators.length===0&&reply.report_contexts.length===0)||reply.conflict.policy_changed!==false)throw Error();
     return reply;
   }
   async function open(selected:Item,trigger?:HTMLButtonElement){
@@ -96,7 +97,7 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
     const selectedGeneral=catalog.cases.find(row=>row.case_id===general),selectedException=catalog.cases.find(row=>row.case_id===exception);
     if(!selectedGeneral||!selectedException||general===exception||!title.trim())return;
     const endpoint=({case_id,baseline_receipt}:Endpoint)=>({case_id,baseline_receipt});
-    const request:Request={product,title,general:endpoint(selectedGeneral),exception:endpoint(selectedException),reports:reports.map((r,index)=>({
+    const request:Request={product,title,general:endpoint(selectedGeneral),exception:endpoint(selectedException),reports:noReports?[]:reports.map((r,index)=>({
       citation:{reference:r.reference,start_line:Number(r.first),end_line:Number(r.last)},statement:r.statement,
       cohort:[audience],start,end,predicate,unit,polarity:index===0,
     }))};
@@ -104,9 +105,9 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
     try{
       const response=await call<{state:string;review_digest:string;selection:{request:Request;reports:{proof:Locator}[];comparison:{state:string;policy_changed:boolean}}}>('prepare_feature',request);
       if(response.state!=='review_required'||!(/^[a-f0-9]{64}$/).test(response.review_digest)||canonical(response.selection.request)!==canonical(request)||
-        response.selection.comparison.state!=='open_question'||response.selection.comparison.policy_changed!==false)throw Error();
+        response.selection.comparison.state!==(noReports?'no_reports':'open_question')||response.selection.comparison.policy_changed!==false)throw Error();
       if(ticket===epoch.current){setVerified([]);setPrepared({request,digest:response.review_digest,proofs:response.selection.reports.map(r=>r.proof)});setAttempt(response.review_digest.slice(0,32));requestAnimationFrame(()=>heading.current?.focus());}
-    }catch{if(ticket===epoch.current)setMessage('Couldn’t prepare this exact membership. Choose independently accepted general and narrower cases and two different comparable reports.');}
+    }catch{if(ticket===epoch.current)setMessage('Couldn’t prepare this exact membership. Choose independently accepted general and narrower cases and either no reports or two different comparable reports.');}
     finally{if(ticket===epoch.current){setBusy(false);inflight.current=false;}}
   }
   async function approve(){
@@ -122,7 +123,7 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
   }
   const backLabel=initialSelection?"Back to Product summary":"Back to features";
   if(!visible)return null;
-  if(mode==='detail'&&detail&&item&&inspect){
+  if(mode==='detail'&&detail&&item&&inspect&&detail.conflict.state!=='no_reports'){
     const context=detail.report_contexts?.[0];
     const matching=detail.report_contexts?.length===2&&context&&detail.report_contexts.every(r=>
       canonical([r.predicate,r.cohort,r.start,r.end,r.unit])===canonical([context.predicate,context.cohort,context.start,context.end,context.unit]));
@@ -156,11 +157,13 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
         beforePreview={same} readExact={read}/>:<p role="status">Exact comparison context unavailable. No substitute was shown.</p>}
     </section>;
   }
-  if(mode==='detail')return <section className="local-feature-membership">
+  if(mode==='detail')return <section className="local-feature-membership local-feature-membership--read">
     {!detail?<><h3 tabIndex={-1} ref={heading}>{item?.title??'Feature'}</h3>{busy?<p role="status">Checking exact feature…</p>:<p role="alert">{message}</p>}<button type="button" onClick={back}>{backLabel}</button></>:
-      <><p role="status">Open question · Reports differ; accepted policy remains unchanged. {detail.conflict.source_independence==='unknown'?'Source independence is unknown.':detail.conflict.source_independence==='shared'?'Reports share a recorded origin.':'Reports have distinct recorded origins.'}</p>
-      <button type="button" className="quiet" ref={inspectOpener} onClick={()=>{setInspect(true);setUnranked(false);requestAnimationFrame(()=>inspectHeading.current?.focus());}}>Inspect competing reports</button>
-      <FeatureDetail view={detail.view} backLabel={backLabel} onBack={back} prepareWhatIf={()=>{}}
+      <>{detail.conflict.state==='no_reports'?null:<><p role="status">Open question · Reports differ; accepted policy remains unchanged. {detail.conflict.source_independence==='unknown'?'Source independence is unknown.':detail.conflict.source_independence==='shared'?'Reports share a recorded origin.':'Reports have distinct recorded origins.'}</p>
+      <button type="button" className="quiet" ref={inspectOpener} onClick={()=>{setInspect(true);setUnranked(false);requestAnimationFrame(()=>inspectHeading.current?.focus());}}>Inspect competing reports</button></>}
+      {item&&<FeatureScopedSearch key={item.receipt} scope={{product,feature:item.feature,receipt:item.receipt}}
+        cases={detail.view.rows.filter(row=>row.kind==='behavior')} pins={detail.case_locators}/>}
+      <FeatureDetail view={detail.view} reportEmpty={detail.conflict.state==='no_reports'?'No observational evidence is linked to this feature.':undefined} backLabel={backLabel} onBack={back} prepareWhatIf={()=>{}}
         sourceLabel={(row,index)=>`Open original source ${index+1} for ${row.kind==='report'?row.statement:row.cohort+' · '+row.kind}`}
         readExact={ref=>{const matches=[...detail.case_locators,...detail.report_locators].filter(l=>l.reference===ref);
           const locator=matches.length&&matches.every(l=>canonical(l)===canonical(matches[0]))?matches[0]:undefined;
@@ -173,10 +176,10 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
   if(mode==='edit')return <section className="local-feature-membership">
     <h3 ref={heading} tabIndex={-1}>{prepared?'Review feature membership':'Define a feature'}</h3>
     {message&&<p role="alert">{message}</p>}
-    {prepared?<><p>Connect the chosen cases and conflicting reports. This does not approve, replace or change either case.</p>
+    {prepared?<><p>Connect the chosen cases{prepared.proofs.length?' and conflicting reports':' without observational evidence'}. This does not approve, replace or change either case.</p>
       <dl><dt>Feature</dt><dd>{title}</dd><dt>General case</dt><dd>{catalog?.cases.find(c=>c.case_id===general)?.name} · {shortScope(catalog!.cases.find(c=>c.case_id===general)!)}</dd>
         <dt>Narrower exception</dt><dd>{catalog?.cases.find(c=>c.case_id===exception)?.name} · {shortScope(catalog!.cases.find(c=>c.case_id===exception)!)}</dd>
-        <dt>Comparable context</dt><dd>{audience} · {start} – {end} · {predicate} ({unit})</dd></dl>
+        {prepared.proofs.length>0&&<><dt>Comparable context</dt><dd>{audience} · {start} – {end} · {predicate} ({unit})</dd></>}</dl>
       {prepared.proofs.map((proof,index)=><section key={proof.reference}><h4>{reports[index].statement}</h4>
         <ExactContextCitation locator={proof} recheck={async()=>true} onVerified={digest=>setVerified(old=>old.includes(digest)?old:[...old,digest])}/></section>)}
       <button type="button" disabled={busy||!prepared.proofs.every(proof=>verified.includes(proof.digest))} onClick={()=>void approve()}>Confirm feature membership</button>
@@ -186,7 +189,8 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
         {([['General accepted case',general,setGeneral],['Narrower accepted exception',exception,setException]] as const).map(([label,value,set])=><label key={label}>{label}
           <select aria-label={label} required value={value} onChange={e=>set(e.target.value)}><option value="">Choose accepted case</option>
             {catalog?.cases.map(row=><option key={row.case_id} value={row.case_id}>{row.name} · {shortScope(row)}</option>)}</select></label>)}
-        <fieldset><legend>Shared report context</legend>
+        <label><input type="checkbox" checked={noReports} onChange={event=>setNoReports(event.target.checked)}/>No observational evidence to link</label>
+        {!noReports&&<><fieldset><legend>Shared report context</legend>
           <label>Customer cohort<input required maxLength={120} value={audience} onChange={e=>setAudience(e.target.value)}/></label>
           <label>Window start (UTC ISO)<input required placeholder="2026-01-01T00:00:00Z" value={start} onChange={e=>setStart(e.target.value)}/></label>
           <label>Window end (UTC ISO)<input required placeholder="2026-01-02T00:00:00Z" value={end} onChange={e=>setEnd(e.target.value)}/></label>
@@ -199,7 +203,7 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
             const update=(value:string)=>setReports(rows=>rows.map((row,i)=>i===index?{...row,[key]:value}:row));
             return <label key={key}>{label}{key==='reference'?<select aria-label={label} required value={r[key]} onChange={e=>update(e.target.value)}><option value="">Choose exact attached source</option>{catalog?.sources.map((src,i)=><option key={src.reference} value={src.reference}>{src.caption} · source {i+1}</option>)}</select>:
               key==='statement'?<textarea aria-label={label} required maxLength={2048} value={r[key]} onChange={e=>update(e.target.value)}/>:<input aria-label={label} required inputMode="numeric" pattern="[0-9]+" value={r[key]} onChange={e=>update(e.target.value)}/>}</label>;
-          })}</fieldset>)}
+          })}</fieldset>)}</>}
         <button type="submit" disabled={busy}>Review feature membership</button>
       </form>}
     <button className="quiet" type="button" disabled={busy} onClick={back}>Cancel feature</button>
@@ -210,8 +214,8 @@ export function LocalFeatureMembership({product,visible,initialSelection,onRetur
     {catalog?.partial&&<p>Partial catalog · More records may exist.</p>}
     {catalog?.features.map(feature=><button className="quiet" type="button" key={feature.feature} onClick={e=>void open(feature,e.currentTarget)}>{feature.title}</button>)}
     {catalog&&!catalog.features.length&&<p>No reviewed feature membership recorded.</p>}
-    {catalog&&catalog.cases.length>=2&&catalog.sources.length>=2&&<button type="button" onClick={e=>{opener.current=e.currentTarget;setMode('edit');}}>Define a feature</button>}
-    {catalog&&(catalog.cases.length<2||catalog.sources.length<2)&&<p>Record two accepted cases and two attached reports before defining a feature.</p>}
+    {catalog&&catalog.cases.length>=2&&<button type="button" onClick={e=>{opener.current=e.currentTarget;setMode('edit');}}>Define a feature</button>}
+    {catalog&&catalog.cases.length<2&&<p>Record two accepted cases before defining a feature.</p>}
     {!catalog&&<button type="button" className="quiet" onClick={()=>void refresh(epoch.current)}>Refresh features</button>}
   </section>;
 }

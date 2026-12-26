@@ -9,6 +9,7 @@ import ctypes
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -18,22 +19,25 @@ import tempfile
 if __package__:
     from .workspace_lock import own_workspace, WorkspaceBusy
     from .draft_store import SCHEMA
-    from .evidence_store import EvidenceStore
+    from .evidence_store import EvidenceStore, EvidenceReader, MissingRevision, _INGESTION_SCHEMA, _INGESTION_TABLE
+    from .selected_files import Staging, _parts
     from .evidence_provenance import Provenance
     from .ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
     from .product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
 else:
     from workspace_lock import own_workspace, WorkspaceBusy
     from draft_store import SCHEMA
-    from evidence_store import EvidenceStore
+    from evidence_store import EvidenceStore, EvidenceReader, MissingRevision, _INGESTION_SCHEMA, _INGESTION_TABLE
+    from selected_files import Staging, _parts
     from evidence_provenance import Provenance
     from ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
     from product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
 
 ACTIVE=("drafts-v1.sqlite3","evidence-v1.sqlite3")
+STAGING_FILE="discovery-staging-v1.sqlite3"
 HISTORICAL=("local-approvals-v1.sqlite3","reviewed-checks-v1.sqlite3",
             "local-build-verification-v1.sqlite3","correction-attention-v1.sqlite3",
-            "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE)
+            "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE, STAGING_FILE)
 MANIFEST="recovery-manifest.json"
 MANIFEST_FORMAT=1
 LIMIT=128*1024*1024
@@ -85,7 +89,7 @@ def _publish(stage,target):
     _sync(target.parent)
 
 
-def _expected(name, *, lineage=False):
+def _expected(name, *, lineage=False, ingestion=False):
     with closing(sqlite3.connect(":memory:",isolation_level=None)) as db:
         if name==ACTIVE[0]:
             for sql in SCHEMA:db.execute(sql)
@@ -94,6 +98,8 @@ def _expected(name, *, lineage=False):
             db.execute("""CREATE TABLE IF NOT EXISTS retained_discovery_evidence (
                 product TEXT NOT NULL, origin TEXT NOT NULL, content_sha TEXT NOT NULL,
                 revision TEXT NOT NULL, PRIMARY KEY(product,origin,content_sha))""")
+            if ingestion:
+                db.execute(_INGESTION_SCHEMA)
             if lineage:
                 # Evidence-only metadata: no grant, decision approval, owner
                 # session or capability. Preserve the complete additive schema
@@ -104,7 +110,61 @@ def _expected(name, *, lineage=False):
         return dict(db.execute("select name,sql from sqlite_schema where sql is not null"))
 
 
-def _validate(path,name):
+def _inventory_order(name):
+    # Staging history validates against the already copied active immutable
+    # draft/evidence. Keep the original manifest format and names unchanged.
+    return (name not in ACTIVE,name)
+
+
+def _validate_staging(db,active_root):
+    with closing(sqlite3.connect(":memory:")) as expected:
+        Staging(expected)
+        schema=dict(expected.execute("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL"))
+    if (dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL"))!=schema
+            or db.execute("PRAGMA user_version").fetchone()!=(0,)):
+        raise ValueError("Unsupported discovery staging schema.")
+    drafts=_private(active_root/ACTIVE[0]);evidence=_private(active_root/ACTIVE[1])
+    with closing(sqlite3.connect(drafts.as_uri()+"?mode=ro&immutable=1",uri=True)) as draft_db, closing(
+            sqlite3.connect(evidence.as_uri()+"?mode=ro&immutable=1",uri=True)) as evidence_db:
+        for cx in (draft_db,evidence_db):
+            cx.execute("PRAGMA trusted_schema=OFF");cx.execute("PRAGMA query_only=ON")
+        products=draft_db.execute("SELECT product FROM draft_workspace WHERE slot=1").fetchall()
+        if len(products)!=1:raise ValueError("No exact staging product.")
+        product=products[0][0]
+        # The narrow supported cold history is already-kept source data only.
+        # Do not export any flagged or unreviewed staged payload, or infer an
+        # authorization from a staging row. Unsupported content is refused.
+        for ident,batch_product,root_id,manifest,offset in db.execute("SELECT id,product,root,manifest,next FROM batches"):
+            entries=json.loads(manifest)
+            if (batch_product!=product or re.fullmatch(r"[0-9a-f]{32}",ident) is None or
+                    re.fullmatch(r"[0-9a-f]{64}",root_id) is None or type(entries) is not list or
+                    type(offset) is not int or not 0<=offset<=len(entries)):
+                raise ValueError("Foreign or invalid staging batch.")
+            for entry in entries:
+                if (type(entry) is not dict or set(entry)!={"path","size","stamp","state"} or
+                        not _parts(entry["path"]) or type(entry["size"]) is not int or entry["size"]<0 or
+                        entry["state"]!="selected" or type(entry["stamp"]) is not list or len(entry["stamp"])!=5 or
+                        any(type(value) is not int for value in entry["stamp"])):
+                    raise ValueError("Unsupported private staging manifest.")
+        reader=EvidenceReader(evidence_db)
+        for row_product,root_id,relative,digest,raw,labels,flagged in db.execute(
+                "SELECT product,root,path,digest,raw,labels,flagged FROM staged_source"):
+            if (row_product!=product or type(root_id) is not str or re.fullmatch(r"[0-9a-f]{64}",root_id) is None
+                    or not _parts(relative) or type(raw) is not bytes or flagged!=0 or sha256(raw).hexdigest()!=digest):
+                raise ValueError("Invalid or flagged staging history.")
+            headings=[line[2:].strip()[:160] for line in raw.decode("utf-8").splitlines() if line.startswith("# ")][:5]
+            if json.loads(labels)!=headings:raise ValueError("Staging labels differ from the kept wording.")
+            origin=sha256((root_id+"\0"+relative).encode("utf-8")).hexdigest()
+            kept=evidence_db.execute("SELECT revision FROM retained_discovery_evidence WHERE product=? AND origin=? AND content_sha=?",
+                (product,origin,digest)).fetchone()
+            try:
+                if kept is None or reader.passage(product,kept[0]+"#text")["raw"]!=raw:
+                    raise ValueError("Unreviewed staged bytes cannot be backed up.")
+            except MissingRevision as exc:
+                raise ValueError("Kept staging evidence is missing.") from exc
+
+
+def _validate(path,name,*,active_root=None):
     _private(path)
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
@@ -113,12 +173,29 @@ def _validate(path,name):
             raise ValueError("Corrupt or incompatible recovery database.")
         if name==STATEMENT_FILE:
             validate_statement_schema(db)
+        if name==STAGING_FILE:
+            _validate_staging(db,active_root or path.parent)
         if name in ACTIVE:
             schema=dict(db.execute("select name,sql from sqlite_schema where sql is not null"))
             lineage = name==ACTIVE[1] and any(key in schema for key in
                 ("local_lineage_pins","local_lineage_assertions","evidence_origins",
                  "evidence_assertion_links","provenance_assertion_lookup"))
-            expected=_expected(name,lineage=lineage)
+            ingestion = name==ACTIVE[1] and _INGESTION_TABLE in schema
+            expected=_expected(name,lineage=lineage,ingestion=ingestion)
+            if ingestion:
+                # Unlike grants, the pause is a restriction. Preserve and
+                # validate it without conferring any active source authority.
+                # The drafts copy is validated and copied first by every
+                # recovery entrant. Bind the optional policy to that actual
+                # workspace identity, not its own self-reported product.
+                drafts = _private(path.with_name(ACTIVE[0]))
+                with closing(sqlite3.connect(drafts.as_uri()+"?mode=ro&immutable=1",uri=True)) as draft_db:
+                    draft_db.execute("PRAGMA trusted_schema=OFF")
+                    draft_db.execute("PRAGMA query_only=ON")
+                    products = draft_db.execute("SELECT product FROM draft_workspace WHERE slot=1").fetchall()
+                if len(products)!=1:
+                    raise ValueError("Recovery draft identity unavailable.")
+                EvidenceReader(db).ingestion_policy(products[0][0])
             if name==ACTIVE[1] and "retained_discovery_evidence" not in schema:
                 expected.pop("retained_discovery_evidence")
             version=1 if name==ACTIVE[0] else 0
@@ -141,8 +218,8 @@ def _copy_sqlite(source,target):
         raise ValueError("Close the workspace and use a clean checkpoint before backup.")
     fd=os.open(target,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
     os.close(fd)
-    if source.name==STATEMENT_FILE:
-        # Exact cold bytes of the immutable historical statement journal.
+    if source.name in (STATEMENT_FILE,STAGING_FILE):
+        # Exact cold historical bytes; never reactivate staging selection.
         with source.open("rb") as origin,target.open("wb") as copy:
             shutil.copyfileobj(origin,copy)
     else:
@@ -163,7 +240,7 @@ def create_backup(source,target):
         stage=Path(tempfile.mkdtemp(prefix=".pb-backup-",dir=target.parent))
         try:
             files={}
-            for name in sorted(entries):
+            for name in sorted(entries,key=_inventory_order):
                 original=source/name; before=_hash(original,cold_source=True)
                 _copy_sqlite(original,stage/name)
                 _validate(stage/name,name)
@@ -195,7 +272,7 @@ def restore_backup(backup,target,expected_manifest_sha256):
         try:
             with own_workspace(stage):
                 history=stage/"historical-not-authority";history.mkdir(mode=0o700)
-                for name,digest in sorted(files.items()):
+                for name,digest in sorted(files.items(),key=lambda item:_inventory_order(item[0])):
                     source=backup/name
                     if _hash(source)!=digest:raise ValueError("Backup bytes changed.")
                     destination=(stage if name in ACTIVE else history)/name
@@ -203,7 +280,7 @@ def restore_backup(backup,target,expected_manifest_sha256):
                     with os.fdopen(fd,"wb") as dst,source.open("rb") as src:shutil.copyfileobj(src,dst)
                     if _hash(destination)!=digest or _hash(source)!=digest:
                         raise ValueError("Backup changed while recovering.")
-                    _validate(destination,name)
+                    _validate(destination,name,active_root=stage)
                     if name in HISTORICAL: destination.chmod(0o400)
                     _sync(destination)
                 _sync(history);_sync(stage)

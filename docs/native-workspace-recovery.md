@@ -53,3 +53,67 @@ refuses the entire operation without creating a destination or altering the
 source, rather than silently omitting private work. Keep the original workspace
 intact; do not delete or relocate its journal to force a backup. Supporting safe
 historical recovery of this journal requires a separately qualified design.
+
+## Verify a sealed backup in the installed owner application
+
+Settings → Backups and recovery → Check a backup accepts the manifest fingerprint
+retained separately when the supported offline backup was created. Select the
+sealed backup directory in the native chooser. The application checks the exact
+manifest, private bounded inventory, file hashes and SQLite integrity using
+private temporary copies; it does not open the backup as a workspace.
+
+If the review succeeds, explicitly choose a private recovery parent. The fixed
+new child named `ProductBrain-recovered` is published atomically without
+replacement after rechecking the exact reviewed backup. Cancelling consumes
+the review; inspect again before another attempt. If confirmation is lost,
+check the selected parent instead of assuming an absent or failed restore.
+
+The current workspace is never switched, overwritten, or migrated. The
+recovered directory is a separate supported native workspace that can be
+inspected with the installed offline/local-owner tools. Current draft and
+evidence bytes are retained; previous approval, reviewed checks, build records,
+corrections, proposals and product statements are stored under
+`historical-not-authority` and never confer current authority. Unknown files,
+including grant/credential databases or tokens, are refused rather than
+silently omitted. Recovery is limited to the existing backup format and
+supported schema inventory; it does not make arbitrary workspaces, historical
+formats or external credentials compatible.
+
+The legacy archive inspector and read-only CLI configuration remain separate
+from this operation.
+
+If a draft save fails, expand the portable/local copy and select **Save private
+draft copy**. The native folder chooser writes the exact current unsaved JSON
+as `ProductBrain-unsaved-draft.json` in a separately selected private folder.
+This operation is independent of the draft database, does not confirm a saved
+revision or approval, and does not overwrite an existing file. You can keep
+editing or explicitly retry the original save after resolving storage denial.
+
+### Pause new evidence
+
+In an open product, Settings → Sources → Pause new evidence requires explicit local-owner confirmation. It prevents new attachments, staging, retaining staged bytes as evidence, and selected-source grants or refreshes. A queued local read is cancelled; previous permissions are not restored by resuming. A prior staging selection cannot resume reading the folder; choose it again. If storage prevents confirming a durable pause, the existing in-memory grant or queue is cancelled anyway, and Settings requires a recheck. Existing exact citations and already retained bytes stay accessible. Staged copies can still be inspected or discarded without reading their original files.
+
+The optional local policy in the evidence database identifies the product and its revision. It is created only by an explicit owner confirmation; legacy evidence databases without it retain their existing behavior. Immutable passage reads do not depend on the policy. A malformed policy prevents new ingestion rather than silently enabling it. A sealed compatible backup preserves an explicit pause, without restoring live source authority; older builds that do not recognize the additive policy schema cannot be used to qualify or enforce its recovery. Do not downgrade a paused workspace and assume the restriction survives. Resume requires a new explicit confirmation and a new source selection and permission for any further refresh.
+
+## Closed selected-source staging and old grants
+
+A workspace that has retained a selected local source can contain
+`discovery-staging-v1.sqlite3`. A supported backup preserves that journal
+byte-for-byte in the sealed local inventory; restore places it only at
+`historical-not-authority/discovery-staging-v1.sqlite3` (0400).
+Only the exact known schema, scoped product, valid relative staging metadata,
+and staged content already kept as matching immutable evidence are supported.
+Flagged, unreviewed, foreign, incompatible or missing retained evidence causes
+the whole backup or restore to refuse. Do not remove or alter source journals
+to get around refusal. The sealed history is a private local copy, not a
+sanitized public export or encrypted backup.
+
+This preserves historical bytes, not the staged batch or file-selection
+authority. A selected-file connector grant belongs to the live owner session;
+the backup refuses while that workspace is open, and never copies owner
+records or an unknown credential file. New recovered owner incarnation has no
+selection, queue or grant, and replaying the exact prior selection for queue,
+run or authorization is denied without opening the selected source. Exact kept
+evidence remains readable; new file access requires a fresh owner selection and
+authorization. The normal Settings backup review describes this limitation;
+the configuration inventory explicitly lists staging as sealed history only.

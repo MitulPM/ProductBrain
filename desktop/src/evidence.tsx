@@ -9,7 +9,7 @@ type Passage = { reference: string; source_id: string; caption: string; bytes: s
 type Exact = { source: Passage; exact: string; target: EvidenceLocator };
 export type OpenedEvidence = Pick<Passage,'source_id'|'caption'|'prior'> & EvidenceLocator;
 type Failure = 'invalid' | 'invalid_locator' | 'missing' | 'damaged' | 'unavailable';
-type Reply = { state: 'added'; reference: string } | { state: 'passage'; passage: Passage } | { state: Failure };
+type Reply = { state: 'added'; reference: string } | { state: 'passage'; passage: Passage } | { state: Failure | 'ingestion_paused' };
 const capacity = 128 * 1024;
 const messages: Record<Failure, string> = {
   invalid: 'Choose a UTF-8 text or Markdown file, up to 128 KB.',
@@ -120,7 +120,7 @@ export function EvidenceReader({ onClose, returnLabel = 'Return to draft', citat
         }
         setCitation(reply.reference);
         setStatus(prior.trim() ? 'The new revision was attached. The old citation still points to its original bytes.' : 'Source attached with its own exact citation.');
-      } else setError(reply.state === 'passage' ? 'Couldn’t attach this source.' : messages[reply.state]);
+      } else setError(reply.state === 'ingestion_paused' ? 'New evidence is paused. Resume in Settings → Sources. Existing citations remain available.' : reply.state === 'passage' ? 'Couldn’t attach this source.' : messages[reply.state]);
     } catch { if (seq === request.current) setError('Couldn’t attach this source. Your draft is unchanged.'); }
     finally { if (seq === request.current) setPending(false); }
   }

@@ -1,8 +1,8 @@
 """Owner-defined feature membership, not approval or product inference.
 
 Only a serialized authenticated desktop owner may call this adapter. A
-feature attaches two independently accepted case revisions and two exact
-owner-labelled reports. It never changes either baseline or interprets
+feature attaches two independently accepted case revisions and either no
+observations or two exact owner-labelled reports. It never changes either baseline or interprets
 reports as policy, nor creates a new approval.
 """
 from contextlib import closing
@@ -22,6 +22,7 @@ if __package__:
     from .claim_conflict import Claim, Proof, compare_claims
     from .evidence_provenance import PassageKey
     from .history_clock import instant
+    from .scoped_retrieval import words, _rank, MAX_TEXT
 else:
     from approval_owner import ApprovalOwner
     from draft_store import _readonly
@@ -31,11 +32,12 @@ else:
     from claim_conflict import Claim, Proof, compare_claims
     from evidence_provenance import PassageKey
     from history_clock import instant
+    from scoped_retrieval import words, _rank, MAX_TEXT
 
 _FILE="local-features-v1.sqlite3"
 _POLICY="owner-feature-membership-v1"
 _FIELDS={"product","title","general","exception","reports"}
-OPERATIONS=frozenset({"list_features","prepare_feature","approve_feature","read_feature","read_current_feature","recover_feature_receipt"})
+OPERATIONS=frozenset({"list_features","prepare_feature","approve_feature","read_feature","read_current_feature","recover_feature_receipt","search_feature_approved_passages"})
 _UNAVAILABLE={"state":"unavailable"}
 _UNKNOWN={"state":"unknown"}
 _SCHEMA="""CREATE TABLE feature_membership (
@@ -78,7 +80,7 @@ class FeatureOwner:
             _exact(endpoint,{"case_id","baseline_receipt"})
             _hex(endpoint["case_id"]);_hex(endpoint["baseline_receipt"])
         _require(data["general"]["case_id"]!=data["exception"]["case_id"],"Choose two distinct cases.")
-        _require(type(data["reports"]) is list and len(data["reports"])==2,"Choose two explicit reports.")
+        _require(type(data["reports"]) is list and len(data["reports"]) in (0,2),"Choose no reports or two explicit reports.")
         _json(data)
         return product
 
@@ -144,6 +146,10 @@ class FeatureOwner:
         _require(_utc(exception["recorded_at"])>_utc(general["recorded_at"]) and
                  _utc(exception["metadata"]["effective_from"])>=_utc(general["metadata"]["effective_from"]),
                  "Exception is not explicitly newer.")
+        if not data["reports"]:
+            return {"policy":_POLICY,"owner":self.approval.workspace_binding,"request":data,
+                    "general":general,"exception":exception,"reports":[],
+                    "comparison":{"state":"no_reports","policy_changed":False}}
         prepared_reports,claims=zip(*(self._report(product,report,_stamp(_utc(recorded),"seconds")) for report in data["reports"]))
         first,second=prepared_reports
         _require(first["proof"]["source_id"]!=second["proof"]["source_id"] and
@@ -301,10 +307,81 @@ class FeatureOwner:
         _require(len(json.dumps(result,ensure_ascii=True).encode("ascii"))<=200000,"Catalog exceeds response budget.")
         return result
 
+    def _search_approved(self,path,data,now):
+        """Rank only exact currently admitted feature-case pins, no model or persisted index."""
+        _exact(data,{"product","feature","receipt","case_id","query"})
+        product,feature,receipt,case_id=(_hex(data[k]) for k in ("product","feature","receipt","case_id"))
+        _require(_existing_product(_private_file(self.approval.root,"drafts-v1.sqlite3"))==product,
+                 "Outside current local product.")
+        query=data["query"]
+        _require(type(query) is str and 1<=len(query)<=192 and "\0" not in query,"Bounded lexical query required.")
+        terms=list(dict.fromkeys(words(query)))
+        _require(1<=len(terms)<=12 and all(len(term)<=48 for term in terms),"One to twelve search terms required.")
+        if not path.exists():return _UNAVAILABLE
+        with closing(self.approval._open(path,read_only=True)) as db:
+            self._check_db(db)
+            saved=self._record(db.execute("SELECT * FROM feature_membership WHERE product=? AND feature=? AND receipt=?",
+                                          (product,feature,receipt)).fetchone())
+        if saved is None or _utc(saved["recorded_at"])>_utc(now):return _UNAVAILABLE
+        selected=saved["selection"]
+        if self._selection(selected["request"],now,now)!=selected:return _UNAVAILABLE
+        cases=(selected["general"],selected["exception"])
+        anchor=next((case for case in cases if case["case_id"]==case_id),None)
+        if anchor is None or anchor["metadata"]["exclusions"]["state"]!="none":return _UNAVAILABLE
+        # This scope is an exact owner-recorded feature membership and
+        # selected case condition, not a claim about a real customer. Only
+        # explicit typed conjunctions are considered. Missing dimensions,
+        # free text or unknown/recorded exclusions are not guessed.
+        situation=anchor["metadata"]["conditions"][0]
+        candidates=[];withheld=0
+        evidence=_private_file(self.approval.root,"evidence-v1.sqlite3")
+        with closing(_readonly(evidence)) as db:
+            reader=EvidenceReader(db)
+            for case in cases:
+                meta=case["metadata"]
+                groups=meta["conditions"]
+                if (meta["exclusions"]["state"]!="none" or len(groups)!=1 or
+                        "condition" in groups[0] or not all(situation.get(key)==value for key,value in groups[0].items())):
+                    withheld+=1
+                    continue
+                for pin in case["pins"]:
+                    locator={key:pin[key] for key in ("reference","start_line","end_line")}
+                    exact=reader.passage(product,**locator)
+                    raw=exact["raw"]
+                    # A resource limit cannot silently drop an eligible
+                    # candidate before ranking. Refuse this entire query.
+                    _require(0<len(raw)<=MAX_TEXT and exact["source_id"]==pin["source_id"]
+                             and sha256(raw).hexdigest()==pin["digest"],"Exact admitted passage unavailable.")
+                    result={**locator,"source_id":pin["source_id"],"digest":pin["digest"],
+                            "case_id":case["case_id"],"baseline_receipt":case["receipt"],"caption":exact["caption"]}
+                    candidates.append((result," ".join(words(raw.decode("utf-8")))))
+        _require(0<len(candidates)<=32,"Bounded admitted passages required.")
+        pattern=" OR ".join(f'"{term}"' for term in terms)
+        # Scope and applicability admission completed before creating this
+        # ephemeral lexical candidate index. No unknown/outside text may
+        # influence rank, corpus statistics or the final limit.
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("CREATE VIRTUAL TABLE admitted USING fts5(body,tokenize='unicode61 remove_diacritics 0')")
+            db.create_function("scoped_rank",2,_rank,deterministic=True)
+            db.executemany("INSERT INTO admitted(rowid,body) VALUES (?,?)",
+                           ((index+1,body) for index,(_,body) in enumerate(candidates)))
+            matches=db.execute("""SELECT rowid,scoped_rank(body,?) AS score FROM admitted
+                WHERE admitted MATCH ? AND score>0 ORDER BY score DESC,rowid LIMIT 13""",
+                (" ".join(terms),pattern)).fetchall()
+        # Recheck current exact receipt/feature and every immutable source
+        # basis, including expiry, before exposing any result.
+        final_now=_stamp(self._now())
+        if self._selection(selected["request"],final_now,final_now)!=selected:return _UNAVAILABLE
+        return {"state":"feature_passage_matches","product":product,"feature":feature,"receipt":receipt,
+                "case_id":case_id,"hits":[{**candidates[index-1][0],"rank":rank} for index,rank in matches[:12]],
+                "withheld_cases":withheld,"truncated":len(matches)>12}
+
     def __call__(self,operation,data):
         try:
             path=_private_file(self.approval.root,_FILE)
             now=_stamp(self._now())
+            if operation=="search_feature_approved_passages":
+                return self._search_approved(path,data,now)
             if operation=="list_features":
                 _exact(data,{"product"})
                 return self._catalog(_hex(data["product"]),now,path)
@@ -318,6 +395,7 @@ class FeatureOwner:
                 # not a change to the immutable saved feature review.
                 if self("read_feature",request)!=result or origins!=[self._recorded_origin(data["product"],loc) for loc in result["report_locators"]]:
                     return {"state":"needs_review"}
+                if not origins:return result
                 result["conflict"]={**result["conflict"],"source_independence":
                     ("unknown" if None in origins else "shared" if origins[0]==origins[1] else "distinct_recorded_origins")}
                 return result
