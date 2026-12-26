@@ -163,14 +163,14 @@ function renderLocalSurface(surface: WorkspaceSurface) {
     : <WorkspaceEvidence product={surface.product.product} onReturn={surface.goBack} callerLabel="previous view" visible={surface.visible} />;
 }
 
-export function NativeWorkspaceShell({ enabled = false, quit }: { enabled?: boolean; quit?:()=>void }) {
+export function NativeWorkspaceShell({ enabled = false, quit, allowAgentSetup=true, profileLabel }: { enabled?: boolean; quit?:()=>void; allowAgentSetup?:boolean; profileLabel?:string }) {
   if (shouldUseCompatibilityWorkspace(window.location.hash, enabled)) return <div className="welcome-shell">
     <DraftEditor />{quit&&<button type="button" className="quiet" onClick={quit}>Quit</button>}
   </div>;
-  return <VerifiedLocalWorkspace quit={quit} />;
+  return <VerifiedLocalWorkspace quit={quit} allowAgentSetup={allowAgentSetup} profileLabel={profileLabel} />;
 }
 
-function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
+function VerifiedLocalWorkspace({quit,allowAgentSetup,profileLabel}:{quit?:()=>void;allowAgentSetup:boolean;profileLabel?:string}) {
   const [identity, setIdentity] = useState<{ product: string; revision: number }>();
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -243,7 +243,7 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
   </div>;
 
   return <WorkspaceShell enabled fallback={<DraftEditor />} initialProduct={identity.product}
-    readProduct={readProduct} products={[{ id: identity.product, pickerLabel: 'Product' }]} quit={quit}
+    readProduct={readProduct} products={[{ id: identity.product, pickerLabel: profileLabel??'Product' }]} quit={quit}
     search={navigate=><CommandPalette scope={{product:identity.product,cohort:'local',authority:String(identity.revision)}}
       scopeLabel="Search saved drafts, cases and available kept sources." lookup={lookup} recheckLocalResults prepare={setPrepared}
       inspect={(row,close) => {
@@ -252,8 +252,9 @@ function VerifiedLocalWorkspace({quit}:{quit?:()=>void}) {
           : row.kind==='product'?<button type="button" onClick={()=>close(navigate({product:identity.product,destination:'product'}))}>Open Product overview</button>
           : <p>{row.context}. The exact item is unavailable.</p>;
       }} />}
-    notice={prepared && <aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
-      <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}
+    notice={<>{profileLabel&&<p role="status" className="pb-workspace__notice">Agent setup is available only in the default workspace. Save your draft and quit to choose a different workspace.</p>}
+      {prepared&&<aside className="pb-workspace__notice" role="status"><p>Prepared locally. Nothing sent.</p><p>{prepared}</p>
+      <button type="button" className="quiet" onClick={()=>setPrepared('')}>Clear prepared request</button></aside>}</>}
     render={renderLocalSurface} settings={openEvidence=>
-      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} inspectLegacyArchive localRecoveryConfiguration />} />;
+      <WorkspaceSettings onOpenEvidence={openEvidence} readDiagnostics={readLocalDiagnostics} inspectLegacyArchive localRecoveryConfiguration allowAgentSetup={allowAgentSetup} />} />;
 }

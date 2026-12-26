@@ -78,7 +78,11 @@ def prepare(workspace, value):
         body = {"selection": value, "question": QUESTION, "packet_digest": digest, "destination": "manual"}
         ident = f"investigation-{digest}"
         with closing(sqlite3.connect(_file(workspace, STORE), isolation_level=None)) as db:
-            receipt = LocalJobs(db).enqueue(ident, body)
+            jobs=LocalJobs(db)
+            existing=jobs.describe(ident)
+            if existing is not None and existing["state"]=="cancelled":
+                return {"state":"unavailable"}
+            receipt = jobs.enqueue(ident, body)
         return {"state":"prepared","id":ident,"receipt":receipt,"packet":assembled["packet"],
                 "case":assembled["case"],"question":QUESTION,"revision":value["revision"]}
     except PacketBudget:

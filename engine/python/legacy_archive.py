@@ -40,7 +40,7 @@ def _no_sidecars(directory, name):
         raise ValueError("Select a sealed historical backup without SQLite sidecars.")
 
 
-def _read_sealed(path, *, with_signature=False):
+def _read_sealed(path, *, with_signature=False, sqlite_only=True):
     # Do not resolve links, follow any symlink component, or let SQLite open
     # the original filename. A bounded in-memory copy cannot create sidecars.
     path = Path(path)
@@ -70,7 +70,7 @@ def _read_sealed(path, *, with_signature=False):
                 raise ValueError("The backup changed while being read.")
         # SQLite read/write version bytes 1/1 indicate rollback-journal format,
         # 2 indicates a WAL database even when the WAL file is absent.
-        if raw[:16] != b"SQLite format 3\x00" or raw[18:20] != b"\x01\x01":
+        if sqlite_only and (raw[:16] != b"SQLite format 3\x00" or raw[18:20] != b"\x01\x01"):
             raise ValueError("Only a sealed rollback-journal SQLite snapshot is supported.")
         return (raw, _signature(after)) if with_signature else raw
     finally:
@@ -114,6 +114,13 @@ def inspect_backup(selected_path, *, with_signature=False):
     grant, endorse, approve or migrate anything.
     """
     raw, signature = _read_sealed(selected_path, with_signature=True)
+    result = _inspect_raw(raw)
+    return (result, signature) if with_signature else result
+
+
+def _inspect_raw(raw):
+    if raw[:16] != b"SQLite format 3\x00" or raw[18:20] != b"\x01\x01":
+        raise ValueError("Only a sealed rollback-journal SQLite snapshot is supported.")
     with closing(sqlite3.connect(":memory:")) as db:
         db.deserialize(raw)
         db.execute("PRAGMA trusted_schema=OFF")
@@ -171,4 +178,4 @@ def inspect_backup(selected_path, *, with_signature=False):
                 "archive_sha256": sha256(raw).hexdigest(), "sources": sources,
                 "historical_receipts": receipts, "current_authority": "none",
                 "native_knowledge": "not_inspected" if count == 3 else "not_present"}
-        return (result, signature) if with_signature else result
+        return result

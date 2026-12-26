@@ -5,7 +5,7 @@ from unittest import TestCase
 
 ROOT=Path(__file__).resolve().parents[1]
 FILE=ROOT/".github/workflows/desktop-linux.yml"
-NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml"
+NATIVE_PATHS="desktop/**, engine/**, scripts/package_linux_engine.py, scripts/rehearse_linux_install.py, scripts/smoke_linux_*.py, scripts/smoke_linux_marker_registry.json, scripts/verify_desktop_linux.sh, tests/test_approval_owner_ipc.py, tests/test_workspace_recovery.py, tests/test_observed_guest_billing.py, tests/disposable_pilot_adapter.py, tests/disposable_pilot/**, tests/data/rule-billing-relationships.json, .github/workflows/desktop-linux.yml"
 
 
 class NativeWorkflowTriggerPolicy(TestCase):

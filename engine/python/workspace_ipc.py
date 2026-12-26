@@ -134,6 +134,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "select_legacy_archive", "read_legacy_archive_record", "recheck_legacy_archive", "close_legacy_archive",
+                "select_historical_import", "publish_historical_import", "close_historical_import", "read_historical_import_source", "read_imported_history",
                 "prepare_local_artifact_document", "cancel_local_artifact_document", "save_local_artifact_document",
                 "select_project_skill_folder", "inspect_project_skill", "apply_project_skill", "close_project_skill",
                 "select_local_backup", "restore_local_backup", "close_local_backup",
@@ -147,10 +148,11 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
                 "read_case_aliases", "review_case_alias", "record_case_alias", "review_case_alias_withdrawal", "withdraw_case_alias",
                 "list_features", "prepare_feature", "approve_feature", "read_current_feature", "read_feature", "recover_feature_receipt", "search_feature_approved_passages",
                 "prepare_build_checks", "approve_build_checks", "read_build_checks", "read_current_build_checks", "read_build_verification_history", "preview_implementation_packet",
+                "prepare_build_investigation", "read_build_investigation", "run_build_investigation", "cancel_build_investigation",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
                 "attention_observations", "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture", "local_what_if",
                 "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
-                "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",
+                "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "review_investigation_drain", "confirm_investigation_drain", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",
             }
             and isinstance(desktop_key, str)
             and _valid_nonce(nonce)

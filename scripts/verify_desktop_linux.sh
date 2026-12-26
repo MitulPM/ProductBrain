@@ -129,6 +129,9 @@ if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
 if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; fi
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
+local native_profile=0 native_fast_ax=0
+[[ "${PB_NATIVE_PROFILE:-0}" != 1 ]] || native_profile=1
+[[ "${PB_NATIVE_FAST_AX:-0}" != 1 ]] || native_fast_ax=1
 local capture_dir="${PB_ORDINARY_CAPTURE_DIR:-}"
 local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
@@ -175,7 +178,7 @@ chmod 700 "$work/home" "$work/run"
   timeout --kill-after=5s "${gui_timeout}s" sudo unshare --net -- sudo -u "$USER" env \
     HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
     XDG_CACHE_HOME="$work/cache" XDG_DATA_HOME="$work/data" \
-    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp \
+    XDG_CONFIG_HOME="$work/config" TMPDIR=/tmp PB_NATIVE_PROFILE="$native_profile" PB_NATIVE_FAST_AX="$native_fast_ax" \
     dbus-run-session -- xvfb-run "${display_args[@]}" -e /dev/stderr -s '-screen 0 1280x900x24 -nolisten tcp' -- \
       bash -c '
         set -euo pipefail
@@ -267,6 +270,10 @@ chmod 700 "$work/home" "$work/run"
             PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_LIFECYCLE_PASS "$1/ordinary-baseline.log"
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
@@ -281,11 +288,13 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_EXACT_READER_ERROR_RETURN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_APPROVED_RETRIEVAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_SCOPED_TEMPORAL_HISTORY_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_LINKED_CORRECTIONS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS "$1/ordinary-baseline.log"
@@ -326,12 +335,16 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAVED_CASE_BROWSE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_INVESTIGATION_PREVIEW_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS "$1/ordinary-baseline.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_INVESTIGATION_DRAIN_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_INVESTIGATION_EXPORT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SINGLE_CASE_EVIDENCE_TRANSFER_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_DRAFT_OVERVIEW_RETURN_PASS "$1/ordinary-baseline.log"
@@ -358,6 +371,7 @@ chmod 700 "$work/home" "$work/run"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_MISSING_BILLING_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_BUILD_FINDING_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS "$1/ordinary-baseline.log"
             if [[ "$chain" == 1 ]]; then
@@ -368,6 +382,7 @@ chmod 700 "$work/home" "$work/run"
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
+          grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-sample.log"
         fi
       ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$mode"
 )
@@ -428,7 +443,20 @@ dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
 }
 
 rehearse() {
-python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile"
+local installer_result=0
+python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile" | tee "$root/installer-rehearsal.log" || installer_result=$?
+if [[ "$installer_result" != 0 && "$installer_result" != 23 ]]; then
+  return "$installer_result"
+fi
+grep -qx PRODUCTBRAIN_INSTALLED_LOW_DISK_WORKSPACE_PRESERVED_PASS "$root/installer-rehearsal.log"
+if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
+  if [[ "$installer_result" == 23 ]]; then
+    grep -Fxq 'FAIL: Required ordinary draft-adapter proof was not staged.' "$root/installer-rehearsal.log"
+    ! grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+  else
+    grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+  fi
+fi
 # Wrong-architecture rejection uses a metadata-only package copy.
 dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
 sed -i 's/^Architecture: .*/Architecture: arm64/' "$root/wrong-arch-tree/DEBIAN/control"
@@ -442,17 +470,19 @@ grep -F "does not match system" "$root/arch.log"
 empty="$root/empty-package-root"
 mkdir -p "$empty/var/lib/dpkg"
 touch "$empty/var/lib/dpkg/status"
-sudo dpkg --root="$empty" --unpack "$root/candidate.deb"
+sudo dpkg --root="$empty" --force-script-chrootless --log="$empty/var/lib/dpkg/dpkg.log" --unpack "$root/candidate.deb"
 if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidate.deb" Package)" > "$root/webview.log" 2>&1; then
   echo "Missing WebView unexpectedly accepted"; exit 1
 fi
 grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
+return "$installer_result"
 }
 
 # Eligible hosted develop jobs use independent GUI lanes. Each keeps its
 # existing hard timeout; exit cleanup waits rather than orphaning a
 # privileged timeout/Xvfb wrapper by killing its shell.
 declare -A gui_pids=() gui_results=()
+gui_progress_pid=""
 start_gui_lane() {
   local mode="$1" display_start="$2"
   ( time smoke_ordinary_gui "$mode" "$display_start" ) >"$root/gui-$mode.log" 2>&1 &
@@ -460,13 +490,31 @@ start_gui_lane() {
 }
 
 join_gui_lanes() {
-  local mode
+  local mode progress_parent="$BASHPID" candidate
+  # Optional non-gating live diagnostics only, for already started lanes.
+  # Passive child has no descendants, a parent-death guard and explicit reap.
+  if [[ "${PB_NATIVE_PROFILE:-0}" == 1 && -z "$gui_progress_pid" ]] &&
+      [[ -v 'gui_pids[ordinary]' || -v 'gui_pids[legacy]' || -v 'gui_pids[discovery]' ]]; then
+    /usr/bin/python3 -u scripts/smoke_linux_progress.py "$root" "$progress_parent" &
+    gui_progress_pid=$!
+  fi
   for mode in ordinary legacy discovery; do
     [[ -v 'gui_pids[$mode]' ]] || continue
     gui_results[$mode]=0
     wait "${gui_pids[$mode]}" || gui_results[$mode]=$?
     unset 'gui_pids[$mode]'
   done
+  if [[ -n "$gui_progress_pid" ]]; then
+    # Only signal our still-running shell job, then reap its exact status.
+    for candidate in $(jobs -pr); do
+      if [[ "$candidate" == "$gui_progress_pid" ]]; then
+        kill "$gui_progress_pid" 2>/dev/null || true
+        break
+      fi
+    done
+    wait "$gui_progress_pid" 2>/dev/null || true
+    gui_progress_pid=""
+  fi
 }
 
 approval_status=0

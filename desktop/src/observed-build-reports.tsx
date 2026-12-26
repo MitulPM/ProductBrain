@@ -27,6 +27,82 @@ function current(value:Reply):boolean{
         (check.id==='comment'?typeof row.value==='boolean':typeof row.value==='number'&&Number.isFinite(row.value)))));
 }
 
+type FindingReply={state:'not_started'|'pending'|'leased'|'cancelled'|'failed';id:string;can_resume?:boolean}|
+  {state:'finding';id:string;receipt:string;result:{kind:string;scope:Scope;assertion:string;original:Run;selected:Run;
+    baseline:{receipt:string;version:number;pins:{reference:string;source_id:string;start_line:number|null;end_line:number|null;digest:string}[]};
+    finding:string;cause:string;deployment:string;replacement:string;policy_changed:boolean}}|{state:'unavailable'};
+
+function canonical(value:unknown):string {
+  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+  if(value&&typeof value==='object')return '{'+Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0)
+    .map(([key,item])=>JSON.stringify(key)+':'+canonical(item)).join(',')+'}';
+  return JSON.stringify(value);
+}
+function LocalFinding({scope,original,selected,assertion}:{scope:Scope;original:Run;selected:Run;assertion:string}){
+  const payload=JSON.stringify({...scope,original:{run:original.run,receipt:original.receipt},
+    selected:{run:selected.run,receipt:selected.receipt},assertion});
+  const [reply,setReply]=useState<FindingReply|undefined>();
+  const [busy,setBusy]=useState(false);
+  const epoch=useRef(0);
+  const title=useRef<HTMLHeadingElement>(null),run=useRef<HTMLButtonElement>(null),moveFocus=useRef(false);
+  useLayoutEffect(()=>{
+    if(!busy&&moveFocus.current){moveFocus.current=false;
+      if(reply?.state==='pending'&&reply.can_resume)run.current?.focus();
+      else title.current?.focus();
+    }
+  },[reply,busy]);
+  function valid(value:FindingReply):boolean{
+    if(!value||value.state==='unavailable')return false;
+    if(!/^build-find-[0-9a-f]{64}$/.test(value.id))return false;
+    if(value.state==='finding') {
+      const r=value.result;
+      return id64.test(value.receipt)&&r?.kind==='recorded-build-comparison-v1'&&
+        Object.keys(scope).every(key=>r.scope[key as keyof Scope]===scope[key as keyof Scope])&&
+        r.assertion===assertion&&canonical(r.original)===canonical(original)&&canonical(r.selected)===canonical(selected)&&
+        r.baseline?.receipt===scope.baseline_receipt&&Number.isSafeInteger(r.baseline.version)&&r.baseline.version>0&&
+        Array.isArray(r.baseline.pins)&&r.baseline.pins.length>0&&r.baseline.pins.length<=16&&r.baseline.pins.every(p=>typeof p.reference==='string'&&id64.test(p.digest))&&
+        r.finding==='selected_build_check_matched'&&r.cause==='unknown'&&r.deployment==='unknown'&&r.replacement==='not_established'&&r.policy_changed===false;
+    }
+    return ['not_started','pending','leased','cancelled','failed'].includes(value.state)&&
+      (!['pending','leased'].includes(value.state)||typeof value.can_resume==='boolean');
+  }
+  async function submit(operation:string,userInitiated=false){
+    const request=++epoch.current;setBusy(true);
+    if(userInitiated||operation!=='read_build_investigation')moveFocus.current=true;
+    try{
+      const value=await invoke<FindingReply>('edit_draft',{operation,value:JSON.parse(payload)});
+      if(request===epoch.current)setReply(valid(value)?value:{state:'unavailable'});
+    }catch{if(request===epoch.current)setReply({state:'unavailable'});}
+    finally{if(request===epoch.current)setBusy(false);}
+  }
+  useEffect(()=>{setReply(undefined);void submit('read_build_investigation');return ()=>{epoch.current++;};},[payload]);
+  const state=reply?.state;
+  return <section aria-label="Saved local investigation">
+    <h6 ref={title} tabIndex={-1}>Keep this finding</h6>
+    <p>Preserve the comparison with both recorded builds. Nothing is sent, and neither the original mismatch nor the approved policy changes.</p>
+    {state==='not_started'&&<button type="button" disabled={busy} onClick={()=>void submit('prepare_build_investigation')}>Prepare local finding</button>}
+    {(state==='pending'||state==='leased')&&<>
+      <p role="status">{state==='pending'?'Prepared locally. It will stay here until run or cancelled.':'Work was interrupted. Resume when its previous lease expires.'}</p>
+      <button ref={run} type="button" disabled={busy||!reply||!("can_resume" in reply)||!reply.can_resume} onClick={()=>void submit('run_build_investigation')}>Run or resume finding</button>
+      <button type="button" className="quiet" disabled={busy} onClick={()=>void submit('read_build_investigation',true)}>Refresh finding status</button>
+      <button type="button" className="quiet" disabled={busy} onClick={()=>void submit('cancel_build_investigation')}>Cancel local finding</button>
+    </>}
+    {state==='finding'&&reply?.state==='finding'&&<>
+      <p role="status">Finding saved. The selected build matched the reviewed {assertion==='billing'?'paid-seat':'comment'} check. The cause, current deployment and replacement remain unknown.</p>
+      <dl><dt>Other reviewed check in selected build</dt><dd>{selected.checks.filter(c=>c.id!==assertion).map(c=>FEEDBACK[c.id]+': '+LABEL[c.status]).join(' · ')}</dd>
+      <dt>Finding receipt</dt><dd><code>{reply.receipt}</code></dd></dl>
+      <details><summary>Accepted evidence for this finding</summary>
+        <p>Baseline {reply.result.baseline.version} · Approval <code>{reply.result.baseline.receipt}</code></p>
+        <ul>{reply.result.baseline.pins.map((pin,index)=><li key={index}><code>{pin.reference}</code>{pin.start_line!==null? ' · lines '+pin.start_line+'–'+pin.end_line:' · entire source'}</li>)}</ul>
+      </details>
+      <button type="button" className="quiet" disabled={busy} onClick={()=>void submit('read_build_investigation',true)}>Reopen saved finding</button>
+    </>}
+    {(state==='cancelled'||state==='failed')&&<p role="status">{state==='cancelled'?'Work was cancelled. No finding was recorded.':'The local retry limit was reached. No finding was recorded.'}</p>}
+    {state==='unavailable'&&<><p role="status">The exact recorded comparison is unavailable. No substitute was used.</p><button type="button" className="quiet" disabled={busy} onClick={()=>void submit('read_build_investigation',true)}>Retry finding lookup</button></>}
+    {!reply&&<p role="status">Looking for a saved finding…</p>}
+  </section>;
+}
+
 function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(reload:boolean)=>void}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [run,setRun]=useState<Run|'pending'|'unavailable'>('pending');
@@ -152,6 +228,7 @@ function MismatchReview({scope,source,onBack}:{scope:Scope;source:Run;onBack:(re
             </dd>)}
           </div>)}
         </dl>
+        <LocalFinding key={compared.run.receipt+':'+compared.assertion} scope={scope} original={run} selected={compared.run} assertion={compared.assertion}/>
       </section>}
 
       <details><summary>Original build and receipt</summary><dl>

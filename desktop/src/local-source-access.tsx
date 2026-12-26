@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 
-type Result={state:string;source?:string;selection?:string;fetch_attempts?:number;health?:'checked_local'|'not_current';expires_at_utc?:string|null;last_success_utc?:string|null;remaining_ms?:number;mode?:'notifications';pending_ms?:number;staged_change?:{reference:string;cases:{name:string;condition:string;active:boolean}[]}};
+type Result={state:string;source?:string;selection?:string;fetch_attempts?:number;health?:'checked_local'|'not_current';expires_at_utc?:string|null;last_success_utc?:string|null;remaining_ms?:number;mode?:'notifications';pending_ms?:number;metadata?:{last_checked_utc:string|null;next_eligible_ms:number|null};staged_change?:{reference:string;cases:{name:string;condition:string;active:boolean}[]}};
 const messages:Record<string,string>={
   unselected:'No local source has been selected for refresh. Discover and keep a copy, then return here.',
   eligible:'This kept source is available for a separate local read permission. Choose the duration. No background reads.',
@@ -23,6 +23,11 @@ function result(value:unknown):Result{
   if(['active','queued'].includes(row.state)&&(row.health!=='checked_local'||!utc(row.expires_at_utc)||!utc(row.last_success_utc)
       ||!Number.isSafeInteger(row.remaining_ms)||row.remaining_ms!<=0||row.remaining_ms!>600000))return {state:'unavailable'};
   if(row.mode!==undefined&&(row.mode!=='notifications'||!['active','queued'].includes(row.state)))return {state:'unavailable'};
+  if(row.mode==='notifications'){
+    const meta=row.metadata;
+    if(!meta||!(meta.last_checked_utc===null||utc(meta.last_checked_utc))||
+       !(meta.next_eligible_ms===null||Number.isSafeInteger(meta.next_eligible_ms)&&meta.next_eligible_ms>=0&&meta.next_eligible_ms<=2000))return {state:'unavailable'};
+  }else if(row.metadata!==undefined)return {state:'unavailable'};
   if(row.pending_ms!==undefined&&(row.mode!=='notifications'||row.state!=='queued'||!Number.isSafeInteger(row.pending_ms)||row.pending_ms<0||row.pending_ms>5000))return {state:'unavailable'};
   const changed=row.staged_change;
   if(changed!==undefined&&(!changed||!/^[a-f0-9]{32}#text$/.test(changed.reference)||!Array.isArray(changed.cases)
@@ -82,7 +87,10 @@ export function LocalSourceAccess(){
     <dl>
       <div><dt>Read health</dt><dd>{!busy&&!rechecking&&status.health==='checked_local'?'Last local check succeeded · not live monitoring':'Not current'}</dd></div>
       <div><dt>Permission expiry (UTC)</dt><dd>{utc(status.expires_at_utc)?<time dateTime={status.expires_at_utc}>{status.expires_at_utc}</time>:'No active expiry'}</dd></div>
-      <div><dt>Last successful local check (UTC)</dt><dd>{utc(status.last_success_utc)?<time dateTime={status.last_success_utc}>{status.last_success_utc}</time>:'No successful check in this session'}</dd></div>
+      <div><dt>Last verified content (UTC)</dt><dd>{utc(status.last_success_utc)?<time dateTime={status.last_success_utc}>{status.last_success_utc}</time>:'No successful check in this session'}</dd></div>
+      {status.mode==='notifications'&&status.metadata&&<><div><dt>Last metadata check (UTC)</dt><dd>{utc(status.metadata.last_checked_utc)?<time dateTime={status.metadata.last_checked_utc}>{status.metadata.last_checked_utc}</time>:'Not checked yet'}</dd></div>
+      <div><dt>Next metadata recheck</dt><dd>{status.metadata.next_eligible_ms===null?'Permission expires before the next periodic check':status.metadata.next_eligible_ms===0?'Eligible now while Settings is visible':`Eligible within ${Math.ceil(status.metadata.next_eligible_ms/1000)}s while Settings is visible`}</dd></div></>}
+
     </dl>
     {typeof status.fetch_attempts==='number'&&<p>Refresh reads attempted: {status.fetch_attempts}</p>}
     {status.state==='eligible'&&<>

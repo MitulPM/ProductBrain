@@ -24,6 +24,7 @@ if __package__:
     from .evidence_provenance import Provenance
     from .ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
     from .product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
+    from .build_investigation_owner import FILE as BUILD_INVESTIGATION_FILE, validate_historical as validate_build_investigation
 else:
     from workspace_lock import own_workspace, WorkspaceBusy
     from draft_store import SCHEMA
@@ -32,12 +33,13 @@ else:
     from evidence_provenance import Provenance
     from ordinary_evidence_lineage import _META as LINEAGE_PINS, _ASSERTIONS as LINEAGE_ASSERTIONS
     from product_statement_owner import FILE as STATEMENT_FILE, _validate_schema as validate_statement_schema
+    from build_investigation_owner import FILE as BUILD_INVESTIGATION_FILE, validate_historical as validate_build_investigation
 
 ACTIVE=("drafts-v1.sqlite3","evidence-v1.sqlite3")
 STAGING_FILE="discovery-staging-v1.sqlite3"
 HISTORICAL=("local-approvals-v1.sqlite3","reviewed-checks-v1.sqlite3",
             "local-build-verification-v1.sqlite3","correction-attention-v1.sqlite3",
-            "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE, STAGING_FILE)
+            "owner-pasted-proposals-v1.sqlite3", STATEMENT_FILE, STAGING_FILE, BUILD_INVESTIGATION_FILE)
 MANIFEST="recovery-manifest.json"
 MANIFEST_FORMAT=1
 LIMIT=128*1024*1024
@@ -173,6 +175,8 @@ def _validate(path,name,*,active_root=None):
             raise ValueError("Corrupt or incompatible recovery database.")
         if name==STATEMENT_FILE:
             validate_statement_schema(db)
+        if name==BUILD_INVESTIGATION_FILE:
+            validate_build_investigation(db)
         if name==STAGING_FILE:
             _validate_staging(db,active_root or path.parent)
         if name in ACTIVE:

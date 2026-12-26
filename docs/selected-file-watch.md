@@ -42,3 +42,41 @@ test bridge listener before writing the selected leaf and checks the normal
 Settings polling path, explicit refresh, exact correction and original
 passage, no unrelated case mutation, and revoke. This is not installed
 native missed-event qualification.
+
+### Suspend-inclusive local source permission
+
+For ordinary single-source permission, the owner service uses Linux
+CLOCK_BOOTTIME (seconds since boot, including suspended time) instead of
+CLOCK_MONOTONIC for the 60/600-second authority deadline. The same clock is
+used at grant creation, status, metadata and content gates and the existing pre-ingest
+fence. The existing debounce and reconciliation clock remains separate and
+unchanged. UTC timestamps explain when permission was granted; they are not
+an authority clock. An unavailable suspend-inclusive clock withdraws the
+selection rather than silently extending or restoring its grant.
+
+This is a targeted permission safety change, not an operating-system
+lifecycle monitor. Threading timer cleanup may resume late after suspend;
+every subsequent owner request and every observation gate still denies the
+expired grant before use. Kernel notifications remain hints only; an
+expiration callback never reads or queues content. Physical sleep, closed
+window monitoring, host networking changes, automatic provider scheduling,
+expiry during the storage transaction itself and installed resume
+qualification are not claimed.
+
+### Foreground metadata status is not a background schedule
+
+A notification grant reports the last successful metadata-only stat separately
+from the last content verification. Before any successful stat, that timestamp
+is absent. The next periodic stat's relative eligibility is shown only for the
+current authorized single selected source, with visible Settings polling; file
+hints may prompt an earlier metadata check. If permission expires before that
+interval, there is no next periodic check within the current grant. Reading
+this status neither performs a stat nor creates a schedule. Revocation,
+expiry, incompatible generation or unavailable authority removes the metadata
+status; no future grant is recovered from it. The UTC time is explanatory,
+not an authority clock or an observed source content revision.
+
+Background work remains Off. No new timer, OS lifecycle observer, hidden
+window restore route, autostart, content fetch, provider or automatic
+approval is introduced. Physical suspend/restore, offline/resume and actual
+closed-window monitoring remain unqualified.

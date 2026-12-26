@@ -30,6 +30,7 @@ if __package__:
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
     from .legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
+    from .historical_import import HistoricalImportOwner, OPERATIONS as import_operations
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff, read_other_saved_cases
@@ -43,6 +44,7 @@ if __package__:
     from .local_backup_owner import LocalBackupOwner
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
+    from .build_investigation_owner import action as build_investigation, OPERATIONS as build_investigation_operations
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from .feature_owner import FeatureOwner, OPERATIONS as feature_operations
@@ -80,6 +82,7 @@ else:
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
     from legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
+    from historical_import import HistoricalImportOwner, OPERATIONS as import_operations
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff, read_other_saved_cases
@@ -93,6 +96,7 @@ else:
     from local_backup_owner import LocalBackupOwner
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
+    from build_investigation_owner import action as build_investigation, OPERATIONS as build_investigation_operations
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from feature_owner import FeatureOwner, OPERATIONS as feature_operations
@@ -229,7 +233,11 @@ def _join_owner(target):
 def _is_fixture(workspace):
     # No general agent gateway at this checkpoint. Only an explicit marker in
     # the disposable profile allows the read-only adapter to start.
-    path = Path(workspace).parent.parent / ".productbrain-draft-smoke"
+    selected = Path(workspace)
+    # A managed alternate profile can never opt into old native fixtures.
+    if selected.name != "workspace-v1" or selected.parent.name != "org.productbrain.desktop":
+        return False
+    path = selected.parent.parent / ".productbrain-draft-smoke"
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as marker:
             info = os.fstat(marker.fileno())
@@ -258,6 +266,7 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 legacy_archive = LegacyArchiveOwner()
+                historical_import=HistoricalImportOwner(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
                 discovery = Discovery(workspace_root, approval_owner=approvals)
 
@@ -278,6 +287,8 @@ def run(stream=None, report=None):
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:
                         return legacy_archive(name, payload)
+                    if name in import_operations:
+                        return historical_import(name,payload) if not is_fixture else {"state":"unavailable"}
                     if name in {"read_case_aliases","review_case_alias","record_case_alias","review_case_alias_withdrawal","withdraw_case_alias"}:
                         return case_alias(approvals,name,payload)
                     if name == "read_other_saved_cases":
@@ -306,6 +317,8 @@ def run(stream=None, report=None):
                         return owner_proposal_action(approvals, name, payload)
                     if name=="read_build_verification_history":
                         return read_build_reports(check_reviews,payload)
+                    if name in build_investigation_operations:
+                        return build_investigation(check_reviews,name,payload)
                     if name in check_review_operations:
                         return check_reviews(name,payload)
                     if name in statement_operations:
@@ -325,6 +338,13 @@ def run(stream=None, report=None):
                             except (OSError, sqlite3.Error, ValueError):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
+                    if name in {"review_investigation_drain","confirm_investigation_drain"}:
+                        if is_fixture:return {"state":"unavailable"}
+                        if __package__:
+                            from .investigation_drain import action as drain
+                        else:
+                            from investigation_drain import action as drain
+                        return drain(approvals,payload,confirm=name=="confirm_investigation_drain")
                     if name == "prepare_investigation":
                         return prepare_investigation(workspace_root, payload)
                     if name == "paired_entrances_fixture":

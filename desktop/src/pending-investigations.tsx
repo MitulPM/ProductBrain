@@ -2,6 +2,7 @@ import React,{useEffect,useId,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {ChevronRight} from 'lucide-react';
 import {InvestigationPreview} from './investigation-preview';
+import {LocalInvestigationDrain} from './local-investigation-drain';
 import './pending-investigations.css';
 type Scope={product:string;draft:string;revision:number;case:string;receipt:string};
 type Row={id:string;receipt:string;revision:number;case:string;state:'current'|'historical'};
@@ -90,6 +91,7 @@ export function PendingInvestigations({scope}:{scope:Scope}){
       </li>)}</ul>}
       {list.partial&&<p>Showing up to 20 recent retained packets. Earlier packets remain stored.</p>}
     </>}
+    {selected===null&&<LocalInvestigationDrain scope={scope} onDrained={()=>void load()}/>}
     {selected===null&&<button className="quiet" type="button" onClick={close}>Close pending investigations</button>}
   </section>;
 }

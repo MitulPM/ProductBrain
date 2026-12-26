@@ -22,9 +22,25 @@ EXIT = 62
 
 
 def explicit(root, phase):
-    with closing(sqlite3.connect(root / "jobs.sqlite3", isolation_level=None)) as cx:
+    path = root / "jobs.sqlite3"
+    if phase == "resume":
+        if not path.is_file():
+            raise RuntimeError("The exact saved explicit job store is missing.")
+        # Confirm the recorded job before the LocalJobs constructor could
+        # initialize an empty store. Recovery must not repair missing work.
+        with closing(sqlite3.connect(path.resolve(strict=True).as_uri()+"?mode=ro",uri=True)) as existing:
+            if existing.execute("SELECT id,body,digest FROM jobs WHERE id=?", (IDENT,)).fetchone()!=(
+                    IDENT,_body(INPUT),sha256(_body(INPUT).encode("ascii")).hexdigest()):
+                raise RuntimeError("The exact saved explicit job is missing or differs.")
+    with closing(sqlite3.connect(path, isolation_level=None)) as cx:
         jobs = LocalJobs(cx, now=lambda: 150 if phase == "resume" else 100)
-        jobs.enqueue(IDENT, INPUT)
+        if phase == "resume":
+            saved = jobs.describe(IDENT)
+            digest = sha256(_body(INPUT).encode("ascii")).hexdigest()
+            if not saved or saved["input"] != INPUT or saved["input_digest"] != digest:
+                raise RuntimeError("The exact saved explicit job is missing or differs.")
+        else:
+            jobs.enqueue(IDENT, INPUT)
         if phase == "before-claim":
             os._exit(EXIT)
         lease = jobs.claim(IDENT, 20)
@@ -37,11 +53,31 @@ def explicit(root, phase):
         return jobs.recover(IDENT)
 
 
+def require_isolated_network():
+    # Qualification only: never launch the comparative runtime in a network
+    # namespace with physical or virtual network devices or an IPv4 route.
+    if sys.platform != "linux":
+        raise RuntimeError("Comparative DBOS qualification requires isolated Linux.")
+    interfaces=[line.split(":",1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:] if ":" in line]
+    if interfaces != ["lo"] or Path("/proc/net/route").read_text().splitlines()[1:]:
+        raise RuntimeError("Comparative DBOS qualification requires loopback-only networking.")
+
+
 def dbos_sqlite(root, phase):
+    require_isolated_network()
     from dbos import DBOS, SetWorkflowID
 
-    if phase == "before-claim":
-        os._exit(EXIT)
+    effect_path = root / "effects.sqlite3"
+    system_path = root / "workflow.sqlite3"
+    if phase == "resume":
+        if not effect_path.is_file() or not system_path.is_file():
+            raise RuntimeError("The exact saved DBOS workflow/effect stores are missing.")
+    else:
+        # Set up an empty local effect journal before starting either crash
+        # boundary. A new runtime must not invent these on recovery.
+        with closing(sqlite3.connect(effect_path)) as cx, cx:
+            cx.execute("CREATE TABLE effects (job TEXT PRIMARY KEY,input_digest TEXT,result TEXT,receipt TEXT)")
+            cx.execute("CREATE TABLE attempts (job TEXT)")
 
     @DBOS.step()
     def effect(value):
@@ -50,9 +86,7 @@ def dbos_sqlite(root, phase):
         digest = sha256(_body(value).encode()).hexdigest()
         result = _body(RESULT)
         receipt = sha256((IDENT + ":" + digest + ":" + result).encode()).hexdigest()
-        with closing(sqlite3.connect(root / "effects.sqlite3")) as cx:
-            cx.execute("CREATE TABLE IF NOT EXISTS effects (job TEXT PRIMARY KEY,input_digest TEXT,result TEXT,receipt TEXT)")
-            cx.execute("CREATE TABLE IF NOT EXISTS attempts (job TEXT)")
+        with closing(sqlite3.connect(effect_path.as_uri() + "?mode=rw", uri=True)) as cx:
             # Required in addition to DBOS: the crash may happen after the
             # local effect commits but before the workflow step is checkpointed.
             with cx:
@@ -70,13 +104,25 @@ def dbos_sqlite(root, phase):
 
     @DBOS.workflow()
     def investigation(value):
+        if value != INPUT:
+            raise RuntimeError("Recovered DBOS workflow input differs from the fixture.")
+        # DBOS has persisted the workflow before executing this body. Its
+        # pre-effect-step boundary corresponds to the explicit candidate's
+        # enqueue-before-local-claim boundary, not DBOS's internal lease.
+        if phase == "before-claim":
+            os._exit(EXIT)
         return effect(value)
 
     DBOS(config={"name":"productbrain-fixture", "application_version":"fixture-v1",
-                 "system_database_url":f"sqlite:///{root / 'workflow.sqlite3'}",
-                 "enable_otlp":False, "console_log_level":"CRITICAL"})
+                 "system_database_url":f"sqlite:///{system_path}",
+                 "enable_otlp":False, "console_log_level":"CRITICAL",
+                 "run_migrations":phase != "resume"})
     DBOS.launch()
     try:
+        if phase == "resume":
+            # Startup recovers local PENDING workflows. Retrieve only the
+            # existing ID; never re-submit input or create missing work.
+            return DBOS.retrieve_workflow(IDENT, existing_workflow=True).get_result()
         with SetWorkflowID(IDENT):
             return investigation(INPUT)
     finally:
@@ -85,9 +131,11 @@ def dbos_sqlite(root, phase):
 
 def run(mode, root, phase):
     # Never inherit configured cloud credentials or tracing destinations.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("DBOS", "OTEL", "CONDUCTOR"))}
-    child = subprocess.run([sys.executable, __file__, mode, str(root), phase],
-                           env=env, text=True, capture_output=True, timeout=25)
+    with tempfile.TemporaryDirectory(prefix="pb-job-child-home-") as home:
+        env = {"PATH":"/usr/bin:/bin","HOME":home,"PYTHONUNBUFFERED":"1",
+               "PYTHONDONTWRITEBYTECODE":"1","PYTHONNOUSERSITE":"1"}
+        child = subprocess.run([sys.executable, __file__, mode, str(root), phase],
+                               cwd=root, env=env, text=True, capture_output=True, timeout=25)
     expected = 0 if phase == "resume" else EXIT
     if child.returncode != expected:
         raise RuntimeError(f"{mode}/{phase}: {child.returncode}\n{child.stderr[-4000:]}")

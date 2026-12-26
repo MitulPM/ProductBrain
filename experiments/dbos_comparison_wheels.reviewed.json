@@ -1,0 +1,79 @@
+[
+  {
+    "bytes": 98188,
+    "filename": "click-8.1.8-py3-none-any.whl",
+    "name": "click",
+    "sha256": "63c132bbbed01578a06712a2d1f497bb62d9c1c0d329b7903a866228027263b2",
+    "version": "8.1.8"
+  },
+  {
+    "bytes": 46677,
+    "filename": "croniter-6.2.4-py3-none-any.whl",
+    "name": "croniter",
+    "sha256": "8ef3d544107a5c05a150a2d78f8bf5a8eb9c5c4d93405a736b824109574e3f4d",
+    "version": "6.2.4"
+  },
+  {
+    "bytes": 329374,
+    "filename": "dbos-3.8.0-py3-none-any.whl",
+    "name": "dbos",
+    "sha256": "9a9b07a82fd9efd244868651d496cb1e9878e646b3b7390cd7df076639ab5250",
+    "version": "3.8.0"
+  },
+  {
+    "bytes": 607586,
+    "filename": "greenlet-3.2.4-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+    "name": "greenlet",
+    "sha256": "3b3812d8d0c9579967815af437d96623f45c0f2ae5f04e366de62a12d83a8fb0",
+    "version": "3.2.4"
+  },
+  {
+    "bytes": 206586,
+    "filename": "psycopg-3.2.10-py3-none-any.whl",
+    "name": "psycopg",
+    "sha256": "ab5caf09a9ec42e314a21f5216dbcceac528e0e05142e42eea83a3b28b320ac3",
+    "version": "3.2.10"
+  },
+  {
+    "bytes": 4391772,
+    "filename": "psycopg_binary-3.2.10-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+    "name": "psycopg-binary",
+    "sha256": "14bcbcac0cab465d88b2581e43ec01af4b01c9833e663f1352e05cb41be19e44",
+    "version": "3.2.10"
+  },
+  {
+    "bytes": 229892,
+    "filename": "python_dateutil-2.9.0.post0-py2.py3-none-any.whl",
+    "name": "python-dateutil",
+    "sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+    "version": "2.9.0.post0"
+  },
+  {
+    "bytes": 767542,
+    "filename": "PyYAML-6.0.2-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "name": "pyyaml",
+    "sha256": "80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476",
+    "version": "6.0.2"
+  },
+  {
+    "bytes": 11050,
+    "filename": "six-1.17.0-py2.py3-none-any.whl",
+    "name": "six",
+    "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+    "version": "1.17.0"
+  },
+  {
+    "bytes": 3329648,
+    "filename": "sqlalchemy-2.0.43-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+    "name": "sqlalchemy",
+    "sha256": "1a113da919c25f7f641ffbd07fbc9077abd4b3b75097c888ab818f962707eb48",
+    "version": "2.0.43"
+  },
+  {
+    "bytes": 44614,
+    "filename": "typing_extensions-4.15.0-py3-none-any.whl",
+    "name": "typing-extensions",
+    "sha256": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548",
+    "version": "4.15.0"
+  }
+]

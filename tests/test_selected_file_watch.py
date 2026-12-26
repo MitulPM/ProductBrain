@@ -59,6 +59,40 @@ def watch_fixture(count=2,*,notifications=False,coalesce=.25):
 
 
 class FileWatchTest(unittest.TestCase):
+    def test_metadata_status_reports_only_actual_check_and_current_eligible_grant(self):
+        from datetime import datetime
+        with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
+            self.assertEqual(watch.metadata_status(),{"last_checked_utc":None,"next_eligible_ms":2000})
+            leaf=folder/"notes"/"doc-0.md"
+            watch._notice.close();watch._notice=None
+            leaf.write_bytes(b"Real selected edit")
+            with patch.object(watch,"_read",side_effect=AssertionError("Metadata read contents")),                  patch("engine.python.selected_file_watch.os.scandir",side_effect=AssertionError("Enumerated")):
+                clock.now+=2
+                # Read-only status must not perform a now-due stat.
+                with patch.object(watch,"_metadata_stamp",side_effect=AssertionError("Status performed stat")):
+                    self.assertEqual(watch.metadata_status(),{"last_checked_utc":None,"next_eligible_ms":0})
+                self.assertTrue(watch.poll_notifications())
+                observed=watch.metadata_status()
+                self.assertIsNotNone(datetime.fromisoformat(observed["last_checked_utc"]).tzinfo)
+                self.assertEqual(observed["next_eligible_ms"],2000)
+                self.assertEqual(watch.fetch_attempts,0);self.assertFalse(staged)
+                clock.now+=1
+                self.assertEqual(watch.metadata_status(),{**observed,"next_eligible_ms":1000})
+                current[0]=replace(current[0],generation=current[0].generation+1)
+                self.assertIsNone(watch.metadata_status())
+                self.assertFalse(watch.poll_notifications())
+                self.assertIsNone(watch.metadata_status())
+            self.assertEqual(store.passage(current[0].product,targets[0].original_ref)["raw"],b"# Record 0\nOriginal protected paragraph.\n")
+        with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
+            clock.now=99
+            self.assertFalse(watch.poll_notifications())
+            self.assertIsNone(watch.metadata_status()["next_eligible_ms"])
+            clock.now=100
+            self.assertIsNone(watch.metadata_status())
+            self.assertEqual(watch.fetch_attempts,0);self.assertFalse(staged)
+        with watch_fixture(1,notifications=False) as (_,folder,watch,current,clock,store,targets,staged):
+            self.assertIsNone(watch.metadata_status())
+
     def test_missed_leaf_notification_reconciles_metadata_once_without_read(self):
         with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
             leaf=folder/"notes"/"doc-0.md"

@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { grantStatus, ordinarySettings, redactDiagnostics, safeDate, type BackupStatus, type Diagnostics, type SettingsState } from './workspace-settings-model';
 import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
+import { HistoricalImport } from './historical-import';
+import { LocalActivity } from './local-activity';
 import { IngestionPolicy } from './ingestion-policy';
 import { RecoveryConfiguration } from './recovery-configuration';
 import { ProjectSkillSetup } from './project-skill-setup';
@@ -20,6 +22,7 @@ type Props = {
   fixture?:boolean;
   inspectLegacyArchive?:boolean;
   localRecoveryConfiguration?:boolean;
+  allowAgentSetup?:boolean;
 };
 const backupCopy:Record<BackupStatus,{label:string;next:string}> = {
   'not-configured':{label:'No backup checked',next:'This screen has not verified any backup. Keep your existing workspace intact.'},
@@ -37,7 +40,7 @@ export async function readLocalDiagnostics() {
   catch { return redactDiagnostics(null); }
 }
 
-export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive,localRecoveryConfiguration}:Props) {
+export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,stopBackground,revoke,checkBackup,readDiagnostics,fixture,inspectLegacyArchive,localRecoveryConfiguration,allowAgentSetup=true}:Props) {
   const root=useId();
   const [clock,setClock]=useState(Date.now);
   useEffect(()=>{
@@ -94,10 +97,11 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
           <button className="quiet" type="button" onClick={()=>{confirm(null);document.getElementById(jump('access'))?.focus();}}>Cancel</button>
         </div> : <button className="quiet" type="button" onClick={()=>confirm(index)}>Revoke future access</button>)}
       </li>)}</ul>}
-      {inspectLegacyArchive&&<ProjectSkillSetup/>}
+      {inspectLegacyArchive&&(allowAgentSetup?<ProjectSkillSetup/>:<p>Agent setup is available only in the default workspace.</p>)}
       <h4>Background work</h4>
       <p role="status">{state.background==='enabled' ? 'On' : 'Off'}
         {state.background==='unsupported' && ' · This build does not start background work.'}</p>
+      {inspectLegacyArchive&&!fixture&&<LocalActivity/>}
       {state.background==='enabled'&&stopBackground&&<button type="button" onClick={()=>{stopBackground();document.getElementById(jump('access'))?.focus();}}>Turn off background work</button>}
     </section>
     <section aria-labelledby={jump('sources')}><h3 id={jump('sources')} tabIndex={-1}>Sources</h3>
@@ -111,7 +115,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
       {inspectLegacyArchive&&<p>Keep any current feature membership and relationship journals with its workspace. Historical archive inspection does not recover current feature membership or dependencies or authorize imported knowledge.</p>}
       {checkBackup&&<button type="button" onClick={()=>void verify()} disabled={checking}>{backup==='denied'||backup==='unavailable'?'Try backup check again':'Check backup integrity'}</button>}
       {localRecoveryConfiguration&&<RecoveryConfiguration />}
-      {inspectLegacyArchive&&<LegacyArchiveInspection />}
+      {inspectLegacyArchive&&<><LegacyArchiveInspection />{!fixture&&<HistoricalImport />}</>}
     </section>
     <section aria-labelledby={jump('appearance')}><h3 id={jump('appearance')} tabIndex={-1}>Appearance</h3>
       <label>Color theme <select value={theme} onChange={event=>{

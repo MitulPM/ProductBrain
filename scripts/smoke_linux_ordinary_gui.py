@@ -1,5 +1,6 @@
 """Optional normal-window-manager X11 keyboard qualification; no in-app test hook."""
 import argparse
+import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,12 +27,49 @@ class Failed(RuntimeError):
     pass
 
 
+# Opt-in measurements only. Record fixed operation names and numeric counts;
+# never capture key values, text, accessibility labels, local paths or records.
+_NATIVE_PROFILE = os.environ.get("PB_NATIVE_PROFILE") == "1"
+_NATIVE_FAST_AX = os.environ.get("PB_NATIVE_FAST_AX") == "1"
+_PROFILE = {}
+_PROFILE_FIELDS = ("calls", "elapsed_ns", "units")
+
+
+def _profile_start():
+    return time.monotonic_ns() if _NATIVE_PROFILE else None
+
+
+def _profile_finish(name, started, units=0):
+    if started is None:
+        return
+    calls, elapsed, previous_units = _PROFILE.get(name, (0, 0, 0))
+    _PROFILE[name] = (calls + 1, elapsed + time.monotonic_ns() - started, previous_units + units)
+
+
+def _profile_snapshot():
+    return dict(_PROFILE) if _NATIVE_PROFILE else None
+
+
+def _profile_delta(before):
+    if before is None:
+        return None
+    return {name: dict(zip(_PROFILE_FIELDS, (value - prior for value, prior in zip(values, before.get(name, (0, 0, 0))))))
+            for name, values in sorted(_PROFILE.items()) if before.get(name) != values}
+
+
 def x11(*args):
+    started = _profile_start()
     try:
         return subprocess.run(("/usr/bin/xdotool", *args), check=True,
                               capture_output=True, text=True, timeout=3).stdout.strip()
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise Unsupported(f"Managed X11 capability unavailable: {args[0]}") from error
+    finally:
+        if started is not None:
+            # Categories are fixed, never derived from arbitrary arguments.
+            name = {"key":"x11_key", "type":"x11_type", "getwindowpid":"x11_identity",
+                    "getwindowname":"x11_identity", "getactivewindow":"x11_identity"}.get(args[0], "x11_other") if args else "x11_other"
+            _profile_finish(name, started)
 
 
 class ManagedWindow:
@@ -88,6 +126,11 @@ def private_capture(output, keyboard, name):
         image.write(result)
 
 
+def proof_or_pending(condition):
+    """A boolean proof is pending until true; Desktop.wait uses None as pending."""
+    return True if condition else None
+
+
 class Desktop:
     def __init__(self, api, bus_error):
         self.api = api
@@ -96,15 +139,23 @@ class Desktop:
     @staticmethod
     def nodes(root):
         # Do not search unrelated apps or allow an unexpectedly huge tree.
+        started = _profile_start()
+        seen = 0
         todo = [root]
-        for _ in range(1400):
-            if not todo:
-                return
-            node = todo.pop()
-            yield node
-            count = min(max(node.getChildCount(), 0), 180)
-            children = (node.getChildAtIndex(index) for index in range(count - 1, -1, -1))
-            todo.extend(child for child in children if child is not None)
+        try:
+            for _ in range(1400):
+                if not todo:
+                    return
+                node = todo.pop()
+                if started is not None:
+                    seen += 1
+                yield node
+                count = min(max(node.getChildCount(), 0), 180)
+                children = (node.getChildAtIndex(index) for index in range(count - 1, -1, -1))
+                todo.extend(child for child in children if child is not None)
+        finally:
+            # Inclusive generator lifetime, not a claim of exclusive AX CPU.
+            _profile_finish("ax_walk_inclusive", started, seen)
 
     @staticmethod
     def label(node):
@@ -115,20 +166,34 @@ class Desktop:
 
     def wait(self, process, predicate, reason, *, unsupported=False, seconds=11):
         until = time.monotonic() + seconds
-        while time.monotonic() < until:
-            if process.poll() is not None:
-                raise Failed(f"Installed app exited at {reason}: {process.returncode}")
-            try:
-                found = predicate()
-                if found is not None:
-                    return found
-            except (Failed, Unsupported):
-                raise
-            except (LookupError, RuntimeError, self.bus_error):
-                # WebKit swaps accessibility objects across navigation/renders.
-                pass
-            time.sleep(0.15)
-        raise (Unsupported if unsupported else Failed)(reason)
+        started = _profile_start()
+        attempts = 0
+        try:
+            while time.monotonic() < until:
+                if process.poll() is not None:
+                    raise Failed(f"Installed app exited at {reason}: {process.returncode}")
+                tick = _profile_start()
+                if started is not None:
+                    attempts += 1
+                try:
+                    found = predicate()
+                    if found is not None:
+                        return found
+                except (Failed, Unsupported):
+                    raise
+                except (LookupError, RuntimeError, self.bus_error):
+                    # WebKit swaps accessibility objects across navigation/renders.
+                    pass
+                finally:
+                    _profile_finish("wait_predicate_inclusive", tick)
+                pause = _profile_start()
+                try:
+                    time.sleep(0.15)
+                finally:
+                    _profile_finish("wait_sleep", pause)
+            raise (Unsupported if unsupported else Failed)(reason)
+        finally:
+            _profile_finish("wait_inclusive", started, attempts)
 
     def window(self, process):
         for app in self.api.Registry.getDesktop(0):
@@ -145,10 +210,21 @@ class Desktop:
 
     def find(self, root, label, roles, *, prefix=False):
         for node in self.nodes(root):
-            caption = self.label(node)
-            if (node.getRoleName() in roles and self.has(node, self.api.STATE_VISIBLE)
-                    and (caption == label or (prefix and caption.startswith(label + " ")))):
-                return node
+            if _NATIVE_FAST_AX:
+                # The same bounded traversal and match; cheap rejection first.
+                # Never reuse a node/state across polls or keyboard mutations.
+                if node.getRoleName() not in roles:
+                    continue
+                caption = self.label(node)
+                if not (caption == label or (prefix and caption.startswith(label + " "))):
+                    continue
+                if self.has(node, self.api.STATE_VISIBLE):
+                    return node
+            else:
+                caption = self.label(node)
+                if (node.getRoleName() in roles and self.has(node, self.api.STATE_VISIBLE)
+                        and (caption == label or (prefix and caption.startswith(label + " ")))):
+                    return node
         return None
 
     def visible_exact_text(self, root, label):
@@ -174,6 +250,62 @@ class Desktop:
             return None
         node = self.find(document, label, {"push button"}, prefix=prefix)
         return node if node is not None and (not enabled or self.has(node, self.api.STATE_SENSITIVE)) else None
+
+    def read_first_mode_button(self, window, label):
+        """The two aria-pressed editor-mode labels may map to AT-SPI toggle buttons."""
+        if label not in {"Read-first view", "Use standard editor"}:
+            raise Failed("Unexpected Read-first mode control.")
+        document = self.document(window)
+        roles = {"push button", "toggle button"}
+        node = self.find(document, label, roles) if document is not None else None
+        if node is not None:
+            node.clearCache()
+            if (node.getRoleName() in roles and self.label(node) == label
+                    and all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))):
+                return node
+        return None
+
+    def read_first_case_selector(self, window, *, focused=False):
+        """Exact two-case canvas selector, uniquely eligible, with fresh AT-SPI state."""
+        document = self.document(window)
+        matches = []
+        for node in self.nodes(document) if document is not None else ():
+            if node.getRoleName() not in {"combo box", "popup button"}:
+                continue
+            node.clearCache()
+            if (node.getRoleName() in {"combo box", "popup button"} and self.label(node) == "Case (2)"
+                    and all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))):
+                matches.append(node)
+        if len(matches) != 1:
+            return None
+        node = matches[0]
+        if focused and not self.has(node, self.api.STATE_FOCUSED):
+            return None
+        return node
+
+    def read_first_case_focus_diagnostic(self, window):
+        """Bounded booleans only: no case names, selected values or AX labels."""
+        record = {"combo_role": False, "exact_name": False, "eligible": False,
+                  "exact_focused": False, "any_combo_focused": False, "unavailable": False}
+        try:
+            document = self.document(window)
+            for node in self.nodes(document) if document is not None else ():
+                if node.getRoleName() not in {"combo box", "popup button"}:
+                    continue
+                node.clearCache()
+                record["combo_role"] = True
+                focused = self.has(node, self.api.STATE_FOCUSED)
+                record["any_combo_focused"] |= focused
+                if self.label(node) == "Case (2)":
+                    record["exact_name"] = True
+                    record["eligible"] |= all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))
+                    record["exact_focused"] |= focused
+        except (LookupError, RuntimeError, self.bus_error):
+            record["unavailable"] = True
+        return record
 
     def search_launcher(self, window):
         document = self.document(window)
@@ -225,11 +357,16 @@ class Desktop:
                 target.clearCache()
                 if self.has(target, self.api.STATE_FOCUSED):
                     return target
-            document = self.document(window)
-            focused = next((node for node in self.nodes(document)
-                            if self.has(node, self.api.STATE_FOCUSED)), None) if document else None
-            if focused is not None:
-                seen.add((focused.getRoleName(), self.label(focused)))
+            # On required paths the failure classification does not depend
+            # on seen. Its extra whole-document focus scan is diagnostic only;
+            # the target is still freshly located and cache-cleared on every
+            # attempt, and actual focused state is still required to return.
+            if not (_NATIVE_FAST_AX and required):
+                document = self.document(window)
+                focused = next((node for node in self.nodes(document)
+                                if self.has(node, self.api.STATE_FOCUSED)), None) if document else None
+                if focused is not None:
+                    seen.add((focused.getRoleName(), self.label(focused)))
             keyboard.key("Tab")
             time.sleep(0.12)
         if required or len(seen) >= 2:
@@ -318,6 +455,7 @@ class Desktop:
         "What must stay true", "Who or what is excluded", "Unresolved questions",
         "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
         "Search saved cases", "Search by name or ID", "Retained manifest fingerprint",
+        "When", "Citation", "New workspace name", "New private workspace name",
     })
 
     def owner_named_field(self, window, label):
@@ -353,9 +491,28 @@ class Desktop:
             return None
 
         def verify(value, stage):
-            self.wait(process, lambda: exact(value),
-                      f"Strict native owner field lost its exact name, focus or value: {label} ({stage})",
-                      seconds=5)
+            try:
+                self.wait(process, lambda: exact(value),
+                          f"Strict native owner field lost its exact name, focus or value: {label} ({stage})",
+                          seconds=5)
+            except Failed:
+                # Fixed labels and booleans only; no private field value or
+                # accessibility text. Preserve every strict check.
+                try:
+                    named = locate()
+                    field.clearCache()
+                    same = named == field
+                    visible = self.has(field,self.api.STATE_VISIBLE)
+                    showing = self.has(field,self.api.STATE_SHOWING)
+                    focused = self.has(field,self.api.STATE_FOCUSED)
+                    editable = self.has(field,self.api.STATE_EDITABLE)
+                    value_ok = self.value(field)==value
+                    print(f"Native strict owner field diagnostic {label} ({stage}): "
+                          f"same_named={same}, visible={visible}, showing={showing}, "
+                          f"focused={focused}, editable={editable}, exact_value={value_ok}",flush=True)
+                except (LookupError,RuntimeError,Unsupported,self.bus_error):
+                    print(f"Native strict owner field diagnostic {label} ({stage}): unavailable",flush=True)
+                raise
 
         verify(expected, "before edit")
         if expected:
@@ -411,6 +568,44 @@ class Desktop:
                     and any(node==target for node in self.nodes(group))):
                 return True
         return None
+
+    def finding_region(self, window):
+        """Exactly one visible local-investigation surface in the ordinary view."""
+        document=self.document(window)
+        if document is None:return None
+        areas=[]
+        for node in self.nodes(document):
+            if node.getRoleName() not in {"landmark","region","section","panel","grouping"}:continue
+            node.clearCache()
+            if self.label(node)=="Saved local investigation" and self.has(node,self.api.STATE_VISIBLE):
+                areas.append(node)
+        return areas[0] if len(areas)==1 else None
+
+    def finding_status(self, window, expected):
+        """Exact visible local finding copy, including WebKit's status bar role.
+
+        Native status text can be a semantic live-region node or its text
+        descendant; ordinary static text is accepted only inside this exact
+        named surface. Never accept another status elsewhere in the document.
+        """
+        area=self.finding_region(window)
+        if area is None:return None
+        roles={"status bar","notification","status","paragraph","static","text","label"}
+        for node in self.nodes(area):
+            if node.getRoleName() not in roles:continue
+            node.clearCache()
+            if not self.has(node,self.api.STATE_VISIBLE):continue
+            if self.label(node)==expected:return node
+            try:
+                if self.value(node).strip()==expected:return node
+            except Unsupported:pass
+        return None
+
+    def finding_control(self,window,label):
+        area=self.finding_region(window)
+        if area is None:return None
+        node=self.find(area,label,{"push button"})
+        return node if node is not None and self.has(node,self.api.STATE_SENSITIVE) else None
 
     def scoped_alert(self, window, scope, expected):
         """Require one visible named surface and its exact semantic alert.
@@ -524,6 +719,62 @@ def enter(ui, process, *, sample_paths=None):
     return window, keyboard
 
 
+def autostart_sentinel(cwd):
+    """A private inert unrelated registration, never the real host startup directory."""
+    import stat
+    config=Path(os.environ["XDG_CONFIG_HOME"])
+    if config.is_symlink() or config.resolve(strict=True)!=cwd.resolve(strict=True)/"config" or config.stat().st_uid!=os.geteuid():
+        raise Failed("Startup qualification requires the disposable owned config directory.")
+    startup=config/"autostart"
+    if startup.exists() or startup.is_symlink():
+        raise Failed("Startup qualification requires a fresh disposable registry.")
+    startup.mkdir(mode=0o700)
+    sentinel=startup/"unrelated-disposable.desktop"
+    payload=b"[Desktop Entry]\nType=Application\nName=Unrelated disposable sentinel\nExec=/bin/false\nHidden=true\n"
+    sentinel.write_bytes(payload)
+    sentinel.chmod(0o600)
+    saved=sentinel.lstat()
+    directory=startup.lstat()
+    def verify():
+        current=startup.lstat()
+        if (not stat.S_ISDIR(current.st_mode) or current.st_uid!=os.geteuid() or
+                (current.st_dev,current.st_ino,stat.S_IMODE(current.st_mode))!=(directory.st_dev,directory.st_ino,0o700) or
+                set(startup.iterdir())!={sentinel}):
+            raise Failed("Startup registry changed, or a new registration appeared.")
+        info=sentinel.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1 or
+                (info.st_dev,info.st_ino,stat.S_IMODE(info.st_mode))!=(saved.st_dev,saved.st_ino,0o600) or
+                sentinel.read_bytes()!=payload):
+            raise Failed("Unrelated inert startup registration changed.")
+    verify()
+    return verify
+
+
+def background_off_status(ui,window):
+    exact="Off · This build does not start background work."
+    roles={"status bar","notification","paragraph","static","text","label"}
+    document=ui.document(window)
+    if document is None:return None
+    heading=ui.find(document,"Background work",{"heading"})
+    if heading is None or not ui.has(heading,ui.api.STATE_VISIBLE):return None
+    for node in ui.nodes(document):
+        if node.getRoleName() not in roles or not ui.has(node,ui.api.STATE_VISIBLE):continue
+        if ui.label(node)==exact:return node
+        try:
+            if ui.value(node).strip()==exact:return node
+        except Unsupported:pass
+    return None
+
+
+def inspect_default_background(ui,process,window,keyboard):
+    ui.activate(process,window,keyboard,"Settings")
+    ui.wait(process,lambda:background_off_status(ui,window),"Ordinary Settings did not show background work Off and unsupported.")
+    if any(ui.button(window,label,enabled=True) is not None for label in ("Turn off background work","Turn on background work","Enable autostart")):
+        raise Failed("Ordinary unsupported background settings unexpectedly exposed an action.")
+    ui.activate(process,window,keyboard,"Close settings")
+    ui.wait(process,lambda:ui.button(window,"Save draft"),"Closing Settings did not return to the ordinary draft.")
+
+
 def qualify(api, bus_error, binary, cwd):
     ui = Desktop(api, bus_error)
     profile = Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
@@ -535,8 +786,11 @@ def qualify(api, bus_error, binary, cwd):
     marker = profile / ".productbrain-draft-smoke"
     if any(path.exists() or path.is_symlink() for path in (*sample_paths, marker)):
         raise Failed("First-launch qualification requires a fresh unmarked workspace.")
+    verify_startup=autostart_sentinel(cwd)
     with launched(binary, cwd) as first:
         window, keyboard = enter(ui, first, sample_paths=sample_paths)
+        inspect_default_background(ui,first,window,keyboard)
+        verify_startup()
         print("Installed ProductBrain GTK window and normal WebKit controls exposed.", flush=True)
         if not workspace.is_dir() or workspace.is_symlink():
             raise Failed("Leaving the sample did not create the ordinary local workspace.")
@@ -558,8 +812,11 @@ def qualify(api, bus_error, binary, cwd):
         ui.activate(first, window, keyboard, "Quit")
         if first.wait(timeout=9) != 0:
             raise Failed("Normal Quit returned an error.")
+    verify_startup()
     with launched(binary, cwd) as second:
         window, keyboard = enter(ui, second)
+        inspect_default_background(ui,second,window,keyboard)
+        verify_startup()
         for label, value in FIELDS.items():
             field = ui.wait(second, lambda: ui.field(window, label), f"Reopened editor field missing: {label}")
             if ui.value(field) != value:
@@ -622,10 +879,32 @@ def qualify(api, bus_error, binary, cwd):
         ui.activate(second, window, keyboard, "Quit")
         if second.wait(timeout=9) != 0:
             raise Failed("Normal Quit after reopen returned an error.")
+    verify_startup()
+    print("PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS",flush=True)
     print("PASS: native X11 keyboard-only launch, edit, save, quit and reopen preserved the draft; saved review opened and restored focus. Physical keyboard unverified.")
 
 
 BASELINE_FROM = "2020-01-02T03:04:05Z"
+
+
+def native_baseline_timing_record(phase, elapsed):
+    # Labels are fixed at the 14 checkpoint call sites; emit only measurement
+    # data. Timings are never acceptance markers or proof of success.
+    if os.environ.get("PB_NATIVE_PROFILE") != "1":
+        return
+    import json
+    print("Native CI timing: " + json.dumps({
+        "kind": "baseline-subphase", "phase": phase, "elapsed_ms": round(elapsed * 1000)
+    }, sort_keys=True, separators=(",", ":")), flush=True)
+
+
+def prepare_owner_test_imports():
+    """Load exact checked-out owner helpers before any independent witness."""
+    root = Path(__file__).resolve().parents[1]
+    paths = [str(root / "tests"), str(root)]
+    # The baseline used to initialize these paths. Independent checks now
+    # run earlier, so give every owner witness the same explicit setup.
+    sys.path[:] = paths + [path for path in sys.path if path not in paths]
 
 
 def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None, build_results=False,capture_dir=None):
@@ -633,11 +912,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     from base64 import b64encode
     from datetime import datetime, timezone
     from hashlib import sha256
+    from contextlib import closing
+    import sqlite3
+    baseline_phase_start = time.monotonic()
+    def finish_baseline_phase(name):
+        nonlocal baseline_phase_start
+        now = time.monotonic()
+        elapsed = now-baseline_phase_start
+        print(f"Native baseline subphase elapsed: {name} {elapsed:.3f}s", flush=True)
+        native_baseline_timing_record(name, elapsed)
+        baseline_phase_start = now
     # Reuse the ordinary owner protocol fixture's bounded, private, packaged
     # transport. No process or filesystem is accessed outside this CI profile.
-    paths = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(paths))
-    sys.path.insert(0, str(paths / "tests"))
+    prepare_owner_test_imports()
     from test_approval_owner_ipc import owner
     profile = Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]).resolve(strict=True) / "productbrain"
@@ -1729,6 +2016,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         ui.activate(process,window,keyboard,"Quit")
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after approval returned an error.")
+    finish_baseline_phase("initial-owner-review-and-packet")
     # Cold start the real packaged owner and recheck authority after the
     # ordinary keyboard-authored proposal, not just the React receipt card.
     with owner(workspace,runtime) as send:
@@ -2001,8 +2289,119 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
+        # These incumbent markers belong to the original completed build
+        # review and clean Quit, not the added local finding workflow.
         print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
+        from engine.python.build_investigation_owner import FILE as finding_file
+        finding_path=workspace/finding_file
+        finding_fence={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}
+        # Fresh ordinary GUI, same exact saved product/checks/observed builds.
+        # No incumbent pass is contingent on this additional new operation.
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            open_review()
+            ui.activate(process,window,keyboard,"Review build expectations")
+            ui.activate(process,window,keyboard,"Open observed build results")
+            ui.activate(process,window,keyboard,"Investigate mismatch in run 1")
+            select_item("Compare another recorded build",1)
+            ui.activate(process,window,keyboard,"Compare selected build")
+            ui.wait(process,lambda:text_node("Selected comparison · not a confirmed replacement",{"heading"}),
+                    "The local finding's exact selected comparison did not reopen.")
+            # Ordinary explicit preparation persists this exact local job;
+            # no result is produced until a separate authorized run request.
+            def finding_status_or_diagnostic(expected,control,phase):
+                try:
+                    ui.wait(process,lambda:ui.finding_status(window,expected) if ui.finding_control(window,control) else None,
+                            "Exact local finding status/control missing: "+phase)
+                except Failed:
+                    # Only bounded fixed booleans, not user text, paths, IDs,
+                    # receipts, environment, credentials or raw SQL rows.
+                    ready=bool(ui.finding_control(window,"Run or resume finding"))
+                    retry=bool(ui.finding_control(window,"Retry finding lookup"))
+                    pending=bool(ui.finding_status(window,"Prepared locally. It will stay here until run or cancelled."))
+                    unavailable=bool(ui.finding_status(window,"The exact recorded comparison is unavailable. No substitute was used."))
+                    file_present=journal_pending=journal_done=False
+                    try:
+                        import stat
+                        info=finding_path.lstat()
+                        file_present=(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid()
+                                      and stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1)
+                        if file_present:
+                            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+                                rows=db.execute("SELECT state,fence FROM jobs LIMIT 2").fetchall()
+                                count=db.execute("SELECT count(*) FROM results").fetchone()
+                                journal_pending=rows==[("pending",0)] and count==(0,)
+                                journal_done=rows==[("done",1)] and count==(1,)
+                    except (OSError,sqlite3.Error):pass
+                    print(f"Native local finding diagnostic {phase}: region={bool(ui.finding_region(window))} "
+                          f"run={ready} retry={retry} pending={pending} unavailable={unavailable} "
+                          f"private_file={file_present} journal_pending={journal_pending} journal_done={journal_done}",flush=True)
+                    raise
+            ui.activate(process,window,keyboard,"Prepare local finding")
+            finding_status_or_diagnostic("Prepared locally. It will stay here until run or cancelled.",
+                                         "Run or resume finding","prepare")
+            finding_request={**check_scope,"original":{k:by_seats[11][k] for k in ("run","receipt")},
+                             "selected":{k:by_seats[10][k] for k in ("run","receipt")},"assertion":"billing"}
+            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("SELECT state,fence FROM jobs").fetchall()!=[("pending",0)] or db.execute("SELECT count(*) FROM results").fetchone()!=(0,):
+                    raise Failed("Local finding preparation must retain exactly one unstarted job.")
+            keyboard.key("Escape")
+            ui.wait(process,mismatch_opener,"Prepared finding did not restore the exact original run control.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after prepared local finding failed.")
+        # The actual packaged desktop owner now receives one exact run
+        # request through authenticated framed IPC. The disposable harness
+        # observes the exact live owner's open journal descriptor while a
+        # short no-mutation SQLite reservation excludes committing the effect,
+        # disconnects during this execution, then releases the reservation.
+        # No network/provider involved.
+        with owner(workspace,runtime) as disconnected:
+            if disconnected("read_build_investigation",finding_request).get("state")!="pending":
+                raise Failed("Cold owner did not recover the prepared finding.")
+            disconnected("run_build_investigation",finding_request,disconnect_during_job_open=True)
+            deadline=time.monotonic()+10
+            found=None
+            while time.monotonic()<deadline:
+                with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
+                    found=db.execute("SELECT receipt FROM results").fetchall()
+                    states=db.execute("SELECT state,fence FROM jobs").fetchall()
+                if len(found)==1 and states==[("done",1)]:break
+                time.sleep(.05)
+            else:raise Failed("Disconnected local finding did not commit exactly once.")
+        with owner(workspace,runtime) as cold_finding:
+            finding=cold_finding("read_build_investigation",finding_request)
+            if (finding.get("state")!="finding" or finding.get("receipt")!=found[0][0] or
+                    finding["result"]["original"]!=by_seats[11] or finding["result"]["selected"]!=by_seats[10] or
+                    finding["result"]["cause"]!="unknown" or finding["result"]["policy_changed"] is not False or
+                    finding["result"]["baseline"]["receipt"]!=visible or
+                    finding["result"]["baseline"]["pins"][0]["reference"]!=reference or
+                    any(cold_finding("run_build_investigation",finding_request)!=finding for _ in range(2))):
+                raise Failed("Cold local finding replay changed the immutable original or receipt.")
+        if finding_fence!={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}:
+            raise Failed("Local finding changed an existing evidence, approval or report journal.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            open_review()
+            ui.activate(process,window,keyboard,"Review build expectations")
+            ui.activate(process,window,keyboard,"Open observed build results")
+            ui.activate(process,window,keyboard,"Investigate mismatch in run 1")
+            select_item("Compare another recorded build",1)
+            ui.activate(process,window,keyboard,"Compare selected build")
+            finding_status_or_diagnostic(
+                "Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.",
+                "Reopen saved finding","cold-result")
+            require_surface_text("Saved local investigation","Guest comment: Matched","local finding independent comment guard")
+            require_surface_text("Saved local investigation",finding["receipt"],"local finding receipt")
+            ui.activate(process,window,keyboard,"Reopen saved finding")
+            finding_status_or_diagnostic(
+                "Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.",
+                "Reopen saved finding","replayed-result")
+            require_surface_text("Saved local investigation",finding["receipt"],"replayed local finding receipt")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after local finding returned an error.")
+        print("PRODUCTBRAIN_ORDINARY_LOCAL_BUILD_FINDING_PASS",flush=True)
+    finish_baseline_phase("cold-approval-and-build")
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
         ui.activate(process,window,keyboard,"Product")
@@ -2253,6 +2652,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if process.wait(timeout=9)!=0:
             raise Failed("Normal Quit after Product Overview and Evidence returned an error.")
     print("PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS",flush=True)
+    finish_baseline_phase("retained-discovery-and-overview")
     # The packaged owner adds a synthetic correction between desktop runs.
     # On restart the old approval remains visible only as history, never as
     # a current comparison or implementation packet.
@@ -2502,6 +2902,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         if send("read_draft",None)["record"]!=latest:
             raise Failed("The same-name evidence comparison changed the saved draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_SAME_NAME_EVIDENCE_DIRTY_RETURN_PASS",flush=True)
+    finish_baseline_phase("source-correction-and-dirty-return")
     # Separate final qualification stage. Earlier checks still observe exactly
     # one approval. Only now does the disposable packaged owner record a new
     # explicit choice for the corrected citation and saved wording.
@@ -2908,6 +3309,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_LINKED_CORRECTIONS_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS",flush=True)
+    finish_baseline_phase("historical-decisions-and-memo")
 
     # A distinct late-stage saved-case scenario does not change the prior
     # single-case tests. Create a second ordinary saved case through the
@@ -3235,6 +3637,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     private_variants_bytes=private_variants_path.read_bytes()
     print("PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS",flush=True)
+    finish_baseline_phase("other-cases-and-what-if")
 
     # Independent new same-approval correction chain after the history proof.
     # Both additions enter through the packaged owner on disposable evidence.
@@ -3323,6 +3726,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             or (workspace/"evidence-v1.sqlite3").read_bytes()!=new_evidence_bytes):
         raise Failed("A read of the later correction changed the earlier deferral or approval/draft.")
     print("PRODUCTBRAIN_ORDINARY_CORRECTION_REAWAKENING_PASS",flush=True)
+    finish_baseline_phase("correction-reawakening")
     # Actual owner observation intake: separate explicit observation receipts,
     # same cause and exact attached revision; distinct blocking question.
     def owner_observation(send,command):
@@ -3449,6 +3853,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if observation_path.read_bytes()!=observation_bytes or tuple(path.read_bytes() for path in history_paths)!=witness_bytes:
         raise Failed("Ordinary grouped review changed durable observations, draft, approval or evidence.")
     print("PRODUCTBRAIN_ORDINARY_GROUPED_OWNER_OBSERVATIONS_PASS",flush=True)
+    finish_baseline_phase("grouped-owner-observations")
     # Explicit local lineage against exact saved case, no imported policy acceptance.
     import sqlite3
     from contextlib import closing
@@ -3670,6 +4075,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if any(not rows for rows in protected_lineage_rows):
         raise Failed("Ordinary lineage did not persist its exact metadata rows.")
     print("PRODUCTBRAIN_ORDINARY_EVIDENCE_LINEAGE_PASS",flush=True)
+    finish_baseline_phase("evidence-lineage")
 
     # Independent disposable retained measurement export, via the authenticated
     # ordinary owner. Only the source is supplied by setup; every observation
@@ -3853,6 +4259,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if private_variants_path.read_bytes()!=private_variants_bytes:
         raise Failed("Later history and measurement work altered the private variants journal.")
     print("PRODUCTBRAIN_ORDINARY_LOCAL_MEASUREMENT_CONTEXT_PASS",flush=True)
+    finish_baseline_phase("local-measurement-context")
 
     # Ordinary feature membership: independent accepted general and narrower
     # case, two exact conflicting reports, owner review via real packaged
@@ -3992,6 +4399,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             private_variants_path.read_bytes()!=private_variants_bytes):
         raise Failed("Independent feature membership changed measurement or private variant journal.")
     print("PRODUCTBRAIN_ORDINARY_FEATURE_MEMBERSHIP_PASS",flush=True)
+    finish_baseline_phase("feature-membership")
 
     # Ordinary local retained-page qualification, not a connected external
     # provider. Only disposable chosen notes are seeded by the packaged owner.
@@ -4228,6 +4636,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             private_variants_path.read_bytes()!=private_variants_bytes or lineage_metadata_rows()!=protected_lineage_rows):
         raise Failed("Retained pagination or refusal/retry altered durable source, lineage, draft or receipt.")
     print("PRODUCTBRAIN_ORDINARY_RETAINED_PAGE_REFUSAL_PASS",flush=True)
+    finish_baseline_phase("retained-page-refusal")
     # Installed direct owner dependencies: actual independently approved hub
     # and peers, specific current line citations, visible reverse cycle,
     # bounded graph pages and ordered list parity. No fixture graph or grant.
@@ -4524,6 +4933,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         raise Failed("Relationship graph changed prior owner lineage metadata.")
     print("PRODUCTBRAIN_ORDINARY_RELATIONSHIP_GRAPH_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_PRODUCT_IMPACT_BASIS_PASS",flush=True)
+    finish_baseline_phase("relationship-and-impact")
 
     # Final independent two-review contexts: one ordinary writer. Both prepare
     # calls and both confirmation clicks are actual UI actions, never injected
@@ -4728,6 +5138,7 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     if tuple(path.read_bytes() for path in parent_paths)!=parent_state:
         raise Failed("Independent stale witness changed grouped workspace databases.")
     print("PRODUCTBRAIN_ORDINARY_STALE_PARALLEL_REVIEW_PASS",flush=True)
+    finish_baseline_phase("stale-parallel-review")
 
 
 
@@ -4741,6 +5152,472 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
         print("PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_BUILD_PASS",flush=True)
         if os.environ.get("PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE")=="1":
             print("PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS",flush=True)
+
+
+def qualify_stable_case_edit(api,bus_error,binary,cwd,engine):
+    """Ordinary single-field commit/cancel and presentation-only stable-ID history."""
+    import json,sqlite3
+    from base64 import b64encode
+    from contextlib import closing
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from test_approval_owner_ipc import owner
+    cwd=cwd.resolve(strict=True)
+    profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent=profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or profile!=cwd/"data" or
+            engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE","")) or
+            (profile/".productbrain-draft-smoke").exists() or os.geteuid()==0):
+        raise Failed("Stable case edit requires the exact unmarked private hosted profile.")
+    def snapshot(folder):
+        return {path.name:path.read_bytes() for path in sorted(folder.glob("*.sqlite3"))}
+    parent_before=snapshot(parent)
+    with TemporaryDirectory(prefix="pbc-",dir=cwd.parent) as temporary:
+        root=Path(temporary).resolve(strict=True)
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_DATA_HOME","data"),
+             ("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Stable case edit socket path too long.")
+        env={**os.environ,**xdg}
+        raw=b"Guest can comment.\r\nNo new paid seat.\r\n"
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Stable case edit did not begin in a fresh workspace.")
+            guest={"id":initial["body"]["active_case"],"name":"New guest","condition":"New invitation",
+                   "outcome":"Guest may comment without adding a paid seat."}
+            editor={"id":uuid4().hex,"name":"Paid editor","condition":"Existing paid editor","outcome":"Keep editing access."}
+            body={"title":"Stable case edit","active_case":guest["id"],"cases":[guest,editor]}
+            seeded=send("save_draft",{"revision":0,"body":body})
+            if seeded.get("state")!="saved":raise Failed("Stable case edit did not seed the ordinary draft.")
+            original=send("read_draft",None)["record"]
+            if original["body"]!=body:raise Failed("Seeded stable identities differ.")
+            ref=send("add_evidence",{"caption":"Disposable guest policy.md","bytes":b64encode(raw).decode(),"replaces":None})
+            if ref.get("state")!="added":raise Failed("Stable case evidence unavailable.")
+            request={"product":original["product"],"case_id":guest["id"],"draft":original["draft"],
+                "draft_revision":original["revision"],"draft_receipt":original["receipt"],
+                "locators":[{"reference":ref["reference"],"start_line":None,"end_line":None}],
+                "metadata":{"conditions":[{"condition":guest["condition"]}],"outcome":guest["outcome"],
+                    "protections":{"state":"recorded","items":["No new paid seat."]},"exclusions":{"state":"none","items":[]},
+                    "questions":{"state":"unknown","items":[]},"effective_from":BASELINE_FROM,"effective_end":{"state":"open"}}}
+            prepared=send("prepare_baseline",request)
+            if prepared.get("state")!="review_required":raise Failed("Synthetic approved baseline preview unavailable.")
+            approved=send("approve_baseline",{**request,"choice":"approve_selected","attempt":uuid4().hex,
+                          "review_digest":prepared["review_digest"]})
+            if approved.get("state")!="recorded":raise Failed("Synthetic independently scoped baseline unavailable.")
+            archived_scope={"product":original["product"],"case_id":guest["id"],"receipt":approved["receipt"]}
+            original_history=send("read_historical_decision",archived_scope)
+            source_scope={"reference":ref["reference"],"start_line":None,"end_line":None}
+            original_source=send("read_evidence",source_scope)
+            if (original_history.get("state")!="historical_decision" or original_history.get("outcome")!=guest["outcome"]
+                    or original_history.get("protections")!={"state":"recorded","items":["No new paid seat."]}
+                    or original_source.get("passage",{}).get("bytes")!=b64encode(raw).decode("ascii")):
+                raise Failed("The original exact approval and cited source could not be read.")
+        protected={name:(workspace/name).read_bytes() for name in ("evidence-v1.sqlite3","local-approvals-v1.sqlite3")}
+        db=workspace/"drafts-v1.sqlite3"
+        def rows():
+            with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True,isolation_level=None,timeout=2)) as conn:
+                conn.execute("PRAGMA query_only=ON")
+                return conn.execute("SELECT revision,receipt,body FROM draft_revisions WHERE product=? AND draft=? ORDER BY revision",
+                                    (original["product"],original["draft"])).fetchall()
+        initial_rows=rows()
+        def append_exact(before,expected,revision):
+            after=rows()
+            if (after[:-1]!=before or len(after)!=len(before)+1 or after[-1][0]!=revision
+                    or after[-1][1]==before[-1][1] or json.loads(after[-1][2])!=expected):
+                raise Failed("Stable case save modified prior revision or non-target case.")
+            return after
+        def authority_unchanged():
+            if any((workspace/name).read_bytes()!=value for name,value in protected.items()):
+                raise Failed("Ordinary draft edits mutated approved evidence.")
+        ui=Desktop(api,bus_error)
+        changed_outcome="Guest may comment and reply without adding a paid seat."
+        changed={**guest,"outcome":changed_outcome}
+        expected_changed={**body,"cases":[changed,editor]}
+        renamed={**changed,"name":"Renamed new guest"}
+        expected_renamed={**body,"cases":[renamed,editor]}
+        expected_reordered={**body,"cases":[editor,renamed]}
+        def replace(process,window,keyboard,label,value):
+            ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+            keyboard.key("ctrl+a");keyboard.key("BackSpace")
+            ui.fill(process,window,keyboard,label,value,authorized_values={label:value},required=True)
+        def button_focused(window,name):
+            node=ui.button(window,name,enabled=True)
+            if node is not None:
+                node.clearCache()
+                if ui.has(node,api.STATE_FOCUSED):return node
+            return None
+        def activate_required(process,window,keyboard,label):
+            # Same actual aria-pressed control as the previously qualified
+            # baseline editor mode, not an arbitrary role or text fallback.
+            locate=(lambda:ui.read_first_mode_button(window,label)) if label in {
+                "Read-first view", "Use standard editor"} else (lambda:ui.button(window,label,enabled=True))
+            ui.tab_to(process,window,keyboard,locate,label,required=True)
+            keyboard.key("Return")
+        def selector(window,label):
+            document=ui.document(window)
+            matches=[node for node in ui.nodes(document) if ui.label(node)==label and
+                     node.getRoleName() in {"combo box","popup button"} and all(ui.has(node,state) for state in
+                     (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if document else []
+            return matches[0] if len(matches)==1 else None
+        def compare(process,window,keyboard,index,older,latest,revision,changes,rename):
+            activate_required(process,window,keyboard,"Review saved case")
+            ui.tab_to(process,window,keyboard,lambda:selector(window,"Saved case"),"Saved case",required=True)
+            for _ in range(index+1):keyboard.key("Down")
+            keyboard.key("Tab")
+            activate_required(process,window,keyboard,"Read previous saved draft")
+            label=f"Saved draft revision {revision}"
+            wording=f"{changes} recorded behavior wording {'change' if changes==1 else 'changes'} · Renames are not behavior changes."
+            required={older["name"],latest["name"],older["condition"],latest["condition"],older["outcome"],latest["outcome"],wording}
+            if changes:required.add("Wording differs")
+            if rename:required.add("Renamed")
+            def proof():
+                document=ui.document(window)
+                regions=[node for node in ui.nodes(document) if ui.label(node)==label and node.getRoleName() in
+                         {"landmark","panel","section","region"} and ui.has(node,api.STATE_VISIBLE)] if document else []
+                if len(regions)!=1:return None
+                words=set()
+                for node in ui.nodes(regions[0]):
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    words.add(ui.label(node).strip())
+                    try:words.add(ui.value(node).strip())
+                    except Unsupported:pass
+                if (required<=words and ("Renamed" in words)==rename and ("Wording differs" in words)==bool(changes)):
+                    return regions[0]
+                return None
+            ui.wait(process,proof,"Exact stable case history wording comparison differs.")
+            activate_required(process,window,keyboard,"Hide previous saved draft")
+            ui.wait(process,lambda:button_focused(window,"Read previous saved draft"),"Prior revision did not return to its opener.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:button_focused(window,"Review saved case"),"Review did not return to the draft.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            activate_required(process,window,keyboard,"Read-first view")
+            activate_required(process,window,keyboard,"Edit expected outcome")
+            replace(process,window,keyboard,"Expected outcome",changed_outcome)
+            activate_required(process,window,keyboard,"Save draft")
+            ui.wait(process,lambda:ui.has_status(window,"Draft saved · revision 2"),"Single-field save not confirmed.")
+            changed_rows=append_exact(initial_rows,expected_changed,2)
+            saved_draft_bytes=db.read_bytes()
+            activate_required(process,window,keyboard,"Edit expected outcome")
+            replace(process,window,keyboard,"Expected outcome","Discard this second outcome.")
+            keyboard.key("Escape")
+            ui.wait(process,lambda:button_focused(window,"Edit expected outcome"),"Cancelled second edit failed to restore its exact control.")
+            ui.wait(process,lambda:ui.has_status(window,"Edit discarded."),"Second edit cancellation not confirmed.")
+            if ui.button(window,"Save draft",enabled=True) is not None or rows()!=changed_rows or db.read_bytes()!=saved_draft_bytes:
+                raise Failed("Cancellation left a dirty field or silently changed saved history.")
+            authority_unchanged()
+            activate_required(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after single edit failed.")
+        with owner(workspace,runtime) as send:
+            cold=send("read_draft",None)["record"]
+            if cold["body"]!=expected_changed or cold["revision"]!=2 or cold["receipt"]!=changed_rows[-1][1]:
+                raise Failed("Cold owner did not preserve the single saved outcome.")
+        if db.read_bytes()!=saved_draft_bytes:raise Failed("Cold owner read changed the draft journal.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            outcome=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Cold exact outcome field unavailable.")
+            if ui.value(outcome)!=changed_outcome:raise Failed("Cold installed editor restored a discarded second edit.")
+            compare(process,window,keyboard,0,guest,changed,1,1,False)
+            compare(process,window,keyboard,1,editor,editor,1,0,False)
+            activate_required(process,window,keyboard,"Read-first view")
+            activate_required(process,window,keyboard,"Edit case name")
+            replace(process,window,keyboard,"Case name",renamed["name"])
+            activate_required(process,window,keyboard,"Save draft")
+            ui.wait(process,lambda:ui.has_status(window,"Draft saved · revision 3"),"Rename not explicitly saved.")
+            renamed_rows=append_exact(changed_rows,expected_renamed,3)
+            activate_required(process,window,keyboard,"Use standard editor")
+            compare(process,window,keyboard,0,changed,renamed,2,0,True)
+            activate_required(process,window,keyboard,"Read-first view")
+            activate_required(process,window,keyboard,"Move case later")
+            try:
+                ui.wait(process,lambda:ui.read_first_case_selector(window,focused=True),
+                        "Case reorder did not retain keyboard focus at stable case selector.")
+            except Failed:
+                print("Native stable case selector diagnostic: "+json.dumps(
+                    ui.read_first_case_focus_diagnostic(window),sort_keys=True),flush=True)
+                raise
+            ui.wait(process,lambda:ui.has_status(window,"Unsaved edits"),"Reordering did not preserve an unsaved presentation.")
+            if rows()!=renamed_rows:raise Failed("Case reorder implicitly persisted a change.")
+            activate_required(process,window,keyboard,"Save draft")
+            ui.wait(process,lambda:ui.has_status(window,"Draft saved · revision 4"),"Case reorder not explicitly saved.")
+            reorder_rows=append_exact(renamed_rows,expected_reordered,4)
+            activate_required(process,window,keyboard,"Use standard editor")
+            compare(process,window,keyboard,0,editor,editor,3,0,False)
+            compare(process,window,keyboard,1,renamed,renamed,3,0,False)
+            authority_unchanged()
+            activate_required(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after presentation edit failed.")
+        with owner(workspace,runtime) as send:
+            current=send("read_draft",None)["record"]
+            if current["body"]!=expected_reordered or current["revision"]!=4 or current["receipt"]!=reorder_rows[-1][1]:
+                raise Failed("Cold owner lost stable case order or exact selected identity.")
+            scope={key:current[key] for key in ("product","draft","revision","receipt")}
+            for row in (editor,renamed):
+                previous=send("read_draft",{**scope,"mode":"previous_saved_case","case_id":row["id"]})
+                if (previous.get("state")!="previous_saved_case" or previous["previous"]["case"]!=row or
+                        previous["current"]["case"]!=row):
+                    raise Failed("Cold same-ID previous case lookup manufactured a behavior change on reorder.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            for label,wording in (("Case name",renamed["name"]),("When",renamed["condition"]),("Expected outcome",renamed["outcome"])):
+                node=ui.wait(process,lambda:ui.field(window,label),"Cold reordered field unavailable.")
+                if ui.value(node)!=wording:raise Failed("Cold installed editor lost selected stable identity.")
+            activate_required(process,window,keyboard,"Review saved case")
+            ui.tab_to(process,window,keyboard,lambda:selector(window,"Saved case"),"Saved case",required=True)
+            # Guest is now second, but the saved-case ID and approved receipt must not drift.
+            for _ in range(2):keyboard.key("Down")
+            keyboard.key("Tab")
+            ui.fill(process,window,keyboard,"Exact citation",ref["reference"],
+                    authorized_values={"Exact citation":ref["reference"]},required=True)
+            activate_required(process,window,keyboard,"Read case and citation")
+            activate_required(process,window,keyboard,"Approval history")
+            activate_required(process,window,keyboard,"Show receipt for baseline 1")
+            def region_words(label):
+                doc=ui.document(window)
+                hits=[node for node in ui.nodes(doc) if ui.label(node)==label and node.getRoleName() in
+                      {"landmark","region","panel","section"} and ui.has(node,api.STATE_VISIBLE)] if doc else []
+                if len(hits)!=1:return set()
+                words=set()
+                for node in ui.nodes(hits[0]):
+                    node.clearCache()
+                    if ui.has(node,api.STATE_VISIBLE):
+                        words.add(ui.label(node).strip())
+                        try:words.add(ui.value(node).strip())
+                        except Unsupported:pass
+                return words
+            ui.wait(process,lambda:proof_or_pending(approved["receipt"] in region_words("Approval history")),
+                    "Renamed and reordered case lost its archived approval receipt.")
+            activate_required(process,window,keyboard,"Read decision for baseline 1")
+            def historical_version():
+                words=region_words("Recorded decision for baseline 1")
+                return proof_or_pending({guest["outcome"],guest["condition"],"No new paid seat.",
+                        "Historical decision. It does not establish what applies now."}<=words and changed_outcome not in words)
+            ui.wait(process,historical_version,"Historical approval was substituted with edited draft wording.")
+            opener="Inspect original citation 1 for baseline 1"
+            activate_required(process,window,keyboard,opener)
+            def check_original(label,expected):
+                def locate():
+                    doc=ui.document(window)
+                    nodes=[node for node in ui.nodes(doc) if ui.label(node)==label and ui.has(node,api.STATE_VISIBLE)
+                           and ui.has(node,api.STATE_FOCUSABLE)] if doc else []
+                    return nodes[0] if len(nodes)==1 else None
+                quote=ui.tab_to(process,window,keyboard,locate,label,required=True)
+                def wording(node):
+                    try:value=ui.value(node).strip()
+                    except Unsupported:value=""
+                    return " ".join((value or ui.label(node)).split())
+                leaves=[wording(node) for node in ui.nodes(quote) if node!=quote and node.getChildCount()==0 and ui.has(node,api.STATE_VISIBLE)]
+                if wording(quote)!=expected and " ".join(" ".join(leaves).split())!=expected:
+                    raise Failed("Archived citation differs from exact retained original: "+label)
+            check_original("Original citation reference",ref["reference"])
+            check_original("Original cited text"," ".join(raw.decode("utf-8").split()))
+            keyboard.key("Escape")
+            ui.wait(process,lambda:button_focused(window,opener),"Archived citation did not return to its opener.")
+            ui.wait(process,historical_version,"Archived decision vanished or drifted on return.")
+            activate_required(process,window,keyboard,"Close approval history")
+            activate_required(process,window,keyboard,"Return to draft")
+            activate_required(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Final cold stable case quit failed.")
+        with owner(workspace,runtime) as send:
+            if send("read_historical_decision",archived_scope)!=original_history or send("read_evidence",source_scope)!=original_source:
+                raise Failed("Historical receipt or exact original cited bytes changed after reopen.")
+            if send("read_draft",None)["record"]!=current:raise Failed("Historic read mutated stable reordered draft.")
+        if rows()!=reorder_rows:raise Failed("Cold draft reads wrote an extra revision.")
+        authority_unchanged()
+        def change_cold_disposable_head(proc):
+            # Exactly one explicitly fixed owner edit in this witness' freshly
+            # relocated workspace; no arbitrary paths, operations or payloads.
+            base_record=current
+            new_body=owner_body
+            import json
+            import socket,stat
+            from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, _pair_map, _read_frame, _require_peer, _send_frame
+            # All directories are this function's own fresh TemporaryDirectory,
+            # not an environment-selected product or any external recipient.
+            if (fresh_root.parent!=cwd.parent or not fresh_root.name.startswith("pbd-") or
+                    workspace!=fresh_root/"data"/"org.productbrain.desktop"/"workspace-v1" or
+                    runtime!=fresh_root/"run"/"productbrain" or proc.poll() is not None):
+                raise Failed("Cold draft owner path or process changed.")
+            def identity(info):
+                return (info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_nlink,info.st_size)
+            def private_directory(path):
+                info=path.lstat()
+                if (path.resolve(strict=True)!=path or not stat.S_ISDIR(info.st_mode) or
+                        info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o700):
+                    raise Failed("Cold draft owner directory is not private.")
+                return info
+            workspace_info=private_directory(workspace)
+            runtime_info=private_directory(runtime)
+            record=workspace/".productbrain.owner.json"
+            try:
+                info=record.lstat()
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or
+                        stat.S_IMODE(info.st_mode)!=0o600 or info.st_nlink!=1 or not 1<=info.st_size<=512):
+                    raise Failed("Cold draft owner record is not private.")
+                with os.fdopen(os.open(record,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC),"rb") as file:
+                    if identity(os.fstat(file.fileno()))!=identity(info):
+                        raise Failed("Cold draft owner record changed.")
+                    payload=file.read(513)
+                    if (len(payload)!=info.st_size or identity(os.fstat(file.fileno()))!=identity(info) or
+                            identity(record.lstat())!=identity(info)):
+                        raise Failed("Cold draft owner record changed during read.")
+                peer=json.loads(payload.decode("utf-8"),object_pairs_hook=_pair_map)
+                if (not isinstance(peer,dict) or set(peer)!={"workspace","incarnation","pid","desktop_key"} or
+                        peer["workspace"]!=f"{workspace_info.st_dev:x}:{workspace_info.st_ino:x}" or
+                        type(peer["pid"]) is not int or peer["pid"]<=1 or
+                        any(not isinstance(peer[k],str) or not re.fullmatch(r"[0-9a-f]{32}",peer[k])
+                            for k in ("incarnation","desktop_key"))):
+                    raise Failed("Cold draft owner did not bind this exact workspace.")
+                pid=peer["pid"]
+                def proc_stat(number):
+                    raw=(Path("/proc")/str(number)/"stat").read_text()
+                    fields=raw[raw.rfind(")")+2:].split()
+                    return int(fields[1]),fields[19]
+                start=proc_stat(pid)[1]
+                ancestor=pid
+                for _ in range(4):
+                    if ancestor==proc.pid:break
+                    if ancestor<=1:raise Failed("Cold draft owner is not the launched app's descendant.")
+                    ancestor=proc_stat(ancestor)[0]
+                else:raise Failed("Cold draft owner ancestry unavailable.")
+                if (Path("/proc")/str(pid)).stat().st_uid!=os.geteuid():
+                    raise Failed("Cold draft owner UID differs.")
+                endpoint=runtime/(peer["incarnation"]+".sock")
+                socket_info=endpoint.lstat()
+                if (not stat.S_ISSOCK(socket_info.st_mode) or socket_info.st_uid!=os.geteuid() or
+                        stat.S_IMODE(socket_info.st_mode)!=0o600 or len(os.fsencode(endpoint))>107):
+                    raise Failed("Cold draft owner endpoint is not exact and private.")
+                nonce=uuid4().hex
+                binding={"version":1,"workspace":peer["workspace"],"incarnation":peer["incarnation"],"nonce":nonce}
+                with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
+                    conn.settimeout(5)
+                    conn.connect(str(endpoint))
+                    _require_peer(conn,pid=pid)
+                    if (proc.poll() is not None or proc_stat(pid)[1]!=start or
+                            identity(record.lstat())!=identity(info) or identity(endpoint.lstat())!=identity(socket_info) or
+                            identity(private_directory(workspace))[:2]!=identity(workspace_info)[:2] or
+                            identity(private_directory(runtime))[:2]!=identity(runtime_info)[:2]):
+                        raise Failed("Cold draft owner changed before the single save.")
+                    _send_frame(conn,{**binding,"operation":"save_draft","key":peer["desktop_key"],
+                        "value":{"revision":base_record["revision"],"body":new_body}},MAX_DESKTOP_FRAME)
+                    reply=_read_frame(conn,MAX_DESKTOP_FRAME)
+                if (type(reply) is not dict or set(reply)!=(set(binding)|{"operation","value"}) or
+                        type(reply["version"]) is not int or any(reply[k]!=v for k,v in binding.items()) or
+                        reply["operation"]!="save_draft_result" or
+                        proc.poll() is not None or proc_stat(pid)[1]!=start):
+                    raise Failed("Cold draft owner save reply did not bind the same operation.")
+                result=reply["value"]
+                if (type(result) is not dict or set(result)!={"state","product","draft","revision","receipt"} or
+                        result["state"]!="saved" or type(result["revision"]) is not int or
+                        result["revision"]!=base_record["revision"]+1 or result["product"]!=base_record["product"] or
+                        result["draft"]!=base_record["draft"] or
+                        not re.fullmatch(r"[0-9a-f]{32}",result.get("receipt","")) or result["receipt"]==base_record["receipt"]):
+                    raise Failed("Cold draft owner did not confirm its exact next draft revision.")
+                return result["receipt"]
+            except (OSError,ValueError,KeyError,TypeError,IndexError):
+                # Never put the rendezvous token, frame, identifiers or raw
+                # error content in a hosted log.
+                raise Failed("Cold draft fixed owner save could not be qualified.") from None
+
+        # The original app exited normally above. Relocate only the exact
+        # workspace directory (not any HOME, WebKit or prior XDG browser
+        # state) into a wholly fresh desktop profile.
+        import stat
+        origin_workspace=workspace
+        origin_info=workspace.stat()
+        original_draft_bytes=db.read_bytes()
+        draft_before_conflict=rows()
+        unsaved_outcome="Unsaved guest outcome in the reopened editor."
+        owner_outcome="Another owner window saved this guest outcome."
+        unsaved_body={**expected_reordered,"cases":[editor,{**renamed,"outcome":unsaved_outcome}]}
+        owner_body={**expected_reordered,"cases":[editor,{**renamed,"outcome":owner_outcome}]}
+        with TemporaryDirectory(prefix="pbd-",dir=cwd.parent) as fresh:
+            fresh_root=Path(fresh).resolve(strict=True)
+            fresh_xdg={key:str(fresh_root/leaf) for key,leaf in (("HOME","home"),("XDG_DATA_HOME","data"),
+                 ("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),("XDG_STATE_HOME","state"),
+                 ("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+            for value in fresh_xdg.values():Path(value).mkdir(mode=0o700)
+            workspace=Path(fresh_xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+            workspace.parent.mkdir(mode=0o700)
+            runtime=Path(fresh_xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+            if len(os.fsencode(runtime/("0"*32+".sock")))>107:
+                raise Failed("Fresh cold draft runtime path is too long.")
+            if (any(any(Path(fresh_xdg[key]).iterdir()) for key in ("HOME","XDG_CACHE_HOME","XDG_CONFIG_HOME","XDG_STATE_HOME","TMPDIR"))
+                    or list(Path(fresh_xdg["XDG_DATA_HOME"]).iterdir())!=[workspace.parent]
+                    or any(workspace.parent.iterdir()) or any(runtime.iterdir())):
+                raise Failed("Fresh profile unexpectedly contains browser state.")
+            origin_workspace.rename(workspace)
+            db=workspace/"drafts-v1.sqlite3"
+            relocated=workspace.stat()
+            if (origin_workspace.exists() or (relocated.st_dev,relocated.st_ino)!=(origin_info.st_dev,origin_info.st_ino)
+                    or not stat.S_ISDIR(relocated.st_mode) or db.read_bytes()!=original_draft_bytes
+                    or rows()!=draft_before_conflict):
+                raise Failed("Original draft was not relocated verbatim into a fresh profile.")
+            authority_unchanged()
+            fresh_env={**os.environ,**fresh_xdg}
+            def exact_cold_fields(process,window,expected_outcome):
+                for label,wording in (("Case name",renamed["name"]),("When",renamed["condition"]),("Expected outcome",expected_outcome)):
+                    field=ui.wait(process,lambda:ui.field(window,label),"Fresh-profile exact case field missing.")
+                    if ui.value(field)!=wording:raise Failed("Fresh profile did not reopen the original selected case.")
+                def focused_name():
+                    field=ui.field(window,"Case name")
+                    if field is not None:
+                        field.clearCache()
+                        if ui.has(field,api.STATE_FOCUSED) and ui.value(field)==renamed["name"]:return field
+                    return None
+                ui.wait(process,focused_name,"Fresh profile did not focus the original selected case name.")
+            with launched(binary,fresh_root,env=fresh_env) as process:
+                window,keyboard=enter(ui,process)
+                exact_cold_fields(process,window,renamed["outcome"])
+                replace(process,window,keyboard,"Expected outcome",unsaved_outcome)
+                ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Unsaved reopened draft buffer not indicated.")
+                if rows()!=draft_before_conflict or db.read_bytes()!=original_draft_bytes:
+                    raise Failed("Reopened working copy changed durable history before saving.")
+                owner_receipt=change_cold_disposable_head(process)
+                latest_rows=append_exact(draft_before_conflict,owner_body,current["revision"]+1)
+                if latest_rows[-1][1]!=owner_receipt:raise Failed("Independent owner CAS receipt differs from journal.")
+                committed_bytes=db.read_bytes()
+                activate_required(process,window,keyboard,"Save draft")
+                conflict=f"Another window saved revision {current['revision']+1}. Your unsaved edits are still here; copy them before reopening."
+                ui.wait(process,lambda:ui.has_alert(window,conflict),"Reopened draft missing exact independent owner conflict.")
+                ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Conflict did not separately preserve unsaved status.")
+                field=ui.wait(process,lambda:ui.field(window,"Expected outcome"),"Conflict lost exact working outcome control.")
+                if ui.value(field)!=unsaved_outcome:
+                    raise Failed("Conflict overwrote unsaved reopened editor text.")
+                activate_required(process,window,keyboard,"Show portable copy")
+                copy=ui.wait(process,lambda:ui.field(window,"Portable copy"),"Conflict did not expose recoverable unsaved buffer.")
+                if json.loads(ui.value(copy))!={"format":"productbrain-draft-copy-v1","based_on_revision":current["revision"],"body":unsaved_body}:
+                    raise Failed("Conflict portable copy lost the original base revision or working text.")
+                if rows()!=latest_rows or db.read_bytes()!=committed_bytes:
+                    raise Failed("Stale reopened save appended, replaced or rewrote a durable revision.")
+                authority_unchanged()
+                activate_required(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Quit after cold draft conflict failed.")
+            with owner(workspace,runtime) as send:
+                retained=send("read_draft",None)["record"]
+                if (retained["product"]!=current["product"] or retained["draft"]!=current["draft"]
+                        or retained["revision"]!=current["revision"]+1 or retained["receipt"]!=owner_receipt
+                        or retained["body"]!=owner_body):
+                    raise Failed("Cold owner did not read the independent exact accepted successor.")
+                if send("read_historical_decision",archived_scope)!=original_history or send("read_evidence",source_scope)!=original_source:
+                    raise Failed("Cold conflict changed prior approval or original cited evidence.")
+            with launched(binary,fresh_root,env=fresh_env) as process:
+                window,keyboard=enter(ui,process)
+                exact_cold_fields(process,window,owner_outcome)
+                if ui.has_alert(window,conflict) is not None or ui.has_status(window,"Unsaved changes") is not None:
+                    raise Failed("New installed process restored an unsaved conflict as accepted draft state.")
+                activate_required(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Cold independent successor quit failed.")
+            if rows()!=latest_rows or db.read_bytes()!=committed_bytes:
+                raise Failed("Cold independent successor read changed durable draft history.")
+            authority_unchanged()
+    if snapshot(parent)!=parent_before:raise Failed("Independent stable case witness changed the parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS",flush=True)
 
 
 def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
@@ -4770,6 +5647,8 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
     original_identity=identity()
     with owner(workspace,runtime) as send:
         before=send("read_draft",None)["record"]
+        if send("read_draft",{"mode":"latest_saved","product":before["product"],"draft":before["draft"]})!={"state":"draft","record":before}:
+            raise Failed("Current draft adapter did not expose its scoped latest-saved read.")
     case_id=before["body"]["active_case"]
     index=next(i for i,case in enumerate(before["body"]["cases"]) if case["id"]==case_id)
     old=before["body"]["cases"][index]
@@ -4892,6 +5771,16 @@ def qualify_rename_recovery(api,bus_error,binary,cwd,engine):
                         raise Failed("Draft copy or editor blur changed the locked saved revision.")
                     if ui.value(field("Case name"))!=title or ui.value(field("Expected outcome"))!=outcome:
                         raise Failed("Draft copy changed the unsaved editor buffer.")
+                    # Keep the actual exported buffer and exact closed prior
+                    # draft bytes for the later installed predecessor adapter
+                    # qualification. The active profile is never downgraded.
+                    from smoke_linux_draft_adapter_revert import stage
+                    from hashlib import file_digest
+                    if any(os.path.lexists(str(db)+suffix) for suffix in ("-wal","-shm","-journal")):
+                        raise Failed("The exported rollback base is not a sealed standalone draft database.")
+                    with engine.open("rb") as packaged_engine:
+                        engine_sha=file_digest(packaged_engine,"sha256").hexdigest()
+                    stage(home,db_bytes,exported.read_bytes(),before,engine_sha)
                     print("PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS",flush=True)
             finally:
                 lock.rollback()
@@ -9505,6 +10394,313 @@ def qualify_fixed_case_matrix(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS",flush=True)
 
 
+def qualify_exact_reader_error_return(api,bus_error,binary,cwd,engine):
+    """Installed ordinary reader failures and exact dirty return at a 320px client width."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from contextlib import closing
+    import sqlite3
+    from test_approval_owner_ipc import owner
+    from engine.python.evidence_store import EvidenceStore
+    parent_profile=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent_profile/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent_profile!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent_profile/".productbrain-draft-smoke").exists()):
+        raise Failed("Exact reader errors require the isolated unmarked hosted profile.")
+    def journals(workspace):
+        return {path.name:path.read_bytes() for path in sorted(workspace.glob("*.sqlite3"))}
+    parent_before=journals(parent_workspace)
+    with TemporaryDirectory(prefix="pbe-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+             ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Exact reader profile exceeds private socket path.")
+        env={**os.environ,**xdg}
+        condition="Guest invited before the change."
+        first=b"Original exact guest conditions.\r\n"
+        second=b"Corrected exact guest conditions.\r\n"
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0:raise Failed("Exact reader profile inherited another draft.")
+            case={"id":initial["body"]["active_case"],"name":"Earlier invitation","condition":condition,"outcome":"Keep access."}
+            result=send("save_draft",{"revision":0,"body":{"title":"Exact citation review","active_case":case["id"],"cases":[case]}})
+            if result.get("state")!="saved":raise Failed("Could not retain the real disposable caller.")
+            saved=send("read_draft",None)["record"]
+            if saved["receipt"]!=result["receipt"] or saved["body"]["cases"]!=[case]:
+                raise Failed("Exact saved caller was not read back.")
+            def add(raw,prior=None):
+                result=send("add_evidence",{"caption":"Exact guest rules.md","bytes":b64encode(raw).decode(),"replaces":prior})
+                if result.get("state")!="added":raise Failed("Could not retain exact source revision.")
+                return result["reference"]
+            original=add(first);corrected=add(second,original)
+            if original==corrected:raise Failed("Distinct source revisions collapsed.")
+        evidence=workspace/"evidence-v1.sqlite3"
+        foreign_product=uuid4().hex
+        if foreign_product==saved["product"]:raise Failed("Foreign scope collided with the caller.")
+        # Negative control only: seed another valid product in the disposed
+        # test database and corrupt one known local revision while the owner
+        # is closed. Never alter the parent workspace or any customer bytes.
+        with closing(sqlite3.connect(evidence,isolation_level=None)) as fault:
+            foreign=EvidenceStore(fault).ingest(foreign_product,"Exact guest rules.md",b"Foreign exact words.\r\n",None)
+            changed=fault.execute("UPDATE evidence_revisions SET raw=? WHERE product=? AND revision=? AND raw=?",
+                                  (b"Deliberately damaged.",saved["product"],original.removesuffix("#text"),first))
+            if changed.rowcount!=1:raise Failed("Exact disposable damaged revision target missing.")
+            if EvidenceStore(fault).passage(foreign_product,foreign)["raw"]!=b"Foreign exact words.\r\n":
+                raise Failed("Foreign rejection is not a valid different-scope source.")
+        missing=uuid4().hex+"#text"
+        if len({original,corrected,foreign,missing})!=4:raise Failed("Exact source identities collided.")
+        with owner(workspace,runtime) as send:
+            def exact_read(reference):
+                return send("read_evidence",{"reference":reference,"start_line":None,"end_line":None})
+            if (exact_read(corrected).get("passage",{}).get("bytes")!=b64encode(second).decode()
+                    or exact_read(original)!={"state":"damaged"} or exact_read(missing)!={"state":"missing"}
+                    or exact_read(foreign)!={"state":"missing"}):
+                raise Failed("Exact cold owner refused a valid source or admitted a missing, damaged or foreign source.")
+        protected=journals(workspace)
+        ui=Desktop(api,bus_error)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            def document():return ui.document(window)
+            def region():
+                doc=document()
+                hits=[n for n in ui.nodes(doc) if ui.label(n)=="Evidence inspector" and ui.has(n,api.STATE_VISIBLE)] if doc else []
+                return hits[0] if len(hits)==1 else None
+            def text(node):
+                try:return " ".join(ui.value(node).split())
+                except Unsupported:return ui.label(node)
+            def exact_under(node,expected):
+                if node is None:return None
+                for entry in ui.nodes(node):
+                    if not ui.has(entry,api.STATE_VISIBLE):continue
+                    if text(entry)==expected or ui.label(entry)==expected:return entry
+                    if entry.getChildCount()>0 and " ".join(" ".join(text(leaf) for leaf in ui.nodes(entry)
+                            if leaf!=entry and leaf.getChildCount()==0 and ui.has(leaf,api.STATE_VISIBLE)).split())==expected:return entry
+                return None
+            def showing_focus(label):
+                node=ui.button(window,label,enabled=True)
+                if node is not None:
+                    node.clearCache()
+                    if all(ui.has(node,flag) for flag in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return node
+                return None
+            def geometry(width):
+                keyboard.check()
+                actual=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",keyboard.id).splitlines() if "=" in line)
+                return actual.get("WINDOW")==keyboard.id and actual.get("WIDTH")==str(width)
+            def exact_reader_geometry(width):
+                area=region()
+                if area is None or not geometry(width):return None
+                try:_,_,w,h=tuple(area.queryComponent().getExtents(api.DESKTOP_COORDS))
+                except (NotImplementedError,AttributeError,RuntimeError,bus_error):return None
+                return area if 0<w<=width and h>0 else None
+            previous=condition
+            for width in (1200,320):
+                keyboard.check();x11("windowsize",keyboard.id,str(width),"800")
+                ui.wait(process,lambda:proof_or_pending(geometry(width)),"Installed reader client did not reach exact requested width.")
+                dirty="Unsaved caller at "+str(width)+" pixels."
+                print(f"Native exact reader: strict named caller at {width}px.",flush=True)
+                ui.owner_field_edit(process,window,keyboard,"When",dirty,expected=previous,authorized_values={"When":dirty})
+                previous=dirty
+                ui.activate(process,window,keyboard,"Inspect evidence")
+                for reference,expected,explicit in ((missing,"This exact revision is unavailable in this workspace. No other version was opened.",False),
+                      (original,"The source bytes couldn’t be verified. No quote was substituted.",True),
+                      (foreign,"This exact revision is unavailable in this workspace. No other version was opened.",False)):
+                    opener="Open a citation or attach a file"
+                    ui.activate(process,window,keyboard,opener)
+                    ui.wait(process,lambda:exact_reader_geometry(width),"Native reader exceeds exact client width or is absent.")
+                    ui.owner_field_edit(process,window,keyboard,"Citation",corrected,authorized_values={"Citation":corrected})
+                    ui.activate(process,window,keyboard,"Open citation")
+                    ui.wait(process,lambda:exact_under(region(),second.decode().strip()),"Exact current source did not open.")
+                    ui.owner_field_edit(process,window,keyboard,"Citation",reference,expected=corrected,authorized_values={"Citation":reference})
+                    ui.activate(process,window,keyboard,"Open citation")
+                    ui.wait(process,lambda:exact_under(region(),expected),"Native exact reader did not show the specific failure.")
+                    area=region()
+                    if (area is None or exact_under(area,second.decode().strip()) is not None or exact_under(area,first.decode().strip()) is not None
+                            or exact_under(area,"Foreign exact words.") is not None or exact_under(area,"Exact cited bytes opened.") is not None
+                            or any(ui.label(node)=="Cited source text" and ui.has(node,api.STATE_VISIBLE) for node in ui.nodes(area))):
+                        raise Failed("Native failed exact read retained or substituted a source.")
+                    if explicit:ui.activate(process,window,keyboard,"Return to evidence list")
+                    else:keyboard.key("Escape")
+                    ui.wait(process,lambda:showing_focus(opener),"Closing native reader did not restore its exact showing opener.")
+                ui.activate(process,window,keyboard,"Return to draft")
+                def restored():
+                    node=ui.owner_named_field(window,"When")
+                    if node is not None:
+                        node.clearCache()
+                        if all(ui.has(node,flag) for flag in (api.STATE_FOCUSED,api.STATE_SHOWING,api.STATE_VISIBLE)) and ui.value(node)==dirty:return node
+                    return None
+                ui.wait(process,restored,"Native compact or wide reader lost exact unsaved caller or keyboard focus.")
+                print(f"Native exact reader: exact named dirty caller returned at {width}px.",flush=True)
+                ui.wait(process,lambda:ui.has_status(window,"Unsaved changes"),"Native reader return saved the draft.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Native exact reader did not quit normally.")
+        if journals(workspace)!=protected:raise Failed("Native read or close changed durable source, draft, or approval bytes.")
+        with owner(workspace,runtime) as send:
+            if send("read_draft",None)["record"]!=saved:raise Failed("Cold caller was changed by a reader visit.")
+            if send("read_evidence",{"reference":corrected,"start_line":None,"end_line":None}).get("passage",{}).get("bytes")!=b64encode(second).decode():
+                raise Failed("Cold current source bytes changed.")
+        if journals(workspace)!=protected:raise Failed("Cold exact reader verification changed journals.")
+    if journals(parent_workspace)!=parent_before:raise Failed("Independent exact reader witness changed parent journals.")
+    print("Native exact reader at 1200/320px installed client width; physical phone/keyboard not qualified.",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_EXACT_READER_ERROR_RETURN_PASS",flush=True)
+
+
+def qualify_scoped_temporal_history(api,bus_error,binary,cwd,engine):
+    """Independent real owner records: scoped supersession and unknown vs open."""
+    from tempfile import TemporaryDirectory
+    from uuid import uuid4
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    parent_workspace=parent/"org.productbrain.desktop"/"workspace-v1"
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Scoped history requires the exact disposable unmarked owner profile.")
+    def snapshot(workspace):
+        files=tuple(sorted(workspace.glob("*.sqlite3")))
+        if any(path.is_symlink() or not path.is_file() for path in files):
+            raise Failed("Scoped history journal inventory is not private regular files.")
+        return {path.name:path.read_bytes() for path in files}
+    parent_before=snapshot(parent_workspace)
+    if not {"drafts-v1.sqlite3","evidence-v1.sqlite3","local-approvals-v1.sqlite3"}<=set(parent_before):
+        raise Failed("Parent approval journals unavailable.")
+    with TemporaryDirectory(prefix="pbt-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        workspace=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain";runtime.mkdir(mode=0o700)
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Scoped history profile socket path exceeds limit.")
+        env={**os.environ,**xdg}
+        effective="2020-01-01T00:00:00Z"
+        with owner(workspace,runtime) as send:
+            initial=send("read_draft",None)["record"]
+            if initial["revision"]!=0 or (workspace/"local-approvals-v1.sqlite3").exists():
+                raise Failed("Scoped history inherited approval authority.")
+            cases=[{"id":initial["body"]["active_case"],"name":"New guest","condition":"Guest invitation",
+                    "outcome":"Guest can comment without a paid seat"},
+                   {"id":uuid4().hex,"name":"Paid editor","condition":"Existing paid editor","outcome":"Editor keeps editing"},
+                   {"id":uuid4().hex,"name":"Earlier invitation","condition":"Earlier guest invitation","outcome":"Earlier guest keeps reading"}]
+            body={"title":"Scoped invitation rules","active_case":cases[0]["id"],"cases":cases}
+            initial_saved=send("save_draft",{"revision":0,"body":body})
+            if initial_saved.get("state")!="saved":raise Failed("Scoped history draft not saved.")
+            def record(draft,row,end):
+                source=send("add_evidence",{"caption":row["name"]+".md",
+                            "bytes":b64encode((row["outcome"]+"\r\n").encode("ascii")).decode("ascii"),"replaces":None})
+                if source.get("state")!="added":raise Failed("Exact scoped rule evidence was not retained.")
+                request={"product":draft["product"],"case_id":row["id"],"draft":draft["draft"],"draft_revision":draft["revision"],
+                         "draft_receipt":draft["receipt"],"locators":[{"reference":source["reference"],"start_line":1,"end_line":1}],
+                         "metadata":{"conditions":[{"condition":row["condition"]}],"outcome":row["outcome"],
+                         "protections":{"state":"recorded","items":["Existing paid editor retains editing"]},"exclusions":{"state":"none","items":[]},
+                         "questions":{"state":"unknown","items":[]},"effective_from":effective,"effective_end":{"state":end}}}
+                review=send("prepare_baseline",request)
+                if review.get("state")!="review_required":raise Failed("Scoped approval was not independently reviewed.")
+                approval=send("approve_baseline",{**request,"choice":"approve_selected","attempt":uuid4().hex,"review_digest":review["review_digest"]})
+                if approval.get("state")!="recorded":raise Failed("Scoped approval receipt unavailable.")
+                return (source["reference"],approval)
+            prior=[record(initial_saved,row,"unknown" if index==2 else "open") for index,row in enumerate(cases)]
+            earlier=prior[2][1]["recorded_at"]
+            revised={**cases[0],"outcome":"Guest can comment and react without a paid seat"}
+            current=send("save_draft",{"revision":initial_saved["revision"],"body":{**body,"cases":[revised,*cases[1:]]}})
+            if current.get("state")!="saved":raise Failed("Guest-only draft amendment failed.")
+            latest=record(current,revised,"open")
+            later=latest[1]["recorded_at"]
+            if latest[1]["version"]!=2 or later<=earlier:raise Failed("Distinct recorded guest successor required.")
+            # Full exact authority and archived records are evaluated before/after the cold UI session.
+            def authority(send):
+                checks=[]
+                for index,row in enumerate(cases):
+                    scope={"product":current["product"],"case_id":row["id"]}
+                    for date in (earlier,later):
+                        select=latest if index==0 and date==later else prior[index]
+                        expected=revised["outcome"] if index==0 and date==later else row["outcome"]
+                        view=send("read_baseline_history",{**scope,"recorded_at":date,"effective_at":effective})
+                        recorded=send("read_historical_decision",{**scope,"receipt":select[1]["receipt"]})
+                        if (view.get("historical_applicability")!=("unknown" if index==2 else "recorded_interval")
+                                or len(view.get("versions",[]))!=1 or view["versions"][0]["receipt"]!=select[1]["receipt"]
+                                or recorded.get("outcome")!=expected or recorded.get("citations",[{}])[0].get("reference")!=select[0]
+                                or recorded.get("protections")!={"state":"recorded","items":["Existing paid editor retains editing"]}):
+                            raise Failed("Historical scope, exact source, or applicability changed.")
+                        checks.append((view,recorded))
+                    active=send("read_baseline",{**scope,"recorded_at":later,"effective_at":effective})
+                    if active.get("state")!=("unknown_applicability" if index==2 else "accepted"):
+                        raise Failed("Open versus unknown current authority was conflated.")
+                    if index!=2 and active.get("receipt")!=(latest if index==0 else prior[index])[1]["receipt"]:
+                        raise Failed("Guest supersession changed sibling authority.")
+                    if index and send("read_historical_decision",{**scope,"receipt":latest[1]["receipt"]})!={"state":"unavailable"}:
+                        raise Failed("Historical receipt escaped exact cohort scope.")
+                    checks.append(active)
+                return checks
+            before_authority=authority(send)
+        protected=snapshot(workspace)
+        ui=Desktop(api,bus_error)
+        all_receipts={record[1]["receipt"] for record in [*prior,latest]}
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            def select_case(index):
+                ui.activate(process,window,keyboard,"Review saved case")
+                def combo():
+                    doc=ui.document(window)
+                    nodes=[n for n in ui.nodes(doc) if n.getRoleName() in {"combo box","popup button"} and ui.label(n)=="Saved case"
+                           and all(ui.has(n,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if doc else []
+                    return nodes[0] if len(nodes)==1 else None
+                ui.tab_to(process,window,keyboard,combo,"Saved case",required=True)
+                for _ in range(index+1):keyboard.key("Down")
+                keyboard.key("Tab")
+                reference=latest[0] if index==0 else prior[index][0]
+                ui.fill(process,window,keyboard,"Exact citation",reference,authorized_values={"Exact citation":reference})
+                ui.activate(process,window,keyboard,"Read case and citation")
+                ui.activate(process,window,keyboard,"Approval history")
+                ui.activate(process,window,keyboard,"Select historical cutoffs")
+            def fill_cutoff(label,value):
+                ui.tab_to(process,window,keyboard,lambda:ui.field(window,label),label,required=True)
+                keyboard.key("ctrl+a");keyboard.key("BackSpace")
+                ui.fill(process,window,keyboard,label,value,authorized_values={label:value})
+                field=ui.wait(process,lambda:ui.field(window,label),"Exact cutoff input unavailable.")
+                if ui.value(field)!=value:raise Failed("Exact historical cutoff input changed.")
+            def exact_scope(receipt,outcome,status):
+                doc=ui.document(window)
+                regions=[n for n in ui.nodes(doc) if ui.label(n)=="Historical cutoffs"
+                         and n.getRoleName() in {"landmark","panel","section","region"} and ui.has(n,api.STATE_VISIBLE)] if doc else []
+                if len(regions)!=1:return None
+                words=set()
+                for node in ui.nodes(regions[0]):
+                    node.clearCache()
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    words.add(ui.label(node).strip())
+                    try:words.add(ui.value(node).strip())
+                    except Unsupported:pass
+                return regions[0] if {receipt,outcome,status,"Existing paid editor retains editing"}<=words and not ((all_receipts-{receipt})&words) else None
+            for index,row in enumerate(cases):
+                select_case(index)
+                status="Applicability at this cutoff is unknown." if index==2 else "Recorded interval includes the effective cutoff."
+                for date in (earlier,later):
+                    selected=latest if index==0 and date==later else prior[index]
+                    expected=revised["outcome"] if index==0 and date==later else row["outcome"]
+                    fill_cutoff("Recorded cutoff (UTC)",date);fill_cutoff("Effective cutoff (UTC)",effective)
+                    ui.activate(process,window,keyboard,"Read historical cutoff")
+                    ui.wait(process,lambda:exact_scope(selected[1]["receipt"],expected,status),
+                            "Native historical scope omitted exact receipt, intended outcome or applicability.")
+                ui.activate(process,window,keyboard,"Return to approval history")
+                ui.activate(process,window,keyboard,"Close approval history")
+                ui.activate(process,window,keyboard,"Return to draft")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit failed after scoped historical inspection.")
+        with owner(workspace,runtime) as send:
+            if authority(send)!=before_authority:raise Failed("Cold scoped history differed after installed UI reads.")
+        if snapshot(workspace)!=protected:raise Failed("Historical scoped inspection mutated an owner journal.")
+    if snapshot(parent_workspace)!=parent_before:raise Failed("Scoped history touched parent journals.")
+    print("PRODUCTBRAIN_ORDINARY_SCOPED_TEMPORAL_HISTORY_PASS",flush=True)
+
+
 def qualify_serializer_recovery(api,bus_error,binary,cwd,engine):
     """Ordinary exact contract whose actual CSV exceeds its supported byte budget."""
     from tempfile import TemporaryDirectory
@@ -10039,6 +11235,7 @@ def qualify_local_backup_recovery(api,bus_error,binary,cwd,engine):
 
 def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
     """A normal installed unsent packet survives cold launch without re-prepare."""
+    import json
     from tempfile import TemporaryDirectory
     from base64 import b64encode
     from contextlib import closing
@@ -10243,10 +11440,83 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
                 if detail.get("packet",{}).get("packet")!=expected or detail["packet"].get("receipt")!=row["receipt"]:
                     raise Failed("Cold current or earlier pending descriptor lost exact Markdown.")
         if journals(workspace)!=after:raise Failed("Final read-only pending recovery changed local journals.")
+        with owner(workspace,runtime) as send:
+            review=send("review_investigation_drain",current_scope)
+            if review.get("state")!="drain_review" or review.get("pending")!=2 or len(review.get("descriptions",[]))!=2:
+                raise Failed("Exact complete drain inventory was unavailable before ordinary review.")
+        if journals(workspace)!=after:raise Failed("Drain review changed any local journal.")
+        expected=[{**row,"state":"cancelled"} for row in review["descriptions"]]
+        def review_pending_descriptions():
+            ui.activate(process,window,keyboard,"Inspect exact pending descriptions")
+            ui.activate(process,window,keyboard,"Select exact pending descriptions")
+            label="Exact pending job descriptions"
+            def focused():
+                node=ui.field(window,label)
+                if node is not None:
+                    node.clearCache()
+                    if all(ui.has(node,x) for x in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return node
+                return None
+            node=ui.wait(process,focused,"Exact pending descriptions lacked showing keyboard focus.")
+            value=json.loads(ui.value(node))
+            if value!={"version":1,"purpose":"local cancellation review; not runnable or authorized for transfer","descriptions":review["descriptions"]}:
+                raise Failed("Pending exact description review differed from the complete independent owner inventory.")
+        def retained_descriptions():
+            ui.activate(process,window,keyboard,"Select private descriptions")
+            label="Retained private job descriptions"
+            def focused():
+                node=ui.field(window,label)
+                if node is not None:
+                    node.clearCache()
+                    if all(ui.has(node,x) for x in (api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED)):return node
+                return None
+            node=ui.wait(process,focused,"Retained private descriptions lacked exact showing keyboard focus.")
+            value=json.loads(ui.value(node))
+            if value.get("descriptions")!=expected or value.get("purpose")!="local cancellation history; not runnable or authorized for transfer":
+                raise Failed("Retained private description export differed from the independently read owner inventory.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,pending_label)
+            ui.activate(process,window,keyboard,"Review cancellation of pending work")
+            ui.wait(process,lambda:ui.button(window,"Cancel all reviewed pending investigations",enabled=True),"Exact drain confirmation unavailable.")
+            review_pending_descriptions()
+            ui.activate(process,window,keyboard,"Close cancellation review")
+            if journals(workspace)!=after:raise Failed("Closing cancellation review cancelled pending work.")
+            ui.activate(process,window,keyboard,"Review cancellation of pending work")
+            review_pending_descriptions()
+            ui.activate(process,window,keyboard,"Cancel all reviewed pending investigations")
+            ui.wait(process,lambda:ui.has_status(window,"Pending investigations cancelled. Their private descriptions remain available. Nothing was sent."),"Explicit cancellation not confirmed.")
+            ui.wait(process,lambda:ui.has_status(window,"No pending local investigations for this saved case."),"Cancelled jobs remained in the pending list.")
+            retained_descriptions()
+            if any(ui.button(window,label,enabled=True) is not None for label in (current_label,old_label,"Export private packet…")):
+                raise Failed("Cancelled descriptors retained a current transfer action.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Quit after ordinary cancellation failed.")
+        drained=journals(workspace)
+        if set(drained)!=set(after) or any(drained[k]!=after[k] for k in after if k!="investigation-jobs-v1.sqlite3"):
+            raise Failed("Drain altered other durable authority.")
+        if job_rows()!=[(ident,digest,"cancelled",fence,expires) for ident,digest,state,fence,expires in final_rows]:
+            raise Failed("Drain did not retain exact original job receipts with cancelled status.")
+        with owner(workspace,runtime) as send:
+            cold=send("review_investigation_drain",current_scope)
+            if cold.get("pending")!=0 or cold.get("descriptions")!=expected:
+                raise Failed("Cold drain descriptions changed.")
+            if send("prepare_investigation",{k:current_scope[k] for k in ("product","draft","revision","case")})!={"state":"unavailable"}:
+                raise Failed("Cancelled descriptor was silently replayed.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process)
+            ui.activate(process,window,keyboard,pending_label)
+            ui.activate(process,window,keyboard,"Review cancellation of pending work")
+            retained_descriptions()
+            if ui.button(window,"Cancel all reviewed pending investigations",enabled=True) is not None:
+                raise Failed("Cold drained inventory still offered cancellation.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Cold retained descriptions did not quit.")
+        if journals(workspace)!=drained:raise Failed("Cold drain reads wrote a journal.")
     if journals(parent_workspace)!=parent_before:
         raise Failed("Independent pending investigation changed its existing parent workspace.")
     print("PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS",flush=True)
     print("PRODUCTBRAIN_ORDINARY_PRIVATE_INVESTIGATION_EXPORT_PASS",flush=True)
+    print("PRODUCTBRAIN_ORDINARY_INVESTIGATION_DRAIN_PASS",flush=True)
 
 
 class LocalWatchQueueObservation:
@@ -10360,12 +11630,563 @@ def qualification_timing(phase):
     # Monotonic duration stays meaningful when parallel lane stdout is buffered.
     # No paths, identities, raw sources or success markers; never catch a gate error.
     start=time.monotonic()
+    before=_profile_snapshot()
     print(f"Native phase start: {phase}",flush=True)
     try:
         yield
     finally:
-        print(f"Native phase elapsed: {phase} {time.monotonic()-start:.3f}s",flush=True)
+        elapsed=time.monotonic()-start
+        print(f"Native phase elapsed: {phase} {elapsed:.3f}s",flush=True)
+        metrics=_profile_delta(before)
+        if metrics is not None:
+            print("Native phase profile: "+json.dumps({"phase":phase,"duration_ms":round(elapsed*1000,3),"metrics":metrics},sort_keys=True),flush=True)
 
+
+def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
+    """Actual ordinary startup profile selector, not a renderer navigation fixture."""
+    from tempfile import TemporaryDirectory
+    from base64 import b64encode
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Workspace selector requires the exact unmarked hosted profile.")
+    parent_workspace=parent/"org.productbrain.desktop"/"workspace-v1"
+    def snapshot(path):
+        return {p.name:p.read_bytes() for p in path.glob("*.sqlite3")}
+    parent_before=snapshot(parent_workspace)
+    with TemporaryDirectory(prefix="pbf-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        env={**os.environ,**xdg}
+        app_data=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain"
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Profile test runtime socket path exceeds limit.")
+        ui=Desktop(api,bus_error)
+        def profile_control(window,label):
+            # Profile rows are actual aria-pressed controls. WebKit may
+            # expose them as push or toggle buttons; require one exact
+            # visible, sensitive, focusable row before a real Tab/Return.
+            if label not in {"Workspace A","Workspace B"}:raise Failed("Unexpected synthetic profile control.")
+            document=ui.document(window)
+            matches=[]
+            for node in ui.nodes(document) if document else ():
+                node.clearCache()
+                if (node.getRoleName() in {"push button","toggle button"} and ui.label(node)==label
+                        and all(ui.has(node,state) for state in
+                                (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE))):
+                    matches.append(node)
+            return matches[0] if len(matches)==1 else None
+        def choose(process,label,create,damaged=False):
+            window=ui.wait(process,lambda:ui.window(process),"Managed-profile app window unavailable.")
+            if create and label=="Workspace A":
+                # Observe production GUI bootstrap before entering the catalog
+                # or creating any owner. The harness did not mkdir app-data.
+                try:
+                    import stat
+                    info=app_data.lstat()
+                    secure=(stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid()
+                            and stat.S_IMODE(info.st_mode)==0o700 and app_data.resolve(strict=True)==app_data)
+                except OSError:
+                    secure=False
+                if not secure:
+                    raise Failed("Fresh GUI app-data was not private before opening any workspace.")
+                if os.path.lexists(app_data/"workspace-v1") or os.path.lexists(app_data/"profiles-v1"):
+                    raise Failed("Fresh GUI bootstrap created workspace or catalog state before owner selection.")
+            ui.wait(process,lambda:ui.button(window,"Choose a workspace",enabled=True),"Ordinary workspace selector not exposed.")
+            keyboard=ManagedWindow(process)
+            ui.activate(process,window,keyboard,"Choose a workspace")
+            if damaged:
+                ui.wait(process,lambda:ui.has_status(window,"2 private workspace entries are unavailable. Healthy workspaces are still accessible; creating new workspaces is disabled until the catalog is intact."),"Damaged catalog warning unavailable.")
+                if ui.button(window,"Create private workspace",enabled=True):raise Failed("Damaged catalog allowed new profile creation.")
+                if not all(profile_control(window,name) for name in ("Workspace A","Workspace B")):raise Failed("Healthy profile hidden by unrelated damage.")
+            if create:
+                try:
+                    ui.owner_field_edit(process,window,keyboard,"New workspace name",label,authorized_values={"New workspace name":label})
+                except Failed:
+                    # Scoped failure evidence, not a different focus or read path.
+                    try:
+                        named=ui.owner_named_field(window,"New workspace name")
+                        print(f"Native workspace-name focus diagnostic: unique named editable target={named is not None}.",flush=True)
+                        # Bounded synthetic-root diagnostics only, no path, label
+                        # values, or arbitrary accessible text are emitted.
+                        statuses={
+                            "loading":"Loading private workspace list…",
+                            "ready":"Private workspace list ready. New workspace creation available.",
+                            "partial":"Private workspace list partially available.",
+                            "native_unavailable":"Private workspace list unavailable. Native request failed.",
+                            "invalid_reply":"Private workspace list unavailable. Response could not be verified.",
+                            "busy":"Updating private workspace selection…",
+                        }
+                        doc=ui.document(window)
+                        known={"Choose a workspace":"launcher","Close workspace chooser":"open_launcher",
+                               "Choose your private workspace":"selector","Default workspace · Selected":"default_row",
+                               "Workspace list status":"catalog_status","New workspace name":"name_field_or_label",
+                               "Create private workspace":"create","Couldn’t choose that private workspace. Your selected workspace is unchanged.":"operation_error"}
+                        known.update({value:key for key,value in statuses.items()})
+                        allowed_roles={"entry","text","label","static","paragraph","section","panel","landmark","push button","toggle button","status bar","alert","notification","form"}
+                        states=(api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED,api.STATE_EDITABLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)
+                        found=[];sections=[]
+                        for node in ui.nodes(doc) if doc else ():
+                            node.clearCache();key=known.get(ui.label(node))
+                            if key is None and node.getRoleName() in {"paragraph","static","text","label","status bar"}:
+                                try:key=known.get(ui.value(node).strip())
+                                except Unsupported:pass
+                            if key is None:continue
+                            role=node.getRoleName()
+                            if key=="selector":sections.append(node)
+                            found.append((key,role if role in allowed_roles else "other",tuple(ui.has(node,state) for state in states)))
+                            if len(found)>=18:break
+                        print(f"Native workspace catalog status flags: { {key: any(row[0]==key for row in found) for key in statuses} }",flush=True)
+                        print(f"Native workspace selector AX (fixed key,role,visible/showing/focused/editable/sensitive/focusable): {found}",flush=True)
+                        # Diagnostic only: unnamed text fields inside the exact
+                        # chooser region are never accepted for keyboard input.
+                        scoped=[]
+                        if len(sections)==1:
+                            for node in ui.nodes(sections[0]):
+                                node.clearCache();role=node.getRoleName()
+                                if role not in {"entry","text"}:continue
+                                name=ui.label(node)
+                                scoped.append((role,bool(name),name=="New workspace name",tuple(ui.has(node,state) for state in states)))
+                                if len(scoped)>=6:break
+                        print(f"Native workspace scoped AX entries (role,name present,exact name,state mask): {scoped}",flush=True)
+                    except Exception:
+                        print("Native workspace selector AX diagnostic unavailable.",flush=True)
+                    def directory_flags(path):
+                        import stat
+                        try:
+                            info=path.lstat()
+                            return (True,stat.S_ISDIR(info.st_mode),info.st_uid==os.geteuid(),
+                                    oct(info.st_mode&0o7777),path.resolve(strict=True)==path)
+                        except OSError:return (False,False,False,"n/a",False)
+                    print(f"Native synthetic app-data/catalog (exists,regular directory,owner,mode,canonical): {directory_flags(app_data)} / {directory_flags(app_data/'profiles-v1')}",flush=True)
+                    raise
+                ui.activate(process,window,keyboard,"Create private workspace")
+            else:
+                ui.tab_to(process,window,keyboard,lambda:profile_control(window,label),label,required=True)
+                keyboard.key("Return")
+            # The selected chooser closes; the actual subsequent normal
+            # entry is available only after the native operation resolves.
+            ui.wait(process,lambda:ui.button(window,"Choose a workspace",enabled=True),"Selected private workspace did not return.")
+            ui.activate(process,window,keyboard,"Open my product",prefix=True)
+            return window,keyboard
+        def editor(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Open decision draft")
+            if ui.button(window,"Choose a workspace",enabled=True):raise Failed("Active scope offered a live profile switch.")
+            ui.wait(process,lambda:ui.field(window,"Decision title"),"Managed workspace draft field unavailable.")
+        def close(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Managed workspace normal Quit failed.")
+        def make_profile(label,case,outcome):
+            with launched(binary,root,env=env) as process:
+                window,keyboard=choose(process,label,True);editor(process,window,keyboard)
+                for field,value in (("Decision title","Same product title"),("Case name",case),
+                                    ("When","Ordinary invited customer"),("Expected outcome",outcome)):
+                    node=ui.wait(process,lambda:ui.field(window,field),"Empty profile field unavailable.")
+                    if ui.value(node)!="":raise Failed("New managed profile inherited draft wording.")
+                    ui.fill(process,window,keyboard,field,value,authorized_values={field:value},required=True)
+                ui.activate(process,window,keyboard,"Save draft")
+                ui.wait(process,lambda:ui.has_status(window,"Saved locally · revision 1"),"Managed workspace draft did not commit.")
+                close(process,window,keyboard)
+            hits=[p for p in (app_data/"profiles-v1").iterdir() if p.is_dir() and
+                  (p/"profile.json").is_file() and json.loads((p/"profile.json").read_text())["label"]==label]
+            if len(hits)!=1:raise Failed("Unique ordinary managed profile publication unavailable.")
+            folder=hits[0];ws=folder/"workspace-v1"
+            descriptor=json.loads((folder/"profile.json").read_text())
+            identity=f"{ws.stat().st_dev:x}:{ws.stat().st_ino:x}"
+            if descriptor.get("workspace")!=identity or descriptor.get("id")!=folder.name:
+                raise Failed("Managed owner directory identity did not match its published descriptor.")
+            if (app_data/"workspace-v1").exists() or (ws/".productbrain.owner.json").exists() or (ws/"local-approvals-v1.sqlite3").exists():
+                raise Failed("Managed startup touched default or inherited authority.")
+            with owner(ws,runtime) as send:
+                record=send("read_draft",None)["record"]
+                if json.loads((folder/"product.json").read_text())!={k:record[k] for k in ("product","draft")}:
+                    raise Failed("Managed product identity not durably bound.")
+            if record["revision"]!=1 or record["body"]["title"]!="Same product title" or record["body"]["cases"][0]["name"]!=case or record["body"]["cases"][0]["outcome"]!=outcome:
+                raise Failed("Actual managed profile saved the wrong product.")
+            return ws,record
+        a,record_a=make_profile("Workspace A","Case A","A retains access")
+        with owner(a,runtime) as send:
+            source=send("add_evidence",{"caption":"A only.md","bytes":b64encode(b"Only A.\r\n").decode("ascii"),"replaces":None})
+            if source.get("state")!="added":raise Failed("Exact A-only evidence unavailable.")
+        bytes_a=snapshot(a)
+        b,record_b=make_profile("Workspace B","Case B","B can read")
+        if a==b or record_a["product"]==record_b["product"] or record_a["draft"]==record_b["draft"]:
+            raise Failed("Same-name independent workspaces collided.")
+        with owner(b,runtime) as send:
+            if send("read_evidence",{"reference":source["reference"],"start_line":None,"end_line":None})!={"state":"missing"}:
+                raise Failed("B could read A's exact evidence locator.")
+        bytes_b=snapshot(b)
+        # Model two genuinely damaged on-disk registrations in this private
+        # disposable catalog only; neither receives an owner or is recovered.
+        catalog=app_data/"profiles-v1"
+        bad=catalog/("d"*32);bad.mkdir(mode=0o700);(bad/"profile.json").write_bytes(b"damaged")
+        (bad/"profile.json").chmod(0o600)
+        interrupted=catalog/("e"*32);interrupted.mkdir(mode=0o700)
+        ws=interrupted/"workspace-v1";ws.mkdir(mode=0o700)
+        descriptor=interrupted/"profile.json"
+        descriptor.write_text(json.dumps({"version":1,"id":interrupted.name,"label":"Interrupted","workspace":f"{ws.stat().st_dev:x}:{ws.stat().st_ino:x}"}))
+        descriptor.chmod(0o600)
+        debris=ws/"partial";debris.write_bytes(b"interrupted initialization")
+        damaged_before={p:p.read_bytes() for p in (bad/"profile.json",descriptor,debris)}
+        with launched(binary,root,env=env) as process:
+            window,keyboard=choose(process,"Workspace A",False,damaged=True);editor(process,window,keyboard)
+            for field,value in (("Case name","Case A"),("Expected outcome","A retains access")):
+                ui.wait(process,lambda:ui.field(window,field) if ui.field(window,field) is not None and ui.value(ui.field(window,field))==value else None,
+                        "Cold profile selector reopened the wrong product.")
+            close(process,window,keyboard)
+        with launched(binary,root,env=env) as process:
+            window,keyboard=choose(process,"Workspace B",False,damaged=True);editor(process,window,keyboard)
+            ui.wait(process,lambda:ui.field(window,"Case name") if ui.field(window,"Case name") is not None and ui.value(ui.field(window,"Case name"))=="Case B" else None,"Healthy B unavailable after unrelated damage.")
+            close(process,window,keyboard)
+        if snapshot(a)!=bytes_a or snapshot(b)!=bytes_b or (app_data/"workspace-v1").exists() or any(p.read_bytes()!=v for p,v in damaged_before.items()):
+            raise Failed("Profile reentry changed saved journals, damaged records or default workspace.")
+        # Another actual owner holds the selected profile; alternate startup
+        # must refuse joined/busy scope rather than attach silently.
+        with owner(a,runtime) as incumbent:
+            current=incumbent("read_draft",None)
+            with launched(binary,root,env=env) as process:
+                window,keyboard=choose(process,"Workspace A",False,damaged=True)
+                def refused():
+                    document=ui.document(window)
+                    headings=[name for name in ("Start with a decision.","Pick up where you left off.")
+                              if document is not None and ui.find(document,name,{"heading"}) is not None]
+                    return True if (len(headings)==1 and
+                        ui.scoped_alert(window,headings[0],"The local product couldn’t open. Try again when it’s available.") and
+                        ui.button(window,"Open my product",prefix=True,enabled=True) is not None and
+                        ui.button(window,"Open decision draft") is None) else None
+                ui.wait(process,refused,"Locked managed workspace was not refused.")
+                if incumbent("read_draft",None)!=current:raise Failed("Denied profile disturbed live incumbent.")
+                ui.activate(process,window,keyboard,"Quit")
+                if process.wait(timeout=9)!=0:raise Failed("Quit from denied managed profile failed.")
+            if incumbent("read_draft",None)!=current:raise Failed("Denied profile disturbed its existing owner.")
+        if snapshot(a)!=bytes_a or snapshot(b)!=bytes_b or (app_data/"workspace-v1").exists():
+            raise Failed("Locked profile refusal changed stored content.")
+        if any(p.read_bytes()!=v for p,v in damaged_before.items()):raise Failed("Damaged registrations were mutated.")
+    if snapshot(parent_workspace)!=parent_before:raise Failed("Managed profile proof changed incumbent parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS",flush=True)
+
+
+def qualify_historical_import(api,bus_error,binary,cwd,engine):
+    """Ordinary installed picker, three historical formats, isolated profile and exact citation restart."""
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from base64 import b64decode
+    from test_historical_import import rebuild
+    from engine.python.historical_import import inspect_import
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Historical import requires the exact unmarked hosted profile.")
+    parent_ws=parent/"org.productbrain.desktop"/"workspace-v1"
+    def stores(ws):return {p.name:p.read_bytes() for p in ws.glob("*.sqlite3")}
+    prior=stores(parent_ws)
+    title="Choose a historical ProductBrain archive or Lab export"
+    class ImportPicker(ManagedWindow):
+        def __init__(self,process,window_id):self.process,self.id=process,window_id;self.check()
+        def check(self,*,active=True):
+            if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
+                or x11("getwindowname",self.id)!=title or (active and x11("getactivewindow")!=self.id)):
+                raise Failed("Historical import picker identity changed.")
+    with TemporaryDirectory(prefix="pbi-",dir=cwd.resolve().parent) as folder:
+        root=Path(folder).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+             ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        env={**os.environ,**xdg};app=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop";default=app/"workspace-v1"
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain"
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Historical import runtime path exceeds socket limit.")
+        files={key:rebuild(key,root) for key in ("v1","v2","lab")}
+        source_bytes={k:p.read_bytes() for k,p in files.items()}
+        ui=Desktop(api,bus_error)
+        def settings(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Settings")
+            ui.wait(process,lambda:ui.find(ui.document(window),"Workspace settings",{"heading"}),"Historical import settings not exposed.")
+        def visible_source(window,label,expected):
+            doc=ui.document(window)
+            for node in ui.nodes(doc) if doc else ():
+                if ui.label(node)!=label or not ui.has(node,api.STATE_VISIBLE):continue
+                for child in (node,*ui.nodes(node)):
+                    try:
+                        if expected in ui.value(child) or expected in ui.label(child):return child
+                    except Unsupported:
+                        if expected in ui.label(child):return child
+            return None
+        def finish(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Historical import normal Quit failed.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process);finish(process,window,keyboard)
+        before=stores(default)
+        def root_flags():
+            try:
+                info=app.lstat();return (app.is_dir() and not app.is_symlink(),info.st_uid==os.geteuid(),oct(info.st_mode&0o777),(app/"profiles-v1").exists())
+            except OSError:return (False,False,"n/a",False)
+        print(f"Native historical synthetic app root (directory,owner,mode,profiles): {root_flags()}",flush=True)
+        def review_region(window):
+            doc=ui.document(window)
+            hits=[n for n in ui.nodes(doc) if ui.label(n)=="Historical workspace import" and ui.has(n,api.STATE_VISIBLE)] if doc else []
+            return hits[0] if len(hits)==1 else None
+        def exact_inventory(window,expected):
+            area=review_region(window)
+            if area is None or ui.find(area,"Review new workspace",{"heading"}) is None:return None
+            def literal(node):
+                try:return " ".join(ui.value(node).split()) or ui.label(node)
+                except Unsupported:return ui.label(node)
+            for node in ui.nodes(area):
+                if node.getRoleName() not in {"paragraph","status bar","text","label","static"} or not ui.has(node,api.STATE_VISIBLE):continue
+                if literal(node)==expected:return node
+                leaves=[literal(child) for child in ui.nodes(node) if child!=node and child.getChildCount()==0 and ui.has(child,api.STATE_VISIBLE)]
+                if " ".join(" ".join(leaves).split())==expected:return node
+            return None
+        if "drafts-v1.sqlite3" not in before or not set(before)<={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:raise Failed("Unexpected initial authority journal.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process);settings(process,window,keyboard)
+            def pick(selected,cancel=False):
+                label="Review archive for import"
+                ui.activate(process,window,keyboard,label)
+                def dialog():
+                    apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                    matches=[n for app in apps for n in ui.nodes(app) if ui.label(n)==title and n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+                    return matches[0] if len(matches)==1 else None
+                def picker():
+                    try:
+                        active=x11("getactivewindow")
+                        if active!=keyboard.id and x11("getwindowpid",active)==str(process.pid) and x11("getwindowname",active)==title and dialog() is not None:
+                            return ImportPicker(process,active)
+                    except Unsupported:return None
+                    return None
+                native=ui.wait(process,picker,"Exact native historical archive picker unavailable.",unsupported=True)
+                if cancel:native.key("Escape")
+                else:
+                    def exact_archive():return selected.resolve(strict=True)==selected and selected.parent==root and selected.read_bytes()==source_bytes[selected.stem]
+                    if not exact_archive():raise Failed("Synthetic archive selection changed.")
+                    def location():return gtk_location_field(ui,dialog())
+                    if location() is None:native.key("ctrl+l")
+                    field=ui.wait(process,location,"Historical picker Location unavailable.",unsupported=True)
+                    def owns():
+                        native.check();return location()==field
+                    if not owns():raise Failed("Historical picker lost focused Location.")
+                    native.key("ctrl+a")
+                    if not owns():raise Failed("Historical picker lost exact field.")
+                    x11("type","--clearmodifiers","--delay","18","--",str(selected))
+                    def exact():return owns() and ui.value(field)==str(selected) and exact_archive()
+                    ui.wait(process,lambda:True if exact() else None,"Exact synthetic archive path not observed.")
+                    accept_legacy_location(native,exact,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
+                        lambda predicate,reason,**kw:ui.wait(process,predicate,reason,**kw))
+                ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,"Historical picker did not restore exact application window.")
+                keyboard.check()
+            pick(files["v1"],cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"No supported sealed archive was selected. Nothing was imported."),"Import cancellation not visible.")
+            if (app/"profiles-v1").exists():raise Failed("Picker cancellation created a profile.")
+            for key in files:
+                label="Historical "+key
+                pick(files[key])
+                count=1 if key=="lab" else 13
+                receipt_count=0 if key=="lab" else 1
+                review=f"{count} exact source revisions · {receipt_count} historical receipts · no inherited approvals"
+                try:
+                    ui.wait(process,lambda:exact_inventory(window,review),"Exact historical review inventory unavailable.")
+                except Failed:
+                    area=review_region(window)
+                    flags={"region":area is not None,"review_heading":bool(area is not None and ui.find(area,"Review new workspace",{"heading"}) is not None),
+                           "exact_inventory":exact_inventory(window,review) is not None,
+                           "cancelled":bool(ui.has_status(window,"No supported sealed archive was selected. Nothing was imported.")),
+                           "refused":bool(ui.has_status(window,"Selected archive could not be verified. Nothing was imported.")),
+                           "verification_failure":bool(ui.has_status(window,"This request could not be verified. Your open workspace has not been replaced.")),
+                           "publish_control":ui.button(window,"Create private workspace from archive") is not None,
+                           "source_unchanged":files[key].is_file() and files[key].resolve(strict=True)==files[key] and files[key].read_bytes()==source_bytes[key]}
+                    print(f"Native historical review diagnostic (fixed booleans; root mode): {flags} {root_flags()}",flush=True)
+                    raise
+                if ui.button(window,"Create private workspace from archive",enabled=True):raise Failed("Historical publish was not explicitly gated.")
+                ui.reveal_citation(process,window,keyboard,lambda:ui.document(window),"Exact historical locator 1","historical source preview")
+                ui.activate(process,window,keyboard,"Read archived source 1")
+                first=inspect_import(files[key])[2]["rows"][0]["content"].decode().splitlines()[0]
+                ui.wait(process,lambda:visible_source(window,"Exact archived source preview",first),"Exact archived source was not previewed.")
+                ui.owner_field_edit(process,window,keyboard,"New private workspace name",label,authorized_values={"New private workspace name":label})
+                confirmation="Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only."
+                def checkbox():
+                    area=review_region(window)
+                    matches=[]
+                    for node in ui.nodes(area) if area is not None else ():
+                        if node.getRoleName()=="check box" and ui.label(node)==confirmation:
+                            node.clearCache()
+                            if all(ui.has(node,flag) for flag in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)):matches.append(node)
+                    return matches[0] if len(matches)==1 else None
+                check=ui.tab_to(process,window,keyboard,checkbox,confirmation,required=True)
+                def checked(expected):
+                    node=checkbox()
+                    if node is None or node!=check:return None
+                    return node if all(ui.has(node,flag) for flag in (api.STATE_SHOWING,api.STATE_FOCUSED)) and ui.has(node,api.STATE_CHECKED)==expected else None
+                ui.wait(process,lambda:checked(False),"Exact historical confirmation was not unchecked and focused.")
+                keyboard.key("space")
+                ui.wait(process,lambda:checked(True),"Exact historical confirmation did not become checked.")
+                ui.wait(process,lambda:ui.button(window,"Create private workspace from archive",enabled=True),"Exact historical publish did not become enabled.")
+                ui.activate(process,window,keyboard,"Create private workspace from archive")
+                expected="Private workspace created. Save your current work, quit and reopen ProductBrain, then choose "+label+". Imported records are evidence, not approved product knowledge."
+                ui.wait(process,lambda:ui.has_status(window,expected),"Ordinary historical import publication not confirmed.",seconds=30)
+            finish(process,window,keyboard)
+        if stores(default)!=before:raise Failed("Historical import modified the current workspace.")
+        roots=list((app/"profiles-v1").iterdir())
+        profiles={json.loads((p/"profile.json").read_text())["label"]:p for p in roots if p.is_dir()}
+        if set(profiles)!={"Historical v1","Historical v2","Historical lab"}:raise Failed("Unexpected historical profile inventory.")
+        products=set()
+        for key,selected in files.items():
+            label="Historical "+key;profile=profiles[label];ws=profile/"workspace-v1"
+            manifest=json.loads((profile/"historical-not-authority"/"manifest.json").read_text())
+            if (profile/"historical-not-authority"/"original.archive").read_bytes()!=source_bytes[key] or manifest.get("archive_sha256")!=sha256(source_bytes[key]).hexdigest():
+                raise Failed("Historical source bytes were not preserved.")
+            if set(stores(ws))!={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:raise Failed("Historical authority copied into active store.")
+            with launched(binary,root,env=env) as process:
+                window=ui.wait(process,lambda:ui.window(process),"Historical profile app unavailable.")
+                keyboard=ManagedWindow(process)
+                ui.activate(process,window,keyboard,"Choose a workspace")
+                ui.wait(process,lambda:ui.has_status(window,"Private workspace list ready. New workspace creation available."),"Exact cold historical workspace catalog not ready.")
+                def profile_control(name):
+                    doc=ui.document(window);hits=[]
+                    for node in ui.nodes(doc) if doc else ():
+                        if node.getRoleName() not in {"push button","toggle button"} or ui.label(node)!=name:continue
+                        node.clearCache()
+                        if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):hits.append(node)
+                    return hits[0] if len(hits)==1 else None
+                catalog=("Default workspace · Selected","Historical v1","Historical v2","Historical lab")
+                ui.wait(process,lambda:True if all(profile_control(name) is not None for name in catalog) else None,"Cold historical catalog lost an exact profile or selected default.")
+                ui.tab_to(process,window,keyboard,lambda:profile_control(label),label,required=True);keyboard.key("Return")
+                ui.wait(process,lambda:ui.button(window,"Choose a workspace",enabled=True),"Private historical chooser did not return.")
+                ui.activate(process,window,keyboard,"Open my product",prefix=True)
+                ui.activate(process,window,keyboard,"Open decision draft")
+                for field in ("When","Expected outcome"):
+                    node=ui.wait(process,lambda:ui.field(window,field),"Historical draft field unavailable.")
+                    if ui.value(node)!="":raise Failed("Historical owner policy silently imported.")
+                settings(process,window,keyboard)
+                ui.activate(process,window,keyboard,"View imported history")
+                ui.wait(process,lambda:ui.find(ui.document(window),"Imported historical records",{"heading"}),"Cold ordinary imported history unavailable.")
+                ui.reveal_citation(process,window,keyboard,lambda:ui.document(window),"Exact historical locator 1","historical import")
+                ui.activate(process,window,keyboard,"Read imported source 1")
+                expected=inspect_import(selected)[2]["rows"][0]["content"].decode().splitlines()[0]
+                ui.wait(process,lambda:visible_source(window,"Exact imported source text",expected),"Exact imported citation not exposed.")
+                finish(process,window,keyboard)
+            with owner(ws,runtime) as send:
+                saved=send("read_draft",None)["record"]
+                if saved["product"] in products or saved["body"]["cases"][0]["outcome"] is not None:raise Failed("New imported scope was not unapproved and independent.")
+                products.add(saved["product"])
+                history=send("read_imported_history",None)
+                if history.get("state")!="imported_history" or history.get("sources")!=manifest["sources"]:raise Failed("Cold historical mapping mismatch.")
+                for mapping in history["sources"]:
+                    reply=send("read_evidence",{"reference":mapping["current_reference"],"start_line":None,"end_line":None})
+                    if reply.get("state")!="passage" or sha256(b64decode(reply["passage"]["bytes"])).hexdigest()!=mapping["content_sha256"]:
+                        raise Failed("Exact historical citation bytes changed.")
+            if selected.read_bytes()!=source_bytes[key] or set(stores(ws))!={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:
+                raise Failed("Historical source or authority integrity changed.")
+        if stores(default)!=before:raise Failed("Cold historical opens modified original workspace.")
+    if stores(parent_ws)!=prior:raise Failed("Historical import modified incumbent parent.")
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS",flush=True)
+
+def qualify_local_lifecycle(api,bus_error,binary,cwd,engine):
+    """Ordinary native local activity and WM return/close/Quit; no physical suspend."""
+    from tempfile import TemporaryDirectory
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Local activity requires an isolated unmarked hosted profile.")
+    parent_ws=parent/"org.productbrain.desktop"/"workspace-v1"
+    def stores(ws):return {p.name:p.read_bytes() for p in ws.glob("*.sqlite3")}
+    parent_before=stores(parent_ws)
+    with TemporaryDirectory(prefix="pbl-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/name) for key,name in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        env={**os.environ,**xdg};ws=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        identity_file=ws/".productbrain.owner.json";runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain"
+        ui=Desktop(api,bus_error)
+        @contextmanager
+        def session(kind):
+            log_path=root/(kind+".log")
+            with log_path.open("w+b") as log:
+                process=subprocess.Popen([binary],cwd=root,stdin=subprocess.DEVNULL,stderr=log,env=env)
+                try:yield process,log
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                        try:process.wait(timeout=3)
+                        except subprocess.TimeoutExpired:process.kill();process.wait(timeout=2)
+        def check_status(process,window,keyboard,returned=False):
+            ui.activate(process,window,keyboard,"Check local activity")
+            def seen(text):
+                doc=ui.document(window)
+                return ui.visible_exact_text(doc,text) if doc is not None else None
+            ui.wait(process,lambda:seen("Window visible"),"Native local window state unavailable.")
+            ui.wait(process,lambda:background_off_status(ui,window),"Background Off status missing.")
+            ui.wait(process,lambda:seen("Next scheduled scope: None. Selected-file checks stay in Sources."),"Unexpected background schedule.")
+            choices=("Active local link observed (Internet not checked)","No active local link observed (Internet not checked)","Local link unknown (Internet not checked)")
+            ui.wait(process,lambda:True if any(seen(text) for text in choices) else None,"Bounded local link status unavailable.")
+            choices=("No resume observed between available checks","Resume observed during this session","Sleep and resume state unknown")
+            ui.wait(process,lambda:True if any(seen(text) for text in choices) else None,"Suspend observation status unavailable.")
+            def actual_time():
+                doc=ui.document(window)
+                if doc is None:return None
+                for node in ui.nodes(doc):
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    value=ui.label(node)
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",value):
+                        try:value=ui.value(node).strip()
+                        except Unsupported:continue
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",value):
+                        stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+                        if abs((datetime.now(timezone.utc)-stamp).total_seconds())<60:return True
+                return None
+            ui.wait(process,actual_time,"Actual last local activity check was not recorded.")
+            if returned:
+                ui.wait(process,lambda:True if any(seen(text) for text in ("Window focused again after minimize request","Minimize requested")) else None,
+                        "Native minimize request was not retained on return.")
+        def owner_ended(process,identity,log,reason):
+            if process.wait(timeout=9)!=0:raise Failed("Local activity normal window exit failed.")
+            end=time.monotonic()+3
+            pid=identity["pid"];socket_file=runtime/(identity["incarnation"]+".sock")
+            while time.monotonic()<end and (identity_file.exists() or socket_file.exists() or Path(f"/proc/{pid}").exists()):time.sleep(.05)
+            if identity_file.exists() or socket_file.exists() or Path(f"/proc/{pid}").exists():
+                raise Failed("Window exit did not terminate its local owner.")
+            log.flush();log.seek(0)
+            expected=("ProductBrain local session ended: "+reason+".").encode()
+            if expected not in log.read():raise Failed("Native close versus Quit was not distinguished.")
+        with session("close") as (process,log):
+            window,keyboard=enter(ui,process)
+            owner_before=json.loads(identity_file.read_text());before=stores(ws)
+            ui.activate(process,window,keyboard,"Settings");check_status(process,window,keyboard)
+            ui.activate(process,window,keyboard,"Minimize ProductBrain")
+            def minimized():
+                # Actual EWMH hide from the visible window list, not a CSS
+                # hidden panel or arbitrary process. No taskbar emulation.
+                result=subprocess.run(["/usr/bin/xdotool","search","--onlyvisible","--all","--pid",str(process.pid),"--name","^ProductBrain$"],
+                                      capture_output=True,text=True,timeout=3)
+                return True if result.returncode==1 and not result.stdout.strip() else None
+            ui.wait(process,minimized,"Window manager did not minimize the actual ProductBrain window.")
+            if process.poll() is not None or json.loads(identity_file.read_text())!=owner_before or stores(ws)!=before:
+                raise Failed("Minimize stopped or modified the open local owner.")
+            # Restore the exact existing owned WM toplevel, equivalent to
+            # selecting its taskbar entry. Never activate an unknown window.
+            keyboard.check(active=False);x11("windowactivate","--sync",keyboard.id);keyboard.check()
+            window=ui.wait(process,lambda:ui.window(process),"Exact minimized window did not return.")
+            check_status(process,window,keyboard,returned=True)
+            if json.loads(identity_file.read_text())!=owner_before or stores(ws)!=before:
+                raise Failed("Window return changed owner scope or draft.")
+            keyboard.key("alt+F4")
+            owner_ended(process,owner_before,log,"window close")
+        with session("quit") as (process,log):
+            window,keyboard=enter(ui,process)
+            identity=json.loads(identity_file.read_text())
+            ui.activate(process,window,keyboard,"Quit")
+            owner_ended(process,identity,log,"explicit quit")
+        if stores(ws)!=before:raise Failed("Close/reopen/Quit modified the local draft.")
+    if stores(parent_ws)!=parent_before:raise Failed("Local lifecycle modified the incumbent parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_LIFECYCLE_PASS",flush=True)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -10439,6 +12260,25 @@ def main():
         with qualification_timing("ordinary-draft"):
             qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
+            prepare_owner_test_imports()
+            # Independent phases use their own disposable profiles; a known
+            # native failure may continue only after the incumbent and cleanup
+            # fence proves the actual unchanged scope. Baseline remains required.
+            from smoke_linux_phase_guard import IndependentFailures, independent_fence, IsolationUnverified
+            independent=IndependentFailures((Unsupported,Failed,GLib.Error,OSError,subprocess.TimeoutExpired),Unsupported)
+            def run_independent(phase,witness):
+                def action():
+                    with qualification_timing(phase):
+                        witness()
+                try:
+                    independent.run(phase,lambda:independent_fence(Path.cwd(),phase),action)
+                except IsolationUnverified as error:
+                    raise Failed("Independent continuation refused: "+str(error)) from error
+            run_independent("stable-case-edit",lambda:qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("exact-reader-error-return",lambda:qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("managed-workspace-profiles",lambda:qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("historical-import",lambda:qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("local-lifecycle",lambda:qualify_local_lifecycle(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
@@ -10467,6 +12307,8 @@ def main():
             if args.build_results:
                 with qualification_timing("serializer-recovery"):
                     qualify_serializer_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("scoped-temporal-history"):
+                qualify_scoped_temporal_history(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("fixed-case-matrix"):
                 qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("feature-approved-retrieval"):
@@ -10480,7 +12322,7 @@ def main():
     except (Failed, GLib.Error, OSError, subprocess.TimeoutExpired) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    return 0
+    return independent.status() if args.baseline_engine else 0
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
-  behaviorChanges, committedSave, evidenceForCase, hasScope, portableCopy, updateCase,
+  behaviorChanges, committedSave, evidenceForCase, hasScope, moveCase, portableCopy, updateCase,
 } from './read-first-canvas-model';
 import type {
   CanvasBody, CanvasField, CanvasRevision, PinnedEvidence, SessionEvidencePin,
@@ -49,6 +49,8 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
   const [saving, setSaving] = useState(false);
   const locked = useRef(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const caseSelect = useRef<HTMLSelectElement>(null);
+  const caseFocusAfterMove = useRef<{body: CanvasBody; id: string} | null>(null);
   const fieldButtons = useRef<Partial<Record<Field, HTMLButtonElement | null>>>({});
   const focusAfter = useRef<Field | null>(null);
   const heading = useId();
@@ -64,7 +66,31 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
     }
   }, [edit?.field, edit?.caseId]);
 
+  useLayoutEffect(() => {
+    const requested = caseFocusAfterMove.current;
+    if (!requested) return;
+    caseFocusAfterMove.current = null;
+    const control = caseSelect.current;
+    // React has now committed reordered options and the new move-button
+    // disabled state. Focus the still-selected control only for this move.
+    if (requested.body === working && requested.id === selected
+        && control?.value === selected && !control.disabled) {
+      control.focus();
+    }
+  }, [working, selected]);
+
   const current = row;
+  const position = working.cases.findIndex(candidate => candidate.id === selected);
+  function moveSelected(offset: -1 | 1) {
+    if (edit || locked.current) return;
+    const next = moveCase(working, selected, offset);
+    if (next === working) return;
+    caseFocusAfterMove.current = {body: next, id: selected};
+    // Do not overwrite a newer working copy if a separate edit won the render.
+    setWorking(old => old === working ? next : old);
+    setNotice('');
+    setError('');
+  }
   const pin = evidenceForCase(reference, saved, selected);
   const textOf = (field: Field) => field === 'title' ? working.title : current?.[field] ?? '';
   const editable = (field: Field) => field !== 'action' || actionWritable === true;
@@ -160,8 +186,9 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
     </header>
     <div className="read-first__layout">
       <div className="read-first__main">
-        <label>Case ({working.cases.length})
-          <select value={selected} disabled={!!edit || saving}
+        <div className="draft-field">
+          <label id={heading+'-case-label'} htmlFor={heading+'-case'}>Case ({working.cases.length})</label>
+          <select ref={caseSelect} id={heading+'-case'} aria-labelledby={heading+'-case-label'} value={selected} disabled={!!edit || saving}
             onChange={event => {
               const caseId = event.currentTarget.value;
               setSelected(caseId); onSelectCase?.(caseId);
@@ -169,7 +196,13 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
             {working.cases.map((item, index) =>
               <option value={item.id} key={item.id}>{item.name || `Case ${index + 1}`}</option>)}
           </select>
-        </label>
+        </div>
+        {working.cases.length > 1 && <div className="read-first__actions" role="group" aria-label="Case order">
+          <button type="button" className="quiet" disabled={!!edit || saving || position <= 0}
+            onClick={() => moveSelected(-1)}>Move case earlier</button>
+          <button type="button" className="quiet" disabled={!!edit || saving || position >= working.cases.length - 1}
+            onClick={() => moveSelected(1)}>Move case later</button>
+        </div>}
         {full ? <fieldset disabled={saving}>
           <legend>{saved.revision === 0 ? 'Write the first case' : 'Full draft editor'}</legend>
           {editorFields.map(key => editable(key)

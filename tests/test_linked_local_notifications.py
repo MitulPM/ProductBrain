@@ -116,6 +116,29 @@ class LinkedLocalNotifications(TestCase):
                 self.assertEqual(owner("run_local_connector",key)["state"],"revoked")
             self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),after)
 
+    def test_ordinary_metadata_status_is_separate_from_content_and_removed_on_revoke(self):
+        with TemporaryDirectory() as folder:
+            workspace,source,sibling,original,owner,approvals,case,reference,first,second,other_receipt=self.setup_source(folder)
+            key={"selection":owner("read_local_connector",{})["selection"]}
+            active=owner("authorize_local_connector",{**key,"choice":"watch_one_local_source","duration_seconds":60})
+            self.assertEqual(active["metadata"]["last_checked_utc"],None)
+            self.assertGreaterEqual(active["metadata"]["next_eligible_ms"],0)
+            self.assertLessEqual(active["metadata"]["next_eligible_ms"],2000)
+            retained=(workspace/"evidence-v1.sqlite3").read_bytes()
+            watch=owner._watch
+            source.write_bytes(b"Selected local edit.")
+            with patch.object(watch,"_read",side_effect=AssertionError("Metadata read contents")):
+                update=owner("read_local_connector",{})
+                self.assertEqual(update["state"],"queued")
+                self.assertIsNotNone(update["metadata"]["last_checked_utc"])
+                self.assertEqual(update["last_success_utc"],active["last_success_utc"])
+                self.assertEqual(update["fetch_attempts"],0)
+                self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),retained)
+                revoked=owner("revoke_local_connector",key)
+                self.assertNotIn("metadata",revoked);self.assertNotIn("metadata",owner("read_local_connector",{}))
+                self.assertNotIn("metadata",owner("run_local_connector",key))
+            self.assertEqual((workspace/"evidence-v1.sqlite3").read_bytes(),retained)
+
     def test_actual_notifications_coalesced_linked_case_revoke_restart(self):
         with TemporaryDirectory() as folder:
             workspace,source,sibling,original,owner,approvals,case,reference,first,second,other_receipt=self.setup_source(folder)
