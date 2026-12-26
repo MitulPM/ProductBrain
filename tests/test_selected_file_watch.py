@@ -25,7 +25,7 @@ class Clock:
 
 
 @contextmanager
-def watch_fixture(count=2,*,notifications=False):
+def watch_fixture(count=2,*,notifications=False,coalesce=.25):
     with TemporaryDirectory() as work, closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
         home=Path(work)
         folder=home/"selected"
@@ -53,7 +53,7 @@ def watch_fixture(count=2,*,notifications=False):
             result=stage_local_evidence(store,observation,raw,still_allowed)
             if result: staged.append((observation,result))
             return result
-        watch=SelectedFileWatch(folder,targets,grant,lambda:current[0],stage,clock=clock,notifications=notifications)
+        watch=SelectedFileWatch(folder,targets,grant,lambda:current[0],stage,clock=clock,notifications=notifications,coalesce=coalesce)
         with watch:
             yield home,folder,watch,current,clock,store,targets,staged
 
@@ -92,6 +92,54 @@ class FileWatchTest(unittest.TestCase):
             clock.now+=2
             self.assertFalse(watch.poll_notifications())
             self.assertEqual(len(staged),1)
+
+    def test_distinct_atomic_missed_edit_reopens_an_already_settled_queue(self):
+        from engine.python.discovery_api import LOCAL_NOTIFICATION_SETTLE_SECONDS
+        with watch_fixture(1,notifications=True,coalesce=LOCAL_NOTIFICATION_SETTLE_SECONDS) as (_,folder,watch,current,clock,store,targets,staged):
+            source=folder/"notes"/"doc-0.md"
+            # Allocate both replacement files while the original is alive;
+            # each inode is distinct without holding open an unlinked inode
+            # (which would delay the real notification retirement).
+            intermediate=source.with_name("intermediate.md")
+            intermediate.write_bytes(b"Intermediate revision.")
+            final=source.with_name("final.md")
+            final.write_bytes(b"Final independently reviewed revision.")
+            identities={path.stat().st_ino for path in (source,intermediate,final)}
+            self.assertEqual(len(identities),3)
+            final_identity=final.stat().st_ino
+            os.replace(intermediate,source)
+            self.assertTrue(watch.poll_notifications())
+            self.assertIsNone(watch._notice)
+            self.assertTrue(watch._needs_rearm)
+            clock.now+=LOCAL_NOTIFICATION_SETTLE_SECONDS
+            self.assertTrue(watch.poll_notifications())
+            self.assertEqual(watch.pending_delay(),0)
+            os.replace(final,source)
+            self.assertEqual(source.stat().st_ino,final_identity)
+            with patch.object(watch,"_read",side_effect=AssertionError("content read before Run")), \
+                 patch("engine.python.selected_file_watch.os.scandir",side_effect=AssertionError("enumerated")):
+                clock.now+=2
+                self.assertTrue(watch.poll_notifications())
+                self.assertAlmostEqual(watch.pending_delay(),LOCAL_NOTIFICATION_SETTLE_SECONDS)
+                # Delayed observation missed the former 250ms state.
+                clock.now+=.6
+                self.assertTrue(watch.poll_notifications())
+                self.assertGreater(watch.pending_delay(),0)
+                clock.now+=LOCAL_NOTIFICATION_SETTLE_SECONDS
+                self.assertTrue(watch.poll_notifications())
+                self.assertEqual(watch.pending_delay(),0)
+                clock.now+=2
+                self.assertTrue(watch.poll_notifications())
+                self.assertEqual(watch.pending_delay(),0)
+                self.assertFalse(staged)
+                self.assertEqual(watch.fetch_attempts,0)
+            result=watch.tick(reconcile=True,limit=1)
+            self.assertEqual((result.state,len(result.changes),watch.fetch_attempts),("checked",1,1))
+            self.assertEqual(len(staged),1)
+            latest=store.passage(current[0].product,result.changes[0].evidence_ref)
+            self.assertEqual(latest["raw"],b"Final independently reviewed revision.")
+            self.assertEqual(store.passage(current[0].product,targets[0].original_ref)["raw"],
+                b"# Record 0\nOriginal protected paragraph.\n")
 
     def test_same_stamp_hint_queues_once_and_explicit_read_dedupes(self):
         with watch_fixture(1,notifications=True) as (_,folder,watch,_,clock,_,targets,staged):

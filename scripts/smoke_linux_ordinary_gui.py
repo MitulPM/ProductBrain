@@ -6897,26 +6897,14 @@ def qualify_discovery_picker(api,bus_error,binary,cwd,watch_engine=None,*,missed
                         if actual!=identity or any(row[2]==0xc0e for row in registered):
                             raise Failed("Installed selected leaf listener did not disappear.")
                         intermediate_inode=watch_key(source)
+                        # Bind the settled controls before changing the exact leaf.
+                        # This keeps the transient waiting/disabled assertion within
+                        # the same ordinary native Settings section.
+                        observation=LocalWatchQueueObservation(ui,window)
+                        keyboard.check()
                         retired=replace_monitored(corrected,(original_inode,intermediate_inode))
-                        # Begin observing immediately: the periodic metadata
-                        # tick must invalidate the previously settled action.
-                        def renewed_wait():
-                            doc=ui.document(window)
-                            label="File edit detected or refresh requested. Waiting for edits to settle."
-                            waiting=None
-                            for node in ui.nodes(doc) if doc else ():
-                                if node.getRoleName() not in {"status bar","paragraph","static","text","label"}:continue
-                                node.clearCache()
-                                if not ui.has(node,api.STATE_VISIBLE):continue
-                                try:exact=(ui.label(node)==label or ui.value(node).strip()==label)
-                                except Unsupported:exact=ui.label(node)==label
-                                if exact:waiting=node;break
-                            action=ui.button(window,"Run queued refresh")
-                            if waiting is not None and action is not None:
-                                action.clearCache()
-                                if not ui.has(action,api.STATE_SENSITIVE):return waiting
-                            return None
-                        ui.wait(process,renewed_wait,"Missed leaf edit did not reopen settled metadata queue.",seconds=5)
+                        ui.wait(process,observation.waiting,"Missed leaf edit did not reopen settled metadata queue.",seconds=5)
+                        keyboard.check()
                         ui.wait(process,lambda:ui.button(window,"Run queued refresh",enabled=True),"Missed leaf edit did not settle.")
                         retired_reads(retired)
                         actual,registered=owner_watches(process)
@@ -9335,6 +9323,112 @@ def qualify_pending_investigation(api,bus_error,binary,cwd,engine):
     if journals(parent_workspace)!=parent_before:
         raise Failed("Independent pending investigation changed its existing parent workspace.")
     print("PRODUCTBRAIN_ORDINARY_PENDING_INVESTIGATION_RECOVERY_PASS",flush=True)
+
+
+class LocalWatchQueueObservation:
+    """Observe the exact ordinary Settings controls without a full-tree race."""
+    SETTLED = "A local refresh is queued. This refresh has not read the selected file yet."
+    WAITING = "File edit detected or refresh requested. Waiting for edits to settle."
+    STATUS_ROLES = {"status bar", "paragraph", "static", "text", "label"}
+
+    def __init__(self, ui, window):
+        self.ui=ui
+        self.window=window
+        self.document=ui.document(window)
+        if self.document is None:raise Failed("Local source access document unavailable.")
+        nodes=list(ui.nodes(self.document))
+        headings=[n for n in nodes if self._heading(n)]
+        actions=[n for n in nodes if self._action(n)]
+        status=self._status(nodes,self.SETTLED)
+        if len(headings)!=1 or len(actions)!=1 or status is None:
+            raise Failed("Exact settled local source controls are not unique.")
+        self.heading=headings[0];self.action=actions[0];self.status=status
+        if not ui.has(self.action,ui.api.STATE_SENSITIVE):
+            raise Failed("Local source refresh was not settled before replacement.")
+        # The smallest common ancestor of the unique named heading/status/action
+        # is the local source section. Never rediscover in the whole document.
+        parent=self.heading.parent
+        for _ in range(12):
+            if parent is None or parent==self.document:break
+            if self._within(self.action,parent) and self._within(self.status,parent):
+                self.scope=parent;return
+            parent=parent.parent
+        raise Failed("Exact local source controls lack an accessible common section.")
+
+    @staticmethod
+    def _within(node,ancestor):
+        for _ in range(16):
+            if node is None:return False
+            if node==ancestor:return True
+            node=node.parent
+        return False
+
+    def _visible(self,node):
+        node.clearCache()
+        return self.ui.has(node,self.ui.api.STATE_VISIBLE)
+
+    def _heading(self,node):
+        return (node.getRoleName()=="heading" and self._visible(node)
+                and self.ui.label(node)=="Local source access")
+
+    def _action(self,node):
+        return (node.getRoleName()=="push button" and self._visible(node)
+                and self.ui.label(node)=="Run queued refresh")
+
+    def _text(self,node,expected):
+        if node.getRoleName() not in self.STATUS_ROLES or not self._visible(node):return False
+        if self.ui.label(node)==expected:return True
+        try:return self.ui.value(node).strip()==expected
+        except Unsupported:return False
+
+    def _status(self,nodes,expected):
+        found=[n for n in nodes if self._text(n,expected)]
+        # WebKit may expose both live region and its child text. Prefer the
+        # unique semantic live region, otherwise require one exact text node.
+        live=[n for n in found if n.getRoleName()=="status bar"]
+        if len(live)==1:return live[0]
+        if live:return None
+        # Flattened accessible text can appear in both a paragraph and a
+        # child node. Accept one exact containing object only, not siblings.
+        outer=[n for n in found if all(self._within(other,n) for other in found)]
+        return outer[0] if len(outer)==1 else None
+
+    def _rebind(self):
+        if not self._within(self.scope,self.document):return False
+        nodes=list(self.ui.nodes(self.scope))
+        headings=[n for n in nodes if self._heading(n)]
+        actions=[n for n in nodes if self._action(n)]
+        status=self._status(nodes,self.WAITING)
+        if len(headings)!=1 or len(actions)!=1 or status is None:return False
+        self.heading=headings[0];self.action=actions[0];self.status=status
+        return True
+
+    def _waiting(self):
+        if not self._within(self.scope,self.document):
+            return None
+        if not self._action(self.action) or not self._within(self.action,self.scope):
+            return None
+        # Check the exact button FIRST, then the previously bound status.
+        # A second sensitivity check rejects a render that settled mid-read.
+        if self.ui.has(self.action,self.ui.api.STATE_SENSITIVE):return False
+        if not self._text(self.status,self.WAITING) or not self._within(self.status,self.scope):
+            return None
+        if not self._heading(self.heading) or not self._within(self.heading,self.scope):
+            return None
+        self.action.clearCache()
+        return not self.ui.has(self.action,self.ui.api.STATE_SENSITIVE)
+
+    def waiting(self):
+        try:
+            result=self._waiting()
+        except (LookupError,RuntimeError,self.ui.bus_error):
+            result=None
+        if result is None:
+            # A stale accessibility object may be replaced by WebKit. Only
+            # rediscover within the prebound exact section, never document-wide.
+            if not self._rebind():return None
+            result=self._waiting()
+        return self.status if result else None
 
 
 @contextmanager

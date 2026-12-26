@@ -10,7 +10,8 @@ from base64 import b64encode,b64decode
 import os
 
 from engine.python.approval_owner import ApprovalOwner
-from engine.python.discovery_api import Discovery
+from engine.python.discovery_api import Discovery, LOCAL_NOTIFICATION_SETTLE_SECONDS
+from engine.python.selected_file_watch import METADATA_RECONCILE_SECONDS
 from engine.python.draft_api import action
 from engine.python.evidence_api import action as evidence
 from engine.python.local_attention import read_local_attention
@@ -66,7 +67,10 @@ class LinkedLocalNotifications(TestCase):
         return workspace,source,sibling,original,owner,approvals,case,reference,first,second,other_receipt
 
     def wait_queued(self,owner):
-        limit=monotonic()+3
+        # A genuine missed leaf may require a full metadata interval, then
+        # the owner-visible settling interval. Preserve the exact settled
+        # predicate; bound it by those product constants plus scheduling margin.
+        limit=monotonic()+METADATA_RECONCILE_SECONDS+LOCAL_NOTIFICATION_SETTLE_SECONDS+.5
         while monotonic()<limit:
             state=owner("read_local_connector",{})
             if state["state"]=="queued" and state.get("pending_ms")==0:return

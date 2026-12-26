@@ -26,6 +26,12 @@ else:
     from selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 
 
+# Give selected-file bursts a perceptible settling state in the visible
+# 500ms status poll. Manual one-shot refresh is unchanged; metadata still
+# cannot read source bytes or stage evidence without the owner's Run.
+LOCAL_NOTIFICATION_SETTLE_SECONDS = 1.25
+
+
 class Discovery:
     def __init__(self, workspace, *, approval_owner=None):
         self.workspace = Path(workspace)
@@ -207,7 +213,7 @@ class Discovery:
                     return reference
             try:
                 self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,
-                    coalesce=0.25 if notifications else 0,notifications=notifications)
+                    coalesce=LOCAL_NOTIFICATION_SETTLE_SECONDS if notifications else 0,notifications=notifications)
             except (OSError,ValueError):
                 self._stop_connector("expired" if monotonic()>=grant.expires_at else "unavailable")
             else:
