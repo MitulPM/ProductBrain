@@ -246,6 +246,21 @@ class Desktop:
         node = self.find(document, label, {"push button"}, prefix=prefix)
         return node if node is not None and (not enabled or self.has(node, self.api.STATE_SENSITIVE)) else None
 
+    def read_first_mode_button(self, window, label):
+        """The two aria-pressed editor-mode labels may map to AT-SPI toggle buttons."""
+        if label not in {"Read-first view", "Use standard editor"}:
+            raise Failed("Unexpected Read-first mode control.")
+        document = self.document(window)
+        roles = {"push button", "toggle button"}
+        node = self.find(document, label, roles) if document is not None else None
+        if node is not None:
+            node.clearCache()
+            if (node.getRoleName() in roles and self.label(node) == label
+                    and all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))):
+                return node
+        return None
+
     def search_launcher(self, window):
         document = self.document(window)
         if document is None:
@@ -4949,7 +4964,11 @@ def qualify_stable_case_edit(api,bus_error,binary,cwd,engine):
                 if ui.has(node,api.STATE_FOCUSED):return node
             return None
         def activate_required(process,window,keyboard,label):
-            ui.tab_to(process,window,keyboard,lambda:ui.button(window,label,enabled=True),label,required=True)
+            # Same actual aria-pressed control as the previously qualified
+            # baseline editor mode, not an arbitrary role or text fallback.
+            locate=(lambda:ui.read_first_mode_button(window,label)) if label in {
+                "Read-first view", "Use standard editor"} else (lambda:ui.button(window,label,enabled=True))
+            ui.tab_to(process,window,keyboard,locate,label,required=True)
             keyboard.key("Return")
         def selector(window,label):
             document=ui.document(window)
