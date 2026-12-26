@@ -77,6 +77,16 @@ class GuestSourceGuardTests(unittest.TestCase):
         mock.send.assert_not_called();mock.sendall.assert_not_called()
         trace.close()
 
+    def test_offline_wait_is_guest_only_with_identity_and_no_nic_guard(self):
+        script=host.OFFLINE_BOOTCMD
+        self.assertLess(script.index('id -u'),script.index('mask systemd-networkd-wait-online.service'))
+        self.assertLess(script.index(host.SERIAL),script.index('mask systemd-networkd-wait-online.service'))
+        self.assertLess(script.index('ls -1 /sys/class/net'),script.index('mask systemd-networkd-wait-online.service'))
+        self.assertEqual(script.count('mask systemd-networkd-wait-online.service'),1)
+        self.assertIn('systemctl --no-block stop systemd-networkd-wait-online.service',script)
+        self.assertNotIn('mask cloud-final',script)
+        self.assertIn('unit_120_6_activating',host.BOOT_MARKERS)
+
     def test_fixed_qmp_allowlist_denies_before_any_socket(self):
         client=object.__new__(host.QMP)
         for method in ('stop','cont','system_reset','system_powerdown','human-monitor-command','quit'):

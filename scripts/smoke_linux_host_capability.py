@@ -338,10 +338,18 @@ def main():
         restriction=root/"restriction";restriction.mkdir(mode=0o700)
         broker=root/"broker";broker.mkdir(mode=0o700)
         self_result=self_restriction_probe(restriction)
+        broker_result=protected_broker_probe(broker,self_result)
+        grant_result={"state":"unavailable","durable_grant_revocation":False,"qualifies_recipient":False}
+        if broker_result.get("state")=="synthetic-broker-observed":
+            if __package__: from .host_capability_grant_calibration import calibrate
+            else: from host_capability_grant_calibration import calibrate
+            grant_root=root/"grant-calibration";grant_root.mkdir(mode=0o700)
+            grant_result=calibrate(broker/"control",grant_root)
         result={"kind":"hosted-capability-observation","qualifies_product":False,
                 "delegated_trace_established":False,
                 "namespace":namespace_probe(namespace),"trace":trace_probe(trace),
-                "self_restriction":self_result,"protected_broker":protected_broker_probe(broker,self_result)}
+                "self_restriction":self_result,"protected_broker":broker_result,
+                "protected_grant_calibration":grant_result}
     print("Native CI capability: "+json.dumps(result,sort_keys=True,separators=(",",":")))
 
 

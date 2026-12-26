@@ -141,6 +141,7 @@ class HostCapabilityTests(TestCase):
                 mock.patch.object(cap,"trace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"self_restriction_probe",return_value={"state":"synthetic-controls-observed"}), \
                 mock.patch.object(cap,"protected_broker_probe",return_value={"state":"synthetic-broker-observed"}), \
+                mock.patch("scripts.host_capability_grant_calibration.calibrate",return_value={"state":"synthetic-grant-calibration-observed","qualifies_recipient":False}), \
                 mock.patch("builtins.print") as printed:
             if Path(folder).stat().st_uid==0:
                 self.skipTest("runtime refuses root")

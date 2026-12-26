@@ -65,7 +65,7 @@ static unsigned long long starttime(pid_t pid){
  char *end;errno=0;unsigned long long v=strtoull(p,&end,10);
  return errno||end==p||*end!=' '?0:v;
 }
-static int child(int fd,const struct message *m,pid_t parent){
+static int protected_child_setup(int fd,pid_t parent){
  if(prctl(PR_SET_PDEATHSIG,SIGKILL)||getppid()!=parent)return 29;
  /* This fd is moved to three before restrictions, all other inherited
   * descriptors closed; no inherited database, key, directory or stdout. */
@@ -79,6 +79,10 @@ static int child(int fd,const struct message *m,pid_t parent){
  errno=0;if(syscall(__NR_socket,AF_UNIX,SOCK_SEQPACKET,0)!=-1||errno!=EPERM)return 34;
  char *const argv[]={"selected-db",NULL};char *const env[]={NULL};
  errno=0;if(syscall(__NR_execve,"selected-db",argv,env)!=-1||errno!=EPERM)return 35;
+ return 0;
+}
+static int child(int fd,const struct message *m,pid_t parent){
+ int setup=protected_child_setup(fd,parent);if(setup)return setup;
  struct message req=*m; req.step=0;
  /* A wrong nonce must get an explicit fixed refusal, before one valid read. */
  req.nonce[0]^=1;char response[sizeof passage];
@@ -112,8 +116,36 @@ static int broker(int fd,pid_t pid,const struct message *m){
  if(receive(fd,pid,start,&req)||req.step!=2||memcmp(req.nonce,m->nonce,16)||send(fd,"N",1,MSG_NOSIGNAL)!=1)return -1;
  return 0;
 }
+/* Private hosted calibration mode. Trusted Python parent owns all grant
+ * contents and the sole passed channel. No token or paths reach this child. */
+static int grant_calibration_child(int fd){
+ struct message req={{0},0};pid_t parent=getppid();char response[sizeof passage];
+ if(fd<3||parent<=1)return 40;
+ if(read(fd,req.nonce,sizeof req.nonce)!=(ssize_t)sizeof req.nonce)return 41;
+ int setup=protected_child_setup(fd,parent);if(setup)return setup;
+ errno=0;
+ if(syscall(__NR_openat,AT_FDCWD,"grant-journal.sqlite3",O_RDONLY|O_NOFOLLOW|O_CLOEXEC,0)!=-1||errno!=EACCES)return 48;
+ req.nonce[0]^=1;
+ if(write(3,&req,sizeof req)!=(ssize_t)sizeof req||read(3,response,sizeof response)!=1||response[0]!='N')return 42;
+ req.nonce[0]^=1;
+ for(uint8_t step=1;step<=5;step++){
+  req.step=step;
+  if(write(3,&req,sizeof req)!=(ssize_t)sizeof req)return 43;
+  ssize_t got=read(3,response,sizeof response);
+  if(step==1||step==5){
+   if(got!=(ssize_t)(sizeof passage-1)||memcmp(response,passage,sizeof passage-1))return 44;
+  }else if(got!=1||response[0]!='N')return 45;
+ }
+ return close(3)?46:0;
+}
 int main(int argc,char **argv){
- (void)argv;struct stat cwd;int parentpair[2],enabled=1;struct message m={{0},0};
+ struct stat cwd;int parentpair[2],enabled=1;struct message m={{0},0};
+ if(argc==3&&!strcmp(argv[1],"--grant-calibration")){
+  char *end;errno=0;long fd=strtol(argv[2],&end,10);
+  if(errno||*end||fd<3||fd>1024||geteuid()==0||geteuid()!=getuid()||getegid()!=getgid()||
+     stat(".",&cwd)||cwd.st_uid!=geteuid()||(cwd.st_mode&0777)!=0700)return 47;
+  return grant_calibration_child((int)fd);
+ }
  if(argc!=1||geteuid()==0||geteuid()!=getuid()||getegid()!=getgid()||stat(".",&cwd)||cwd.st_uid!=geteuid()||(cwd.st_mode&0777)!=0700)return 10;
  if(syscall(__NR_landlock_create_ruleset,0,0,LANDLOCK_CREATE_RULESET_VERSION)<3||syscall(__NR_close_range,3U,~0U,0U))return 11;
  if(getrandom(m.nonce,sizeof m.nonce,0)!=(ssize_t)sizeof m.nonce)return 12;

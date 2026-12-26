@@ -28,6 +28,27 @@ SERIAL="ProductBrain-B1-Suspend-Guest ds=nocloud"
 QMP_METHODS=frozenset({"qmp_capabilities","query-current-machine","query-status","system_wakeup"})
 MAX_SERIAL=2*1024*1024
 MAX_PAYLOAD=3*1024*1024
+# Only this intentionally NIC-less disposable guest needs its networkd
+# wait service masked at runtime. Never mask any host or other guest unit.
+GUEST_UNITS=("systemd-networkd-wait-online.service","network-online.target","cloud-config.service",
+             "multi-user.target","time-sync.target","rc-local.service","cloud-final.service","snapd.seeded.service")
+GUEST_STAGES=(30,120,180)
+GUEST_UNIT_STATES=("active","inactive","activating","deactivating","failed","unknown")
+OFFLINE_BOOTCMD=(
+    'set -eu; [ "$(id -u)" = 0 ]; '
+    '[ "$(cat /sys/class/dmi/id/product_serial)" = "ProductBrain-B1-Suspend-Guest ds=nocloud" ]; '
+    '[ "$(ls -1 /sys/class/net)" = lo ]; '
+    'if timeout 10 /usr/bin/systemctl --runtime mask systemd-networkd-wait-online.service >/dev/null 2>&1 '
+    '&& timeout 5 /usr/bin/systemctl --no-block stop systemd-networkd-wait-online.service >/dev/null 2>&1; '
+    'then printf "%s\\n" "PB_B1_BOOT OFFLINE_WAIT_MASKED" > /dev/ttyS0; '
+    'else printf "%s\\n" "PB_B1_BOOT OFFLINE_WAIT_HELD" > /dev/ttyS0; fi; '
+    '(previous=0; for stage in 30 120 180; do sleep "$((stage-previous))"; previous=$stage; '
+    'i=0; for unit in '+' '.join(GUEST_UNITS)+'; do '
+    'state=$(timeout 3 /usr/bin/systemctl show -p ActiveState --value "$unit" 2>/dev/null) || state=unknown; '
+    'case "$state" in active|inactive|activating|deactivating|failed) ;; *) state=unknown;; esac; '
+    'printf "PB_B1_BOOT UNIT_%s_%s_%s\\n" "$stage" "$i" "$state" > /dev/ttyS0; i=$((i+1)); done; done) '
+    '</dev/null >/dev/null 2>&1 &'
+)
 BOOT_MARKERS={
     "kernel":b"Linux version ", "cloud_init":b"Cloud-init v.",
     "nocloud":b"DataSourceNoCloud", "cloud_final":b"modules:final",
@@ -35,10 +56,12 @@ BOOT_MARKERS={
     "cloud_config":b"modules:config","datasource_none":b"DataSourceNone",
     "networkd_wait":b"networkd-wait-online","cloud_error":b"Traceback",
     **{stage.lower():b"PB_B1_BOOT "+stage.encode("ascii") for stage in (
-        "SEED_APPLIED","RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
+        "SEED_APPLIED","OFFLINE_WAIT_MASKED","OFFLINE_WAIT_HELD","RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
         "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
         "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
         "COM2_WRITE_OK","COM2_WRITE_FAILED")},
+    **{f"unit_{stage}_{i}_{state}":f"PB_B1_BOOT UNIT_{stage}_{i}_{state}".encode("ascii")
+       for stage in GUEST_STAGES for i in range(len(GUEST_UNITS)) for state in GUEST_UNIT_STATES},
 }
 # Firmware debug port is distinct from Linux COM1 and the strict COM2.
 # See https://seabios.org/Debugging.html and QEMU's documented boot index:
@@ -149,7 +172,8 @@ def seed(root):
     # before CIDATA scanning; no seed URL, networking or package action.
     # https://docs.cloud-init.io/en/24.2/reference/datasources/nocloud.html
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
-            "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0']],
+            "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD]],
             "write_files":files,"runcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT RUNCMD" > /dev/ttyS0; exec /usr/bin/python3 /run/pb-suspend-preview/guest.py > /dev/ttyS0']]}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
