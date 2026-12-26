@@ -455,7 +455,7 @@ class Desktop:
         "What must stay true", "Who or what is excluded", "Unresolved questions",
         "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
         "Search saved cases", "Search by name or ID", "Retained manifest fingerprint",
-        "When", "Citation", "New workspace name",
+        "When", "Citation", "New workspace name", "New private workspace name",
     })
 
     def owner_named_field(self, window, label):
@@ -872,6 +872,8 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
     from base64 import b64encode
     from datetime import datetime, timezone
     from hashlib import sha256
+    from contextlib import closing
+    import sqlite3
     baseline_phase_start = time.monotonic()
     def finish_baseline_phase(name):
         nonlocal baseline_phase_start
@@ -2228,6 +2230,17 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     stamp=utc.isoformat(timespec="milliseconds").replace("+00:00","Z")
                     require_text(f"Observed {seats} · {stamp} · Source {observation['source']}")
             require_text("This comparison does not resolve the investigation or change either build record.")
+            # Ordinary explicit preparation persists this exact local job;
+            # no result is produced until a separate authorized run request.
+            ui.activate(process,window,keyboard,"Prepare local finding")
+            require_text("Prepared locally. It will stay here until run or cancelled.")
+            from engine.python.build_investigation_owner import FILE as finding_file
+            finding_request={**check_scope,"original":{k:by_seats[11][k] for k in ("run","receipt")},
+                             "selected":{k:by_seats[10][k] for k in ("run","receipt")},"assertion":"billing"}
+            finding_path=workspace/finding_file
+            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("SELECT state,fence FROM jobs").fetchall()!=[("pending",0)] or db.execute("SELECT count(*) FROM results").fetchone()!=(0,):
+                    raise Failed("Local finding preparation must retain exactly one unstarted job.")
             keyboard.key("Escape")
             def mismatch_opener():
                 node=ui.button(window,inquiry,enabled=True)
@@ -2247,6 +2260,50 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
+        # The actual packaged desktop owner now receives one exact run
+        # request through authenticated framed IPC; the client disconnects
+        # without reading any acknowledgement. No network/provider involved.
+        finding_fence={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}
+        with owner(workspace,runtime) as disconnected:
+            if disconnected("read_build_investigation",finding_request).get("state")!="pending":
+                raise Failed("Cold owner did not recover the prepared finding.")
+            disconnected("run_build_investigation",finding_request,disconnect_after_send=True)
+            deadline=time.monotonic()+10
+            found=None
+            while time.monotonic()<deadline:
+                with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
+                    found=db.execute("SELECT receipt FROM results").fetchall()
+                    states=db.execute("SELECT state,fence FROM jobs").fetchall()
+                if len(found)==1 and states==[("done",1)]:break
+                time.sleep(.05)
+            else:raise Failed("Disconnected local finding did not commit exactly once.")
+        with owner(workspace,runtime) as cold_finding:
+            finding=cold_finding("read_build_investigation",finding_request)
+            if (finding.get("state")!="finding" or finding.get("receipt")!=found[0][0] or
+                    finding["result"]["original"]!=by_seats[11] or finding["result"]["selected"]!=by_seats[10] or
+                    finding["result"]["cause"]!="unknown" or finding["result"]["policy_changed"] is not False or
+                    finding["result"]["baseline"]["receipt"]!=visible or
+                    finding["result"]["baseline"]["pins"][0]["reference"]!=reference or
+                    any(cold_finding("run_build_investigation",finding_request)!=finding for _ in range(2))):
+                raise Failed("Cold local finding replay changed the immutable original or receipt.")
+        if finding_fence!={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}:
+            raise Failed("Local finding changed an existing evidence, approval or report journal.")
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            open_review()
+            ui.activate(process,window,keyboard,"Review build expectations")
+            ui.activate(process,window,keyboard,"Open observed build results")
+            ui.activate(process,window,keyboard,"Investigate mismatch in run 1")
+            select_item("Compare another recorded build",1)
+            ui.activate(process,window,keyboard,"Compare selected build")
+            require_text("Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.")
+            require_text("Guest comment: Matched")
+            require_text(finding["receipt"])
+            ui.activate(process,window,keyboard,"Reopen saved finding")
+            require_text(finding["receipt"])
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after local finding returned an error.")
+        print("PRODUCTBRAIN_ORDINARY_LOCAL_BUILD_FINDING_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
         print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
     finish_baseline_phase("cold-approval-and-build")
@@ -11542,16 +11599,61 @@ def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
                     ui.owner_field_edit(process,window,keyboard,"New workspace name",label,authorized_values={"New workspace name":label})
                 except Failed:
                     # Scoped failure evidence, not a different focus or read path.
-                    named=ui.owner_named_field(window,"New workspace name")
-                    if named is None:
-                        print("Native workspace-name focus diagnostic: no unique named editable target.",flush=True)
-                    else:
-                        named.clearCache()
-                        print("Native workspace-name focus diagnostic: "
-                              f"role={named.getRoleName()}, "
-                              f"visible={ui.has(named,api.STATE_VISIBLE)}, showing={ui.has(named,api.STATE_SHOWING)}, "
-                              f"focused={ui.has(named,api.STATE_FOCUSED)}, editable={ui.has(named,api.STATE_EDITABLE)}, "
-                              f"sensitive={ui.has(named,api.STATE_SENSITIVE)}, focusable={ui.has(named,api.STATE_FOCUSABLE)}.",flush=True)
+                    try:
+                        named=ui.owner_named_field(window,"New workspace name")
+                        print(f"Native workspace-name focus diagnostic: unique named editable target={named is not None}.",flush=True)
+                        # Bounded synthetic-root diagnostics only, no path, label
+                        # values, or arbitrary accessible text are emitted.
+                        statuses={
+                            "loading":"Loading private workspace list…",
+                            "ready":"Private workspace list ready. New workspace creation available.",
+                            "partial":"Private workspace list partially available.",
+                            "native_unavailable":"Private workspace list unavailable. Native request failed.",
+                            "invalid_reply":"Private workspace list unavailable. Response could not be verified.",
+                            "busy":"Updating private workspace selection…",
+                        }
+                        doc=ui.document(window)
+                        known={"Choose a workspace":"launcher","Close workspace chooser":"open_launcher",
+                               "Choose your private workspace":"selector","Default workspace · Selected":"default_row",
+                               "Workspace list status":"catalog_status","New workspace name":"name_field_or_label",
+                               "Create private workspace":"create","Couldn’t choose that private workspace. Your selected workspace is unchanged.":"operation_error"}
+                        known.update({value:key for key,value in statuses.items()})
+                        allowed_roles={"entry","text","label","static","paragraph","section","panel","landmark","push button","toggle button","status bar","alert","notification","form"}
+                        states=(api.STATE_VISIBLE,api.STATE_SHOWING,api.STATE_FOCUSED,api.STATE_EDITABLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)
+                        found=[];sections=[]
+                        for node in ui.nodes(doc) if doc else ():
+                            node.clearCache();key=known.get(ui.label(node))
+                            if key is None and node.getRoleName() in {"paragraph","static","text","label","status bar"}:
+                                try:key=known.get(ui.value(node).strip())
+                                except Unsupported:pass
+                            if key is None:continue
+                            role=node.getRoleName()
+                            if key=="selector":sections.append(node)
+                            found.append((key,role if role in allowed_roles else "other",tuple(ui.has(node,state) for state in states)))
+                            if len(found)>=18:break
+                        print(f"Native workspace catalog status flags: { {key: any(row[0]==key for row in found) for key in statuses} }",flush=True)
+                        print(f"Native workspace selector AX (fixed key,role,visible/showing/focused/editable/sensitive/focusable): {found}",flush=True)
+                        # Diagnostic only: unnamed text fields inside the exact
+                        # chooser region are never accepted for keyboard input.
+                        scoped=[]
+                        if len(sections)==1:
+                            for node in ui.nodes(sections[0]):
+                                node.clearCache();role=node.getRoleName()
+                                if role not in {"entry","text"}:continue
+                                name=ui.label(node)
+                                scoped.append((role,bool(name),name=="New workspace name",tuple(ui.has(node,state) for state in states)))
+                                if len(scoped)>=6:break
+                        print(f"Native workspace scoped AX entries (role,name present,exact name,state mask): {scoped}",flush=True)
+                    except Exception:
+                        print("Native workspace selector AX diagnostic unavailable.",flush=True)
+                    def directory_flags(path):
+                        import stat
+                        try:
+                            info=path.lstat()
+                            return (True,stat.S_ISDIR(info.st_mode),info.st_uid==os.geteuid(),
+                                    oct(info.st_mode&0o7777),path.resolve(strict=True)==path)
+                        except OSError:return (False,False,False,"n/a",False)
+                    print(f"Native synthetic app-data/catalog (exists,regular directory,owner,mode,canonical): {directory_flags(app_data)} / {directory_flags(app_data/'profiles-v1')}",flush=True)
                     raise
                 ui.activate(process,window,keyboard,"Create private workspace")
             else:
@@ -11757,7 +11859,7 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
                 ui.activate(process,window,keyboard,"Read archived source 1")
                 first=inspect_import(files[key])[2]["rows"][0]["content"].decode().splitlines()[0]
                 ui.wait(process,lambda:visible_source(window,"Exact archived source preview",first),"Exact archived source was not previewed.")
-                ui.fill(process,window,keyboard,"New private workspace name",label,authorized_values={"New private workspace name":label},required=True)
+                ui.owner_field_edit(process,window,keyboard,"New private workspace name",label,authorized_values={"New private workspace name":label})
                 confirmation="Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only."
                 def checkbox():
                     doc=ui.document(window)
@@ -11889,18 +11991,23 @@ def main():
             qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
             prepare_owner_test_imports()
-            # These independent witnesses create their own disposable
-            # workspace, and verify parent bytes unchanged. Run them before
-            # the long shared baseline chain so a new keyboard failure is
-            # caught early. Every full marker and inherited gate still runs.
-            with qualification_timing("stable-case-edit"):
-                qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("exact-reader-error-return"):
-                qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("managed-workspace-profiles"):
-                qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("historical-import"):
-                qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            # Independent phases use their own disposable profiles; a known
+            # native failure may continue only after the incumbent and cleanup
+            # fence proves the actual unchanged scope. Baseline remains required.
+            from smoke_linux_phase_guard import IndependentFailures, independent_fence, IsolationUnverified
+            independent=IndependentFailures((Unsupported,Failed,GLib.Error,OSError,subprocess.TimeoutExpired),Unsupported)
+            def run_independent(phase,witness):
+                def action():
+                    with qualification_timing(phase):
+                        witness()
+                try:
+                    independent.run(phase,lambda:independent_fence(Path.cwd(),phase),action)
+                except IsolationUnverified as error:
+                    raise Failed("Independent continuation refused: "+str(error)) from error
+            run_independent("stable-case-edit",lambda:qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("exact-reader-error-return",lambda:qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("managed-workspace-profiles",lambda:qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("historical-import",lambda:qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
@@ -11944,7 +12051,7 @@ def main():
     except (Failed, GLib.Error, OSError, subprocess.TimeoutExpired) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    return 0
+    return independent.status() if args.baseline_engine else 0
 
 
 if __name__ == "__main__":

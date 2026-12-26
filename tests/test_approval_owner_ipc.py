@@ -32,7 +32,8 @@ def owner(workspace, runtime):
         if status["state"]!="owned":
             raise AssertionError("Could not exercise the disposable owner.")
         key=json.loads((workspace/".productbrain.owner.json").read_text())["desktop_key"]
-        def send(operation, value, *, authenticated=True):
+        def send(operation, value, *, authenticated=True, disconnect_after_send=False):
+            if disconnect_after_send:assert authenticated and operation=="run_build_investigation"
             nonce=uuid4().hex
             request={"version":1,"workspace":status["workspace"],"incarnation":status["incarnation"],
                      "operation":operation,"nonce":nonce,"value":value}
@@ -42,6 +43,11 @@ def owner(workspace, runtime):
                 conn.settimeout(5)
                 conn.connect(status["endpoint"])
                 _send_frame(conn,request,MAX_DESKTOP_FRAME)
+                if disconnect_after_send:
+                    # Actual authenticated client goes away without reading
+                    # any result. This is local transport loss, not a provider.
+                    conn.shutdown(socket.SHUT_RDWR)
+                    return None
                 reply=_read_frame(conn,MAX_DESKTOP_FRAME)
             assert reply["operation"]==operation+"_result" and reply["nonce"]==nonce
             return reply["value"]

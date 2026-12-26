@@ -22,7 +22,7 @@ const profileTransport=managedProfileTest||historicalImportTest;
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','review_investigation_drain','confirm_investigation_drain','attention_observations']);
-const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_product_impact','read_other_saved_cases','preview_diff_source_correction','read_correction_route','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
+const baselineOps=new Set(['local_what_if','record_historical_memo','read_historical_memos','prepare_baseline','approve_baseline','recover_baseline_receipt','read_baseline','read_local_product_diff','read_product_impact','read_other_saved_cases','preview_diff_source_correction','read_correction_route','read_baseline_history','read_historical_decision','prepare_build_checks','approve_build_checks','read_build_checks','read_current_build_checks','read_build_verification_history','prepare_build_investigation','read_build_investigation','run_build_investigation','cancel_build_investigation','preview_implementation_packet','review_pasted_proposal','read_current_correction_deferral','defer_current_correction']);
 const featureMembership=process.argv.includes('--feature-membership');
 const featureRetrieval=process.argv.includes('--feature-approved-retrieval');
 if(featureRetrieval&&!featureMembership)throw Error('Reviewed retrieval requires ordinary feature membership.');
@@ -138,6 +138,9 @@ elif operation in ('prepare_build_checks','approve_build_checks','read_build_che
     result = CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32))(operation,data)
 elif operation == 'read_build_verification_history':
     result = read_build_reports(CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32)),data)
+elif operation in ('prepare_build_investigation','read_build_investigation','run_build_investigation','cancel_build_investigation'):
+    from engine.python.build_investigation_owner import action as investigation
+    result=investigation(CheckReviewOwner(ApprovalOwner(root,workspace_identity='1:1',session='a'*32)),operation,data)
 elif operation == 'qualification_canary_runs':
     from pathlib import Path
     sys.path.insert(0,str(Path.cwd() / 'tests'))
@@ -483,12 +486,14 @@ for line in sys.stdin:
   let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage, afterBrowseSnapshot;
   let workspaceOpens=0;
   const browserProfiles=[{id:'local-default',label:'Default workspace',path:defaultWorkspace}];
-  let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0,profileCatalogWait;
+  let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0,profileCatalogWait,profileCatalogFault;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(profileTransport&&command==='list_workspace_profiles'){
       if(browserProfileFrozen)throw Error('Profile already open');
       if(profileCatalogWait){const wait=profileCatalogWait;profileCatalogWait=undefined;await wait;}
+      if(profileCatalogFault==='native')throw Error('Synthetic native catalog denial');
+      if(profileCatalogFault==='invalid')return {unexpected:true};
       return {profiles:browserProfiles.map(({id,label})=>({id,label})),unavailable:browserProfileUnavailable};
     }
     if(managedProfileTest&&command==='create_workspace_profile'){
@@ -788,9 +793,21 @@ for line in sys.stdin:
       await page.getByText('Exact historical locator 1',{exact:true}).press('Enter');
       await button('Read archived source 1').press('Enter');
       await visible(page.getByLabel('Exact archived source preview'));
-      await page.getByRole('textbox',{name:'New private workspace name'}).fill('Imported '+key);
+      const name=page.getByRole('textbox',{name:'New private workspace name',exact:true});
+      const nameId=await explicitField(name,'New private workspace name');
+      // Use actual sequential keyboard navigation, not a locator focus or fill.
+      for(let attempt=0;attempt<55&&!await name.evaluate(el=>el===document.activeElement);attempt++)await page.keyboard.press('Tab');
+      const importFocus=async(item)=>{assert.equal(await item.count(),1);await visible(item);
+        assert.equal(await item.evaluate(node=>node===document.activeElement),true);assert.equal(await item.isEnabled(),true);};
+      await importFocus(name);await page.keyboard.type('Imported '+key);
+      assert.equal(await name.inputValue(),'Imported '+key);
+      await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');assert.equal(await name.inputValue(),'');
+      await page.keyboard.type('Imported '+key);assert.equal(await name.inputValue(),'Imported '+key);
+      assert.equal(await explicitField(name,'New private workspace name'),nameId);
       assert(await button('Create private workspace from archive').isDisabled());
-      await page.getByRole('checkbox',{name:/Create an unapproved draft/}).check();
+      const confirm=page.getByRole('checkbox',{name:'Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only.',exact:true});
+      for(let attempt=0;attempt<55&&!await confirm.evaluate(el=>el===document.activeElement);attempt++)await page.keyboard.press('Tab');
+      await importFocus(confirm);await page.keyboard.press('Space');assert(await confirm.isChecked());
       await button('Create private workspace from archive').press('Enter');
       await visible(page.getByText('Private workspace created. Save your current work, quit and reopen ProductBrain, then choose Imported '+key+'. Imported records are evidence, not approved product knowledge.',{exact:true}));
       assert.deepEqual(await readFile(sourcePath),raw);
@@ -835,6 +852,7 @@ for line in sys.stdin:
         assert.equal(await launcher.getAttribute('aria-disabled'),'true');
         assert(await name.isDisabled());
         release();await page.waitForFunction(()=>document.querySelector('.pb-profile-choice input:not(:disabled)')!==null);
+        await visible(page.getByText('Private workspace list ready. New workspace creation available.',{exact:true}));
         assert(await launcher.evaluate(el=>el===document.activeElement));
         const association=await name.evaluate(el=>{
           const label=document.getElementById(el.getAttribute('aria-labelledby'));
@@ -880,6 +898,23 @@ for line in sys.stdin:
       await button('Save draft').press('Enter');await visible(page.getByText('Revision 1',{exact:true}));
       return engine('read_draft',null).record;
     }
+    // A refused or malformed catalog leaves the input visible but disabled:
+    // strict native editable discovery must fail, never permit a blind create.
+    for(const [fault,expected] of [
+      ['native','Private workspace list unavailable. Native request failed.'],
+      ['invalid','Private workspace list unavailable. Response could not be verified.']
+    ]){
+      profileCatalogFault=fault;
+      await button('Choose a workspace').press('Enter');
+      await visible(page.getByText(expected,{exact:true}));
+      assert(await page.getByRole('textbox',{name:'New workspace name',exact:true}).isDisabled());
+      assert(await button('Create private workspace').isDisabled());
+      assert(await button('Close workspace chooser').evaluate(el=>el===document.activeElement));
+      await button('Close workspace chooser').press('Enter');
+      assert.equal(await page.getByRole('textbox',{name:'New workspace name',exact:true}).count(),0);
+      assert.equal((await readdir(defaultWorkspace)).length,0);
+    }
+    profileCatalogFault=undefined;
     await choose('Workspace A',true);const a=await fill('Case A','A retains access');
     const aPath=workspace,aBytes=await readFile(join(aPath,'drafts-v1.sqlite3'));
     assert.equal(await page.getByText(/Agent setup is available only in the default workspace/).count(),1);
@@ -898,7 +933,7 @@ for line in sys.stdin:
     assert.deepEqual(await readFile(join(aPath,'drafts-v1.sqlite3')),aBytes);
     assert.deepEqual(await readFile(join(bPath,'drafts-v1.sqlite3')),bBytes);
     assert(!(await readdir(defaultWorkspace)).includes('drafts-v1.sqlite3'));
-    console.log('Ordinary managed profile chooser: real separate SQLite A/B same title, distinct identities, cold renderer reselect A exact saved case and bytes, default untouched; delayed catalog retains launcher focus and exact named visible Tab/clear/re-enter succeeds; bridge only, not native catalog authority.');
+    console.log('Ordinary managed profile chooser: real separate SQLite A/B same title, distinct identities, cold renderer reselect A exact saved case and bytes, default untouched; explicit native-refusal/invalid-reply states deny creation, delayed catalog retains launcher focus and exact named visible Tab/clear/re-enter succeeds; bridge only, not native catalog authority.');
   } else if(process.argv.includes('--reader-resize-focus-only')){
     page.setDefaultTimeout(10000);
     const initial=engine('read_draft',null).record;
@@ -3789,6 +3824,7 @@ assert (target/"evidence-v1.sqlite3").read_bytes()==before
         const configRead=actions.findLast(row=>row.operation==='read_overview'&&row.value.scope==='recovery-configuration');
         assert.deepEqual(Object.keys(configRead.value).sort(),['request','scope']);
         assert.equal(configRead.answer.state,'recovery_configuration');
+        assert.ok(configRead.answer.historical_files.includes('local-build-investigations-v1.sqlite3'));
         assert.equal(configRead.answer.request,configRead.value.request);
         assert.equal(JSON.stringify(configRead.answer).includes(workspace),false);
         assert.deepEqual(engine('read_overview',{...configRead.value,source:workspace}),{state:'unavailable'});
@@ -4903,7 +4939,7 @@ with own_workspace(sys.argv[1]) as fd:
     await inquiry.getByRole('button',{name:'Hide repair brief for Paid seats',exact:true}).press('Enter');
     assert.equal(await repairBrief.count(),0);
 
-    if(process.argv.includes('--mismatch-escape-focus')){
+    if(process.argv.includes('--mismatch-escape-focus')||process.argv.includes('--build-finding')){
       const selector=inquiry.getByRole('combobox',{name:'Compare another recorded build'});
       const chosen=await selector.locator('option').evaluateAll(rows=>rows.find(row=>row.value.startsWith('billing:'))?.value);
       assert.ok(chosen,'independently observed billing comparison is required');
@@ -4922,6 +4958,38 @@ with own_workspace(sys.argv[1]) as fd:
       assert.equal(await provenance.count(),2);
       const stamps=await provenance.locator('time').evaluateAll(items=>items.map(item=>item.dateTime));
       assert.equal(new Set(stamps).size,2,'each exact report has its own recorded timestamp');
+      if(process.argv.includes('--build-finding')){
+        const finding=inquiry.getByRole('region',{name:'Saved local investigation',exact:true});
+        const journal='local-build-investigations-v1.sqlite3';
+        const priorFiles=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3','reviewed-checks-v1.sqlite3','local-build-verification-v1.sqlite3'];
+        const before=await Promise.all(priorFiles.map(name=>readFile(join(workspace,name))));
+        await visible(finding.getByRole('button',{name:'Prepare local finding',exact:true}));
+        await assert.rejects(readFile(join(workspace,journal)),{code:'ENOENT'});
+        await finding.getByRole('button',{name:'Prepare local finding',exact:true}).press('Enter');
+        await visible(finding.getByText('Prepared locally. It will stay here until run or cancelled.',{exact:true}));
+        await finding.getByRole('button',{name:'Run or resume finding',exact:true}).press('Enter');
+        await visible(finding.getByText('Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.',{exact:true}));
+        await visible(finding.getByText('Guest comment: Matched',{exact:true}));
+        await finding.getByText('Accepted evidence for this finding',{exact:true}).click();
+        const exactFinding=actions.find(row=>row.operation==='run_build_investigation').answer;
+        await visible(finding.getByText(exactFinding.result.baseline.pins[0].reference,{exact:true}));
+        const first=actions.find(row=>row.operation==='run_build_investigation').answer;
+        assert.equal(first.state,'finding');assert.equal(first.result.original.receipt,measuredMismatch.receipt);
+        assert.equal(first.result.selected.receipt,chosen.split(':')[1]);
+        const durable=await readFile(join(workspace,journal));
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+        await page.keyboard.press('Escape');
+        await opener.press('Enter');
+        await visible(inquiry.getByText('Expected 10 · Observed 11',{exact:true}));
+        await inquiry.getByRole('combobox',{name:'Compare another recorded build'}).selectOption(chosen);
+        await inquiry.getByRole('button',{name:'Compare selected build',exact:true}).press('Enter');
+        await visible(finding.getByText(first.receipt,{exact:true}));
+        await finding.getByRole('button',{name:'Reopen saved finding',exact:true}).press('Enter');
+        await visible(finding.getByText(first.receipt,{exact:true}));
+        assert.deepEqual(await readFile(join(workspace,journal)),durable);
+        assert.deepEqual(await Promise.all(priorFiles.map(name=>readFile(join(workspace,name)))),before);
+        console.log('Ordinary local build finding: exact 11-seat mismatch/10-seat selected match, independent comment guard, explicit prepare/run, exact durable receipt reopened, no original journal change.');
+      }
 
     }
 
@@ -5899,6 +5967,11 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
       await button('Watch this local source for edits').press('Enter');
       await visible(page.getByText('Notifications active for this selected file. After initial verification, content is read only when you run a refresh.',{exact:true}));
       const grant=await probe();assert.equal(grant.mode,'notifications');assert.equal(grant.fetch_attempts,0);
+      assert.ok(grant.metadata&&Number.isInteger(grant.metadata.next_eligible_ms)&&grant.metadata.next_eligible_ms<=2000);
+      await visible(page.getByText('Last metadata check (UTC)',{exact:true}));
+      await visible(page.getByText('Next metadata recheck',{exact:true}));
+      await visible(page.getByText(/Eligible (now|within [12]s) while Settings is visible/));
+
       await writeFile(linkedSibling,'Unrelated disposable edit.\n');assert.equal((await probe()).state,'active');
       if(missedLocalNotification)assert.deepEqual(await connectorCall('lose_disposable_leaf_notice',{}),{state:'test_notice_removed'});
       await writeFile(localSource,'Intermediate selected change.\r\n');
@@ -5906,7 +5979,12 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
       const run=button('Run queued refresh');await visible(run);
       await page.waitForFunction(el=>!el.disabled,await run.elementHandle());
       if(missedLocalNotification)console.log('Visible ordinary status reconciled missed selected-leaf metadata; no Run or content fetch.');
-      assert.equal((await probe()).fetch_attempts,0);
+      const observed=await probe();assert.equal(observed.fetch_attempts,0);
+      assert.ok(Date.parse(observed.metadata.last_checked_utc)>0);
+      assert.equal(observed.last_success_utc,grant.last_success_utc);
+      const metadataTime=page.getByText('Last metadata check (UTC)',{exact:true}).locator('..').locator('time');
+      await visible(metadataTime);
+      assert.ok(Date.parse(await metadataTime.getAttribute('datetime'))>0);
       assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),beforeEvidence);
       await run.press('Enter');
       await visible(page.getByText('A changed source revision was kept as evidence. No product knowledge was approved.',{exact:true}));
@@ -5939,7 +6017,10 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
       await visible(run);
       await button('Revoke local source access').press('Enter');
       await visible(page.getByText('Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',{exact:true}));
-      assert.equal((await connectorCall('run_local_connector',{selection:grant.selection})).fetch_attempts,1);
+      const revokedStatus=await connectorCall('run_local_connector',{selection:grant.selection});
+      assert.equal(revokedStatus.fetch_attempts,1);assert.equal('metadata' in revokedStatus,false);
+      assert.equal(await page.getByText('Last metadata check (UTC)',{exact:true}).count(),0);
+
       assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),protectedEvidence);
       assert.deepEqual(await readFile(join(workspace,'local-approvals-v1.sqlite3')),beforeApproval);
       assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),beforeDraft);

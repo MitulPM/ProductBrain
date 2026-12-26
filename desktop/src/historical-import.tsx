@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {readExactEvidence} from './evidence';
 
@@ -24,6 +24,7 @@ const close=(selection:string)=>call('close_historical_import',{selection}).catc
 export function HistoricalImport(){
   const [preview,setPreview]=useState<Preview>(),[history,setHistory]=useState<Preview>(),[notice,setNotice]=useState(''),[label,setLabel]=useState('');
   const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[passage,setPassage]=useState('');
+  const formId=useId();
   const active=useRef<string|undefined>(undefined),pending=useRef(false),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(active.current)void close(active.current);};},[]);
   async function run(action:()=>Promise<void>){
@@ -77,7 +78,7 @@ export function HistoricalImport(){
           <p>{s.provenance}</p>{typeof s.source_date==='string'&&<p>Source date as recorded: {s.source_date}</p>}
           <details><summary>Exact historical locator {i+1}</summary><p>Original source: {s.source_id}</p><code>{s.reference}</code>{typeof s.historical_case==='string'&&<p>Lab case: {s.historical_case}</p>}{s.citation&&Number.isInteger(s.citation.start)&&Number.isInteger(s.citation.end)&&<p>Original lines {s.citation.start}–{s.citation.end}</p>}
             <p>Exact bytes SHA-256: <code>{s.content_sha256}</code></p><p>Historical-only fields: {s.unsupported.join(', ')||'None'}</p>
-            {preview&&<button type="button" className="quiet" disabled={busy} onClick={()=>void run(async()=>{
+            {preview&&<button type="button" className="quiet" aria-disabled={busy} onClick={()=>void run(async()=>{
               setPassage('');const selection=active.current;
               const reply=await call('read_historical_import_source',{selection,index:i}) as {state?:string;selection?:string;index?:number;reference?:string;content_sha256?:string;bytes?:string};
               if(!mounted.current||active.current!==selection)return;
@@ -111,8 +112,10 @@ export function HistoricalImport(){
       {passage&&<pre tabIndex={0} aria-label={history?"Exact imported source text":"Exact archived source preview"}>{passage}</pre>}
     </>}
     {preview&&<>
-      <label>New private workspace name<input aria-label="New private workspace name" type="text" value={label} maxLength={80} disabled={busy} onChange={e=>setLabel(e.target.value)}/></label>
-      <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/> Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only.</label>
+      <div className="draft-field"><label id={formId+'-name-label'} htmlFor={formId+'-name'}>New private workspace name</label>
+        <input id={formId+'-name'} aria-labelledby={formId+'-name-label'} type="text" value={label} maxLength={80} disabled={busy} onChange={e=>setLabel(e.target.value)}/></div>
+      <div><input id={formId+'-confirm'} aria-labelledby={formId+'-confirm-label'} type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>
+        <label id={formId+'-confirm-label'} htmlFor={formId+'-confirm'}>Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only.</label></div>
       <button type="button" disabled={busy||!confirmed||!label.trim()} onClick={()=>void run(publish)}>Create private workspace from archive</button>
       <button type="button" className="quiet" disabled={busy} onClick={cancel}>Cancel import</button>
     </>}

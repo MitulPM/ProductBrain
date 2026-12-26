@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 SCRIPT=ROOT/"desktop/src-tauri/linux/preinst.sh"
@@ -136,6 +137,29 @@ printf 'Avail\\n%s\\n' "$result"
         (payload/"DEBIAN/preinst").write_text("#!/bin/sh\nexit 0\n")
         with self.assertRaisesRegex(AssertionError,"exact capacity guard"):
             rehearsal.qualify_packaged_capacity_guard(package,pack())
+
+    def test_missing_adapter_proof_only_is_collected_not_accepted(self):
+        proof=Path(self.folder.name)/"missing-proof"
+        argv=["known adapter",str(proof)]
+        with patch.object(rehearsal.subprocess,"run") as call:
+            with patch("builtins.print") as diagnostic:
+                self.assertFalse(rehearsal.run_required_adapter_revert(proof,argv));call.assert_not_called()
+                diagnostic.assert_called_once_with("FAIL: Required ordinary draft-adapter proof was not staged.",flush=True)
+            # A broken link (or any other present invalid input) is not
+            # considered absent; the exact verifier rejects it.
+            proof.symlink_to(proof.with_name("absent"))
+            call.side_effect=subprocess.CalledProcessError(1,argv)
+            with self.assertRaises(subprocess.CalledProcessError):rehearsal.run_required_adapter_revert(proof,argv)
+            call.assert_called_once_with(argv,check=True,timeout=60)
+        proof.unlink();proof.mkdir()
+        with patch.object(rehearsal.subprocess,"run") as call:
+            self.assertTrue(rehearsal.run_required_adapter_revert(proof,argv));call.assert_called_once_with(argv,check=True,timeout=60)
+        installer=(ROOT/"scripts/rehearse_linux_install.py").read_text()
+        wrapper=(ROOT/"scripts/verify_desktop_linux.sh").read_text()
+        self.assertIn("return 23 if missing_adapter_proof else 0",installer)
+        self.assertIn('return "$installer_result"',wrapper)
+        self.assertIn('! grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS',wrapper)
+        self.assertIn('grep -qx PRODUCTBRAIN_INSTALLED_LOW_DISK_WORKSPACE_PRESERVED_PASS',wrapper)
 
     def test_exact_dpkg_preinst_denial_wording_versions_not_generic_failure(self):
         pattern=re.compile(rehearsal.DPKG_PREINST_DENIAL_PATTERN,re.MULTILINE)

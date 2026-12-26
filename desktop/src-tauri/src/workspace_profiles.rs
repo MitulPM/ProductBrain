@@ -37,7 +37,7 @@ fn mkdir(path:&Path)->Result<(),&'static str>{
     private_dir(path)?;Ok(())
 }
 fn root(data:&Path,create:bool)->Result<Option<PathBuf>,&'static str>{
-    if create{fs::create_dir_all(data).map_err(|_|ERR)?;}
+    if create{let mut b=fs::DirBuilder::new();b.recursive(true).mode(0o700);b.create(data).map_err(|_|ERR)?;}
     if !data.exists()&&!create{return Ok(None);}
     owned_data(data)?;let p=data.join(ROOT);
     if create{mkdir(&p)?;}else if !p.exists(){return Ok(None);}
@@ -145,6 +145,7 @@ mod tests{
         let t=tempfile::tempdir().unwrap();let data=t.path().join("data");
         assert_eq!(list(&data).unwrap().profiles.len(),1);assert!(!data.exists());
         let a=create(&data,"Workspace A").unwrap();let b=create(&data,"Workspace B").unwrap();
+        assert_eq!(fs::symlink_metadata(&data).unwrap().mode()&0o7777,0o700);
         assert!(create(&data,"workspace a").is_err());
         assert_ne!(a.id,b.id);let at=resolve(&data,&a.id).unwrap();let bt=resolve(&data,&b.id).unwrap();
         assert_ne!(at.identity,bt.identity);assert_eq!(list(&data).unwrap().profiles.len(),3);
@@ -183,6 +184,15 @@ mod tests{
         assert!(create(&data,"Unrelated").is_err());assert!(create(&data,"Damaged").is_err());
         assert_eq!(fs::read(&debris).unwrap(),b"partial initialization");
         assert_eq!(fs::read(&descriptor).unwrap(),b"damaged descriptor");
+    }
+    #[test]
+    fn existing_group_writable_catalog_root_is_not_silently_changed(){
+        use std::os::unix::fs::PermissionsExt;
+        let t=tempfile::tempdir().unwrap();let data=t.path().join("data");
+        fs::create_dir(&data).unwrap();
+        fs::set_permissions(&data,fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(list(&data).is_err());assert!(create(&data,"Unsafe root").is_err());
+        assert_eq!(fs::symlink_metadata(&data).unwrap().mode()&0o7777,0o775);
     }
 
 }

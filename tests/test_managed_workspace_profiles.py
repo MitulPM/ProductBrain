@@ -39,6 +39,8 @@ class ProfileBoundaries(unittest.TestCase):
         self.assertIn('PB_CONTEXT_WORKSPACE", data.join("org.productbrain.desktop/workspace-v1")',rust)
         self.assertIn('libc::RENAME_NOREPLACE',registry)
         self.assertIn('if fs::read_dir(&path).map_err(|_|ERR)?.next().is_some()',registry)
+        self.assertIn('b.recursive(true).mode(0o700);b.create(data)',registry)
+        self.assertIn('builder.recursive(true).mode(0o700)',rust)
         self.assertIn('PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS',(ROOT/"scripts/verify_desktop_linux.sh").read_text())
 
 class ProfileNativeSelectionRole(unittest.TestCase):
@@ -60,3 +62,7 @@ class ProfileNativeSelectionRole(unittest.TestCase):
         ui=(Path(__file__).resolve().parents[1]/"desktop/src/workspace-profile-choice.tsx").read_text()
         self.assertIn('htmlFor={id+\'-name\'}',ui);self.assertIn('aria-labelledby={id+\'-name-label\'}',ui)
         self.assertIn('ref={launcher} disabled={disabled} aria-disabled={disabled||busy}',ui)
+        self.assertIn('Private workspace list unavailable. Native request failed.',ui)
+        self.assertIn('Private workspace list unavailable. Response could not be verified.',ui)
+        self.assertIn('Private workspace list ready. New workspace creation available.',ui)
+        self.assertIn('Native synthetic app-data/catalog (exists,regular directory,owner,mode,canonical)',proof)

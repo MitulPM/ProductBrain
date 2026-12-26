@@ -370,6 +370,7 @@ chmod 700 "$work/home" "$work/run"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_MISSING_BILLING_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_BUILD_FINDING_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS "$1/ordinary-baseline.log"
             if [[ "$chain" == 1 ]]; then
@@ -441,10 +442,19 @@ dpkg-deb --root-owner-group -b "$root/baseline-tree" "$root/baseline.deb"
 }
 
 rehearse() {
-python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile" | tee "$root/installer-rehearsal.log"
+local installer_result=0
+python scripts/rehearse_linux_install.py "$root/baseline.deb" "$root/candidate.deb" "$root/profile" | tee "$root/installer-rehearsal.log" || installer_result=$?
+if [[ "$installer_result" != 0 && "$installer_result" != 23 ]]; then
+  return "$installer_result"
+fi
 grep -qx PRODUCTBRAIN_INSTALLED_LOW_DISK_WORKSPACE_PRESERVED_PASS "$root/installer-rehearsal.log"
 if [[ "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ]]; then
-  grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+  if [[ "$installer_result" == 23 ]]; then
+    grep -Fxq 'FAIL: Required ordinary draft-adapter proof was not staged.' "$root/installer-rehearsal.log"
+    ! grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+  else
+    grep -qx PRODUCTBRAIN_INSTALLED_DRAFT_ADAPTER_REVERT_PASS "$root/installer-rehearsal.log"
+  fi
 fi
 # Wrong-architecture rejection uses a metadata-only package copy.
 dpkg-deb -R "$root/candidate.deb" "$root/wrong-arch-tree"
@@ -464,6 +474,7 @@ if LC_ALL=C sudo dpkg --root="$empty" --configure "$(dpkg-deb -f "$root/candidat
   echo "Missing WebView unexpectedly accepted"; exit 1
 fi
 grep -E 'libwebkit2gtk-4.1.*(not installed|is not configured)' "$root/webview.log"
+return "$installer_result"
 }
 
 # Eligible hosted develop jobs use independent GUI lanes. Each keeps its

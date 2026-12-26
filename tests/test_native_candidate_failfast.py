@@ -32,12 +32,26 @@ class CandidateOrder(TestCase):
         i=names.index('qualify')
         self.assertEqual(names[i:i+6],['qualify','qualify_stable_case_edit','qualify_exact_reader_error_return','qualify_managed_workspace_profiles','qualify_historical_import','qualify_baseline'])
         self.assertLess(names.index('qualify_baseline'),names.index('qualify_scoped_temporal_history'))
-        for call in ordered[i+1:i+6]:
-            with_parent=parent[parent[call]]
-            self.assertIsInstance(with_parent,ast.With)
-            gate=parent[with_parent]
+        # The same four exact witnesses now run under the guarded
+        # independent wrapper, not direct fail-fast with blocks. Confirm
+        # exact allowlisted names and original baseline conditional.
+        phases=["stable-case-edit","exact-reader-error-return","managed-workspace-profiles","historical-import"]
+        for phase,call in zip(phases,ordered[i+1:i+5]):
+            deferred=parent[call]
+            self.assertIsInstance(deferred,ast.Lambda)
+            wrapper=parent[deferred]
+            self.assertIsInstance(wrapper,ast.Call)
+            self.assertEqual(ast.unparse(wrapper.func),"run_independent")
+            self.assertEqual(ast.literal_eval(wrapper.args[0]),phase)
+            gate=parent[parent[wrapper]]
             self.assertIsInstance(gate,ast.If)
-            self.assertEqual(ast.unparse(gate.test),'args.baseline_engine')
+            self.assertEqual(ast.unparse(gate.test),"args.baseline_engine")
+        baseline=ordered[i+5]
+        with_parent=parent[parent[baseline]]
+        self.assertIsInstance(with_parent,ast.With)
+        gate=parent[with_parent]
+        self.assertIsInstance(gate,ast.If)
+        self.assertEqual(ast.unparse(gate.test),'args.baseline_engine')
 
     def test_isolated_import_available_before_early_owner_checks(self):
         tree=ast.parse(SOURCE.read_text())

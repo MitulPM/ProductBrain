@@ -163,3 +163,63 @@ jobs:
             fi
           fi
           bash scripts/verify_desktop_linux.sh
+  prb012-host-capability:
+    name: B1 hosted capability observation (not product acceptance)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Observe disposable host capabilities (not product acceptance)
+        timeout-minutes: 1
+        env:
+          PB_HOST_CAPABILITY_TRIAL: '1'
+        run: python3 scripts/smoke_linux_host_capability.py
+  prb011-db-os-wheel-lock:
+    name: PRB-011 Stage 1 public wheel lock (review only)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate the bounded metadata parser without network
+        run: python -m unittest discover -s experiments -p test_acquire_dbos_comparison_wheels.py -q
+      - name: Acquire and verify public wheel metadata only (no install)
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          python=$(command -v python)
+          private=$(mktemp -d "$RUNNER_TEMP/pb-wheel-lock.XXXXXX")
+          trap 'rm -rf -- "$private"' EXIT
+          chmod 700 "$private"
+          start=$(date +%s%N)
+          status=0
+          timeout --kill-after=5s 150s env -i HOME="$private" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            "$python" -I -B experiments/acquire_dbos_comparison_wheels.py || status=$?
+          if [[ "$status" == 124 || "$status" == 137 ]]; then
+            printf '{"stage":"prb011-public-wheel-lock","status":"timeout","elapsed_ms":%s}\n' \
+              "$((($(date +%s%N)-start)/1000000))"
+          fi
+          exit "$status"

@@ -7,7 +7,8 @@ resolver, and atomic/idempotent evidence staging callback.
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-from math import isfinite
+from math import ceil, isfinite
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -183,6 +184,7 @@ class SelectedFileWatch:
         self._last_read_stamp = {}
         self._observed_stamp = {target.source_id:target.selected.stamp for target in targets}
         self._next_metadata = self._clock() + METADATA_RECONCILE_SECONDS
+        self._last_metadata_utc = None
         self.fetch_attempts = 0 # Actual post-authorize file-read attempts, not queued hints.
         self._stopped = False
         self._lock = RLock()
@@ -290,6 +292,9 @@ class SelectedFileWatch:
                 if not self._allowed():
                     self.disable()
                     return False
+                # Explain only a successful authorized metadata observation,
+                # never the initial content verification or a queued hint.
+                self._last_metadata_utc=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z")
                 self._next_metadata=now+METADATA_RECONCILE_SECONDS
                 if stamp!=self._observed_stamp[target.source_id]:
                     self._observed_stamp[target.source_id]=stamp
@@ -301,6 +306,24 @@ class SelectedFileWatch:
                     # explicit read suggestion, not proof of changed bytes.
                     self.notify(target.source_id)
             return bool(self._queue)
+
+    def metadata_status(self):
+        """Read-only current-grant status; never schedules or performs a check.
+
+        Next eligibility is relative to the existing visible-owner poll, not
+        a background schedule. UTC explains the last observation only.
+        """
+        with self._lock:
+            if not self._notifications or not self._allowed():return None
+            try:
+                now=self._clock()
+                remaining=self._grant.expires_at-self._authority_clock()
+                if not isfinite(now) or not isfinite(remaining) or remaining<=0 or not self._allowed():return None
+                delay=max(0,self._next_metadata-now)
+                if delay>METADATA_RECONCILE_SECONDS+1e-6:return None
+                return {"last_checked_utc":self._last_metadata_utc,
+                        "next_eligible_ms":min(ceil(METADATA_RECONCILE_SECONDS*1000),ceil(delay*1000)) if delay<remaining else None}
+            except (TypeError,ValueError,OSError):return None
 
     def active(self):
         with self._lock:

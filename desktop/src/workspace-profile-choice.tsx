@@ -7,6 +7,7 @@ export function WorkspaceProfileChoice({selected,onSelect,onBusy,disabled}:{sele
   onSelect:(profile:WorkspaceProfile)=>void;onBusy:(busy:boolean)=>void;disabled:boolean}){
   const [open,setOpen]=useState(false),[rows,setRows]=useState<WorkspaceProfile[]>([]),[label,setLabel]=useState('');
   const [unavailable,setUnavailable]=useState(0),[catalogReady,setCatalogReady]=useState(false);
+  const [catalogFailure,setCatalogFailure]=useState<'native'|'invalid'|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const id=useId();
   const pending=useRef(false),alive=useRef(true),launcher=useRef<HTMLButtonElement>(null);
@@ -18,9 +19,12 @@ export function WorkspaceProfileChoice({selected,onSelect,onBusy,disabled}:{sele
     finally{pending.current=false;if(alive.current){setBusy(false);onBusy(false);}}
   }
   async function show(){
-    setOpen(true);setRows([]);setCatalogReady(false);setUnavailable(0);
-    const response=readProfiles(await invoke<unknown>('list_workspace_profiles'));
-    if(!response)throw Error();
+    setOpen(true);setRows([]);setCatalogReady(false);setUnavailable(0);setCatalogFailure(null);
+    let raw:unknown;
+    try{raw=await invoke<unknown>('list_workspace_profiles');}
+    catch{if(alive.current)setCatalogFailure('native');throw Error();}
+    const response=readProfiles(raw);
+    if(!response){if(alive.current)setCatalogFailure('invalid');throw Error();}
     if(alive.current){setRows(response.profiles);setUnavailable(response.unavailable);setCatalogReady(true);}
   }
   function selectedDone(profile:WorkspaceProfile){if(alive.current){onSelect(profile);setOpen(false);setLabel('');requestAnimationFrame(()=>launcher.current?.focus());}}
@@ -35,6 +39,12 @@ export function WorkspaceProfileChoice({selected,onSelect,onBusy,disabled}:{sele
     </button>
     {open&&<section id={id+'-panel'} aria-label="Choose your private workspace">
       <p>Choose before opening ProductBrain. To change workspaces later, save your draft, quit, then reopen the app.</p>
+      <p role="status">{
+        catalogReady ? busy ? 'Updating private workspace selection…' : unavailable>0 ? 'Private workspace list partially available.' : 'Private workspace list ready. New workspace creation available.'
+          : catalogFailure==='native' ? 'Private workspace list unavailable. Native request failed.'
+          : catalogFailure==='invalid' ? 'Private workspace list unavailable. Response could not be verified.'
+          : 'Loading private workspace list…'
+      }</p>
       {rows.map(p=><button type="button" className="quiet" key={p.id} disabled={busy||disabled} aria-pressed={selected.id===p.id}
         onClick={()=>void run(async()=>{const id=await invoke<unknown>('select_workspace_profile',{id:p.id});if(id!==p.id)throw Error();selectedDone(p);})}>
         {p.label}{p.id===selected.id?' · Selected':''}

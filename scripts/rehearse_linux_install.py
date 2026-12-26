@@ -118,6 +118,17 @@ def qualify_low_disk(candidate, target):
         target.rmdir()
 
 
+def run_required_adapter_revert(proof, argv):
+    # Missing input is the only safe independent failure to collect: no
+    # transfer is attempted, and the caller must still return nonzero.
+    # A malformed or broken-link input is not absence; verify it strictly.
+    if not os.path.lexists(proof):
+        print("FAIL: Required ordinary draft-adapter proof was not staged.",flush=True)
+        return False
+    subprocess.run(argv,check=True,timeout=60)
+    return True
+
+
 def main(baseline, candidate, profile):
     assert os.environ.get("GITHUB_ACTIONS") == "true", "Only run on the disposable CI runner."
     assert os.getuid() != 0, "Run as the disposable non-root CI user."
@@ -147,6 +158,7 @@ def main(baseline, candidate, profile):
     workspace = profile/"data/org.productbrain.desktop/workspace-v1"
     snapshot = profile/"snapshot.sqlite3"
 
+    missing_adapter_proof = False
     try:
         dpkg("-i", baseline)
         if os.environ.get("PB_ORDINARY_BASELINE_GUI_SMOKE")=="1":
@@ -162,16 +174,18 @@ def main(baseline, candidate, profile):
             assert subprocess.check_output(["dpkg-query","-W","-f=${Version}",package],text=True)==preceding_ver
             extracted=baseline.parent/"baseline-tree"/engines[0].relative_to("/")
             assert extracted.is_file()
-            from hashlib import file_digest
-            with engines[0].open("rb") as installed_engine, extracted.open("rb") as original_engine:
-                assert file_digest(installed_engine,"sha256").hexdigest()==file_digest(original_engine,"sha256").hexdigest()
+            assert file_digest(engines[0])==file_digest(extracted)
 
             temp=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
             proof=temp/"PB ordinary GUI"/"home"/"draft-adapter-revert-proof"
-            subprocess.run(["sudo","unshare","--net","--","sudo","-u",identity,"env","GITHUB_ACTIONS=true",
-                            "RUNNER_TEMP="+str(temp),"PYTHONDONTWRITEBYTECODE=1",sys.executable,
-                            str(repo/"scripts/smoke_linux_draft_adapter_revert.py"),str(proof),str(profile.parent),str(engines[0])],
-                           check=True,timeout=60)
+            # Earlier ordinary failure may leave the exact export absent.
+            # Do not invent input or run the transfer on anything else. The
+            # independently owned fresh rollback workspace can still prove
+            # capacity and lifecycle, but the mandatory adapter gate remains
+            # failed. Any present malformed proof still fails immediately.
+            missing_adapter_proof = not run_required_adapter_revert(proof,["sudo","unshare","--net","--","sudo","-u",identity,
+                "env","GITHUB_ACTIONS=true","RUNNER_TEMP="+str(temp),"PYTHONDONTWRITEBYTECODE=1",sys.executable,
+                str(repo/"scripts/smoke_linux_draft_adapter_revert.py"),str(proof),str(profile.parent),str(engines[0])])
         executable = shutil.which("productbrain")
         assert executable
         saved = offline(executable, "seed", profile, identity)
@@ -218,7 +232,10 @@ def main(baseline, candidate, profile):
     finally:
         dpkg("-r", package)
         marker.unlink(missing_ok=True)
+    # Distinct nonzero status only after independent reinstall/rollback and
+    # cleanup passed. The shell still requires the adapter marker to succeed.
+    return 23 if missing_adapter_proof else 0
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    raise SystemExit(main(*(Path(arg).resolve() for arg in sys.argv[1:])))

@@ -6,7 +6,7 @@ type Configuration={state:'recovery_configuration';request:string;command:'--wor
   source:'closed_workspace_only';destination:'new_private_directory';restore_authority:'none';unsupported_inventory:'refused'};
 const expectedActive=['drafts-v1.sqlite3','evidence-v1.sqlite3'];
 const expectedHistory=['local-approvals-v1.sqlite3','reviewed-checks-v1.sqlite3','local-build-verification-v1.sqlite3',
-  'correction-attention-v1.sqlite3','owner-pasted-proposals-v1.sqlite3','product-statements-v1.sqlite3','discovery-staging-v1.sqlite3'];
+  'correction-attention-v1.sqlite3','owner-pasted-proposals-v1.sqlite3','product-statements-v1.sqlite3','discovery-staging-v1.sqlite3','local-build-investigations-v1.sqlite3'];
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 function valid(value:Configuration,request:string){
   return value?.state==='recovery_configuration'&&value.request===request&&

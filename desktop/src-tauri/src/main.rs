@@ -802,7 +802,8 @@ fn start_workspace(app: &AppHandle, profile: &str, chosen:Option<&workspace_prof
     drop(manager.take());
 
     let data = app.path().app_data_dir().map_err(|_| "The app data directory is unavailable.")?;
-    fs::create_dir_all(&data).map_err(|_| "Could not prepare the app data directory.")?;
+    { let mut builder=fs::DirBuilder::new(); builder.recursive(true).mode(0o700);
+        builder.create(&data).map_err(|_| "Could not prepare the app data directory.")?; }
     let managed=if profile!=workspace_profiles::DEFAULT {
         let selected=chosen.ok_or("Selected workspace identity unavailable.")?;
         let live=workspace_profiles::resolve(&data,profile)?;
@@ -944,6 +945,7 @@ enum DraftOperation {
     ListRelationshipContext, PrepareRelationship, ApproveRelationship, ReadRelationship, RecoverRelationshipReceipt, PrepareRelationshipView, ReadRelationshipPage, ReadRelationshipCitation,
     ListFeatures, PrepareFeature, ApproveFeature, ReadCurrentFeature, ReadFeature, RecoverFeatureReceipt, SearchFeatureApprovedPassages,
     PrepareBuildChecks, ApproveBuildChecks, ReadBuildChecks, ReadCurrentBuildChecks, ReadBuildVerificationHistory, PreviewImplementationPacket,
+    PrepareBuildInvestigation, ReadBuildInvestigation, RunBuildInvestigation, CancelBuildInvestigation,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
     PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadProductImpact, ReadOtherSavedCases, ReadCaseAliases, ReviewCaseAlias, RecordCaseAlias, ReviewCaseAliasWithdrawal, WithdrawCaseAlias, PreviewDiffSourceCorrection, ReadCorrectionRoute, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
     #[serde(skip_deserializing)]
@@ -1096,6 +1098,10 @@ fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOp
         DraftOperation::ReadBuildChecks => "read_build_checks",
         DraftOperation::ReadCurrentBuildChecks => "read_current_build_checks",
         DraftOperation::ReadBuildVerificationHistory => "read_build_verification_history",
+        DraftOperation::PrepareBuildInvestigation => "prepare_build_investigation",
+        DraftOperation::ReadBuildInvestigation => "read_build_investigation",
+        DraftOperation::RunBuildInvestigation => "run_build_investigation",
+        DraftOperation::CancelBuildInvestigation => "cancel_build_investigation",
         DraftOperation::PreviewImplementationPacket => "preview_implementation_packet",
         DraftOperation::StagePastedProposal => "stage_pasted_proposal",
         DraftOperation::ReviewPastedProposal => "review_pasted_proposal",

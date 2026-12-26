@@ -44,6 +44,7 @@ if __package__:
     from .local_backup_owner import LocalBackupOwner
     from .local_pasted_proposal import owner_proposal_action
     from .build_report_owner import read_build_reports
+    from .build_investigation_owner import action as build_investigation, OPERATIONS as build_investigation_operations
     from .check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from .approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from .feature_owner import FeatureOwner, OPERATIONS as feature_operations
@@ -95,6 +96,7 @@ else:
     from local_backup_owner import LocalBackupOwner
     from local_pasted_proposal import owner_proposal_action
     from build_report_owner import read_build_reports
+    from build_investigation_owner import action as build_investigation, OPERATIONS as build_investigation_operations
     from check_review_owner import CheckReviewOwner, _OPERATIONS as check_review_operations
     from approval_owner import ApprovalOwner, _OPERATIONS as approval_operations
     from feature_owner import FeatureOwner, OPERATIONS as feature_operations
@@ -315,6 +317,8 @@ def run(stream=None, report=None):
                         return owner_proposal_action(approvals, name, payload)
                     if name=="read_build_verification_history":
                         return read_build_reports(check_reviews,payload)
+                    if name in build_investigation_operations:
+                        return build_investigation(check_reviews,name,payload)
                     if name in check_review_operations:
                         return check_reviews(name,payload)
                     if name in statement_operations:

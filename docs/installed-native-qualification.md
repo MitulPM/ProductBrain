@@ -38,3 +38,34 @@ cached or published by these changes. No reduced native runtime has yet been
 measured. Compare full-marker preview and actual develop timing on the same
 candidate, record runner contention and actual failures, then reconsider
 default enablement only after evidence supports it.
+
+### Disposable host prerequisites observation
+
+The restricted same-repository draft integration preview reports synthetic host
+capabilities in an independent hosted job, without delaying or substituting for
+the unchanged installed gate. The probe uses existing stock
+bubblewrap and strace only; it does not install packages. Missing, refused,
+inconclusive and timeout outcomes are recorded explicitly, not acceptance
+markers. No probe runs on the actual merged develop gate or outside the
+designated hosted context. The optional diagnostic step has a one-minute deadline.
+Unexpected execution errors remain visible; completed negative observations
+do not pretend to be a product failure or acceptance pass.
+
+The isolated child sees one synthetic selected canary, not a synthetic sibling;
+it receives a fixed private input through an inherited channel and must be in
+distinct mount, PID, network, IPC and user namespaces. It mounts only the
+stock checked shell and readlink executables plus individually checked runtime
+libraries, not the runner home, workspace, sockets or credentials. This is not
+an actual named recipient sandbox or complete OS isolation attestation.
+
+A separate trace control follows exactly two synthetic processes and accounts
+for a local Unix socketpair and a matching one-byte send/receive on its two
+descriptors. It never opens an external network destination. Trace data stays
+in a private temporary directory; only fixed booleans and bounded status names
+are reported. It does not establish complete FD delegation, stock broker
+routing, paid-agent/provider absence, traffic/attempt coverage, or actual
+ProductBrain or agent behavior.
+
+Do not use this diagnostic to skip or narrow any existing gate, issue ordinary
+agent authority, close PRB-010/012 or first-launch XREGs, or claim full host
+qualification. Unit tests exercise guards and synthetic parser records only.

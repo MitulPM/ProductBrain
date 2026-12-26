@@ -135,7 +135,12 @@ class Discovery:
         if state in {"active","queued"} and self._grant:
             result["remaining_ms"]=max(0,ceil((self._grant.expires_at-grant_clock())*1000))
             if self._notification_mode:
+                metadata=self._watch.metadata_status() if self._watch is not None else None
+                if metadata is None:
+                    self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
+                    return self._connector_status()
                 result["mode"]="notifications"
+                result["metadata"]=metadata
                 if state=="queued" and self._watch is not None:
                     result["pending_ms"]=max(0,ceil(self._watch.pending_delay()*1000))
         return result

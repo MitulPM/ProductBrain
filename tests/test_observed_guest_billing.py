@@ -263,7 +263,16 @@ class ObservedGuestAndBilling(TestCase):
     def test_missing_billing_proof_survives_journal_and_owner_restart(self):
         self._verify_builds(frozen_pilot=True,include_missing=True)
 
-    def _verify_builds(self,*,frozen_pilot,include_missing=False):
+    def test_local_build_finding_lost_ack_and_archive(self):
+        self._verify_builds(frozen_pilot=False,investigation=True)
+
+    def test_local_build_finding_cancellation(self):
+        self._verify_builds(frozen_pilot=False,investigation=True,cancel=True)
+
+    def test_local_build_finding_real_framed_disconnect(self):
+        self._verify_builds(frozen_pilot=False,investigation=True,framed=True)
+
+    def _verify_builds(self,*,frozen_pilot,include_missing=False,investigation=False,cancel=False,framed=False):
         with TemporaryDirectory() as temp:
             root=Path(temp)
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
@@ -276,7 +285,8 @@ class ObservedGuestAndBilling(TestCase):
             attached=evidence_action(root,"add_evidence",{"caption":"Guest access.md",
                 "bytes":b64encode(b"Guest comments are allowed.\r\nDo not increase paid seats.\r\n").decode("ascii"),"replaces":None})
             reference=attached["reference"]
-            owner=ApprovalOwner(root,workspace_identity="disposable-build:test-owned",session=uuid4().hex)
+            identity=f"{root.stat().st_dev:x}:{root.stat().st_ino:x}" if investigation else "disposable-build:test-owned"
+            owner=ApprovalOwner(root,workspace_identity=identity,session=uuid4().hex)
             fields={"product":product,"case_id":case_id}
             baseline_request={**fields,"draft":draft,"draft_revision":saved["revision"],"draft_receipt":saved["receipt"],
                 "locators":[{"reference":reference,"start_line":2,"end_line":2}],"metadata":{
@@ -305,3 +315,128 @@ class ObservedGuestAndBilling(TestCase):
                 reopened=ApprovalOwner(root,workspace_identity="disposable-build:test-owned",session=uuid4().hex)
                 request={**fields,"baseline_receipt":recorded["receipt"],"check_receipt":checked["check_receipt"]}
                 self.assertEqual(read_build_reports(CheckReviewOwner(reopened),request),result)
+
+            if investigation:
+                from engine.python.build_investigation_owner import action, FILE, validate_historical
+                from engine.python.workspace_lock import own_workspace
+                from engine.python.workspace_recovery import create_backup, restore_backup
+                scope={**fields,"baseline_receipt":recorded["receipt"],"check_receipt":checked["check_receipt"]}
+                original=next(r for r in result["runs"] if not r["all_pass"])
+                selected=next(r for r in result["runs"] if r["all_pass"])
+                value={**scope,"original":{k:original[k] for k in ("run","receipt")},
+                    "selected":{k:selected[k] for k in ("run","receipt")},"assertion":"billing"}
+                fence={p.name:p.read_bytes() for p in root.glob("*.sqlite3")}
+                self.assertEqual(action(check_owner,"read_build_investigation",value)["state"],"not_started")
+                self.assertFalse((root/FILE).exists())
+                self.assertEqual(action(check_owner,"prepare_build_investigation",{**value,"product":"f"*32}),{"state":"unavailable"})
+                pending=action(check_owner,"prepare_build_investigation",value)
+                self.assertEqual(pending["state"],"pending")
+                self.assertEqual(action(check_owner,"prepare_build_investigation",value),pending)
+                if cancel:
+                    self.assertEqual(action(check_owner,"cancel_build_investigation",value)["state"],"cancelled")
+                    self.assertEqual(action(check_owner,"run_build_investigation",value)["state"],"cancelled")
+                    with closing(sqlite3.connect(root/FILE)) as db:
+                        self.assertEqual(db.execute("select count(*) from results").fetchone(),(0,))
+                        validate_historical(db)
+                    self.assertEqual(fence,{p.name:p.read_bytes() for p in root.glob("*.sqlite3") if p.name!=FILE})
+                    return
+                # Genuine child process exits after owner-bound transaction,
+                # without returning a result/ack to the caller.
+                import json,os
+                worker="""
+import json,os,sys
+from pathlib import Path
+from engine.python.workspace_lock import own_workspace
+from engine.python.workspace_service import _workspace_id
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.check_review_owner import CheckReviewOwner
+from engine.python.build_investigation_owner import action
+p=Path(sys.argv[1])
+with own_workspace(p) as fd:
+    owner=CheckReviewOwner(ApprovalOwner(p,workspace_identity=_workspace_id(fd),session="c"*32))
+    result=action(owner,"run_build_investigation",json.loads(sys.argv[2]))
+    if result.get("state")!="finding":raise SystemExit(19)
+    os._exit(23)
+"""
+                if framed:
+                    # Actual Linux framed transport, not a model/remote host.
+                    # The wrapper only synchronizes the test at admission;
+                    # it invokes the real action with exact owned scope.
+                    from concurrent.futures import ThreadPoolExecutor
+                    from threading import Event
+                    import socket
+                    from engine.python.workspace_ipc import Identity, LocalPeerError, serve_hello, _send_frame, MAX_DESKTOP_FRAME
+                    client,server=socket.socketpair()
+                    admitted,disconnect=Event(),Event()
+                    class Listener:
+                        def accept(self):return server,None
+                    identity_frame=Identity(identity,"c"*32,os.getpid())
+                    def dispatched(operation,packet):
+                        admitted.set()
+                        if not disconnect.wait(5):raise AssertionError("No disconnect")
+                        return action(check_owner,operation,packet)
+                    packet={"version":1,"workspace":identity,"incarnation":"c"*32,"nonce":"d"*32,
+                            "operation":"run_build_investigation","key":"e"*32,"value":value}
+                    # Wrong desktop key must not reach the ordinary action.
+                    denied_client,denied_server=socket.socketpair()
+                    class DeniedListener:
+                        def accept(self):return denied_server,None
+                    with denied_client,denied_server,ThreadPoolExecutor(max_workers=1) as executor:
+                        task=executor.submit(serve_hello,DeniedListener(),identity_frame,"e"*32,dispatched)
+                        _send_frame(denied_client,{**packet,"key":"f"*32},MAX_DESKTOP_FRAME)
+                        with self.assertRaises(LocalPeerError):task.result(timeout=5)
+                    self.assertFalse(admitted.is_set())
+                    self.assertEqual(action(check_owner,"read_build_investigation",value),pending)
+                    with own_workspace(root), client,server,ThreadPoolExecutor(max_workers=1) as executor:
+                        task=executor.submit(serve_hello,Listener(),identity_frame,"e"*32,dispatched)
+                        _send_frame(client,packet,MAX_DESKTOP_FRAME)
+                        self.assertTrue(admitted.wait(5))
+                        client.shutdown(socket.SHUT_RDWR);client.close()
+                        disconnect.set()
+                        with self.assertRaises(ConnectionError):task.result(timeout=5)
+                else:
+                    lost=subprocess.run([sys.executable,"-c",worker,str(root),json.dumps(value)],capture_output=True,timeout=10)
+                    self.assertEqual((lost.returncode,lost.stdout,lost.stderr),(23,b"",b""))
+                with own_workspace(root):
+                    cold=CheckReviewOwner(ApprovalOwner(root,workspace_identity=identity,session="d"*32))
+                    finding=action(cold,"read_build_investigation",value)
+                    self.assertEqual(finding["state"],"finding")
+                    for _ in range(2):self.assertEqual(action(cold,"run_build_investigation",value),finding)
+                    expected=finding["result"]
+                    self.assertEqual((expected["original"],expected["selected"]),(original,selected))
+                    self.assertEqual(expected["baseline"]["receipt"],recorded["receipt"])
+                    self.assertEqual(expected["baseline"]["pins"][0]["reference"],reference)
+                    self.assertEqual((expected["cause"],expected["deployment"],expected["policy_changed"]),("unknown","unknown",False))
+                    self.assertEqual(action(cold,"read_build_investigation",{**value,"selected":value["original"]}),{"state":"unavailable"})
+                with closing(sqlite3.connect(root/FILE)) as db:
+                    self.assertEqual(db.execute("select count(*) from results").fetchone(),(1,))
+                    self.assertEqual(db.execute("select state,fence from jobs").fetchone(),("done",1))
+                    self.assertEqual(db.execute("select receipt from results").fetchone(),(finding["receipt"],))
+                    validate_historical(db)
+                self.assertEqual(fence,{p.name:p.read_bytes() for p in root.glob("*.sqlite3") if p.name!=FILE})
+                # Archive only the known journal bytes using existing recovery
+                # path. Canaries add separate qualification-owned files; use
+                # a disposable workspace copy of the inventoried files only.
+                from engine.python.workspace_recovery import ACTIVE,HISTORICAL,MANIFEST
+                import shutil
+                source=root/"archive-source";source.mkdir(mode=0o700)
+                for name in ACTIVE+HISTORICAL:
+                    if (root/name).is_file():
+                        shutil.copyfile(root/name,source/name);(source/name).chmod(0o600)
+                # Malformed archive cannot be copied/activated.
+                damaged=source/FILE
+                with closing(sqlite3.connect(damaged)) as db, db:
+                    db.execute("UPDATE jobs SET digest=?",("0"*64,))
+                with self.assertRaises(ValueError):create_backup(source,root/"bad-archive")
+                self.assertFalse((root/"bad-archive").exists())
+                shutil.copyfile(root/FILE,damaged)
+                backup=root/"archive";target=root/"restored"
+                sealed=create_backup(source,backup)
+                self.assertEqual(sealed,"backup_created")
+                restore_backup(backup,target,sha256((backup/MANIFEST).read_bytes()).hexdigest())
+                self.assertFalse((target/FILE).exists())
+                self.assertEqual((target/"historical-not-authority"/FILE).read_bytes(),(backup/FILE).read_bytes())
+                with closing(sqlite3.connect((target/"historical-not-authority"/FILE).as_uri()+"?mode=ro",uri=True)) as restored, closing(sqlite3.connect(root/FILE)) as live:
+                    for table in ("jobs","results"):
+                        self.assertEqual(restored.execute("select * from "+table).fetchall(),live.execute("select * from "+table).fetchall())
+                self.assertEqual((target/"historical-not-authority"/FILE).stat().st_mode&0o777,0o400)
