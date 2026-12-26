@@ -19,6 +19,7 @@ const dist=join(temp,'bundle'), defaultWorkspace=historicalImportTest?join(temp,
 let workspace=defaultWorkspace;
 const managedProfileTest=process.argv.includes('--managed-profiles');
 const profileTransport=managedProfileTest||historicalImportTest;
+const localLifecycleTest=process.argv.includes('--ordinary-local-lifecycle');
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','review_investigation_drain','confirm_investigation_drain','attention_observations']);
@@ -484,11 +485,14 @@ for line in sys.stdin:
     await route.abort('blockedbyclient');
   });
   let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage, afterBrowseSnapshot;
-  let workspaceOpens=0;
+  let workspaceOpens=0,lifecycleMinimizeRequested=false;
   const browserProfiles=[{id:'local-default',label:'Default workspace',path:defaultWorkspace}];
   let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0,profileCatalogWait,profileCatalogFault;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
+    if(localLifecycleTest&&command==='inspect_local_lifecycle')return {window:'visible',window_action:lifecycleMinimizeRequested?'focused_after_minimize':'none',sleep:'unknown',local_link:'no_active_link',checked_at_ms:1700000000000,next_scope:'none'};
+    if(localLifecycleTest&&command==='minimize_product_window'){lifecycleMinimizeRequested=true;return null;}
+
     if(profileTransport&&command==='list_workspace_profiles'){
       if(browserProfileFrozen)throw Error('Profile already open');
       if(profileCatalogWait){const wait=profileCatalogWait;profileCatalogWait=undefined;await wait;}
@@ -760,7 +764,27 @@ for line in sys.stdin:
   }
   if(managedProfileTest)page.setDefaultTimeout(12000);
   await page.goto(origin+'/index.html');
-  if(process.argv.includes('--ordinary-autostart-absence')){
+  if(localLifecycleTest){
+    await openDraft();const original=engine('read_draft',null).record;
+    const savedBytes=await readFile(join(workspace,'drafts-v1.sqlite3'));
+    await button('Settings').press('Enter');
+    await visible(page.getByText('Off · This build does not start background work.',{exact:true}));
+    assert.equal(await page.getByLabel('Local activity checked').count(),0);
+    await button('Check local activity').press('Enter');
+    await visible(page.getByRole('definition').filter({hasText:'Window visible'}));
+    await visible(page.getByText('Sleep and resume state unknown',{exact:true}));
+    await visible(page.getByText('No active local link observed (Internet not checked)',{exact:true}));
+    await visible(page.getByText('2023-11-14T22:13:20.000Z',{exact:true}));
+    await visible(page.getByText('Next scheduled scope: None. Selected-file checks stay in Sources.',{exact:true}));
+    await button('Minimize ProductBrain').press('Enter');
+    await visible(page.getByText('Minimize requested. Return through your system taskbar or window switcher.',{exact:true}));
+    assert.equal(await page.getByLabel('Local activity checked').count(),0);
+    await button('Check local activity').press('Enter');
+    await visible(page.getByText('Window focused again after minimize request',{exact:true}));
+    assert.deepEqual(engine('read_draft',null).record,original);
+    assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),savedBytes);
+    console.log('Ordinary local activity UI: explicit status check, simulated stock host response/minimize request/focus return, no background scheduling or draft writes. Actual native lifecycle separate.');
+  } else if(process.argv.includes('--ordinary-autostart-absence')){
     page.setDefaultTimeout(10000);
     const verify=async()=>{
       await button('Settings').press('Enter');
@@ -796,7 +820,11 @@ for line in sys.stdin:
       await button('Review archive for import').press('Enter');
       await visible(page.getByRole('heading',{name:'Review new workspace'}));
       assert(await button('Create private workspace from archive').isDisabled());
-      await page.getByText('Exact historical locator 1',{exact:true}).press('Enter');
+      const historicalLocator=page.getByRole('button',{name:'Exact historical locator 1',exact:true});
+      assert.equal(await historicalLocator.getAttribute('aria-expanded'),'false');
+      await historicalLocator.press('Enter');
+      assert.equal(await historicalLocator.getAttribute('aria-expanded'),'true');
+      assert.equal(await historicalLocator.evaluate(element=>document.activeElement===element),true);
       await button('Read archived source 1').press('Enter');
       await visible(page.getByLabel('Exact archived source preview'));
       const name=page.getByRole('textbox',{name:'New private workspace name',exact:true});
@@ -831,7 +859,11 @@ for line in sys.stdin:
       assert.notEqual(engine('read_draft',null).record.product,before.product);
       await button('Settings').press('Enter');await button('View imported history').press('Enter');
       await visible(page.getByRole('heading',{name:'Imported historical records'}));
-      await page.getByText('Exact historical locator 1',{exact:true}).press('Enter');
+      const historicalLocator=page.getByRole('button',{name:'Exact historical locator 1',exact:true});
+      assert.equal(await historicalLocator.getAttribute('aria-expanded'),'false');
+      await historicalLocator.press('Enter');
+      assert.equal(await historicalLocator.getAttribute('aria-expanded'),'true');
+      assert.equal(await historicalLocator.evaluate(element=>document.activeElement===element),true);
       await button('Read imported source 1').press('Enter');
       await visible(page.getByLabel('Exact imported source text'));
       assert((await page.getByLabel('Exact imported source text').textContent()).length>0);
@@ -6812,7 +6844,7 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  if(!historicalImportTest&&!managedProfileTest&&!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!localLifecycleTest&&!historicalImportTest&&!managedProfileTest&&!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,

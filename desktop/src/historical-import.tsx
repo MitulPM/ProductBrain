@@ -25,6 +25,10 @@ export function HistoricalImport(){
   const [preview,setPreview]=useState<Preview>(),[history,setHistory]=useState<Preview>(),[notice,setNotice]=useState(''),[label,setLabel]=useState('');
   const [confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[passage,setPassage]=useState('');
   const formId=useId();
+  const [openLocators,setOpenLocators]=useState<Set<string>>(()=>new Set());
+  function toggleLocator(reference:string){
+    setOpenLocators(previous=>{const next=new Set(previous);if(next.has(reference))next.delete(reference);else next.add(reference);return next;});
+  }
   const active=useRef<string|undefined>(undefined),pending=useRef(false),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(active.current)void close(active.current);};},[]);
   async function run(action:()=>Promise<void>){
@@ -34,7 +38,7 @@ export function HistoricalImport(){
   }
   async function choose(){
     if(active.current)await close(active.current);active.current=undefined;
-    setPreview(undefined);setHistory(undefined);setPassage('');setConfirmed(false);setLabel('');
+    setPreview(undefined);setHistory(undefined);setPassage('');setConfirmed(false);setLabel('');setOpenLocators(new Set());
     const result=await invoke<unknown>('choose_historical_import'),next=review(result);
     if(!mounted.current){if(next?.selection)void close(next.selection);return;}
     if(!next){const status=(result as {state?:string}|null)?.state;setNotice(status==='cancelled'?'No supported sealed archive was selected. Nothing was imported.':'Selected archive could not be verified. Nothing was imported.');return;}
@@ -51,7 +55,7 @@ export function HistoricalImport(){
     else setNotice('Import was not confirmed. Your open workspace is unchanged. Check the workspace chooser before retrying.');
   }
   async function loadHistory(){
-    setHistory(undefined);setPassage('');
+    setHistory(undefined);setPassage('');setOpenLocators(new Set());
     const result=await call('read_imported_history'),next=review(result,true);
     if(!mounted.current)return;
     if(next)setHistory(next);
@@ -76,7 +80,8 @@ export function HistoricalImport(){
         <ol>{record.sources.map((s,i)=><li key={s.reference}>
           <strong>{s.title}</strong><p>{s.recorded_at}</p>
           <p>{s.provenance}</p>{typeof s.source_date==='string'&&<p>Source date as recorded: {s.source_date}</p>}
-          <details><summary>Exact historical locator {i+1}</summary><p>Original source: {s.source_id}</p><code>{s.reference}</code>{typeof s.historical_case==='string'&&<p>Lab case: {s.historical_case}</p>}{s.citation&&Number.isInteger(s.citation.start)&&Number.isInteger(s.citation.end)&&<p>Original lines {s.citation.start}–{s.citation.end}</p>}
+          <button type="button" className="quiet" aria-expanded={openLocators.has(s.reference)} aria-controls={formId+'-historical-locator-'+i} onClick={()=>toggleLocator(s.reference)}>Exact historical locator {i+1}</button>
+          <div id={formId+'-historical-locator-'+i} hidden={!openLocators.has(s.reference)}><p>Original source: {s.source_id}</p><code>{s.reference}</code>{typeof s.historical_case==='string'&&<p>Lab case: {s.historical_case}</p>}{s.citation&&Number.isInteger(s.citation.start)&&Number.isInteger(s.citation.end)&&<p>Original lines {s.citation.start}–{s.citation.end}</p>}
             <p>Exact bytes SHA-256: <code>{s.content_sha256}</code></p><p>Historical-only fields: {s.unsupported.join(', ')||'None'}</p>
             {preview&&<button type="button" className="quiet" aria-disabled={busy} onClick={()=>void run(async()=>{
               setPassage('');const selection=active.current;
@@ -103,7 +108,7 @@ export function HistoricalImport(){
               if(digest!==s.content_sha256){setNotice('Exact imported evidence changed. No replacement citation was opened.');return;}
               if(mounted.current)setPassage(result.exact.exact);
             })}>Read imported source {i+1}</button></>}
-          </details>
+          </div>
         </li>)}</ol>
       </details>
       <details><summary>Historical receipts and archive fingerprint</summary><code>{record.archive_sha256}</code>

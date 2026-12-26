@@ -4,6 +4,7 @@ import { grantStatus, ordinarySettings, redactDiagnostics, safeDate, type Backup
 import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
 import { HistoricalImport } from './historical-import';
+import { LocalActivity } from './local-activity';
 import { IngestionPolicy } from './ingestion-policy';
 import { RecoveryConfiguration } from './recovery-configuration';
 import { ProjectSkillSetup } from './project-skill-setup';
@@ -100,6 +101,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
       <h4>Background work</h4>
       <p role="status">{state.background==='enabled' ? 'On' : 'Off'}
         {state.background==='unsupported' && ' · This build does not start background work.'}</p>
+      {inspectLegacyArchive&&!fixture&&<LocalActivity/>}
       {state.background==='enabled'&&stopBackground&&<button type="button" onClick={()=>{stopBackground();document.getElementById(jump('access'))?.focus();}}>Turn off background work</button>}
     </section>
     <section aria-labelledby={jump('sources')}><h3 id={jump('sources')} tabIndex={-1}>Sources</h3>

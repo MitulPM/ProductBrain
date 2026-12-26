@@ -7,13 +7,10 @@ work=$1
 python=$2
 repo=$3
 parent_net=$4
-test "$(id -u)" -ne 0
-test "$(readlink /proc/self/ns/net)" != "$parent_net"
-test "$(awk -F: 'NR>2 {gsub(/ /,"",$1); print $1}' /proc/net/dev)" = lo
-test "$(wc -l </proc/net/route)" -eq 1
-test "$HOME" = "$work/home" && test "$TMPDIR" = "$work/tmp"
-test -d "$HOME" && test -d "$TMPDIR"
-test ! -e "$work/runtime" && test ! -e "$work/source"
+# Source the reviewed preflight only; each failed check emits a fixed code
+# without logging environment values, filesystem paths or namespace IDs.
+source "$repo/experiments/reviewed_dbos_preflight.sh"
+reviewed_dbos_preflight "$work" "$parent_net"
 cd "$work"
 "$python" -I -B "$repo/experiments/acquire_reviewed_dbos_wheels.py" "$work" --verify
 

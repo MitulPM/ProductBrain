@@ -1,5 +1,6 @@
 mod local_draft_copy;
 mod workspace_profiles;
+mod native_lifecycle;
 use productbrain_engine_guard::{accept_linux_x64_handshake, verify_linux_x64, MAX_ENGINE_BYTES, MAX_HANDSHAKE_BYTES};
 use serde::{Deserialize, Serialize};
 use gtk::prelude::{DialogExt, FileChooserExt, GtkWindowExt, NativeDialogExt};
@@ -49,6 +50,7 @@ fn inspect_launch(state: State<'_, LaunchState>) -> Launch {
 
 #[tauri::command]
 fn quit(app: AppHandle) {
+    if let Some(state)=app.try_state::<native_lifecycle::NativeLifecycle>(){state.terminate("quit");}
     stop_workspace(&app);
     app.exit(0);
 }
@@ -741,6 +743,24 @@ fn profile_selection_allowed(app:&AppHandle)->bool {
     let state=app.state::<LaunchState>();
     !state.smoke && !state.workspace_smoke && state.draft_smoke.is_empty() && matches!(state.result,Launch::Ready{..})
 }
+fn native_window_state(app:&AppHandle)->&'static str{
+    let Some(window)=app.get_webview_window("main") else{return "unknown";};
+    native_lifecycle::window_state(window.is_visible().ok(),window.is_minimized().ok())
+}
+#[tauri::command]
+fn inspect_local_lifecycle(app:AppHandle)->Result<native_lifecycle::Observation,String>{
+    if !profile_selection_allowed(&app){return Err("Local activity status is unavailable.".into());}
+    let state=app.state::<native_lifecycle::NativeLifecycle>();
+    Ok(state.observe(native_window_state(&app)))
+}
+#[tauri::command]
+fn minimize_product_window(app:AppHandle)->Result<(),String>{
+    if !profile_selection_allowed(&app)||native_window_state(&app)!="visible"{return Err("Window minimization is unavailable.".into());}
+    let window=app.get_webview_window("main").ok_or("The product window is unavailable.")?;
+    window.minimize().map_err(|_|"Could not minimize the product window.")?;
+    app.state::<native_lifecycle::NativeLifecycle>().minimized();
+    Ok(())
+}
 #[tauri::command]
 fn list_workspace_profiles(app:AppHandle)->Result<workspace_profiles::ProfileCatalog,String>{
     if !profile_selection_allowed(&app){return Err("Profile selection is unavailable.".into());}
@@ -1009,6 +1029,11 @@ fn draft_request(
         return Err("Evidence grant management is unavailable.");
     }
 
+    if profile_selection_allowed(app)&&matches!(operation,DraftOperation::ReadLocalConnector|
+        DraftOperation::AuthorizeLocalConnector|DraftOperation::QueueLocalConnector|DraftOperation::RunLocalConnector)
+        && native_window_state(app)!="visible" {
+        return Err("Local source checks are available only while the product window is visible.");
+    }
     let state = app.state::<DraftAccess>();
     let guard = state.0.lock().map_err(|_| OFFLINE)?;
     let binding=guard.as_ref().ok_or("Open a local workspace before editing a draft.")?;
@@ -3022,6 +3047,7 @@ fn main() {
         .manage(WorkspaceSupervisor::default())
         .manage(DraftAccess::default())
         .manage(ProfileSelection::default())
+        .manage(native_lifecycle::NativeLifecycle::default())
         .setup(move |app| {
             let app_version = app.package_info().version.to_string();
             let result = app.path().resolve(RESOURCE, BaseDirectory::Resource)
@@ -3031,12 +3057,30 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, list_workspace_profiles, select_workspace_profile, create_workspace_profile, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_historical_import, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, inspect_local_lifecycle, minimize_product_window, list_workspace_profiles, select_workspace_profile, create_workspace_profile, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_historical_import, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {
+            if let tauri::RunEvent::WindowEvent{label,event,..}=&event {
+                if label=="main" {
+                    if let Some(state)=app.try_state::<native_lifecycle::NativeLifecycle>(){
+                        match event{
+                            tauri::WindowEvent::CloseRequested{..}=>state.terminate("close"),
+                            tauri::WindowEvent::Focused(true)=>state.focused("visible"),
+                            _=>(),
+                        }
+                    }
+                }
+            }
             if matches!(event, tauri::RunEvent::Exit) {
                 stop_workspace(app);
+                if let Some(state)=app.try_state::<native_lifecycle::NativeLifecycle>(){
+                    match state.termination(){
+                        Some("close")=>eprintln!("ProductBrain local session ended: window close."),
+                        Some("quit")=>eprintln!("ProductBrain local session ended: explicit quit."),
+                        _=>(),
+                    }
+                }
             }
         });
 }

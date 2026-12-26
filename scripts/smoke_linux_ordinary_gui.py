@@ -750,23 +750,25 @@ def autostart_sentinel(cwd):
     return verify
 
 
-def inspect_default_background(ui,process,window,keyboard):
-    ui.activate(process,window,keyboard,"Settings")
+def background_off_status(ui,window):
     exact="Off · This build does not start background work."
     roles={"status bar","notification","paragraph","static","text","label"}
-    def settings_status():
-        document=ui.document(window)
-        if document is None:return None
-        heading=ui.find(document,"Background work",{"heading"})
-        if heading is None or not ui.has(heading,ui.api.STATE_VISIBLE):return None
-        for node in ui.nodes(document):
-            if node.getRoleName() not in roles or not ui.has(node,ui.api.STATE_VISIBLE):continue
-            if ui.label(node)==exact:return node
-            try:
-                if ui.value(node).strip()==exact:return node
-            except Unsupported:pass
-        return None
-    ui.wait(process,settings_status,"Ordinary Settings did not show background work Off and unsupported.")
+    document=ui.document(window)
+    if document is None:return None
+    heading=ui.find(document,"Background work",{"heading"})
+    if heading is None or not ui.has(heading,ui.api.STATE_VISIBLE):return None
+    for node in ui.nodes(document):
+        if node.getRoleName() not in roles or not ui.has(node,ui.api.STATE_VISIBLE):continue
+        if ui.label(node)==exact:return node
+        try:
+            if ui.value(node).strip()==exact:return node
+        except Unsupported:pass
+    return None
+
+
+def inspect_default_background(ui,process,window,keyboard):
+    ui.activate(process,window,keyboard,"Settings")
+    ui.wait(process,lambda:background_off_status(ui,window),"Ordinary Settings did not show background work Off and unsupported.")
     if any(ui.button(window,label,enabled=True) is not None for label in ("Turn off background work","Turn on background work","Enable autostart")):
         raise Failed("Ordinary unsupported background settings unexpectedly exposed an action.")
     ui.activate(process,window,keyboard,"Close settings")
@@ -11845,9 +11847,16 @@ def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
             current=incumbent("read_draft",None)
             with launched(binary,root,env=env) as process:
                 window,keyboard=choose(process,"Workspace A",False,damaged=True)
-                ui.wait(process,lambda:ui.has_status(window,"The local product couldn’t open. Try again when it’s available."),
-                        "Locked managed workspace was not refused.")
-                if ui.button(window,"Open decision draft",enabled=True):raise Failed("Locked alternate profile silently joined.")
+                def refused():
+                    document=ui.document(window)
+                    headings=[name for name in ("Start with a decision.","Pick up where you left off.")
+                              if document is not None and ui.find(document,name,{"heading"}) is not None]
+                    return True if (len(headings)==1 and
+                        ui.scoped_alert(window,headings[0],"The local product couldn’t open. Try again when it’s available.") and
+                        ui.button(window,"Open my product",prefix=True,enabled=True) is not None and
+                        ui.button(window,"Open decision draft") is None) else None
+                ui.wait(process,refused,"Locked managed workspace was not refused.")
+                if incumbent("read_draft",None)!=current:raise Failed("Denied profile disturbed live incumbent.")
                 ui.activate(process,window,keyboard,"Quit")
                 if process.wait(timeout=9)!=0:raise Failed("Quit from denied managed profile failed.")
             if incumbent("read_draft",None)!=current:raise Failed("Denied profile disturbed its existing owner.")
@@ -12075,6 +12084,107 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
     if stores(parent_ws)!=prior:raise Failed("Historical import modified incumbent parent.")
     print("PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS",flush=True)
 
+def qualify_local_lifecycle(api,bus_error,binary,cwd,engine):
+    """Ordinary native local activity and WM return/close/Quit; no physical suspend."""
+    from tempfile import TemporaryDirectory
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Local activity requires an isolated unmarked hosted profile.")
+    parent_ws=parent/"org.productbrain.desktop"/"workspace-v1"
+    def stores(ws):return {p.name:p.read_bytes() for p in ws.glob("*.sqlite3")}
+    parent_before=stores(parent_ws)
+    with TemporaryDirectory(prefix="pbl-",dir=cwd.resolve().parent) as temporary:
+        root=Path(temporary).resolve()
+        xdg={key:str(root/name) for key,name in (("HOME","home"),("XDG_CACHE_HOME","cache"),
+             ("XDG_CONFIG_HOME","config"),("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        env={**os.environ,**xdg};ws=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop"/"workspace-v1"
+        identity_file=ws/".productbrain.owner.json";runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain"
+        ui=Desktop(api,bus_error)
+        @contextmanager
+        def session(kind):
+            log_path=root/(kind+".log")
+            with log_path.open("w+b") as log:
+                process=subprocess.Popen([binary],cwd=root,stdin=subprocess.DEVNULL,stderr=log,env=env)
+                try:yield process,log
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                        try:process.wait(timeout=3)
+                        except subprocess.TimeoutExpired:process.kill();process.wait(timeout=2)
+        def check_status(process,window,keyboard,returned=False):
+            ui.activate(process,window,keyboard,"Check local activity")
+            def seen(text):
+                doc=ui.document(window)
+                return ui.visible_exact_text(doc,text) if doc is not None else None
+            ui.wait(process,lambda:seen("Window visible"),"Native local window state unavailable.")
+            ui.wait(process,lambda:background_off_status(ui,window),"Background Off status missing.")
+            ui.wait(process,lambda:seen("Next scheduled scope: None. Selected-file checks stay in Sources."),"Unexpected background schedule.")
+            choices=("Active local link observed (Internet not checked)","No active local link observed (Internet not checked)","Local link unknown (Internet not checked)")
+            ui.wait(process,lambda:True if any(seen(text) for text in choices) else None,"Bounded local link status unavailable.")
+            choices=("No resume observed between available checks","Resume observed during this session","Sleep and resume state unknown")
+            ui.wait(process,lambda:True if any(seen(text) for text in choices) else None,"Suspend observation status unavailable.")
+            def actual_time():
+                doc=ui.document(window)
+                if doc is None:return None
+                for node in ui.nodes(doc):
+                    if not ui.has(node,api.STATE_VISIBLE):continue
+                    value=ui.label(node)
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",value):
+                        try:value=ui.value(node).strip()
+                        except Unsupported:continue
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z",value):
+                        stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+                        if abs((datetime.now(timezone.utc)-stamp).total_seconds())<60:return True
+                return None
+            ui.wait(process,actual_time,"Actual last local activity check was not recorded.")
+            if returned:
+                ui.wait(process,lambda:True if any(seen(text) for text in ("Window focused again after minimize request","Minimize requested")) else None,
+                        "Native minimize request was not retained on return.")
+        def owner_ended(process,identity,log,reason):
+            if process.wait(timeout=9)!=0:raise Failed("Local activity normal window exit failed.")
+            end=time.monotonic()+3
+            pid=identity["pid"];socket_file=runtime/(identity["incarnation"]+".sock")
+            while time.monotonic()<end and (identity_file.exists() or socket_file.exists() or Path(f"/proc/{pid}").exists()):time.sleep(.05)
+            if identity_file.exists() or socket_file.exists() or Path(f"/proc/{pid}").exists():
+                raise Failed("Window exit did not terminate its local owner.")
+            log.flush();log.seek(0)
+            expected=("ProductBrain local session ended: "+reason+".").encode()
+            if expected not in log.read():raise Failed("Native close versus Quit was not distinguished.")
+        with session("close") as (process,log):
+            window,keyboard=enter(ui,process)
+            owner_before=json.loads(identity_file.read_text());before=stores(ws)
+            ui.activate(process,window,keyboard,"Settings");check_status(process,window,keyboard)
+            ui.activate(process,window,keyboard,"Minimize ProductBrain")
+            def minimized():
+                # Actual EWMH hide from the visible window list, not a CSS
+                # hidden panel or arbitrary process. No taskbar emulation.
+                result=subprocess.run(["/usr/bin/xdotool","search","--onlyvisible","--all","--pid",str(process.pid),"--name","^ProductBrain$"],
+                                      capture_output=True,text=True,timeout=3)
+                return True if result.returncode==1 and not result.stdout.strip() else None
+            ui.wait(process,minimized,"Window manager did not minimize the actual ProductBrain window.")
+            if process.poll() is not None or json.loads(identity_file.read_text())!=owner_before or stores(ws)!=before:
+                raise Failed("Minimize stopped or modified the open local owner.")
+            # Restore the exact existing owned WM toplevel, equivalent to
+            # selecting its taskbar entry. Never activate an unknown window.
+            keyboard.check(active=False);x11("windowactivate","--sync",keyboard.id);keyboard.check()
+            window=ui.wait(process,lambda:ui.window(process),"Exact minimized window did not return.")
+            check_status(process,window,keyboard,returned=True)
+            if json.loads(identity_file.read_text())!=owner_before or stores(ws)!=before:
+                raise Failed("Window return changed owner scope or draft.")
+            keyboard.key("alt+F4")
+            owner_ended(process,owner_before,log,"window close")
+        with session("quit") as (process,log):
+            window,keyboard=enter(ui,process)
+            identity=json.loads(identity_file.read_text())
+            ui.activate(process,window,keyboard,"Quit")
+            owner_ended(process,identity,log,"explicit quit")
+        if stores(ws)!=before:raise Failed("Close/reopen/Quit modified the local draft.")
+    if stores(parent_ws)!=parent_before:raise Failed("Local lifecycle modified the incumbent parent workspace.")
+    print("PRODUCTBRAIN_ORDINARY_LOCAL_LIFECYCLE_PASS",flush=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -12165,6 +12275,7 @@ def main():
             run_independent("exact-reader-error-return",lambda:qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             run_independent("managed-workspace-profiles",lambda:qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             run_independent("historical-import",lambda:qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("local-lifecycle",lambda:qualify_local_lifecycle(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)

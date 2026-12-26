@@ -45,7 +45,7 @@ jobs:
             -o "Dir::State::lists=$private/lists" -o Acquire::Retries=0 \
             -o Acquire::AllowInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
           timeout --kill-after=5s 100s sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
-          packages=(qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring)
+          packages=(qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring genisoimage)
           exact=()
           for name in "${packages[@]}"; do
             candidate=$(apt-cache "${options[@]}" policy "$name" | awk '$1=="Candidate:" {print $2}')

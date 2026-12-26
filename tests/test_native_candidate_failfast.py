@@ -22,7 +22,7 @@ class CandidateOrder(TestCase):
         self.assertEqual(Counter(names),Counter({
             'qualify_legacy_picker':1,'qualify_discovery_picker':1,'qualify':1,
             'qualify_stable_case_edit':1,'qualify_exact_reader_error_return':1,
-            'qualify_baseline':1,'qualify_native_attachment':1,'qualify_managed_workspace_profiles':1,'qualify_historical_import':1,
+            'qualify_baseline':1,'qualify_native_attachment':1,'qualify_managed_workspace_profiles':1,'qualify_historical_import':1,'qualify_local_lifecycle':1,
             'qualify_rename_recovery':1,'qualify_product_case_understanding':1,'qualify_claim_conflict':2,
             'qualify_measurement_watch':1,'qualify_rule_billing_relationships':1,
             'qualify_pending_investigation':1,'qualify_local_backup_recovery':1,
@@ -30,13 +30,13 @@ class CandidateOrder(TestCase):
             'qualify_fixed_case_matrix':1,'qualify_feature_approved_retrieval':1,'qualify_project_skill_setup':1
         }))
         i=names.index('qualify')
-        self.assertEqual(names[i:i+6],['qualify','qualify_stable_case_edit','qualify_exact_reader_error_return','qualify_managed_workspace_profiles','qualify_historical_import','qualify_baseline'])
+        self.assertEqual(names[i:i+7],['qualify','qualify_stable_case_edit','qualify_exact_reader_error_return','qualify_managed_workspace_profiles','qualify_historical_import','qualify_local_lifecycle','qualify_baseline'])
         self.assertLess(names.index('qualify_baseline'),names.index('qualify_scoped_temporal_history'))
-        # The same four exact witnesses now run under the guarded
+        # The exact independent witnesses now run under the guarded
         # independent wrapper, not direct fail-fast with blocks. Confirm
         # exact allowlisted names and original baseline conditional.
-        phases=["stable-case-edit","exact-reader-error-return","managed-workspace-profiles","historical-import"]
-        for phase,call in zip(phases,ordered[i+1:i+5]):
+        phases=["stable-case-edit","exact-reader-error-return","managed-workspace-profiles","historical-import","local-lifecycle"]
+        for phase,call in zip(phases,ordered[i+1:i+6]):
             deferred=parent[call]
             self.assertIsInstance(deferred,ast.Lambda)
             wrapper=parent[deferred]
@@ -46,7 +46,7 @@ class CandidateOrder(TestCase):
             gate=parent[parent[wrapper]]
             self.assertIsInstance(gate,ast.If)
             self.assertEqual(ast.unparse(gate.test),"args.baseline_engine")
-        baseline=ordered[i+5]
+        baseline=ordered[i+6]
         with_parent=parent[parent[baseline]]
         self.assertIsInstance(with_parent,ast.With)
         gate=parent[with_parent]

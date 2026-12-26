@@ -251,8 +251,16 @@ jobs:
           mkdir -m 700 "$private/home" "$private/tmp"
           timeout --kill-after=5s 150s env -i HOME="$private/home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
             "$python" -I -B experiments/acquire_reviewed_dbos_wheels.py "$private"
-          parent_net=$(readlink /proc/self/ns/net)
+          if ! parent_net=$(readlink /proc/self/ns/net); then
+            printf '%s\n' '{"stage":"prb011-offline-launch","status":"held","reason":"parent_namespace_unavailable"}'
+            exit 1
+          fi
+          status=0
           timeout --kill-after=5s 575s sudo unshare --net -- sudo -u "$USER" env -i \
             HOME="$private/home" TMPDIR="$private/tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 \
             PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_CONFIG_FILE=/dev/null \
-            /bin/bash "$repo/experiments/run_reviewed_dbos_comparison.sh" "$private" "$python" "$repo" "$parent_net"
+            /bin/bash "$repo/experiments/run_reviewed_dbos_comparison.sh" "$private" "$python" "$repo" "$parent_net" || status=$?
+          if [[ "$status" != 0 ]]; then
+            printf '{"stage":"prb011-offline-launch","status":"held","reason":"offline_child_failed","exit":%s}\n' "$status"
+            exit "$status"
+          fi

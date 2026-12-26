@@ -30,21 +30,34 @@ def text(path):
     return Path(path).read_text().strip()
 
 
+def diagnostic(stage):
+    # Fixed stage names only; stdout is the separate diagnostic COM1.
+    print("PB_B1_BOOT "+stage,flush=True)
+
+
 def guest_guard():
     # This is additionally only delivered by the reviewed NoCloud seed. The
     # fixed SMBIOS identity and no-NIC check prevent any host suspend fallback.
     require(os.geteuid()==0, "guest controller root required")
+    diagnostic("ROOT_OK")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL, "not designated guest")
+    diagnostic("DMI_OK")
     require({p.name for p in Path("/sys/class/net").iterdir()}=={"lo"}, "guest NIC present")
+    diagnostic("NO_NIC_OK")
     require(Path("/run/pb-suspend-preview/guest.py").resolve()==Path(__file__).resolve(), "wrong guest source")
     require(subprocess.run(["systemd-detect-virt","--vm"],capture_output=True,text=True,timeout=5).stdout.strip()=="qemu",
             "not TCG QEMU guest")
+    diagnostic("QEMU_OK")
     require("mem" in text("/sys/power/state").split() and "deep" in text("/sys/power/mem_sleep").replace("[","").replace("]","").split(),"S3 unsupported")
+    diagnostic("S3_SUPPORTED")
     require("[none]" in text("/sys/power/pm_test"),"kernel PM test mode")
+    diagnostic("PM_TEST_OK")
     require(Path("/sys/power/suspend_stats/success").is_file(),"no kernel success counter")
+    diagnostic("STATS_OK")
     # Guest only, after guard; never writes host sysfs.
     Path("/sys/power/mem_sleep").write_text("deep\n")
     require("[deep]" in text("/sys/power/mem_sleep"),"deep mode not selected")
+    diagnostic("DEEP_SELECTED")
 
 
 def clock_pair():
@@ -61,9 +74,14 @@ def emit(phase, data):
     wire=json.dumps({"phase":phase,**data},sort_keys=True,separators=(",",":"))
     require(len(wire)<1000,"guest record too large")
     data=("PB_GUEST_SUSPEND "+wire+"\n").encode("ascii")
-    port=os.open("/dev/ttyS1",os.O_WRONLY|os.O_NOCTTY|os.O_NONBLOCK)
-    try:require(os.write(port,data)==len(data),"partial serial record")
-    finally:os.close(port)
+    try:
+        port=os.open("/dev/ttyS1",os.O_WRONLY|os.O_NOCTTY|os.O_NONBLOCK)
+        try:require(os.write(port,data)==len(data),"partial serial record")
+        finally:os.close(port)
+        diagnostic("COM2_WRITE_OK")
+    except BaseException:
+        diagnostic("COM2_WRITE_FAILED")
+        raise
 
 
 def kernel_pair():
@@ -79,11 +97,14 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
+    diagnostic("DBUS_IMPORT_OK")
     DBusGMainLoop(set_as_default=True)
     bus=dbus.SystemBus()
     peer=str(bus.get_name_owner(BUS))
+    diagnostic("LOGIND_OK")
     manager=dbus.Interface(bus.get_object(peer,OBJ,introspect=False),IFACE)
     lock=manager.Inhibit("sleep","ProductBrain guest fixture","Commit and policy boundary","delay").take()
+    diagnostic("INHIBITOR_OK")
     phases=[]; failures=[]; loop=GLib.MainLoop()
     boot=text("/proc/sys/kernel/random/boot_id"); instance=identity(os.getpid())
     successes=int(text("/sys/power/suspend_stats/success"));entries,exits=kernel_pair()
@@ -108,6 +129,7 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
             failures.append(True);close_lock();loop.quit()
     match=bus.add_signal_receiver(signal,signal_name="PrepareForSleep",dbus_interface=IFACE,
         bus_name=peer,path=OBJ,sender_keyword="sender")
+    diagnostic("SUBSCRIBED")
     def error(_):
         failures.append(True);loop.quit()
     def timed_out():
@@ -300,6 +322,7 @@ def run_fixture():
 
 def main():
     # Do not touch any host serial device or call sleep even on direct import.
+    diagnostic("SCRIPT")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
     stage="preflight"
     try:

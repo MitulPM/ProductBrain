@@ -42,6 +42,18 @@ class GuestSourceGuardTests(unittest.TestCase):
             serial=host.Serial(io.BytesIO(complete+extra));serial.expect('fixture_complete',1)
             with self.assertRaises(RuntimeError):serial.finish(1)
 
+    def test_boot_trace_is_bounded_receive_only_and_redacted(self):
+        sock=Mock()
+        sock.recv.side_effect=[b"private-canary PB_B1_",b"BOOT RUNCMD\n",
+            b"x"*host.MAX_SERIAL,b"PB_B1_BOOT SCRIPT",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        flags=trace.flags()
+        self.assertTrue(flags["runcmd"]);self.assertFalse(flags["script"])
+        self.assertTrue(flags["capped"]);self.assertTrue(flags["eof"])
+        self.assertTrue(all(type(value) is bool for value in flags.values()))
+        self.assertNotIn("private-canary",str(flags))
+        sock.send.assert_not_called();sock.sendall.assert_not_called()
+        trace.close()
     def test_fixed_qmp_allowlist_denies_before_any_socket(self):
         client=object.__new__(host.QMP)
         for method in ('stop','cont','system_reset','system_powerdown','human-monitor-command','quit'):

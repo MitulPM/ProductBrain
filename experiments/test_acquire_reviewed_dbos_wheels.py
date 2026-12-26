@@ -3,6 +3,7 @@ from hashlib import sha256
 import importlib.util
 import io
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -78,3 +79,70 @@ class StageTwoLockTests(unittest.TestCase):
             (wheelhouse/row_b["filename"]).unlink()
             with self.assertRaisesRegex(review.Rejected,"reviewed_wheelhouse_inventory"):
                 review.verify_files(root,rows)
+
+class StageTwoPreflightTests(unittest.TestCase):
+    def test_named_preflight_guards_with_mocked_proc_observations(self):
+        # These are controlled shell observations, not actual network isolation.
+        preflight=source.with_name("reviewed_dbos_preflight.sh")
+        with tempfile.TemporaryDirectory() as name:
+            work=Path(name)
+            for d in ("home","tmp","other"):
+                (work/d).mkdir()
+            script=r"""
+set -euo pipefail
+source "$1"
+work=$2 scenario=$3
+HOME="$work/home"; TMPDIR="$work/tmp"
+parent='net:[1]'
+id() { if [[ "$scenario" = uid_unavailable ]]; then return 1; elif [[ "$scenario" = nonroot_required ]]; then echo 0; else echo 1000; fi; }
+readlink() { case "$scenario" in
+  child_namespace_unavailable) return 1 ;;
+  child_namespace_invalid) echo unrelated ;;
+  namespace_not_distinct) echo 'net:[1]' ;;
+  *) echo 'net:[2]' ;;
+esac; }
+awk() { case "$scenario" in
+  interfaces_unavailable) return 1 ;;
+  non_loopback_interface) printf 'lo\neth0\n' ;;
+  *) echo lo ;;
+esac; }
+wc() { case "$scenario" in
+  routes_unavailable) return 1 ;;
+  ipv4_route_present_or_unreadable) echo 2 ;;
+  *) echo '  1' ;;
+esac; }
+case "$scenario" in
+  parent_namespace_invalid) parent='' ;;
+  home_mismatch) HOME="$work/other" ;;
+  tmpdir_mismatch) TMPDIR="$work/other" ;;
+esac
+reviewed_dbos_preflight "$work" "$parent"
+"""
+            reasons=("uid_unavailable","nonroot_required","parent_namespace_invalid",
+                "child_namespace_unavailable","child_namespace_invalid","namespace_not_distinct",
+                "interfaces_unavailable","non_loopback_interface","routes_unavailable",
+                "ipv4_route_present_or_unreadable","home_mismatch","tmpdir_mismatch")
+            for reason in (*reasons,"ok"):
+                with self.subTest(reason=reason):
+                    result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,reason],
+                                          capture_output=True,text=True,check=False)
+                    payload=json.loads(result.stdout)
+                    self.assertNotIn(name,result.stdout)
+                    self.assertEqual(result.stderr,"")
+                    if reason=="ok":
+                        self.assertEqual(result.returncode,0)
+                        self.assertEqual(payload["status"],"verified_distinct_loopback_namespace_nonroot_disposable_paths")
+                    else:
+                        self.assertEqual(result.returncode,1)
+                        self.assertEqual(payload,{"stage":"prb011-offline-preflight","status":"held","reason":reason})
+            (work/"home").rmdir()
+            result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,"ok"],capture_output=True,text=True)
+            self.assertEqual(json.loads(result.stdout)["reason"],"home_missing")
+            (work/"home").mkdir()
+            (work/"tmp").rmdir()
+            result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,"ok"],capture_output=True,text=True)
+            self.assertEqual(json.loads(result.stdout)["reason"],"tmpdir_missing")
+            (work/"tmp").mkdir()
+            (work/"runtime").mkdir()
+            result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,"ok"],capture_output=True,text=True)
+            self.assertEqual(json.loads(result.stdout)["reason"],"runtime_or_source_exists")

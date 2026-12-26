@@ -27,6 +27,15 @@ SERIAL="ProductBrain-B1-Suspend-Guest"
 QMP_METHODS=frozenset({"qmp_capabilities","query-current-machine","query-status","system_wakeup"})
 MAX_SERIAL=2*1024*1024
 MAX_PAYLOAD=3*1024*1024
+BOOT_MARKERS={
+    "kernel":b"Linux version ", "cloud_init":b"Cloud-init v.",
+    "nocloud":b"DataSourceNoCloud", "cloud_final":b"modules:final",
+    **{stage.lower():b"PB_B1_BOOT "+stage.encode("ascii") for stage in (
+        "RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
+        "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
+        "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
+        "COM2_WRITE_OK","COM2_WRITE_FAILED")},
+}
 PHASES={
     "calibration_ready":{"sleep_signal_subscribed","delay_inhibitor"},
     "calibration_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
@@ -123,13 +132,20 @@ def seed(root):
         files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
                       "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
-            "write_files":files,"runcmd":[["/usr/bin/python3","/run/pb-suspend-preview/guest.py"]]}
+            "write_files":files,"runcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT RUNCMD" > /dev/ttyS0; exec /usr/bin/python3 /run/pb-suspend-preview/guest.py > /dev/ttyS0']]}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
     (root/"network-config").write_text("version: 2\nethernets: {}\n")
     checked(["cloud-localds","--network-config",str(root/"network-config"),str(root/"seed.img"),
              str(root/"user-data"),str(root/"meta-data")],timeout=30)
     require((root/"seed.img").stat().st_size<=10*1024**2,"seed too large")
+    info=checked(["isoinfo","-d","-i",str(root/"seed.img")],capture_output=True).stdout
+    require(re.search(rb"(?im)^Volume id: cidata\s*$",info) is not None,"wrong NoCloud seed volume")
+    names=checked(["isoinfo","-R","-f","-i",str(root/"seed.img")],capture_output=True).stdout.splitlines()
+    require(sorted(names)==[b"/meta-data",b"/network-config",b"/user-data"],"wrong NoCloud seed inventory")
+    for name in ("meta-data","network-config","user-data"):
+        raw=checked(["isoinfo","-R","-i",str(root/"seed.img"),"-x","/"+name],capture_output=True).stdout
+        require(raw==(root/name).read_bytes(),"NoCloud seed content mismatch")
     (root/"seed.img").chmod(0o400)
     return hashlib.sha256(json.dumps(manifest,separators=(",",":")).encode()).hexdigest()
 
@@ -188,6 +204,43 @@ class Serial:
         require(self.items.get_nowait()==("eof",{}) and self.items.empty(),"unexpected final guest serial record")
 
 
+class BootTrace:
+    """Receive-only COM1 diagnostic; never retain or print raw console."""
+    def __init__(self,sock):
+        self.sock=sock
+        self.lock=threading.Lock()
+        self.seen={name:False for name in BOOT_MARKERS}
+        self.total=0;self.capped=False;self.eof=False;self.read_error=False
+        def read():
+            tail=b""
+            try:
+                while chunk:=sock.recv(4096):
+                    with self.lock:
+                        remaining=MAX_SERIAL-self.total
+                        sample=chunk[:remaining]
+                        self.total+=len(sample)
+                        self.capped=self.capped or len(sample)<len(chunk)
+                        if sample:
+                            data=tail+sample
+                            for name,needle in BOOT_MARKERS.items():
+                                self.seen[name]=self.seen[name] or needle in data
+                            tail=data[-128:]
+                with self.lock:self.eof=True
+            except OSError:
+                with self.lock:self.read_error=True
+        self.reader=threading.Thread(target=read,daemon=True)
+        self.reader.start()
+    def flags(self):
+        with self.lock:
+            return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
+                    "eof":self.eof,"read_error":self.read_error}
+    def close(self):
+        try:self.sock.shutdown(socket.SHUT_RD)
+        except OSError:pass
+        self.sock.close()
+        self.reader.join(2)
+
+
 class QMP:
     def __init__(self,path,pid):
         self.socket=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
@@ -238,8 +291,9 @@ class QMP:
 def launch(root,hash_value,source_hash,file_limit):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
+    boot_path=root/"boot.sock"
     args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
-          "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none","-serial","null","-serial","stdio",
+          "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none","-chardev",f"socket,id=boot,path={boot_path},server=on,wait=on","-serial","chardev:boot","-serial","stdio",
           "-smbios","type=1,serial="+SERIAL,"-qmp",f"unix:{qmp_path},server=on,wait=off",
           "-drive",f"file={root/'work.qcow2'},format=qcow2,if=virtio",
           "-drive",f"file={root/'seed.img'},format=raw,if=none,id=seed,readonly=on",
@@ -249,8 +303,21 @@ def launch(root,hash_value,source_hash,file_limit):
     def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
     proc=subprocess.Popen(args,cwd=root,env=environment,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                           close_fds=True,start_new_session=True,preexec_fn=file_cap)
-    qmp=None
+    qmp=None;boot=None
     try:
+        deadline=time.monotonic()+30
+        while not boot_path.exists():
+            require(proc.poll() is None and time.monotonic()<deadline,"QEMU boot console unavailable")
+            time.sleep(.1)
+        require(stat.S_ISSOCK(boot_path.lstat().st_mode),"not boot console socket")
+        sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        try:
+            sock.settimeout(10);sock.connect(str(boot_path))
+            peer=struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+            require(peer[:2]==(proc.pid,os.geteuid()),"wrong boot console peer")
+            sock.settimeout(None)
+            boot=BootTrace(sock)
+        except BaseException:sock.close();raise
         deadline=time.monotonic()+30
         while not qmp_path.exists():
             require(proc.poll() is None and time.monotonic()<deadline,"QEMU startup unavailable")
@@ -259,7 +326,9 @@ def launch(root,hash_value,source_hash,file_limit):
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        serial.expect("calibration_ready",300);qmp.cycle(6)
+        try:serial.expect("calibration_ready",300)
+        except queue.Empty:raise RuntimeError("guest calibration record absent") from None
+        qmp.cycle(6)
         calibration=serial.expect("calibration_pass",35)
         serial.expect("fixture_ready",150);qmp.cycle(70)
         fixture=serial.expect("fixture_pass",60)
@@ -273,12 +342,16 @@ def launch(root,hash_value,source_hash,file_limit):
         print(json.dumps({"qualification":"real_guest_S3_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+    except BaseException:
+        if boot:print(json.dumps({"boot_diagnostic_only":boot.flags()},sort_keys=True),flush=True)
+        raise
     finally:
         if qmp:qmp.close()
         if proc.poll() is None:
             proc.terminate()
             try:proc.wait(timeout=5)
             except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+        if boot:boot.close()
         if proc.stdout:proc.stdout.close()
 
 

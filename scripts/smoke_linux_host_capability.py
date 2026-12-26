@@ -207,12 +207,14 @@ def trace_diagnostics(root):
                 continue
             if pid!=child:
                 return reject("unexpected-parent-call",call_class(row))
-            if m:=re.fullmatch(r"socketpair\(AF_UNIX,.*\[([0-9]+), ([0-9]+)\]\)\s+=\s+0",row):
+            if m:=re.fullmatch(r"socketpair\(AF_UNIX, SOCK_STREAM\|SOCK_CLOEXEC, 0, \[([0-9]+), ([0-9]+)\]\)\s+=\s+0",row):
                 pairs.append(tuple(map(int,m.groups())));increment("socket_pairs")
-            elif m:=re.match(r"sendto\(([0-9]+),.*, 1, 0, NULL, 0\)\s+=\s+1$",row):
+            elif m:=re.fullmatch(r'sendto\(([0-9]+), "x", 1, 0, NULL, 0\)\s+=\s+1',row):
                 sends.append(int(m.group(1)));increment("sends")
-            elif m:=re.match(r"recvfrom\(([0-9]+),.*, 1, 0, NULL, NULL\)\s+=\s+1$",row):
+            elif m:=re.fullmatch(r'recvfrom\(([0-9]+), "x", 1, 0, NULL, NULL\)\s+=\s+1',row):
                 receives.append(int(m.group(1)));increment("receives")
+            elif re.fullmatch(r"socketpair\(AF_UNIX, SOCK_STREAM\|SOCK_CLOEXEC, 0, \[\.\.\.\]\)\s+=\s+0",row):
+                return reject("socketpair-array-abbreviated","expected-socket-call-shape")
             else:
                 return reject("unexpected-child-call",call_class(row))
     matched=(len(pairs)==1 and pairs[0][0]!=pairs[0][1]
@@ -234,7 +236,9 @@ def trace_probe(root):
         return detail
     child="import socket; a,b=socket.socketpair(); a.send(b'x'); assert b.recv(1)==b'x'; a.close(); b.close()"
     parent="import subprocess,sys; subprocess.run([sys.executable,'-I','-c',"+repr(child)+"],check=True)"
-    state,_=run([TOOLS["strace"],"-ff","--kill-on-exit","-s","0",
+    # strace v6.8 print_array_ex also limits FD array elements by -s.
+    # Two is the minimum for this fixed pair; a one-byte canary is exact.
+    state,_=run([TOOLS["strace"],"-ff","--kill-on-exit","-s","2",
                  "-e","trace=clone,clone3,fork,vfork,execve,execveat,wait4,waitid,exit,exit_group,%network","-o",root/"call",
                  TOOLS["python3"],"-I","-c",parent],root)
     detail["state"]=state

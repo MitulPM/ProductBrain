@@ -73,3 +73,67 @@ ProductBrain or agent behavior.
 Do not use this diagnostic to skip or narrow any existing gate, issue ordinary
 agent authority, close PRB-010/012 or first-launch XREGs, or claim full host
 qualification. Unit tests exercise guards and synthetic parser records only.
+
+#### Follow-up diagnostic boundary (hosted preview v2)
+
+Hosted diagnostic run 51996890939 observed an unavailable namespace tool.
+The subsequent signed-package diagnostic (job 160780854587) acquired Ubuntu
+bubblewrap 0.9.0-1ubuntu0.3, but its namespace control was refused. Treat the
+refusal as a capability hold; do not modify AppArmor, enable namespaces, change
+the host policy, or substitute an unrestricted recipient.
+
+The subsequent trace control had two naturally exited process files, two
+successful execs and one spawn, but did not recognize the first socket event.
+The upstream strace v6.8 socketpair decoder uses a two-element array printer;
+that printer also abbreviates arrays at the configured string limit. The old
+zero limit therefore cannot reliably preserve the FD pair. Set the synthetic
+probe's limit to two and require both full descriptors and the exact fixed
+one-byte canary. An abbreviated pair, unknown call, mismatched descriptor or
+different payload is still a refusal. No trace text, FD or identity is printed.
+The diagnosis is source-supported; the exact previously rejected wire record
+was not obtained. The repaired trace has not yet been observed on the runner.
+
+References: [strace 6.8 socket decoder](https://github.com/strace/strace/blob/v6.8/src/net.c),
+[strace 6.8 array formatter](https://raw.githubusercontent.com/strace/strace/v6.8/src/util.c).
+
+#### Landlock as an additional defensive layer, not replacement isolation
+
+The [Linux Landlock ABI](https://docs.kernel.org/userspace-api/landlock.html)
+allows a process to restrict itself without privilege or system-policy
+changes. It could deny filesystem access outside a precise read-only synthetic
+allowlist. It cannot alone establish the complete ordinary recipient contract.
+TCP restrictions begin at ABI 4, device IOCTL restrictions at ABI 5,
+abstract Unix socket and signal scopes at ABI 6, pathname Unix resolution
+at ABI 9, and UDP restrictions at ABI 10. Earlier kernels must not silently
+drop these required protections. Inherited descriptors, special filesystems,
+and IPC mechanisms outside the handled actions need separate protection.
+The actual hosted ABI is unknown. Neither an advertised ABI nor the existing
+no-model scoped Codex read proves this broader boundary.
+
+A future capability-only trial may query the actual ABI and use a new,
+single-threaded, unprivileged disposable child to apply self-restriction before
+processing any data. It must close everything except dedicated private pipes,
+be non-dumpable, set no-new-privileges, and prohibit unreviewed execution or
+further children. A distinct, reviewed default-deny syscall boundary is
+required to deny non-permitted IPC/network/other kernel operations; do not
+replace it with a list of known provider endpoints. No runtime permission
+change to the host is necessary or permitted.
+
+Qualification should be a separate bounded standard-runner job (30 seconds
+for the restricted synthetic control), and require: a known accessible
+synthetic selected canary before and after restriction, an initially accessible
+synthetic sibling denied after restriction, immutable canary bytes, exact
+private pipe round-trip, and harmless refusal of synthetic local socket/IPC
+creation. Verify natural child exit, exact process incarnation, all temporary
+resources removed, and positive controls preceding refusal. Report only fixed
+booleans, ABI, sanitized failure category, and duration. Do not access real
+credentials, data, host sessions, or external network destinations. An absent
+or incomplete control remains held. Even a positive restricted-child
+result does not establish ordinary Codex/Claude harness compatibility,
+owner-recipient binding, ongoing revocable authority, or complete
+loss-accounted delegated traffic. Those are separate required qualifications.
+
+Because no independently qualified syscall boundary or managed-harness
+contract exists yet, no Landlock implementation, recipient grant, or
+acceptance change accompanies the trace correction. The current native gate
+and current host refusal remain authoritative.

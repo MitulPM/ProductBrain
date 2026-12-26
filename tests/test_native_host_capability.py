@@ -58,8 +58,25 @@ class HostCapabilityTests(TestCase):
         (root/"call.11").write_text(base+'vfork() = 12\nwait4(12, [], 0, NULL) = 12\nexit_group(0) = ?\n+++ exited with 0 +++\n')
         (root/"call.12").write_text(base+
             'socketpair(AF_UNIX, SOCK_STREAM|SOCK_CLOEXEC, 0, [3, 4]) = 0\n'
-            'sendto(3, ""..., 1, 0, NULL, 0) = 1\nrecvfrom(4, ""..., 1, 0, NULL, NULL) = 1\n'
+            'sendto(3, "x", 1, 0, NULL, 0) = 1\nrecvfrom(4, "x", 1, 0, NULL, NULL) = 1\n'
             'exit_group(0) = ?\n+++ exited with 0 +++\n')
+
+    def test_trace_capture_preserves_two_fds_and_rejects_abbreviation(self):
+        with TemporaryDirectory() as folder,mock.patch.object(cap,"stock",return_value=True), \
+                mock.patch.object(cap,"run",return_value=("ok",b"")) as execute:
+            root=Path(folder);self.traces(root)
+            self.assertEqual(cap.trace_probe(root)["state"],"observed")
+            args=execute.call_args.args[0]
+            self.assertEqual(args[args.index("-s")+1],"2")
+            file=root/"call.12";complete=file.read_text()
+            file.write_text(complete.replace("[3, 4]","[...]"))
+            evidence,report=cap.trace_diagnostics(root)
+            self.assertIsNone(evidence)
+            self.assertEqual(report["reason"],"socketpair-array-abbreviated")
+            for old,new in (('"x"','""...'),('"x"','"y"'),("SOCK_STREAM","SOCK_DGRAM"),
+                            ("SOCK_CLOEXEC","SOCK_NONBLOCK"),("0, [3, 4]","1, [3, 4]")):
+                file.write_text(complete.replace(old,new))
+                self.assertIsNone(cap.trace_summary(root))
 
     def test_process_and_socket_trace_positive_and_refusals(self):
         with TemporaryDirectory() as folder:
@@ -146,7 +163,7 @@ class HostCapabilityTests(TestCase):
             self.assertFalse(evidence["local_socket_observed"])
             self.assertEqual(report["reason"],"socket-correspondence")
             self.assertEqual(report["counts"]["receives"],1)
-            file.write_text(original.replace("sendto(3,","getsockopt(3,").replace('""...', '"synthetic-private-canary"'))
+            file.write_text(original.replace("sendto(3,","getsockopt(3,").replace('"x"', '"synthetic-private-canary"'))
             evidence,report=cap.trace_diagnostics(root)
             self.assertIsNone(evidence)
             self.assertEqual(report["reason"],"unexpected-child-call")
