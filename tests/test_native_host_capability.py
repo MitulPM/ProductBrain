@@ -113,12 +113,34 @@ class HostCapabilityTests(TestCase):
                 self.assertFalse(data["qualifies_recipient"])
                 self.assertNotIn("private-canary",str(data))
 
+    def test_protected_broker_probe_holds_without_complete_exit_or_cleanup(self):
+        for status,report,survivor,expected in (
+            ("ok",b"synthetic-protected-broker-complete\n",False,"synthetic-broker-observed"),
+            ("refused",b"synthetic-protected-broker-complete\n",False,"held"),
+            ("ok",b"synthetic-protected-broker-complete\nprivate-canary",False,"held"),
+            ("ok",b"synthetic-protected-broker-complete\n",True,"held")):
+            with TemporaryDirectory() as folder,mock.patch.object(cap,"stock",return_value=True):
+                root=Path(folder)
+                def execute(args,cwd,**kwargs):
+                    if args[0]==cap.TOOLS["cc"]:
+                        (root/"control").write_bytes(b"synthetic")
+                        return "ok",b""
+                    if survivor:(cwd/"synthetic-survivor").touch()
+                    return status,report
+                with mock.patch.object(cap,"run",side_effect=execute):
+                    data=cap.protected_broker_probe(root,{"state":"synthetic-controls-observed"})
+                self.assertEqual(data["state"],expected)
+                self.assertFalse(data["qualifies_recipient"])
+                self.assertFalse(data["durable_grant_revocation"])
+                self.assertNotIn("private-canary",str(data))
+
     def test_product_acceptance_never_emitted(self):
         with TemporaryDirectory() as folder,mock.patch.dict(os.environ,{**ENV,"RUNNER_TEMP":folder},clear=True), \
                 mock.patch.object(cap.os,"geteuid",return_value=Path(folder).stat().st_uid), \
                 mock.patch.object(cap,"namespace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"trace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"self_restriction_probe",return_value={"state":"synthetic-controls-observed"}), \
+                mock.patch.object(cap,"protected_broker_probe",return_value={"state":"synthetic-broker-observed"}), \
                 mock.patch("builtins.print") as printed:
             if Path(folder).stat().st_uid==0:
                 self.skipTest("runtime refuses root")

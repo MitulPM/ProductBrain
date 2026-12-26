@@ -301,6 +301,29 @@ def self_restriction_probe(root):
     return detail
 
 
+def protected_broker_probe(root,restriction):
+    """Fixed synthetic recipient only, never an ordinary owner grant."""
+    detail={"state":"unavailable","qualifies_recipient":False,"durable_grant_revocation":False}
+    if restriction.get("state")!="synthetic-controls-observed" or not stock(TOOLS["cc"]):
+        return detail
+    source=Path(__file__).resolve().with_name("host_capability_protected_broker.c")
+    if not source.is_file() or source.is_symlink() or source.stat().st_size>16384:
+        detail["state"]="source-unavailable";return detail
+    reviewed=root/"control.c";reviewed.write_bytes(source.read_bytes())
+    binary=root/"control"
+    state,_=run([TOOLS["cc"],"-Wall","-Wextra","-Werror","-O2",reviewed,"-o",binary],root,timeout=10)
+    if state!="ok" or not binary.is_file() or binary.is_symlink():
+        detail["state"]="compile-held";return detail
+    private=root/"private";private.mkdir(mode=0o700)
+    state,output=run([binary],private,timeout=13)
+    # The exact child exit and own cleanup precede the fixed completion
+    # bytes. No real grant, process identity, key, path, or message emitted.
+    if state=="ok" and output==b"synthetic-protected-broker-complete\n" and not any(private.iterdir()):
+        detail["state"]="synthetic-broker-observed"
+    else:detail["state"]="held"
+    return detail
+
+
 def main():
     if not is_trial(os.environ):
         raise SystemExit("Hosted capability trial refused outside designated preview.")
@@ -313,10 +336,12 @@ def main():
         namespace=root/"namespace";namespace.mkdir(mode=0o700)
         trace=root/"trace";trace.mkdir(mode=0o700)
         restriction=root/"restriction";restriction.mkdir(mode=0o700)
+        broker=root/"broker";broker.mkdir(mode=0o700)
+        self_result=self_restriction_probe(restriction)
         result={"kind":"hosted-capability-observation","qualifies_product":False,
                 "delegated_trace_established":False,
                 "namespace":namespace_probe(namespace),"trace":trace_probe(trace),
-                "self_restriction":self_restriction_probe(restriction)}
+                "self_restriction":self_result,"protected_broker":protected_broker_probe(broker,self_result)}
     print("Native CI capability: "+json.dumps(result,sort_keys=True,separators=(",",":")))
 
 

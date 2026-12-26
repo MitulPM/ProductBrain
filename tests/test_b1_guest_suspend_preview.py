@@ -59,6 +59,11 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertIn("virtio-blk-pci,drive=osdisk,bootindex=1",args)
         self.assertIn("virtio-blk-pci,drive=seed",args)
         self.assertNotIn("-boot",args)
+        self.assertEqual(host.SERIAL,guest.SERIAL)
+        self.assertEqual(host.SERIAL,"ProductBrain-B1-Suspend-Guest ds=nocloud")
+        self.assertIn("type=1,serial="+host.SERIAL,args)
+        self.assertNotIn("seedfrom",host.SERIAL)
+        self.assertIn("seed_applied",host.BOOT_MARKERS)
         self.assertEqual(args.count("-chardev"),2)
         self.assertIn("isa-debugcon,iobase=0x402,chardev=firmware",args)
         self.assertIn("none",args[args.index("-nic")+1:args.index("-nic")+2])
@@ -77,9 +82,10 @@ class GuestSourceGuardTests(unittest.TestCase):
         for method in ('stop','cont','system_reset','system_powerdown','human-monitor-command','quit'):
             with self.assertRaisesRegex(RuntimeError,'QMP method denied'):client.execute(method)
     def test_imported_guest_rejects_wrong_identity_without_emitting_or_sleep(self):
-        with patch.object(guest,'text',return_value='not-designated'),patch.object(guest,'emit') as emit,patch.object(guest,'sleep_cycle') as cycle:
-            with self.assertRaisesRegex(RuntimeError,'not designated guest'):guest.main()
-            emit.assert_not_called();cycle.assert_not_called()
+        for identity in ("not-designated","ProductBrain-B1-Suspend-Guest",host.SERIAL+";s=https://invalid.example"):
+            with patch.object(guest,"text",return_value=identity),patch.object(guest,"emit") as emit,patch.object(guest,"sleep_cycle") as cycle:
+                with self.assertRaisesRegex(RuntimeError,"not designated guest"):guest.main()
+                emit.assert_not_called();cycle.assert_not_called()
     def test_preview_job_branch_and_bounds(self):
         s=(ROOT/'.github/workflows/b1-guest-suspend-preview.yml').read_text()
         for token in ("github.event.pull_request.draft == true", "github.event.pull_request.head.repo.full_name == github.repository", "github.base_ref == 'develop'", "github.head_ref == 'feat/ordinary-product-understanding'",'timeout-minutes: 25','persist-credentials: false'):

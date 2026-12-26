@@ -24,15 +24,18 @@ IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
 IMAGE_MANIFEST="ubuntu-24.04-server-cloudimg-amd64.manifest"
 SIGNER="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
 HEAD_BRANCH="feat/ordinary-product-understanding"
-SERIAL="ProductBrain-B1-Suspend-Guest"
+SERIAL="ProductBrain-B1-Suspend-Guest ds=nocloud"
 QMP_METHODS=frozenset({"qmp_capabilities","query-current-machine","query-status","system_wakeup"})
 MAX_SERIAL=2*1024*1024
 MAX_PAYLOAD=3*1024*1024
 BOOT_MARKERS={
     "kernel":b"Linux version ", "cloud_init":b"Cloud-init v.",
     "nocloud":b"DataSourceNoCloud", "cloud_final":b"modules:final",
+    "init_local":b"init-local", "init_stage":b"running 'init'",
+    "cloud_config":b"modules:config","datasource_none":b"DataSourceNone",
+    "networkd_wait":b"networkd-wait-online","cloud_error":b"Traceback",
     **{stage.lower():b"PB_B1_BOOT "+stage.encode("ascii") for stage in (
-        "RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
+        "SEED_APPLIED","RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
         "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
         "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
         "COM2_WRITE_OK","COM2_WRITE_FAILED")},
@@ -142,7 +145,11 @@ def seed(root):
         manifest.append((guest_path,hashlib.sha256(raw).hexdigest()))
         files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
                       "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
+    # Explicit offline NoCloud DMI identity selects the local datasource
+    # before CIDATA scanning; no seed URL, networking or package action.
+    # https://docs.cloud-init.io/en/24.2/reference/datasources/nocloud.html
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
+            "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0']],
             "write_files":files,"runcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT RUNCMD" > /dev/ttyS0; exec /usr/bin/python3 /run/pb-suspend-preview/guest.py > /dev/ttyS0']]}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")

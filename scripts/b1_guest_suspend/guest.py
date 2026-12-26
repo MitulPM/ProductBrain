@@ -12,7 +12,7 @@ import tempfile
 import time
 from contextlib import closing
 
-SERIAL = "ProductBrain-B1-Suspend-Guest"
+SERIAL = "ProductBrain-B1-Suspend-Guest ds=nocloud"
 A, B = "guest-commit-a", "guest-expire-b"
 INPUT = {"case":"Guest comments","evidence":"fixture#text"}
 EFFECT = {"result":"Existing editors retain access"}
