@@ -1,0 +1,318 @@
+"""Guest-only source fixture. Never invoke on the runner or a physical host."""
+import hashlib
+import json
+import multiprocessing as mp
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+
+SERIAL = "ProductBrain-B1-Suspend-Guest"
+A, B = "guest-commit-a", "guest-expire-b"
+INPUT = {"case":"Guest comments","evidence":"fixture#text"}
+EFFECT = {"result":"Existing editors retain access"}
+BUS = "org.freedesktop.login1"
+OBJ = "/org/freedesktop/login1"
+IFACE = BUS+".Manager"
+
+
+def require(ok, why):
+    if not ok:
+        raise RuntimeError(why)
+
+
+def text(path):
+    return Path(path).read_text().strip()
+
+
+def guest_guard():
+    # This is additionally only delivered by the reviewed NoCloud seed. The
+    # fixed SMBIOS identity and no-NIC check prevent any host suspend fallback.
+    require(os.geteuid()==0, "guest controller root required")
+    require(text("/sys/class/dmi/id/product_serial")==SERIAL, "not designated guest")
+    require({p.name for p in Path("/sys/class/net").iterdir()}=={"lo"}, "guest NIC present")
+    require(Path("/run/pb-suspend-preview/guest.py").resolve()==Path(__file__).resolve(), "wrong guest source")
+    require(subprocess.run(["systemd-detect-virt","--vm"],capture_output=True,text=True,timeout=5).stdout.strip()=="qemu",
+            "not TCG QEMU guest")
+    require("mem" in text("/sys/power/state").split() and "deep" in text("/sys/power/mem_sleep").replace("[","").replace("]","").split(),"S3 unsupported")
+    require("[none]" in text("/sys/power/pm_test"),"kernel PM test mode")
+    require(Path("/sys/power/suspend_stats/success").is_file(),"no kernel success counter")
+    # Guest only, after guard; never writes host sysfs.
+    Path("/sys/power/mem_sleep").write_text("deep\n")
+    require("[deep]" in text("/sys/power/mem_sleep"),"deep mode not selected")
+
+
+def clock_pair():
+    return (time.clock_gettime_ns(time.CLOCK_BOOTTIME), time.monotonic_ns(), time.time_ns())
+
+
+def identity(pid):
+    # Linux /proc starttime, independent of PID reuse.
+    tail = text(f"/proc/{pid}/stat").rsplit(")",1)[1].split()
+    return (pid,int(tail[19]))
+
+
+def emit(phase, data):
+    wire=json.dumps({"phase":phase,**data},sort_keys=True,separators=(",",":"))
+    require(len(wire)<1000,"guest record too large")
+    data=("PB_GUEST_SUSPEND "+wire+"\n").encode("ascii")
+    port=os.open("/dev/ttyS1",os.O_WRONLY|os.O_NOCTTY|os.O_NONBLOCK)
+    try:require(os.write(port,data)==len(data),"partial serial record")
+    finally:os.close(port)
+
+
+def kernel_pair():
+    output=subprocess.run(["journalctl","-k","-b","-n","1000","-o","cat","--no-pager"],
+                          capture_output=True,text=True,check=True,timeout=5).stdout
+    require(len(output)<=1024*1024,"kernel journal cap")
+    return (sum(line=="PM: suspend entry (deep)" for line in output.splitlines()),
+            sum(line=="PM: suspend exit" for line in output.splitlines()))
+
+
+def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
+    # Stock guest logind signals; absence of dbus/GI is an explicit hold.
+    import dbus
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+    DBusGMainLoop(set_as_default=True)
+    bus=dbus.SystemBus()
+    peer=str(bus.get_name_owner(BUS))
+    manager=dbus.Interface(bus.get_object(peer,OBJ,introspect=False),IFACE)
+    lock=manager.Inhibit("sleep","ProductBrain guest fixture","Commit and policy boundary","delay").take()
+    phases=[]; failures=[]; loop=GLib.MainLoop()
+    boot=text("/proc/sys/kernel/random/boot_id"); instance=identity(os.getpid())
+    successes=int(text("/sys/power/suspend_stats/success"));entries,exits=kernel_pair()
+    times=clock_pair()
+    def close_lock():
+        nonlocal lock
+        if lock is not None:
+            os.close(lock);lock=None
+    def signal(value, sender=None):
+        try:
+            require(sender==peer and type(value) is dbus.Boolean,"untrusted sleep signal")
+            state=bool(value)
+            require(phases==([] if state else [True]),"unexpected sleep signal order")
+            phases.append(state)
+            if state:
+                before()
+                close_lock()
+            else:
+                after()
+                loop.quit()
+        except Exception:
+            failures.append(True);close_lock();loop.quit()
+    match=bus.add_signal_receiver(signal,signal_name="PrepareForSleep",dbus_interface=IFACE,
+        bus_name=peer,path=OBJ,sender_keyword="sender")
+    def error(_):
+        failures.append(True);loop.quit()
+    def timed_out():
+        failures.append(True);loop.quit();return False
+    timeout=GLib.timeout_add_seconds(35,timed_out)
+    try:
+        emit(phase+"_ready",{"sleep_signal_subscribed":True,"delay_inhibitor":True})
+        manager.Suspend(dbus.Boolean(False),reply_handler=lambda:None,error_handler=error,timeout=25)
+        loop.run()
+        require(not failures and phases==[True,False],"missing authenticated sleep/wake signals")
+        require(str(bus.get_name_owner(BUS))==peer,"logind incarnation changed")
+        require(identity(os.getpid())==instance and text("/proc/sys/kernel/random/boot_id")==boot,"guest rebooted")
+        require(int(text("/sys/power/suspend_stats/success"))==successes+1,"kernel suspend not successful exactly once")
+        journal_deadline=time.monotonic()+5
+        while kernel_pair()!=(entries+1,exits+1) and time.monotonic()<journal_deadline:time.sleep(.1)
+        require(kernel_pair()==(entries+1,exits+1),"kernel PM entry/exit not observed")
+        end=clock_pair()
+        slept=(end[0]-times[0]-(end[1]-times[1]))//1_000_000
+        require(minimum_ms<=slept<=120_000,"actual suspend clock delta unavailable")
+        require(end[2]>times[2],"guest wall clock did not advance")
+        return {"suspend_ms":slept,"kernel_success_delta":1,"same_boot_process":True,
+                "logind_signal_pair":True,"kernel_pm_pair":True,"delay_released_before_sleep":lock is None}
+    finally:
+        close_lock();match.remove()
+        # Timeout callback can already have removed itself.
+        if not failures:GLib.source_remove(timeout)
+
+
+def reject(fn, error):
+    try:fn()
+    except error:return True
+    return False
+
+
+def old_worker(db, pipe, ack):
+    from engine.python.local_jobs import LocalJobs, JobUnavailable
+    with closing(sqlite3.connect(db,isolation_level=None)) as cx:
+        jobs=LocalJobs(cx)
+        jobs.enqueue(A,INPUT);jobs.enqueue(B,INPUT)
+        first=jobs.claim(A,15000);require(first is not None,"old A claim")
+        receipt=jobs.complete(first,EFFECT)
+        second=jobs.claim(B,15000);require(second is not None,"old B claim")
+        # Controller barrier is not client acknowledgement; receipt remains
+        # withheld in live worker memory on an independent pipe.
+        pipe.send((first.expires,second.expires,second.fence))
+        require(pipe.recv()=="reject","old worker protocol")
+        require(reject(lambda:jobs.complete(first,EFFECT),JobUnavailable),"A duplicate")
+        require(reject(lambda:jobs.complete(second,EFFECT),JobUnavailable),"expired B complete")
+        require(reject(lambda:jobs.retry(second),JobUnavailable),"expired B retry")
+        pipe.send(True)
+        require(pipe.recv()=="fenced","old worker protocol")
+        require(reject(lambda:jobs.complete(second,EFFECT),JobUnavailable),"old B after new fence")
+        pipe.send(True)
+        require(pipe.recv()=="ack","old worker protocol")
+        ack.send(receipt)
+
+
+def fresh_worker(db, pipe):
+    from engine.python.local_jobs import LocalJobs
+    with closing(sqlite3.connect(db,isolation_level=None)) as cx:
+        jobs=LocalJobs(cx);lease=jobs.claim(B,15000)
+        require(lease is not None,"new B claim")
+        pipe.send(lease.fence)
+        require(pipe.recv()=="complete","new worker protocol")
+        jobs.complete(lease,EFFECT)
+        pipe.send(True)
+
+
+def read_pipe(pipe):
+    require(pipe.poll(10),"worker barrier timeout")
+    return pipe.recv()
+
+
+def snapshot(db):
+    with closing(sqlite3.connect(Path(db).as_uri()+"?mode=ro",uri=True)) as cx:
+        return (cx.execute("SELECT id,state,fence,expires,digest FROM jobs ORDER BY id").fetchall(),
+                cx.execute("SELECT job,input_digest,result,receipt FROM results ORDER BY job").fetchall())
+
+
+def receipt_valid(row):
+    job,digest,result,receipt=row
+    return json.loads(result)==EFFECT and receipt==hashlib.sha256((job+":"+digest+":"+result).encode("ascii")).hexdigest()
+
+
+def selected_source(root):
+    from engine.python.discovery_api import Discovery
+    from engine.python.draft_api import action
+    workspace=root/"workspace";workspace.mkdir(mode=0o700)
+    selection=root/"selected";selection.mkdir(mode=0o700)
+    source=selection/"policy.md";source.write_bytes(b"Original disposable policy.\r\n")
+    action(workspace,"read_draft",None)
+    owner=Discovery(workspace)
+    folder=owner("discover_preview",{"path":str(selection)})["selection"]
+    staged=owner("discover_step",{"selection":folder})["files"][0]["staged"]
+    request={"selection":folder,"staged":staged}
+    owner("inspect_staged_source",{**request,"start_line":None,"end_line":None})
+    kept=owner("retain_staged_source",{**request,"choice":"keep_as_evidence"})
+    require(kept.get("state")=="retained_evidence","source retain failed")
+    key={"selection":owner("read_local_connector",{})["selection"]}
+    active=owner("authorize_local_connector",{**key,"choice":"watch_one_local_source","duration_seconds":60})
+    require(active.get("state")=="active" and active.get("fetch_attempts")==0,"source grant failed")
+    source.write_bytes(b"Changed disposable source.\r\n")
+    queued=owner("queue_local_connector",key)
+    require(queued.get("state")=="queued" and queued.get("fetch_attempts")==0,"source queue failed")
+    return owner,key,workspace
+
+
+def run_fixture():
+    from engine.python.local_jobs import LocalJobs
+    from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
+    from unittest.mock import patch
+    context=mp.get_context("spawn")
+    policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
+    now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
+    scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
+    def resolve(s):
+        return grant["token"] if s==scope and now()<grant["expires"] else None
+    policy.opt_in(scope,now())
+    # Real policy interval; no injected clock or shortening.
+    deadline=policy.status()["next"]
+    while now()<deadline:
+        time.sleep(max(0,min(1,(deadline-now())/1000)))
+    grant["expires"]=now()+60_000
+    check=policy.prepare(now(),resolve);require(check is not None,"pre-sleep local check missing")
+    with tempfile.TemporaryDirectory(prefix="pb-guest-work-") as tmp:
+        root=Path(tmp)
+        db=str(root/"jobs.sqlite3")
+        owner,key,workspace=selected_source(root)
+        journal=lambda:{p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
+        protected=journal()
+        parent,child=context.Pipe()
+        ack,parent_ack=context.Pipe(duplex=False)
+        old=context.Process(target=old_worker,args=(db,child,parent_ack))
+        old.start();child.close();parent_ack.close()
+        fresh=None
+        try:
+            expires_a,expires_b,old_fence=read_pipe(parent)
+            worker=identity(old.pid)
+            rows,results=snapshot(db)
+            require(len(rows)==2 and rows[0][:2]==(A,"done") and rows[1][:2]==(B,"leased"),
+                    "commit/lease barrier")
+            require(len(results)==1 and results[0][0]==A and receipt_valid(results[0]) and not ack.poll(),"commit before client ack")
+            require(time.time_ns()//1_000_000<min(expires_a,expires_b),"lease expired before sleep")
+            def before():
+                policy.transition("sleep")
+                require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
+            def after():policy.transition("wake")
+            proof=sleep_cycle("fixture",60_000,before,after)
+            require(identity(old.pid)==worker and time.time_ns()//1_000_000>=max(expires_a,expires_b),"former worker or expiry not preserved")
+            require(not ack.poll() and snapshot(db)==(rows,results),"effect/ack changed during suspend")
+            require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append)
+                and policy.prepare(now(),resolve) is None and not reads,"overdue work rechecked incorrectly")
+            watch=owner._watch
+            with patch.object(watch,"_metadata_stamp",side_effect=AssertionError("expired metadata")),patch.object(watch,"_read",side_effect=AssertionError("expired content")):
+                expired=owner("read_local_connector",{})
+                require(expired.get("state")=="expired" and expired.get("fetch_attempts")==0,"real selected grant not expired")
+                require(owner("run_local_connector",key).get("state")=="expired","expired Run admitted")
+            require(journal()==protected,"expired source altered authority")
+            # Deliberate renewed local-only fixture token; no provider or automatic transfer.
+            grant.update(token="fresh",expires=now()+60_000)
+            fresh_check=policy.prepare(now(),resolve)
+            require(fresh_check is not None and policy.dispatch(fresh_check,now(),resolve,reads.append),"fresh local recheck failed")
+            require(reads==[scope] and policy.prepare(now(),resolve) is None,"duplicate overdue work")
+            parent.send("reject");require(read_pipe(parent) is True,"old lease refusal")
+            require(snapshot(db)==(rows,results),"expired worker changed effect")
+            next_parent,next_child=context.Pipe()
+            fresh=context.Process(target=fresh_worker,args=(db,next_child));fresh.start();next_child.close()
+            require(read_pipe(next_parent)>old_fence,"new fence not advanced")
+            parent.send("fenced");require(read_pipe(parent) is True,"former worker accepted after new fence")
+            next_parent.send("complete");require(read_pipe(next_parent) is True,"fresh completion")
+            fresh.join(10);require(fresh.exitcode==0,"fresh worker exit")
+            with closing(sqlite3.connect(db,isolation_level=None)) as cx:
+                cold=LocalJobs(cx)
+                first=cold.recover(A);second=cold.recover(B)
+                require(first==cold.recover(A) and second==cold.recover(B) and cold.claim(A) is None and cold.claim(B) is None,"cold replay")
+            done,exact=snapshot(db)
+            require(len(exact)==2 and exact[0]==results[0] and all(receipt_valid(row) for row in exact),"one local effect per job")
+            parent.send("ack");require(read_pipe(ack)==first["receipt"],"delayed original acknowledgment changed")
+            old.join(10);require(old.exitcode==0,"old worker exit")
+            proof.update(commit_before_ack=True,old_worker_same=True,expired_worker_denied=True,
+                fresh_fence=True,one_effect_per_job=True,exact_cold_replay=True,
+                sleep_policy_paused=True,overdue_policy_rechecked=True,one_fresh_local_check=True,
+                expired_selected_grant_no_fetch=True,journals_unchanged=True)
+            emit("fixture_pass",proof)
+        finally:
+            for worker in (old,fresh):
+                if worker is not None and worker.is_alive():
+                    worker.terminate();worker.join(3)
+
+
+def main():
+    # Do not touch any host serial device or call sleep even on direct import.
+    require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
+    stage="preflight"
+    try:
+        guest_guard()
+        stage="calibration";emit("calibration_pass",sleep_cycle("calibration",3000))
+        stage="fixture";run_fixture()
+        emit("fixture_complete",{"cleanup_complete":True})
+    except BaseException:
+        # Only a fixed unqualified stage, never raw path or value.
+        try:emit("failed",{"stage":stage})
+        except Exception:pass
+        raise
+
+
+if __name__=="__main__":
+    main()

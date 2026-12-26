@@ -513,7 +513,7 @@ for line in sys.stdin:
     if(command==='first_launch_rendered') return;
     if(historicalImportTest&&command==='choose_historical_import'){
       assert.ok(!args||Object.keys(args).length===0);
-      return importCall('select_historical_import',{path:join(temp,historicalKey+'.archive')});
+      return importCall('select_historical_import',historicalKey==='cancelled'?null:{path:join(temp,historicalKey+'.archive')});
     }
     if(historicalImportTest&&command==='edit_draft'&&['publish_historical_import','close_historical_import','read_historical_import_source','read_imported_history'].includes(args?.operation)){
       const answer=await importCall(args.operation,args.value??null);
@@ -784,6 +784,12 @@ for line in sys.stdin:
     await openDraft();const before=engine('read_draft',null).record;
     const originalBytes=await readFile(join(defaultWorkspace,'drafts-v1.sqlite3'));
     await button('Settings').press('Enter');await visible(page.getByRole('heading',{name:'Workspace settings'}));
+    historicalKey='cancelled';await button('Review archive for import').press('Enter');
+    await visible(page.getByText('No supported sealed archive was selected. Nothing was imported.',{exact:true}));
+    historicalKey='unavailable';await button('Review archive for import').press('Enter');
+    await visible(page.getByText('Selected archive could not be verified. Nothing was imported.',{exact:true}));
+    assert.equal(await page.getByRole('heading',{name:'Review new workspace'}).count(),0);
+    assert.deepEqual(await readFile(join(defaultWorkspace,'drafts-v1.sqlite3')),originalBytes);
     for(const key of ['v1','v2','lab']){
       historicalKey=key;
       const sourcePath=join(temp,key+'.archive'),raw=await readFile(sourcePath);
@@ -4966,9 +4972,14 @@ with own_workspace(sys.argv[1]) as fd:
         await visible(finding.getByRole('button',{name:'Prepare local finding',exact:true}));
         await assert.rejects(readFile(join(workspace,journal)),{code:'ENOENT'});
         await finding.getByRole('button',{name:'Prepare local finding',exact:true}).press('Enter');
-        await visible(finding.getByText('Prepared locally. It will stay here until run or cancelled.',{exact:true}));
+        const pendingStatus=finding.getByRole('status').filter({hasText:'Prepared locally. It will stay here until run or cancelled.'});
+        await visible(pendingStatus);
+        assert.equal(await pendingStatus.textContent(),'Prepared locally. It will stay here until run or cancelled.');
+        assert.equal(await finding.getByRole('button',{name:'Run or resume finding',exact:true}).isEnabled(),true);
         await finding.getByRole('button',{name:'Run or resume finding',exact:true}).press('Enter');
-        await visible(finding.getByText('Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.',{exact:true}));
+        const savedStatus=finding.getByRole('status').filter({hasText:'Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.'});
+        await visible(savedStatus);
+        assert.equal(await savedStatus.textContent(),'Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.');
         await visible(finding.getByText('Guest comment: Matched',{exact:true}));
         await finding.getByText('Accepted evidence for this finding',{exact:true}).click();
         const exactFinding=actions.find(row=>row.operation==='run_build_investigation').answer;

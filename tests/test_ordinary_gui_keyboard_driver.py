@@ -178,3 +178,38 @@ class RequiredBooleanProofTests(TestCase):
                 mock.patch.object(driver.time, "sleep"):
             with self.assertRaisesRegex(driver.Failed, "exact proof absent"):
                 ui.wait(process, lambda: driver.proof_or_pending(False), "exact proof absent")
+
+
+class LocalFindingStatusTests(TestCase):
+    def test_visible_semantic_status_is_scoped_and_exact(self):
+        api=mock.Mock(STATE_VISIBLE=1,STATE_SENSITIVE=2)
+        ui=driver.Desktop(api,RuntimeError)
+        expected="Prepared locally. It will stay here until run or cancelled."
+        def node(name,role,value="",visible=True,sensitive=True):
+            obj=mock.Mock()
+            obj.name=name;obj.getRoleName.return_value=role
+            obj.getState.return_value.contains.side_effect=lambda state:visible if state==api.STATE_VISIBLE else sensitive
+            obj.queryText.return_value.getText.return_value=value
+            return obj
+        region=node("Saved local investigation","landmark")
+        unrelated=node("Other comparison","landmark")
+        status=node("","status bar",expected)
+        run=node("Run or resume finding","push button")
+        elsewhere=node(expected,"status bar")
+        hidden=node(expected,"status bar",visible=False)
+        near=node(expected+" Extra","status bar")
+        tree={mock.sentinel.document:[unrelated,region,elsewhere],region:[region,status,run],unrelated:[elsewhere]}
+        with mock.patch.object(ui,"document",return_value=mock.sentinel.document),mock.patch.object(ui,"nodes",side_effect=lambda root:tree[root]):
+            # Former text-role-only witness cannot see the actual semantic status.
+            self.assertIsNone(ui.visible_exact_text(region,expected))
+            self.assertIs(ui.finding_status(mock.sentinel.window,expected),status)
+            self.assertIs(ui.finding_control(mock.sentinel.window,"Run or resume finding"),run)
+            for role in ("notification","paragraph"):
+                status.getRoleName.return_value=role
+                self.assertIs(ui.finding_status(mock.sentinel.window,expected),status)
+            tree[region]=[region,hidden,near,run]
+            self.assertIsNone(ui.finding_status(mock.sentinel.window,expected))
+            run.getState.return_value.contains.side_effect=lambda state:state==api.STATE_VISIBLE
+            self.assertIsNone(ui.finding_control(mock.sentinel.window,"Run or resume finding"))
+            tree[mock.sentinel.document]=[unrelated,region,region]
+            self.assertIsNone(ui.finding_region(mock.sentinel.window))

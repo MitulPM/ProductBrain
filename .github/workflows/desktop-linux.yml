@@ -171,28 +171,60 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.draft == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        id: capability_checkout
         with:
           persist-credentials: false
           fetch-depth: 1
+      - name: Acquire only signed stock Ubuntu bubblewrap (diagnostic VM)
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x /usr/bin/bwrap ]]; then
+            key=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+            test -f "$key" && test ! -L "$key"
+            private=$(mktemp -d /tmp/pb-bwrap-apt.XXXXXX)
+            trap 'sudo rm -rf -- "$private"' EXIT
+            chmod 755 "$private"
+            mkdir -m 755 "$private/lists"
+            # Fixed official archive/key, isolated APT lists; no repository
+            # changes, imported key, unsigned override or third-party source.
+            printf '%s\n' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble main universe' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://archive.ubuntu.com/ubuntu noble-updates main universe' \
+              'deb [arch=amd64 signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://security.ubuntu.com/ubuntu noble-security main universe' > "$private/ubuntu.list"
+            chmod 644 "$private/ubuntu.list"
+            options=(-o "Dir::Etc::sourcelist=$private/ubuntu.list" -o Dir::Etc::sourceparts=- \
+              -o "Dir::State::lists=$private/lists" -o Acquire::Retries=0 \
+              -o Acquire::AllowInsecureRepositories=false -o APT::Get::AllowUnauthenticated=false)
+            timeout --kill-after=5s 105s sudo apt-get "${options[@]}" -o APT::Update::Error-Mode=any update
+            candidate=$(apt-cache "${options[@]}" policy bubblewrap | awk '$1=="Candidate:" {print $2}')
+            [[ "$candidate" =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]]
+            printf 'Stock Ubuntu bubblewrap candidate version: %s\n' "$candidate"
+            timeout --kill-after=5s 50s sudo apt-get "${options[@]}" install -y --no-install-recommends --no-remove --no-upgrade "bubblewrap=$candidate"
+          fi
+          dpkg-query -W -f='${binary:Package} ${Version} ${Architecture} ${db:Status-Status}\n' bubblewrap
+          /usr/bin/bwrap --version
       - name: Observe disposable host capabilities (not product acceptance)
+        if: always() && !cancelled() && steps.capability_checkout.outcome == 'success'
         timeout-minutes: 1
         env:
           PB_HOST_CAPABILITY_TRIAL: '1'
         run: python3 scripts/smoke_linux_host_capability.py
-  prb011-db-os-wheel-lock:
-    name: PRB-011 Stage 1 public wheel lock (review only)
+  prb011-db-os-reviewed-comparison:
+    name: PRB-011 Stage 2 reviewed offline SQLite comparison
     if: >-
       github.event_name == 'pull_request' && github.base_ref == 'develop'
       && github.head_ref == 'feat/ordinary-product-understanding'
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.draft == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 13
     permissions:
       contents: read
     steps:
@@ -203,23 +235,24 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Validate the bounded metadata parser without network
-        run: python -m unittest discover -s experiments -p test_acquire_dbos_comparison_wheels.py -q
-      - name: Acquire and verify public wheel metadata only (no install)
-        timeout-minutes: 3
+      - name: Validate reviewed wheel inventory parser without network
+        run: python -m unittest discover -s experiments -p test_acquire_reviewed_dbos_wheels.py -q
+      - name: Prepare exact reviewed public wheels and qualify both offline synthetic candidates
+        timeout-minutes: 12
         shell: bash
         run: |
           set -euo pipefail
+          umask 077
           python=$(command -v python)
-          private=$(mktemp -d "$RUNNER_TEMP/pb-wheel-lock.XXXXXX")
+          repo=$(pwd -P)
+          private=$(mktemp -d "$RUNNER_TEMP/pb-reviewed-wheel.XXXXXX")
           trap 'rm -rf -- "$private"' EXIT
           chmod 700 "$private"
-          start=$(date +%s%N)
-          status=0
-          timeout --kill-after=5s 150s env -i HOME="$private" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-            "$python" -I -B experiments/acquire_dbos_comparison_wheels.py || status=$?
-          if [[ "$status" == 124 || "$status" == 137 ]]; then
-            printf '{"stage":"prb011-public-wheel-lock","status":"timeout","elapsed_ms":%s}\n' \
-              "$((($(date +%s%N)-start)/1000000))"
-          fi
-          exit "$status"
+          mkdir -m 700 "$private/home" "$private/tmp"
+          timeout --kill-after=5s 150s env -i HOME="$private/home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            "$python" -I -B experiments/acquire_reviewed_dbos_wheels.py "$private"
+          parent_net=$(readlink /proc/self/ns/net)
+          timeout --kill-after=5s 575s sudo unshare --net -- sudo -u "$USER" env -i \
+            HOME="$private/home" TMPDIR="$private/tmp" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1 PIP_CONFIG_FILE=/dev/null \
+            /bin/bash "$repo/experiments/run_reviewed_dbos_comparison.sh" "$private" "$python" "$repo" "$parent_net"

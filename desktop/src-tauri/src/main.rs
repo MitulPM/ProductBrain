@@ -3013,6 +3013,11 @@ fn main() {
         "--draft-smoke-jobs-reopen" => Some("jobs-reopen"),
         _ => None,
     }).unwrap_or("");
+    // Prepare the exact app data root before Tauri/WebKit can auto-create
+    // it under the inherited desktop-session umask. An existing damaged
+    // private root remains refused by the catalog; ordinary default startup
+    // retains its prior compatibility rather than chmod-ing the directory.
+    let _ = workspace_profiles::prepare_gui_data_before_webview();
     tauri::Builder::default()
         .manage(WorkspaceSupervisor::default())
         .manage(DraftAccess::default())

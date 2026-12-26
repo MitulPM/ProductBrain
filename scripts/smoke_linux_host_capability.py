@@ -139,50 +139,92 @@ done"""
     return detail
 
 
-def trace_summary(root):
+def trace_diagnostics(root):
+    """Exact trace control and fixed count/reason diagnostics, no raw rows."""
     files=sorted(root.glob("call.*"))
+    counts={"files":min(len(files),9),"normal_exits":0,"successful_spawns":0,
+            "successful_execs":0,"socket_pairs":0,"sends":0,"receives":0}
+    report={"reason":"uninspected","counts":counts,"unexpected_class":"none"}
+    def reject(reason,classification="none"):
+        report.update(reason=reason,unexpected_class=classification)
+        return None,report
+    def increment(key):
+        counts[key]=min(32,counts[key]+1)
+    def call_class(row):
+        # Only these fixed classes may leave memory. Never emit a decoded
+        # address, argument, FD, path, PID, syscall text, or arbitrary label.
+        match=re.match(r"([a-z0-9_]+)\(",row)
+        label=match.group(1) if match else ""
+        expected={"socketpair","sendto","recvfrom"}
+        metadata={"getsockname","getpeername","getsockopt","setsockopt"}
+        other={"socket","connect","bind","listen","accept","accept4","sendmsg",
+               "recvmsg","sendmmsg","recvmmsg","shutdown"}
+        if label in expected:return "expected-socket-call-shape"
+        if label in metadata:return "socket-metadata"
+        if label in other:return "other-network-call"
+        return "other"
     if len(files)!=2:
-        return None
+        return reject("trace-file-count")
     traces={}
     for item in files:
         if not re.fullmatch(r"call\.[0-9]+",item.name) or item.is_symlink() or not item.is_file():
-            return None
+            return reject("trace-file-identity")
         if not 0<item.stat().st_size<=MAX_OUTPUT:
-            return None
-        rows=item.read_text(encoding="ascii",errors="strict").splitlines()
-        if not rows or rows[-1]!="+++ exited with 0 +++" or any(
-                "<unfinished ...>" in row or "resumed>" in row or "strace:" in row
-                or "killed by" in row for row in rows):
-            return None
-        traces[int(item.suffix[1:])]=rows
-    # Exactly two processes and an actual creation result identifying the
-    # second trace. Restrict the synthetic network calls to this child's
-    # private AF_UNIX socketpair and matching send/receive descriptors.
+            return reject("trace-file-size")
+        try:
+            rows=item.read_text(encoding="ascii",errors="strict").splitlines()
+        except (UnicodeError,OSError):
+            return reject("trace-file-unreadable")
+        if len(rows)>2048:
+            return reject("trace-row-count")
+        if not rows or rows[-1]!="+++ exited with 0 +++":
+            return reject("normal-exit-missing")
+        increment("normal_exits")
+        if any("<unfinished ...>" in row or "resumed>" in row or "strace:" in row
+               or "killed by" in row for row in rows):
+            return reject("incomplete-or-detached")
+        pid=int(item.suffix[1:])
+        if pid in traces:
+            return reject("trace-file-identity")
+        traces[pid]=rows
     spawns=[(pid,int(m.group(1))) for pid,rows in traces.items() for row in rows
-            if (m:=re.match(r"(?:clone3?|fork|vfork)\(.* = ([1-9][0-9]*)$",row))]
-    if len(spawns)!=1 or set(spawns[0])!=set(traces):
-        return None
+            if (m:=re.match(r"(?:clone3?|fork|vfork)\(.*\s+=\s+([1-9][0-9]*)$",row))]
+    counts["successful_spawns"]=min(32,len(spawns))
+    if len(spawns)!=1:
+        return reject("spawn-count")
+    if set(spawns[0])!=set(traces):
+        return reject("spawn-identity")
     parent,child=spawns[0]
     recognized_process=re.compile(r"(?:execve|execveat|clone3?|fork|vfork|wait4|waitid|exit|exit_group)\(")
     pairs=[];sends=[];receives=[]
     for pid,rows in traces.items():
-        if sum(bool(re.match(r"execve\(",r) and r.endswith(" = 0")) for r in rows)!=1:
-            return None
+        successes=sum(bool(re.match(r"execve\(",r) and re.search(r"\s+=\s+0$",r)) for r in rows)
+        counts["successful_execs"]=min(32,counts["successful_execs"]+successes)
+        if successes!=1:
+            return reject("exec-count")
         for row in rows:
             if recognized_process.match(row) or row.startswith(("--- SIGCHLD ","+++ exited with 0 +++")):
                 continue
             if pid!=child:
-                return None
-            if m:=re.fullmatch(r"socketpair\(AF_UNIX,.*\[([0-9]+), ([0-9]+)\]\) = 0",row):
-                pairs.append(tuple(map(int,m.groups())))
-            elif m:=re.match(r"sendto\(([0-9]+),.* = 1$",row):
-                sends.append(int(m.group(1)))
-            elif m:=re.match(r"recvfrom\(([0-9]+),.* = 1$",row):
-                receives.append(int(m.group(1)))
+                return reject("unexpected-parent-call",call_class(row))
+            if m:=re.fullmatch(r"socketpair\(AF_UNIX,.*\[([0-9]+), ([0-9]+)\]\)\s+=\s+0",row):
+                pairs.append(tuple(map(int,m.groups())));increment("socket_pairs")
+            elif m:=re.match(r"sendto\(([0-9]+),.*, 1, 0, NULL, 0\)\s+=\s+1$",row):
+                sends.append(int(m.group(1)));increment("sends")
+            elif m:=re.match(r"recvfrom\(([0-9]+),.*, 1, 0, NULL, NULL\)\s+=\s+1$",row):
+                receives.append(int(m.group(1)));increment("receives")
             else:
-                return None
-    return {"child_followed":True,
-            "local_socket_observed":len(pairs)==1 and sends==[pairs[0][0]] and receives==[pairs[0][1]]}
+                return reject("unexpected-child-call",call_class(row))
+    matched=(len(pairs)==1 and pairs[0][0]!=pairs[0][1]
+             and sends==[pairs[0][0]] and receives==[pairs[0][1]])
+    report["reason"]="complete" if matched else "socket-correspondence"
+    return {"child_followed":True,"local_socket_observed":matched},report
+
+
+def trace_summary(root):
+    # Retained API for existing exact positive/negative parser tests.
+    evidence,_=trace_diagnostics(root)
+    return evidence
 
 
 def trace_probe(root):
@@ -198,7 +240,8 @@ def trace_probe(root):
     detail["state"]=state
     if state!="ok":
         return detail
-    evidence=trace_summary(root)
+    evidence,diagnostics=trace_diagnostics(root)
+    detail["diagnostics"]=diagnostics
     if evidence is None:
         detail["state"]="inconclusive";return detail
     detail.update(evidence)

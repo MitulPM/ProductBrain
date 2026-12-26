@@ -569,6 +569,44 @@ class Desktop:
                 return True
         return None
 
+    def finding_region(self, window):
+        """Exactly one visible local-investigation surface in the ordinary view."""
+        document=self.document(window)
+        if document is None:return None
+        areas=[]
+        for node in self.nodes(document):
+            if node.getRoleName() not in {"landmark","region","section","panel","grouping"}:continue
+            node.clearCache()
+            if self.label(node)=="Saved local investigation" and self.has(node,self.api.STATE_VISIBLE):
+                areas.append(node)
+        return areas[0] if len(areas)==1 else None
+
+    def finding_status(self, window, expected):
+        """Exact visible local finding copy, including WebKit's status bar role.
+
+        Native status text can be a semantic live-region node or its text
+        descendant; ordinary static text is accepted only inside this exact
+        named surface. Never accept another status elsewhere in the document.
+        """
+        area=self.finding_region(window)
+        if area is None:return None
+        roles={"status bar","notification","status","paragraph","static","text","label"}
+        for node in self.nodes(area):
+            if node.getRoleName() not in roles:continue
+            node.clearCache()
+            if not self.has(node,self.api.STATE_VISIBLE):continue
+            if self.label(node)==expected:return node
+            try:
+                if self.value(node).strip()==expected:return node
+            except Unsupported:pass
+        return None
+
+    def finding_control(self,window,label):
+        area=self.finding_region(window)
+        if area is None:return None
+        node=self.find(area,label,{"push button"})
+        return node if node is not None and self.has(node,self.api.STATE_SENSITIVE) else None
+
     def scoped_alert(self, window, scope, expected):
         """Require one visible named surface and its exact semantic alert.
 
@@ -2230,17 +2268,6 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
                     stamp=utc.isoformat(timespec="milliseconds").replace("+00:00","Z")
                     require_text(f"Observed {seats} · {stamp} · Source {observation['source']}")
             require_text("This comparison does not resolve the investigation or change either build record.")
-            # Ordinary explicit preparation persists this exact local job;
-            # no result is produced until a separate authorized run request.
-            ui.activate(process,window,keyboard,"Prepare local finding")
-            require_text("Prepared locally. It will stay here until run or cancelled.")
-            from engine.python.build_investigation_owner import FILE as finding_file
-            finding_request={**check_scope,"original":{k:by_seats[11][k] for k in ("run","receipt")},
-                             "selected":{k:by_seats[10][k] for k in ("run","receipt")},"assertion":"billing"}
-            finding_path=workspace/finding_file
-            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
-                if db.execute("SELECT state,fence FROM jobs").fetchall()!=[("pending",0)] or db.execute("SELECT count(*) FROM results").fetchone()!=(0,):
-                    raise Failed("Local finding preparation must retain exactly one unstarted job.")
             keyboard.key("Escape")
             def mismatch_opener():
                 node=ui.button(window,inquiry,enabled=True)
@@ -2260,10 +2287,70 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:
                 raise Failed("Normal Quit after cold observed reports returned an error.")
+        # These incumbent markers belong to the original completed build
+        # review and clean Quit, not the added local finding workflow.
+        print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
+        print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
+        from engine.python.build_investigation_owner import FILE as finding_file
+        finding_path=workspace/finding_file
+        finding_fence={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}
+        # Fresh ordinary GUI, same exact saved product/checks/observed builds.
+        # No incumbent pass is contingent on this additional new operation.
+        with launched(binary,cwd) as process:
+            window,keyboard=enter(ui,process)
+            open_review()
+            ui.activate(process,window,keyboard,"Review build expectations")
+            ui.activate(process,window,keyboard,"Open observed build results")
+            ui.activate(process,window,keyboard,"Investigate mismatch in run 1")
+            select_item("Compare another recorded build",1)
+            ui.activate(process,window,keyboard,"Compare selected build")
+            ui.wait(process,lambda:text_node("Selected comparison · not a confirmed replacement",{"heading"}),
+                    "The local finding's exact selected comparison did not reopen.")
+            # Ordinary explicit preparation persists this exact local job;
+            # no result is produced until a separate authorized run request.
+            def finding_status_or_diagnostic(expected,control,phase):
+                try:
+                    ui.wait(process,lambda:ui.finding_status(window,expected) if ui.finding_control(window,control) else None,
+                            "Exact local finding status/control missing: "+phase)
+                except Failed:
+                    # Only bounded fixed booleans, not user text, paths, IDs,
+                    # receipts, environment, credentials or raw SQL rows.
+                    ready=bool(ui.finding_control(window,"Run or resume finding"))
+                    retry=bool(ui.finding_control(window,"Retry finding lookup"))
+                    pending=bool(ui.finding_status(window,"Prepared locally. It will stay here until run or cancelled."))
+                    unavailable=bool(ui.finding_status(window,"The exact recorded comparison is unavailable. No substitute was used."))
+                    file_present=journal_pending=journal_done=False
+                    try:
+                        import stat
+                        info=finding_path.lstat()
+                        file_present=(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid()
+                                      and stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1)
+                        if file_present:
+                            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+                                rows=db.execute("SELECT state,fence FROM jobs LIMIT 2").fetchall()
+                                count=db.execute("SELECT count(*) FROM results").fetchone()
+                                journal_pending=rows==[("pending",0)] and count==(0,)
+                                journal_done=rows==[("done",1)] and count==(1,)
+                    except (OSError,sqlite3.Error):pass
+                    print(f"Native local finding diagnostic {phase}: region={bool(ui.finding_region(window))} "
+                          f"run={ready} retry={retry} pending={pending} unavailable={unavailable} "
+                          f"private_file={file_present} journal_pending={journal_pending} journal_done={journal_done}",flush=True)
+                    raise
+            ui.activate(process,window,keyboard,"Prepare local finding")
+            finding_status_or_diagnostic("Prepared locally. It will stay here until run or cancelled.",
+                                         "Run or resume finding","prepare")
+            finding_request={**check_scope,"original":{k:by_seats[11][k] for k in ("run","receipt")},
+                             "selected":{k:by_seats[10][k] for k in ("run","receipt")},"assertion":"billing"}
+            with closing(sqlite3.connect(finding_path.as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("SELECT state,fence FROM jobs").fetchall()!=[("pending",0)] or db.execute("SELECT count(*) FROM results").fetchone()!=(0,):
+                    raise Failed("Local finding preparation must retain exactly one unstarted job.")
+            keyboard.key("Escape")
+            ui.wait(process,mismatch_opener,"Prepared finding did not restore the exact original run control.")
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Normal Quit after prepared local finding failed.")
         # The actual packaged desktop owner now receives one exact run
         # request through authenticated framed IPC; the client disconnects
         # without reading any acknowledgement. No network/provider involved.
-        finding_fence={p.name:p.read_bytes() for p in workspace.glob("*.sqlite3") if p.name!=finding_file}
         with owner(workspace,runtime) as disconnected:
             if disconnected("read_build_investigation",finding_request).get("state")!="pending":
                 raise Failed("Cold owner did not recover the prepared finding.")
@@ -2296,16 +2383,19 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Investigate mismatch in run 1")
             select_item("Compare another recorded build",1)
             ui.activate(process,window,keyboard,"Compare selected build")
-            require_text("Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.")
-            require_text("Guest comment: Matched")
-            require_text(finding["receipt"])
+            finding_status_or_diagnostic(
+                "Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.",
+                "Reopen saved finding","cold-result")
+            require_surface_text("Saved local investigation","Guest comment: Matched","local finding independent comment guard")
+            require_surface_text("Saved local investigation",finding["receipt"],"local finding receipt")
             ui.activate(process,window,keyboard,"Reopen saved finding")
-            require_text(finding["receipt"])
+            finding_status_or_diagnostic(
+                "Finding saved. The selected build matched the reviewed paid-seat check. The cause, current deployment and replacement remain unknown.",
+                "Reopen saved finding","replayed-result")
+            require_surface_text("Saved local investigation",finding["receipt"],"replayed local finding receipt")
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:raise Failed("Normal Quit after local finding returned an error.")
         print("PRODUCTBRAIN_ORDINARY_LOCAL_BUILD_FINDING_PASS",flush=True)
-        print("PRODUCTBRAIN_ORDINARY_FROZEN_PILOT_PROOF_PASS",flush=True)
-        print("PRODUCTBRAIN_ORDINARY_BUILD_RECEIPTS_PASS",flush=True)
     finish_baseline_phase("cold-approval-and-build")
     with launched(binary,cwd) as process:
         window,keyboard=enter(ui,process)
@@ -11587,6 +11677,20 @@ def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
             return matches[0] if len(matches)==1 else None
         def choose(process,label,create,damaged=False):
             window=ui.wait(process,lambda:ui.window(process),"Managed-profile app window unavailable.")
+            if create and label=="Workspace A":
+                # Observe production GUI bootstrap before entering the catalog
+                # or creating any owner. The harness did not mkdir app-data.
+                try:
+                    import stat
+                    info=app_data.lstat()
+                    secure=(stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid()
+                            and stat.S_IMODE(info.st_mode)==0o700 and app_data.resolve(strict=True)==app_data)
+                except OSError:
+                    secure=False
+                if not secure:
+                    raise Failed("Fresh GUI app-data was not private before opening any workspace.")
+                if os.path.lexists(app_data/"workspace-v1") or os.path.lexists(app_data/"profiles-v1"):
+                    raise Failed("Fresh GUI bootstrap created workspace or catalog state before owner selection.")
             ui.wait(process,lambda:ui.button(window,"Choose a workspace",enabled=True),"Ordinary workspace selector not exposed.")
             keyboard=ManagedWindow(process)
             ui.activate(process,window,keyboard,"Choose a workspace")
@@ -11807,6 +11911,27 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
         with launched(binary,root,env=env) as process:
             window,keyboard=enter(ui,process);finish(process,window,keyboard)
         before=stores(default)
+        def root_flags():
+            try:
+                info=app.lstat();return (app.is_dir() and not app.is_symlink(),info.st_uid==os.geteuid(),oct(info.st_mode&0o777),(app/"profiles-v1").exists())
+            except OSError:return (False,False,"n/a",False)
+        print(f"Native historical synthetic app root (directory,owner,mode,profiles): {root_flags()}",flush=True)
+        def review_region(window):
+            doc=ui.document(window)
+            hits=[n for n in ui.nodes(doc) if ui.label(n)=="Historical workspace import" and ui.has(n,api.STATE_VISIBLE)] if doc else []
+            return hits[0] if len(hits)==1 else None
+        def exact_inventory(window,expected):
+            area=review_region(window)
+            if area is None or ui.find(area,"Review new workspace",{"heading"}) is None:return None
+            def literal(node):
+                try:return " ".join(ui.value(node).split()) or ui.label(node)
+                except Unsupported:return ui.label(node)
+            for node in ui.nodes(area):
+                if node.getRoleName() not in {"paragraph","status bar","text","label","static"} or not ui.has(node,api.STATE_VISIBLE):continue
+                if literal(node)==expected:return node
+                leaves=[literal(child) for child in ui.nodes(node) if child!=node and child.getChildCount()==0 and ui.has(child,api.STATE_VISIBLE)]
+                if " ".join(" ".join(leaves).split())==expected:return node
+            return None
         if "drafts-v1.sqlite3" not in before or not set(before)<={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:raise Failed("Unexpected initial authority journal.")
         with launched(binary,root,env=env) as process:
             window,keyboard=enter(ui,process);settings(process,window,keyboard)
@@ -11853,7 +11978,19 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
                 count=1 if key=="lab" else 13
                 receipt_count=0 if key=="lab" else 1
                 review=f"{count} exact source revisions · {receipt_count} historical receipts · no inherited approvals"
-                ui.wait(process,lambda:ui.has_status(window,review),"Exact historical review inventory unavailable.")
+                try:
+                    ui.wait(process,lambda:exact_inventory(window,review),"Exact historical review inventory unavailable.")
+                except Failed:
+                    area=review_region(window)
+                    flags={"region":area is not None,"review_heading":bool(area is not None and ui.find(area,"Review new workspace",{"heading"}) is not None),
+                           "exact_inventory":exact_inventory(window,review) is not None,
+                           "cancelled":bool(ui.has_status(window,"No supported sealed archive was selected. Nothing was imported.")),
+                           "refused":bool(ui.has_status(window,"Selected archive could not be verified. Nothing was imported.")),
+                           "verification_failure":bool(ui.has_status(window,"This request could not be verified. Your open workspace has not been replaced.")),
+                           "publish_control":ui.button(window,"Create private workspace from archive") is not None,
+                           "source_unchanged":files[key].is_file() and files[key].resolve(strict=True)==files[key] and files[key].read_bytes()==source_bytes[key]}
+                    print(f"Native historical review diagnostic (fixed booleans; root mode): {flags} {root_flags()}",flush=True)
+                    raise
                 if ui.button(window,"Create private workspace from archive",enabled=True):raise Failed("Historical publish was not explicitly gated.")
                 ui.reveal_citation(process,window,keyboard,lambda:ui.document(window),"Exact historical locator 1","historical source preview")
                 ui.activate(process,window,keyboard,"Read archived source 1")
@@ -11862,10 +11999,22 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
                 ui.owner_field_edit(process,window,keyboard,"New private workspace name",label,authorized_values={"New private workspace name":label})
                 confirmation="Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only."
                 def checkbox():
-                    doc=ui.document(window)
-                    node=ui.find(doc,confirmation,{"check box"}) if doc else None
-                    return node if node is not None and ui.has(node,api.STATE_SENSITIVE) else None
-                ui.tab_to(process,window,keyboard,checkbox,confirmation,required=True);keyboard.key("space")
+                    area=review_region(window)
+                    matches=[]
+                    for node in ui.nodes(area) if area is not None else ():
+                        if node.getRoleName()=="check box" and ui.label(node)==confirmation:
+                            node.clearCache()
+                            if all(ui.has(node,flag) for flag in (api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE)):matches.append(node)
+                    return matches[0] if len(matches)==1 else None
+                check=ui.tab_to(process,window,keyboard,checkbox,confirmation,required=True)
+                def checked(expected):
+                    node=checkbox()
+                    if node is None or node!=check:return None
+                    return node if all(ui.has(node,flag) for flag in (api.STATE_SHOWING,api.STATE_FOCUSED)) and ui.has(node,api.STATE_CHECKED)==expected else None
+                ui.wait(process,lambda:checked(False),"Exact historical confirmation was not unchecked and focused.")
+                keyboard.key("space")
+                ui.wait(process,lambda:checked(True),"Exact historical confirmation did not become checked.")
+                ui.wait(process,lambda:ui.button(window,"Create private workspace from archive",enabled=True),"Exact historical publish did not become enabled.")
                 ui.activate(process,window,keyboard,"Create private workspace from archive")
                 expected="Private workspace created. Save your current work, quit and reopen ProductBrain, then choose "+label+". Imported records are evidence, not approved product knowledge."
                 ui.wait(process,lambda:ui.has_status(window,expected),"Ordinary historical import publication not confirmed.",seconds=30)
@@ -11885,10 +12034,18 @@ def qualify_historical_import(api,bus_error,binary,cwd,engine):
                 window=ui.wait(process,lambda:ui.window(process),"Historical profile app unavailable.")
                 keyboard=ManagedWindow(process)
                 ui.activate(process,window,keyboard,"Choose a workspace")
-                def profile_control():
-                    doc=ui.document(window);hits=[n for n in ui.nodes(doc) if ui.label(n)==label and n.getRoleName() in {"push button","toggle button"} and all(ui.has(n,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if doc else []
+                ui.wait(process,lambda:ui.has_status(window,"Private workspace list ready. New workspace creation available."),"Exact cold historical workspace catalog not ready.")
+                def profile_control(name):
+                    doc=ui.document(window);hits=[]
+                    for node in ui.nodes(doc) if doc else ():
+                        if node.getRoleName() not in {"push button","toggle button"} or ui.label(node)!=name:continue
+                        node.clearCache()
+                        if all(ui.has(node,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE)):hits.append(node)
                     return hits[0] if len(hits)==1 else None
-                ui.tab_to(process,window,keyboard,profile_control,label,required=True);keyboard.key("Return")
+                catalog=("Default workspace · Selected","Historical v1","Historical v2","Historical lab")
+                ui.wait(process,lambda:True if all(profile_control(name) is not None for name in catalog) else None,"Cold historical catalog lost an exact profile or selected default.")
+                ui.tab_to(process,window,keyboard,lambda:profile_control(label),label,required=True);keyboard.key("Return")
+                ui.wait(process,lambda:ui.button(window,"Choose a workspace",enabled=True),"Private historical chooser did not return.")
                 ui.activate(process,window,keyboard,"Open my product",prefix=True)
                 ui.activate(process,window,keyboard,"Open decision draft")
                 for field in ("When","Expected outcome"):

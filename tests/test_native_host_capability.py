@@ -1,5 +1,6 @@
 """Synthetic parser/guard tests. Never launches bwrap or strace locally."""
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
@@ -95,7 +96,10 @@ class HostCapabilityTests(TestCase):
         root=Path(__file__).resolve().parents[1]
         workflow=(root/".github/workflows/desktop-linux.yml").read_text()
         start=workflow.index("  prb012-host-capability:")
-        end=workflow.index("  prb011-db-os-wheel-lock:",start)
+        # Isolate the designated job regardless of which independent
+        # comparison/diagnostic job follows it in the workflow.
+        following=re.search(r"\n  [A-Za-z0-9_-]+:[ \t]*(?:\n|$)",workflow[start:])
+        end=start+following.start() if following else len(workflow)
         step=workflow[start:end]
         self.assertIn("bash scripts/verify_desktop_linux.sh",workflow[:start])
         for item in ("github.event_name == 'pull_request'","github.base_ref == 'develop'",
@@ -105,8 +109,54 @@ class HostCapabilityTests(TestCase):
                      "timeout-minutes: 1","PB_HOST_CAPABILITY_TRIAL: '1'",
                      "python3 scripts/smoke_linux_host_capability.py"):
             self.assertIn(item,step)
-        for item in ("success()","needs:","continue-on-error","apt-get","sudo","github.event_name == 'push'","GITHUB_OUTPUT"):
+        for item in ("success()","needs:","continue-on-error","github.event_name == 'push'","GITHUB_OUTPUT","--allow-unauthenticated","trusted=yes"):
             self.assertNotIn(item,step)
+        for item in ("timeout-minutes: 5","timeout-minutes: 3",
+                     "Dir::Etc::sourceparts=-","Dir::State::lists=",
+                     "https://archive.ubuntu.com/ubuntu noble main universe",
+                     "https://security.ubuntu.com/ubuntu noble-security main universe",
+                     "signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg",
+                     "Acquire::AllowInsecureRepositories=false","APT::Get::AllowUnauthenticated=false",
+                     "APT::Update::Error-Mode=any","--no-install-recommends --no-remove --no-upgrade",
+                     'install -y --no-install-recommends --no-remove --no-upgrade "bubblewrap=$candidate"',
+                     "dpkg-query -W","/usr/bin/bwrap --version",
+                     "always() && !cancelled() && steps.capability_checkout.outcome == 'success'"):
+            self.assertIn(item,step)
+        acquire=step[step.index("Acquire only signed stock"):step.index("Observe disposable host")]
+        self.assertEqual(acquire.count("sudo apt-get"),2)
+        self.assertNotIn("install -y strace",acquire)
         wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
         self.assertNotIn("host_capability",wrapper)
         self.assertNotIn("Native CI capability",wrapper)
+
+    def test_trace_diagnostics_counts_and_alignment(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder);self.traces(root)
+            file=root/"call.12"
+            file.write_text(file.read_text().replace(" = ","     = "))
+            evidence,report=cap.trace_diagnostics(root)
+            self.assertEqual(evidence,{"child_followed":True,"local_socket_observed":True})
+            self.assertEqual(report,{"reason":"complete","unexpected_class":"none","counts":{
+                "files":2,"normal_exits":2,"successful_spawns":1,"successful_execs":2,
+                "socket_pairs":1,"sends":1,"receives":1}})
+            self.traces(root)
+            original=file.read_text()
+            file.write_text(original.replace("recvfrom(4,","recvfrom(9,"))
+            evidence,report=cap.trace_diagnostics(root)
+            self.assertFalse(evidence["local_socket_observed"])
+            self.assertEqual(report["reason"],"socket-correspondence")
+            self.assertEqual(report["counts"]["receives"],1)
+            file.write_text(original.replace("sendto(3,","getsockopt(3,").replace('""...', '"synthetic-private-canary"'))
+            evidence,report=cap.trace_diagnostics(root)
+            self.assertIsNone(evidence)
+            self.assertEqual(report["reason"],"unexpected-child-call")
+            self.assertEqual(report["unexpected_class"],"socket-metadata")
+            self.assertNotIn("synthetic-private-canary",str(report))
+            self.assertNotIn(str(root),str(report))
+            file.write_text(original.replace("+++ exited with 0 +++","+++ killed by SIGKILL +++"))
+            self.assertEqual(cap.trace_diagnostics(root)[1]["reason"],"normal-exit-missing")
+            self.traces(root)
+            file.rename(root/"call.13")
+            self.assertEqual(cap.trace_diagnostics(root)[1]["reason"],"spawn-identity")
+            (root/"call.13").unlink()
+            self.assertEqual(cap.trace_diagnostics(root)[1]["reason"],"trace-file-count")

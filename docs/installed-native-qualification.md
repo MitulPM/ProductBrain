@@ -44,7 +44,11 @@ default enablement only after evidence supports it.
 The restricted same-repository draft integration preview reports synthetic host
 capabilities in an independent hosted job, without delaying or substituting for
 the unchanged installed gate. The probe uses existing stock
-bubblewrap and strace only; it does not install packages. Missing, refused,
+bubblewrap and strace only. A dedicated disposable standard-runner draft job
+can acquire the signed stock Ubuntu bubblewrap package from fixed official
+Noble archives with the existing Ubuntu keyring and temporary APT lists; no
+repository configuration or main native build prerequisite is changed. It
+does not install strace or ProductBrain. Missing, refused,
 inconclusive and timeout outcomes are recorded explicitly, not acceptance
 markers. No probe runs on the actual merged develop gate or outside the
 designated hosted context. The optional diagnostic step has a one-minute deadline.
@@ -61,8 +65,8 @@ an actual named recipient sandbox or complete OS isolation attestation.
 A separate trace control follows exactly two synthetic processes and accounts
 for a local Unix socketpair and a matching one-byte send/receive on its two
 descriptors. It never opens an external network destination. Trace data stays
-in a private temporary directory; only fixed booleans and bounded status names
-are reported. It does not establish complete FD delegation, stock broker
+in a private temporary directory; only fixed booleans, bounded status names, expected event counts and a
+fixed mismatch class are reported. Unexpected trace values remain private. It does not establish complete FD delegation, stock broker
 routing, paid-agent/provider absence, traffic/attempt coverage, or actual
 ProductBrain or agent behavior.
 

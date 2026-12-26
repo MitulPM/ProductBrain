@@ -37,7 +37,7 @@ export function HistoricalImport(){
     setPreview(undefined);setHistory(undefined);setPassage('');setConfirmed(false);setLabel('');
     const result=await invoke<unknown>('choose_historical_import'),next=review(result);
     if(!mounted.current){if(next?.selection)void close(next.selection);return;}
-    if(!next){setNotice('No supported sealed archive was selected. Nothing was imported.');return;}
+    if(!next){const status=(result as {state?:string}|null)?.state;setNotice(status==='cancelled'?'No supported sealed archive was selected. Nothing was imported.':'Selected archive could not be verified. Nothing was imported.');return;}
     active.current=next.selection;setPreview(next);
   }
   async function publish(){

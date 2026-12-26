@@ -41,3 +41,14 @@ disposable environment with pinned DBOS 3.8.0. The optional
 `--explicit-only` run is not a comparative result. DBOS remains absent locally;
 no fresh two-arm result, historical pre-selection proof or physical suspend
 is claimed. No DBOS runtime dependency is added.
+
+### Durable-work comparison prerequisites
+
+The Stage 1 preview acquired a review-only, exact public wheel manifest for the
+DBOS comparison. The frozen manifest is `experiments/dbos_comparison_wheels.reviewed.json`.
+The next independent draft-preview job verifies only those exact public wheels,
+uses a disposable offline virtual environment, and runs synthetic explicit/DBOS
+SQLite recovery comparison. It does not install DBOS in the product or qualify
+live provider access, physical sleep, or historical pre-decision timing. The
+completed Stage 1 acquisition remains reproducible using its source script, but
+is not automatically repeated when Stage 2 already verifies the frozen bytes.

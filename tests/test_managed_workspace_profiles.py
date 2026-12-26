@@ -43,6 +43,34 @@ class ProfileBoundaries(unittest.TestCase):
         self.assertIn('builder.recursive(true).mode(0o700)',rust)
         self.assertIn('PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS',(ROOT/"scripts/verify_desktop_linux.sh").read_text())
 
+class ProfileEarlyPrivateRoot(unittest.TestCase):
+    def test_gui_bootstrap_precedes_tauri_and_matches_config(self):
+        rust=(ROOT/"desktop/src-tauri/src/main.rs").read_text()
+        registry=(ROOT/"desktop/src-tauri/src/workspace_profiles.rs").read_text()
+        config=json.loads((ROOT/"desktop/src-tauri/tauri.conf.json").read_text())
+        self.assertIn('const APP_DATA_IDENTIFIER:&str="'+config["identifier"]+'";',registry)
+        main=rust[rust.index("fn main() {"):]
+        bootstrap=main.index("workspace_profiles::prepare_gui_data_before_webview()")
+        self.assertLess(bootstrap,main.index("tauri::Builder::default()"))
+        self.assertGreater(bootstrap,main.index("headless_engine(false)"))
+        self.assertIn("libc::umask(inherited|0o077)",registry)
+        self.assertIn("libc::mkdirat(parent.as_raw_fd(),name.as_ptr(),0o700)",registry)
+        self.assertIn("libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC",registry)
+        self.assertIn("owned_data(&target)?;",registry)
+        self.assertIn("umask 002; exec",registry)
+        self.assertIn("gui_bootstrap_never_repairs_existing_untrusted_root_or_follows_link",registry)
+
+    def test_actual_native_witness_observes_fresh_app_data_before_owner(self):
+        source=(ROOT/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        import ast
+        tree=ast.parse(source)
+        function=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="qualify_managed_workspace_profiles")
+        proof=ast.get_source_segment(source,function)
+        self.assertIn("Fresh GUI app-data was not private before opening any workspace.",proof)
+        self.assertIn("Fresh GUI bootstrap created workspace or catalog state before owner selection.",proof)
+        self.assertNotIn("app_data.mkdir",proof)
+        self.assertNotIn("umask(",proof)
+
 class ProfileNativeSelectionRole(unittest.TestCase):
     def test_native_profile_row_requires_exact_toggle_or_push_and_keyboard_focus(self):
         source=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()

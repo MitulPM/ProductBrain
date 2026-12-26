@@ -1,6 +1,6 @@
 // App-owned startup-only workspace profiles. No arbitrary paths or import.
 use serde::{Deserialize, Serialize};
-use std::{ffi::CString, fs, io::{Read, Write}, os::{fd::AsRawFd,unix::{ffi::OsStrExt, fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}}}, path::{Path, PathBuf}};
+use std::{ffi::CString, fs, io::{Read, Write}, os::{fd::{AsRawFd,FromRawFd},unix::{ffi::OsStrExt, fs::{DirBuilderExt, MetadataExt, OpenOptionsExt}}}, path::{Path, PathBuf}};
 pub const DEFAULT: &str = "local-default";
 const LIMIT: usize = 32;
 const ERR: &str = "The private workspace profile is unavailable.";
@@ -30,6 +30,49 @@ fn owned_data(path:&Path)->Result<(),&'static str>{
     if fs::canonicalize(path).map_err(|_|ERR)?.as_path()!=path{return Err(ERR);}
     let m=fs::symlink_metadata(path).map_err(|_|ERR)?;
     if !m.is_dir()||m.uid()!=unsafe{libc::geteuid()}||m.mode()&0o022!=0{return Err(ERR);} Ok(())
+}
+const APP_DATA_IDENTIFIER:&str="org.productbrain.desktop";
+
+// GUI main calls this before constructing any Tauri/WebKit runtime. App-owned
+// defaults must be private even when the desktop session inherited umask 002.
+// CLI/skill-only invocations do not call this GUI bootstrap.
+pub fn prepare_gui_data_before_webview()->Result<(),&'static str>{
+    // Single-threaded main before runtime setup; retain any stricter inherited
+    // mask. WebKit and the later private owner inherit this process mask.
+    unsafe{let inherited=libc::umask(0o077);libc::umask(inherited|0o077);}
+    let absolute=|name|std::env::var_os(name).map(PathBuf::from).filter(|p|p.is_absolute());
+    let base=absolute("XDG_DATA_HOME").or_else(||absolute("HOME").map(|p|p.join(".local/share"))).ok_or(ERR)?;
+    prepare_private_app_data(&base)
+}
+fn prepare_private_app_data(base:&Path)->Result<(),&'static str>{
+    // If the platform's data base does not exist, leave parent creation to
+    // normal Tauri platform resolution under the restrictive process mask.
+    // Never create or chmod unrelated parent paths. For an existing base,
+    // anchor mkdirat to the verified owned directory, not a replaceable path.
+    if !base.is_absolute(){return Err(ERR);}
+    let named=match fs::symlink_metadata(base){
+        Ok(m)=>m,
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>return Ok(()),
+        Err(_)=>return Err(ERR)
+    };
+    if !named.is_dir()||named.uid()!=unsafe{libc::geteuid()}||
+        fs::canonicalize(base).map_err(|_|ERR)?.as_path()!=base{return Err(ERR);}
+    let parent=fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC).open(base).map_err(|_|ERR)?;
+    let held=parent.metadata().map_err(|_|ERR)?;
+    if named.dev()!=held.dev()||named.ino()!=held.ino()||held.uid()!=unsafe{libc::geteuid()}{return Err(ERR);}
+    let name=CString::new(APP_DATA_IDENTIFIER).map_err(|_|ERR)?;
+    let created=unsafe{libc::mkdirat(parent.as_raw_fd(),name.as_ptr(),0o700)}==0;
+    if !created&&std::io::Error::last_os_error().kind()!=std::io::ErrorKind::AlreadyExists{return Err(ERR);}
+    let fd=unsafe{libc::openat(parent.as_raw_fd(),name.as_ptr(),libc::O_RDONLY|libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC)};
+    if fd<0{return Err(ERR);}
+    let child=unsafe{fs::File::from_raw_fd(fd)};
+    let observed=child.metadata().map_err(|_|ERR)?;
+    let target=base.join(APP_DATA_IDENTIFIER);
+    owned_data(&target)?;
+    let current=fs::symlink_metadata(&target).map_err(|_|ERR)?;
+    if current.dev()!=observed.dev()||current.ino()!=observed.ino()||observed.uid()!=unsafe{libc::geteuid()}||
+        (created&&observed.mode()&0o7777!=0o700){return Err(ERR);}
+    Ok(())
 }
 fn mkdir(path:&Path)->Result<(),&'static str>{
     let mut b=fs::DirBuilder::new();b.mode(0o700);
@@ -193,6 +236,47 @@ mod tests{
         fs::set_permissions(&data,fs::Permissions::from_mode(0o775)).unwrap();
         assert!(list(&data).is_err());assert!(create(&data,"Unsafe root").is_err());
         assert_eq!(fs::symlink_metadata(&data).unwrap().mode()&0o7777,0o775);
+    }
+
+    #[test]
+    fn gui_bootstrap_uses_private_mode_under_umask002(){
+        let t=tempfile::tempdir().unwrap();let base=t.path().join("xdg-data");mkdir(&base).unwrap();
+        let sibling=base.join("untouched");fs::write(&sibling,b"untouched sibling").unwrap();
+        let before=fs::symlink_metadata(&sibling).unwrap();
+        // Isolated test process: no global umask change to other Rust tests.
+        let status=std::process::Command::new("/bin/sh").args(["-c","umask 002; exec \"$1\" --ignored --exact workspace_profiles::tests::gui_bootstrap_umask002_child","pb-test"])
+            .arg(std::env::current_exe().unwrap()).env("XDG_DATA_HOME",&base).env("PB_GUI_BOOTSTRAP_TEST","1").status().unwrap();
+        assert!(status.success());
+        let app=base.join(APP_DATA_IDENTIFIER);
+        assert_eq!(fs::symlink_metadata(&app).unwrap().mode()&0o7777,0o700);
+        assert!(fs::read_dir(&app).unwrap().next().is_none());
+        let after=fs::symlink_metadata(&sibling).unwrap();
+        assert_eq!((before.dev(),before.ino(),before.mode()),(after.dev(),after.ino(),after.mode()));
+        assert_eq!(fs::read(&sibling).unwrap(),b"untouched sibling");
+    }
+    #[test]
+    #[ignore = "only invoked by isolated umask bootstrap test"]
+    fn gui_bootstrap_umask002_child(){
+        assert_eq!(std::env::var("PB_GUI_BOOTSTRAP_TEST").unwrap_or_default(),"1");
+        let base=PathBuf::from(std::env::var_os("XDG_DATA_HOME").unwrap());
+        assert_eq!(base.file_name().unwrap(),"xdg-data");
+        private_dir(&base).unwrap();
+        prepare_gui_data_before_webview().unwrap();
+        assert_eq!(unsafe{libc::umask(0o077)},0o077);
+        private_dir(&base.join(APP_DATA_IDENTIFIER)).unwrap();
+    }
+    #[test]
+    fn gui_bootstrap_never_repairs_existing_untrusted_root_or_follows_link(){
+        use std::os::unix::fs::{PermissionsExt,symlink};
+        let t=tempfile::tempdir().unwrap();let base=t.path().join("xdg-data");mkdir(&base).unwrap();
+        let app=base.join(APP_DATA_IDENTIFIER);
+        fs::create_dir(&app).unwrap();fs::set_permissions(&app,fs::Permissions::from_mode(0o775)).unwrap();
+        assert!(prepare_private_app_data(&base).is_err());
+        assert_eq!(fs::symlink_metadata(&app).unwrap().mode()&0o7777,0o775);
+        fs::remove_dir(&app).unwrap();
+        let sibling=t.path().join("outside");mkdir(&sibling).unwrap();symlink(&sibling,&app).unwrap();
+        assert!(prepare_private_app_data(&base).is_err());assert!(fs::symlink_metadata(&app).unwrap().file_type().is_symlink());
+        assert!(fs::read_dir(sibling).unwrap().next().is_none());
     }
 
 }

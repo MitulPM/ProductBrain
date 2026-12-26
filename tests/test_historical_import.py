@@ -90,6 +90,21 @@ class HistoricalImportTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(),raw)
             self.unchanged()
 
+    def test_group_writable_app_root_denied_before_archive_review_without_mutation(self):
+        source=rebuild("v1",self.root);raw=source.read_bytes()
+        self.data.chmod(0o775)
+        self.assertEqual(self.api("select_historical_import",None),{"state":"cancelled"})
+        self.assertEqual(self.api("select_historical_import",{"path":str(source)}),{"state":"unavailable"})
+        self.assertIsNone(self.api.pending);self.assertEqual(self.registered(),[]);self.unchanged()
+        self.assertEqual(source.read_bytes(),raw)
+        # This is a test-owned synthetic root, not a production permission repair.
+        self.data.chmod(0o700)
+        review=self.api("select_historical_import",{"path":str(source)})
+        self.assertEqual(review["state"],"historical_import_review")
+        self.assertEqual(len(review["sources"]),13);self.assertEqual(len(review["historical_receipts"]),1)
+        self.assertEqual(self.api("close_historical_import",{"selection":review["selection"]}),{"state":"closed"})
+        self.assertEqual(self.registered(),[]);self.unchanged();self.assertEqual(source.read_bytes(),raw)
+
     def test_stale_inode_cancel_wrong_ticket_and_unconfirmed_are_denied(self):
         source=rebuild("v1",self.root)
         request=self.select(source)

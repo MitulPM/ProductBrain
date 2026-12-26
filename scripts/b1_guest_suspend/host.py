@@ -1,0 +1,297 @@
+"""Opt-in hosted preview only. QEMU guest S3, not runner/physical sleep."""
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import resource
+import shutil
+import socket
+import signal
+import stat
+import struct
+import subprocess
+import tempfile
+import threading
+import time
+
+ROOT=Path(__file__).resolve().parents[2]
+IMAGE_RELEASE="https://cloud-images.ubuntu.com/releases/noble/release-20261213/"
+IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
+IMAGE_MANIFEST="ubuntu-24.04-server-cloudimg-amd64.manifest"
+SIGNER="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
+HEAD_BRANCH="feat/ordinary-product-understanding"
+SERIAL="ProductBrain-B1-Suspend-Guest"
+QMP_METHODS=frozenset({"qmp_capabilities","query-current-machine","query-status","system_wakeup"})
+MAX_SERIAL=2*1024*1024
+MAX_PAYLOAD=3*1024*1024
+PHASES={
+    "calibration_ready":{"sleep_signal_subscribed","delay_inhibitor"},
+    "calibration_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
+    "fixture_ready":{"sleep_signal_subscribed","delay_inhibitor"},
+    "fixture_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep",
+                     "commit_before_ack","old_worker_same","expired_worker_denied","fresh_fence","one_effect_per_job","exact_cold_replay",
+                     "sleep_policy_paused","overdue_policy_rechecked","one_fresh_local_check","expired_selected_grant_no_fetch","journals_unchanged"},    "fixture_complete":{"cleanup_complete"},
+}
+
+
+def require(ok,why):
+    if not ok:raise RuntimeError(why)
+
+
+def checked(args,timeout=15,**kwargs):
+    return subprocess.run(args,check=True,timeout=timeout,**kwargs)
+
+
+def git(*args):
+    return checked(["git",*args],cwd=ROOT,capture_output=True).stdout
+
+
+def guard():
+    require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted","not hosted runner")
+    require(os.environ.get("GITHUB_EVENT_NAME")=="pull_request","not draft preview")
+    event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    pr=event["pull_request"];repo=os.environ["GITHUB_REPOSITORY"]
+    require(pr["draft"] is True and pr["head"]["repo"]["full_name"]==repo=="MitulPM/ProductBrain" and
+            pr["base"]["ref"]=="develop" and pr["head"]["ref"]==HEAD_BRANCH and event["repository"]["private"] is False,
+            "wrong same-repo public draft preview")
+    require(git("rev-parse","HEAD").decode().strip()==os.environ["GITHUB_SHA"],"unexpected checkout")
+    require(git("rev-parse","HEAD^1").decode().strip()==pr["base"]["sha"],"wrong exact base")
+    require(git("rev-parse","HEAD^2").decode().strip()==pr["head"]["sha"],"wrong exact draft head")
+    require(os.geteuid()!=0,"QEMU must be unprivileged")
+    require(shutil.disk_usage(os.environ["RUNNER_TEMP"]).free>=9*1024**3,"insufficient free guest disk")
+    require(os.cpu_count()>=4,"ordinary runner capacity unavailable")
+
+
+def digest(path):
+    with path.open("rb") as source:return hashlib.file_digest(source,"sha256").hexdigest()
+
+
+def image_hash(manifest,name=IMAGE_NAME):
+    require(name in {IMAGE_NAME,IMAGE_MANIFEST},"unexpected signed filename")
+    lines=[line for line in manifest.splitlines() if re.fullmatch(r"[0-9a-f]{64} [ *]"+re.escape(name),line)]
+    require(len(lines)==1,"unique signed image entry unavailable")
+    return lines[0][:64]
+
+
+def stock_guest_packages(manifest):
+    packages={line.split()[0] for line in manifest.splitlines() if line.split()}
+    return {"python3","python3-dbus","python3-gi","systemd","dbus","cloud-init"}<=packages
+
+
+def authenticate_image(root):
+    def acquire(name,limit):
+        clean={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
+        checked(["curl","--fail","--silent","--show-error","--proto","=https","--connect-timeout","15",
+                 "--max-time","180","--max-filesize",str(limit),"--output",str(root/name),IMAGE_RELEASE+name],timeout=185,env=clean)
+        require(0<(root/name).stat().st_size<=limit,"image acquisition size out of bounds")
+    for name in ("SHA256SUMS","SHA256SUMS.gpg",IMAGE_MANIFEST):acquire(name,65536)
+    keyring=Path("/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg")
+    require(keyring.is_file() and keyring.stat().st_uid==0,"stock cloud image keyring unavailable")
+    verified=checked(["gpgv","--status-fd","1","--keyring",str(keyring),str(root/"SHA256SUMS.gpg"),str(root/"SHA256SUMS")],capture_output=True)
+    valid=[line.split() for line in verified.stdout.decode("ascii").splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+    require(len(valid)==1 and valid[0][2]==SIGNER,"unexpected cloud image signer")
+    signed=(root/"SHA256SUMS").read_text()
+    require(digest(root/IMAGE_MANIFEST)==image_hash(signed,IMAGE_MANIFEST),"guest manifest checksum mismatch")
+    require(stock_guest_packages((root/IMAGE_MANIFEST).read_text()),"stock guest dependency unavailable")
+    expected=image_hash(signed)
+    acquire(IMAGE_NAME,800*1024**2)
+    require(digest(root/IMAGE_NAME)==expected,"cloud image checksum mismatch")
+    info=json.loads(checked(["qemu-img","info","--output=json",str(root/IMAGE_NAME)],capture_output=True).stdout)
+    require(info.get("format")=="qcow2" and not info.get("backing-filename") and 0<info["virtual-size"]<=8*1024**3,"unexpected signed image layout")
+    (root/IMAGE_NAME).chmod(0o400)
+    limit=info["virtual-size"]+128*1024**2
+    require(shutil.disk_usage(root).free>=limit+2*1024**3,"guest overlay reserve unavailable")
+    return expected,limit
+
+
+def seed(root):
+    # Only exact tracked source from the candidate commit, never working
+    # directory, environment, git credentials or arbitrary host material.
+    paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
+    paths=[path for path in paths if re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",path)]
+    paths.append("scripts/b1_guest_suspend/guest.py")
+    require(len(paths)<250,"guest source inventory over budget")
+    files=[];size=0;manifest=[]
+    for path in paths:
+        raw=git("show","HEAD:"+path);size+=len(raw)
+        require(size<=MAX_PAYLOAD,"guest source too large")
+        guest_path=path if path.startswith("engine/") else "guest.py"
+        manifest.append((guest_path,hashlib.sha256(raw).hexdigest()))
+        files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
+                      "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
+    config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
+            "write_files":files,"runcmd":[["/usr/bin/python3","/run/pb-suspend-preview/guest.py"]]}
+    (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
+    (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
+    (root/"network-config").write_text("version: 2\nethernets: {}\n")
+    checked(["cloud-localds","--network-config",str(root/"network-config"),str(root/"seed.img"),
+             str(root/"user-data"),str(root/"meta-data")],timeout=30)
+    require((root/"seed.img").stat().st_size<=10*1024**2,"seed too large")
+    (root/"seed.img").chmod(0o400)
+    return hashlib.sha256(json.dumps(manifest,separators=(",",":")).encode()).hexdigest()
+
+
+def parse_record(line):
+    prefix=b"PB_GUEST_SUSPEND "
+    require(line.startswith(prefix) and len(line)<=1024,"invalid guest record")
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            require(key not in value,"duplicate guest field");value[key]=item
+        return value
+    body=json.loads(line[len(prefix):],object_pairs_hook=unique)
+    if type(body) is dict and body.get("phase")=="failed":
+        require(set(body)=={"phase","stage"} and body["stage"] in {"preflight","calibration","fixture"},"invalid guest failure")
+        return "failed",{"stage":body["stage"]}
+    require(type(body) is dict and body.get("phase") in PHASES,"unqualified or unexpected guest phase")
+    phase=body.pop("phase");require(set(body)==PHASES[phase],"guest record shape")
+    for key,value in body.items():
+        if key=="suspend_ms":
+            require(type(value) is int and (3000 if phase=="calibration_pass" else 60000)<=value<=120000,"guest sleep duration")
+        elif key=="kernel_success_delta":require(type(value) is int and value==1,"guest kernel success")
+        else:require(value is True,"guest evidence failed")
+    return phase,body
+
+
+class Serial:
+    def __init__(self,pipe):
+        self.items=queue.Queue(maxsize=8)
+        def read():
+            total=0
+            try:
+                while True:
+                    line=pipe.readline(4096)
+                    if not line:break
+                    total+=len(line);require(total<=MAX_SERIAL,"serial byte cap")
+                    # COM2 is reserved solely for fixed guest records.
+                    if not line.startswith(b"PB_GUEST_SUSPEND "):
+                        require(not line.strip(),"unexpected COM2 data")
+                        continue
+                    self.items.put(parse_record(line),timeout=2)
+                self.items.put(("eof",{}),timeout=2)
+            except BaseException:self.items.put(("invalid",{}),timeout=2)
+        self.reader=threading.Thread(target=read,daemon=True);self.reader.start()
+    def expect(self,phase,timeout):
+        row=self.items.get(timeout=timeout)
+        if row is not None and row[0]=="failed":raise RuntimeError("guest held at "+row[1]["stage"])
+        require(row[0]==phase,"guest missing expected phase")
+        return row[1]
+    def finish(self,timeout):
+        # The host closes its own QEMU only after the fixed guest completion
+        # record. Confirm actual EOF; a malformed, extra or delayed record is
+        # a failure, never confused with quiet termination.
+        self.reader.join(timeout)
+        require(not self.reader.is_alive(),"guest serial did not close")
+        require(self.items.get_nowait()==("eof",{}) and self.items.empty(),"unexpected final guest serial record")
+
+
+class QMP:
+    def __init__(self,path,pid):
+        self.socket=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.socket.settimeout(10);self.socket.connect(str(path))
+        peer=struct.unpack("3i",self.socket.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+        require(peer[:2]==(pid,os.geteuid()),"wrong QEMU peer")
+        self.stream=self.socket.makefile("rb")
+        require("QMP" in self.read(),"wrong QMP greeting")
+        self.events=[];self.counter=0
+        self.execute("qmp_capabilities")
+    def read(self):
+        line=self.stream.readline(8192)
+        require(line.endswith(b"\n") and len(line)<8192,"QMP frame invalid")
+        return json.loads(line)
+    def execute(self,method):
+        require(method in QMP_METHODS,"QMP method denied")
+        self.counter+=1
+        self.socket.sendall(json.dumps({"execute":method,"id":self.counter}).encode()+b"\r\n")
+        while True:
+            row=self.read()
+            if "event" in row:
+                require(len(self.events)<32,"QMP event cap");self.events.append(row["event"])
+            else:
+                require(row.get("id")==self.counter and "return" in row,"QMP reply failed")
+                return row["return"]
+    def expect(self,event,deadline):
+        try:
+            while event not in self.events:
+                remaining=deadline-time.monotonic();require(remaining>0,"QMP event timeout")
+                self.socket.settimeout(remaining)
+                # No stop/cont fallback; timeout is an unqualified result.
+                row=self.read();require("event" in row,"unexpected QMP reply")
+                require(len(self.events)<32,"QMP event cap");self.events.append(row["event"])
+            self.events.remove(event)
+        finally:self.socket.settimeout(10)
+    def cycle(self,seconds):
+        self.expect("SUSPEND",time.monotonic()+30)
+        require(self.execute("query-status").get("status")=="suspended","guest not in S3")
+        time.sleep(seconds)
+        require(self.execute("query-status").get("status")=="suspended","guest woke early")
+        self.execute("system_wakeup")
+        self.expect("WAKEUP",time.monotonic()+30)
+        require(self.execute("query-status").get("status")=="running","guest not resumed")
+    def close(self):
+        self.stream.close();self.socket.close()
+
+
+def launch(root,hash_value,source_hash,file_limit):
+    checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
+    qmp_path=root/"qmp.sock"
+    args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
+          "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none","-serial","null","-serial","stdio",
+          "-smbios","type=1,serial="+SERIAL,"-qmp",f"unix:{qmp_path},server=on,wait=off",
+          "-drive",f"file={root/'work.qcow2'},format=qcow2,if=virtio",
+          "-drive",f"file={root/'seed.img'},format=raw,if=none,id=seed,readonly=on",
+          "-device","virtio-blk-pci,drive=seed","-boot","order=c","-no-reboot"]
+    # No guest access to the QMP socket, no inherited credentials or host files.
+    environment={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
+    def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
+    proc=subprocess.Popen(args,cwd=root,env=environment,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                          close_fds=True,start_new_session=True,preexec_fn=file_cap)
+    qmp=None
+    try:
+        deadline=time.monotonic()+30
+        while not qmp_path.exists():
+            require(proc.poll() is None and time.monotonic()<deadline,"QEMU startup unavailable")
+            time.sleep(.1)
+        require(stat.S_ISSOCK(qmp_path.lstat().st_mode),"not QMP socket")
+        qmp=QMP(qmp_path,proc.pid)
+        require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
+        serial=Serial(proc.stdout)
+        serial.expect("calibration_ready",300);qmp.cycle(6)
+        calibration=serial.expect("calibration_pass",35)
+        serial.expect("fixture_ready",150);qmp.cycle(70)
+        fixture=serial.expect("fixture_pass",60)
+        serial.expect("fixture_complete",15)
+        require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
+        qmp.close();qmp=None
+        proc.terminate()
+        try:proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
+        serial.finish(5)
+        print(json.dumps({"qualification":"real_guest_S3_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
+                          "image_sha256":hash_value,"source_manifest_sha256":source_hash,
+                          "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+    finally:
+        if qmp:qmp.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
+        if proc.stdout:proc.stdout.close()
+
+
+def main():
+    guard()
+    with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
+        root=Path(tmp).resolve()
+        require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
+        image,limit=authenticate_image(root);source=seed(root)
+        launch(root,image,source,limit)
+
+
+if __name__=="__main__":
+    def interrupted(_signum,_frame):raise SystemExit("Guest preview interrupted")
+    signal.signal(signal.SIGTERM,interrupted)
+    main()
