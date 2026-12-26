@@ -55,7 +55,7 @@ Often, yes. Use one if people can find the current rule and agree on what proves
 
 <img src="assets/architecture.svg" alt="The proposed desktop app and agent gateway share a local service that checks scope and updates a local record." width="1080" height="420">
 
-The app and the agent tools share a local service. It checks scope before reading evidence or writing the decision record. [Read the architecture](docs/architecture.md).
+The app and the agent tools share a local service. It checks the scope before reading evidence or writing the decision record. [Read the architecture](docs/architecture.md).
 
 </details>
 
