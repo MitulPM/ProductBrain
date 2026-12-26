@@ -272,7 +272,10 @@ class ObservedGuestAndBilling(TestCase):
     def test_local_build_finding_real_framed_disconnect(self):
         self._verify_builds(frozen_pilot=False,investigation=True,framed=True)
 
-    def _verify_builds(self,*,frozen_pilot,include_missing=False,investigation=False,cancel=False,framed=False):
+    def test_local_build_finding_disconnect_during_actual_journal_open(self):
+        self._verify_builds(frozen_pilot=False,investigation=True,synchronized=True)
+
+    def _verify_builds(self,*,frozen_pilot,include_missing=False,investigation=False,cancel=False,framed=False,synchronized=False):
         with TemporaryDirectory() as temp:
             root=Path(temp)
             with closing(DraftStore(root/"drafts-v1.sqlite3")) as drafts:
@@ -358,7 +361,46 @@ with own_workspace(p) as fd:
     if result.get("state")!="finding":raise SystemExit(19)
     os._exit(23)
 """
-                if framed:
+                if synchronized:
+                    import socket,select
+                    from test_approval_owner_ipc import disconnect_when_exact_job_open
+                    child_code="""
+import os,sys,socket
+from pathlib import Path
+from engine.python.workspace_lock import own_workspace
+from engine.python.workspace_service import _workspace_id
+from engine.python.approval_owner import ApprovalOwner
+from engine.python.check_review_owner import CheckReviewOwner
+from engine.python.build_investigation_owner import action
+from engine.python.workspace_ipc import Identity,serve_hello
+root=Path(sys.argv[1]);socket_fd=int(sys.argv[2]);stream=socket.socket(fileno=socket_fd)
+class Listener:
+    def accept(self):return stream,None
+with own_workspace(root) as fd:
+    identity=_workspace_id(fd)
+    owner=CheckReviewOwner(ApprovalOwner(root,workspace_identity=identity,session="c"*32))
+    print("ready",flush=True)
+    try:serve_hello(Listener(),Identity(identity,"c"*32,os.getpid()),"e"*32,lambda operation,value:action(owner,operation,value))
+    except ConnectionError:raise SystemExit(23)
+raise SystemExit(19)
+"""
+                    client,server=socket.socketpair()
+                    with client,server:
+                        child=subprocess.Popen([sys.executable,"-c",child_code,str(root),str(server.fileno())],
+                                               pass_fds=(server.fileno(),),stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        server.close()
+                        try:
+                            self.assertTrue(select.select([child.stdout],[],[],5)[0])
+                            self.assertEqual(child.stdout.readline(),b"ready\n")
+                            packet={"version":1,"workspace":identity,"incarnation":"c"*32,"nonce":"d"*32,
+                                    "operation":"run_build_investigation","key":"e"*32,"value":value}
+                            disconnect_when_exact_job_open(child,child.pid,root/FILE,client,packet)
+                            self.assertEqual(child.wait(timeout=5),23)
+                            self.assertEqual(child.stderr.read(),b"")
+                        finally:
+                            if child.poll() is None:child.kill();child.wait()
+                            child.stdout.close();child.stderr.close()
+                elif framed:
                     # Actual Linux framed transport, not a model/remote host.
                     # The wrapper only synchronizes the test at admission;
                     # it invokes the real action with exact owned scope.

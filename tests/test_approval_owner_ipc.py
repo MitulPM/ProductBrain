@@ -6,6 +6,10 @@ import os
 from pathlib import Path
 import select
 import socket
+import sqlite3
+import stat
+import time
+from contextlib import closing
 import subprocess
 import sys
 import tempfile
@@ -15,6 +19,63 @@ from uuid import uuid4
 from engine.python.workspace_ipc import MAX_DESKTOP_FRAME, LocalPeerError, _read_frame, _send_frame
 
 ENTRY = Path(__file__).resolve().parents[1] / "engine/python/handshake.py"
+
+def disconnect_when_exact_job_open(process,pid,path,conn,request):
+    """Observe real admitted job execution under a bounded, no-write reservation."""
+    if type(pid) is not int or pid<=1:raise AssertionError("Invalid disposable owner pid.")
+    def process_stat(number):
+        value=(Path("/proc")/str(number)/"stat").read_text()
+        fields=value[value.rfind(")")+2:].split()
+        return int(fields[1]),fields[19]
+    ancestor=pid
+    for _ in range(4):
+        if ancestor==process.pid:break
+        if ancestor<=1:raise AssertionError("Disposable owner ancestry unavailable.")
+        ancestor=process_stat(ancestor)[0]
+    else:raise AssertionError("Disposable owner does not belong to launched process.")
+    if (Path("/proc")/str(pid)).stat().st_uid!=os.geteuid():
+        raise AssertionError("Disposable owner uid changed.")
+    info=path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or
+            info.st_uid!=os.geteuid() or stat.S_IMODE(info.st_mode)!=0o600):
+        raise AssertionError("Exact private finding journal unavailable.")
+    identity=(info.st_dev,info.st_ino)
+    start=process_stat(pid)[1]
+    pidfd=os.pidfd_open(pid)
+    def opened():
+        if process.poll() is not None or select.select([pidfd],[],[],0)[0] or process_stat(pid)[1]!=start:
+            raise AssertionError("Disposable owner identity changed.")
+        current=path.lstat()
+        if (current.st_dev,current.st_ino)!=identity:
+            raise AssertionError("Exact finding journal replaced.")
+        for fd in (Path("/proc")/str(pid)/"fd").iterdir():
+            try:actual=fd.stat()
+            except FileNotFoundError:continue
+            if (actual.st_dev,actual.st_ino)==identity:return True
+        return False
+    try:
+        with closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True,isolation_level=None,timeout=1)) as reservation:
+            reservation.execute("BEGIN IMMEDIATE")
+            try:
+                if opened():raise AssertionError("Owner already holds finding journal.")
+                if (reservation.execute("SELECT state,fence FROM jobs").fetchall()!=[("pending",0)] or
+                        reservation.execute("SELECT count(*) FROM results").fetchone()!=(0,)):
+                    raise AssertionError("Finding not unstarted before controlled interruption.")
+                deadline=time.monotonic()+1.5
+                _send_frame(conn,request,MAX_DESKTOP_FRAME)
+                while not opened():
+                    if time.monotonic()>=deadline:raise AssertionError("Owner did not reach exact finding journal before timeout.")
+                    time.sleep(.005)
+                if time.monotonic()>=deadline:raise AssertionError("Execution observation exceeded bounded reservation.")
+                # The transaction reservation still excludes
+                # the actual owner's commit. Disconnect while
+                # the live handler is executing, then release.
+                conn.shutdown(socket.SHUT_RDWR)
+            finally:
+                reservation.rollback()
+    finally:
+        os.close(pidfd)
+
 
 
 @contextmanager
@@ -31,9 +92,11 @@ def owner(workspace, runtime):
         status=json.loads(process.stdout.readline())
         if status["state"]!="owned":
             raise AssertionError("Could not exercise the disposable owner.")
-        key=json.loads((workspace/".productbrain.owner.json").read_text())["desktop_key"]
-        def send(operation, value, *, authenticated=True, disconnect_after_send=False):
-            if disconnect_after_send:assert authenticated and operation=="run_build_investigation"
+        owner_record=json.loads((workspace/".productbrain.owner.json").read_text())
+        key=owner_record["desktop_key"]
+        def send(operation, value, *, authenticated=True, disconnect_after_send=False, disconnect_during_job_open=False):
+            if disconnect_after_send or disconnect_during_job_open:assert authenticated and operation=="run_build_investigation"
+            assert not (disconnect_after_send and disconnect_during_job_open)
             nonce=uuid4().hex
             request={"version":1,"workspace":status["workspace"],"incarnation":status["incarnation"],
                      "operation":operation,"nonce":nonce,"value":value}
@@ -42,6 +105,14 @@ def owner(workspace, runtime):
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
                 conn.settimeout(5)
                 conn.connect(status["endpoint"])
+                if disconnect_during_job_open:
+                    from engine.python.build_investigation_owner import FILE
+                    # The fixture driver authenticates this already-owned
+                    # disposable workspace; no other process/file is observed.
+                    path=workspace/FILE
+                    pid=owner_record["pid"]
+                    disconnect_when_exact_job_open(process,pid,path,conn,request)
+                    return None
                 _send_frame(conn,request,MAX_DESKTOP_FRAME)
                 if disconnect_after_send:
                     # Actual authenticated client goes away without reading

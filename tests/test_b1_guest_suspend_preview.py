@@ -54,6 +54,24 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertNotIn("private-canary",str(flags))
         sock.send.assert_not_called();sock.sendall.assert_not_called()
         trace.close()
+    def test_exact_qemu_boot_target_and_receive_only_firmware(self):
+        args=host.qemu_args(Path("/tmp/disposable"))
+        self.assertIn("virtio-blk-pci,drive=osdisk,bootindex=1",args)
+        self.assertIn("virtio-blk-pci,drive=seed",args)
+        self.assertNotIn("-boot",args)
+        self.assertEqual(args.count("-chardev"),2)
+        self.assertIn("isa-debugcon,iobase=0x402,chardev=firmware",args)
+        self.assertIn("none",args[args.index("-nic")+1:args.index("-nic")+2])
+        mock=Mock()
+        mock.recv.side_effect=[b"private-canary Booting from Hard ",b"Disk",b""]
+        trace=host.BootTrace(mock,host.FIRMWARE_MARKERS);trace.reader.join(2)
+        flags=trace.flags()
+        self.assertTrue(flags["hard_disk"]);self.assertFalse(flags["boot_handoff"])
+        self.assertTrue(all(type(value) is bool for value in flags.values()))
+        self.assertNotIn("private-canary",str(flags))
+        mock.send.assert_not_called();mock.sendall.assert_not_called()
+        trace.close()
+
     def test_fixed_qmp_allowlist_denies_before_any_socket(self):
         client=object.__new__(host.QMP)
         for method in ('stop','cont','system_reset','system_powerdown','human-monitor-command','quit'):

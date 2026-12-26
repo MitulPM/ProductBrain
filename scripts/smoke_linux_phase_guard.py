@@ -19,8 +19,9 @@ class IsolationUnverified(RuntimeError):
 
 # Only the early, separately rooted witnesses. The baseline and other shared
 # workspace phases may not use this continuation fence.
-PREFIXES={"stable-case-edit":"pbc-", "exact-reader-error-return":"pbe-",
-          "managed-workspace-profiles":"pbf-", "historical-import":"pbi-"}
+PREFIXES={"stable-case-edit":("pbc-","pbd-"), "exact-reader-error-return":("pbe-",),
+          "managed-workspace-profiles":("pbf-",), "historical-import":("pbi-",),
+          "local-lifecycle":("pbl-",)}
 MAX_ENTRIES=1024
 MAX_BYTES=128*1024*1024
 

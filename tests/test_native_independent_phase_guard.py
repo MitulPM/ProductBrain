@@ -1,5 +1,6 @@
 """Isolation continuation assertions; no installed native acceptance."""
 from contextlib import contextmanager
+import ast
 import os
 from pathlib import Path
 import subprocess
@@ -88,6 +89,15 @@ class IndependentPhaseTests(TestCase):
                     with guard.independent_fence(cwd,"managed-workspace-profiles"):
                         (cwd.parent/"pbf-survivor").mkdir()
                         raise KnownFailure("expected")
+                with self.assertRaisesRegex(guard.IsolationUnverified,"not cleaned"):
+                    with guard.independent_fence(cwd,"stable-case-edit"):
+                        (cwd.parent/"pbd-survivor").mkdir()
+                with guard.independent_fence(cwd,"local-lifecycle"):
+                    with TemporaryDirectory(prefix="pbl-",dir=cwd.parent):
+                        pass
+                with self.assertRaisesRegex(guard.IsolationUnverified,"not cleaned"):
+                    with guard.independent_fence(cwd,"local-lifecycle"):
+                        (cwd.parent/"pbl-survivor").mkdir()
                 with self.assertRaisesRegex(guard.IsolationUnverified,"mutated"):
                     with guard.independent_fence(cwd,"historical-import"):
                         journal.write_bytes(b"changed")
@@ -119,6 +129,26 @@ else:
 """
         result=subprocess.run([sys.executable,"-c",code],cwd=root,capture_output=True,text=True,timeout=10)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_every_independent_invocation_has_exact_disposable_fence_prefix(self):
+        source=Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py"
+        tree=ast.parse(source.read_text())
+        main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="main")
+        by_name={n.name:n for n in tree.body if isinstance(n,ast.FunctionDef)}
+        registered={}
+        for call in ast.walk(main):
+            if not isinstance(call,ast.Call) or not isinstance(call.func,ast.Name) or call.func.id!="run_independent":continue
+            phase=ast.literal_eval(call.args[0]);fn=call.args[1].body.func.id
+            self.assertNotIn(phase,registered)
+            self.assertIn(fn,by_name)
+            prefixes={ast.literal_eval(k.value) for n in ast.walk(by_name[fn])
+                      if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=="TemporaryDirectory"
+                      for k in n.keywords if k.arg=="prefix" and isinstance(k.value,ast.Constant)}
+            self.assertTrue(prefixes,(phase,prefixes))
+            registered[phase]=prefixes
+        self.assertEqual(registered,{name:set(prefixes) for name,prefixes in guard.PREFIXES.items()})
+        flattened=[prefix for prefixes in registered.values() for prefix in prefixes]
+        self.assertEqual(len(set(flattened)),len(flattened))
 
     def test_main_keeps_baseline_and_dependent_structure_and_nonzero(self):
         source=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()

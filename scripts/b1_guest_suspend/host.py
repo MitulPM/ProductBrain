@@ -1,5 +1,6 @@
 """Opt-in hosted preview only. QEMU guest S3, not runner/physical sleep."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -35,6 +36,16 @@ BOOT_MARKERS={
         "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
         "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
         "COM2_WRITE_OK","COM2_WRITE_FAILED")},
+}
+# Firmware debug port is distinct from Linux COM1 and the strict COM2.
+# See https://seabios.org/Debugging.html and QEMU's documented boot index:
+# https://www.qemu.org/docs/master/system/bootindex.html
+FIRMWARE_MARKERS={
+    "firmware":b"SeaBIOS", "hard_disk":b"Booting from Hard Disk",
+    "boot_handoff":b"Booting from 0000:7c00",
+    "disk_read_failed":b"Boot failed: could not read the boot disk",
+    "disk_not_bootable":b"Boot failed: not a bootable disk",
+    "no_bootable_device":b"No bootable device",
 }
 PHASES={
     "calibration_ready":{"sleep_signal_subscribed","delay_inhibitor"},
@@ -206,10 +217,10 @@ class Serial:
 
 class BootTrace:
     """Receive-only COM1 diagnostic; never retain or print raw console."""
-    def __init__(self,sock):
+    def __init__(self,sock,markers=BOOT_MARKERS):
         self.sock=sock
         self.lock=threading.Lock()
-        self.seen={name:False for name in BOOT_MARKERS}
+        self.seen={name:False for name in markers}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         def read():
             tail=b""
@@ -222,7 +233,7 @@ class BootTrace:
                         self.capped=self.capped or len(sample)<len(chunk)
                         if sample:
                             data=tail+sample
-                            for name,needle in BOOT_MARKERS.items():
+                            for name,needle in markers.items():
                                 self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                 with self.lock:self.eof=True
@@ -288,36 +299,59 @@ class QMP:
         self.stream.close();self.socket.close()
 
 
+def qemu_args(root):
+    # Explicit os disk boot order; the read-only NoCloud seed is never a boot
+    # candidate. Do not mix bootindex and the ambiguous -boot order=c.
+    return ["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
+          "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none",
+          "-chardev",f"socket,id=boot,path={root/'boot.sock'},server=on,wait=on",
+          "-chardev",f"socket,id=firmware,path={root/'firmware.sock'},server=on,wait=on",
+          "-device","isa-debugcon,iobase=0x402,chardev=firmware",
+          "-serial","chardev:boot","-serial","stdio",
+          "-smbios","type=1,serial="+SERIAL,"-qmp",f"unix:{root/'qmp.sock'},server=on,wait=off",
+          "-drive",f"file={root/'work.qcow2'},format=qcow2,if=none,id=osdisk",
+          "-device","virtio-blk-pci,drive=osdisk,bootindex=1",
+          "-drive",f"file={root/'seed.img'},format=raw,if=none,id=seed,readonly=on",
+          "-device","virtio-blk-pci,drive=seed","-no-reboot"]
+
+
+def connect_trace(path,proc,markers):
+    deadline=time.monotonic()+30
+    while not path.exists():
+        require(proc.poll() is None and time.monotonic()<deadline,"QEMU diagnostic console unavailable")
+        time.sleep(.1)
+    require(stat.S_ISSOCK(path.lstat().st_mode),"not diagnostic console socket")
+    sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+    try:
+        sock.settimeout(10);sock.connect(str(path))
+        peer=struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+        require(peer[:2]==(proc.pid,os.geteuid()),"wrong diagnostic console peer")
+        sock.settimeout(None)
+        return BootTrace(sock,markers)
+    except BaseException:sock.close();raise
+
+
 def launch(root,hash_value,source_hash,file_limit):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
-    boot_path=root/"boot.sock"
-    args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
-          "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none","-chardev",f"socket,id=boot,path={boot_path},server=on,wait=on","-serial","chardev:boot","-serial","stdio",
-          "-smbios","type=1,serial="+SERIAL,"-qmp",f"unix:{qmp_path},server=on,wait=off",
-          "-drive",f"file={root/'work.qcow2'},format=qcow2,if=virtio",
-          "-drive",f"file={root/'seed.img'},format=raw,if=none,id=seed,readonly=on",
-          "-device","virtio-blk-pci,drive=seed","-boot","order=c","-no-reboot"]
+    args=qemu_args(root)
     # No guest access to the QMP socket, no inherited credentials or host files.
     environment={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
     def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
     proc=subprocess.Popen(args,cwd=root,env=environment,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                           close_fds=True,start_new_session=True,preexec_fn=file_cap)
-    qmp=None;boot=None
+    qmp=None;traces={}
     try:
-        deadline=time.monotonic()+30
-        while not boot_path.exists():
-            require(proc.poll() is None and time.monotonic()<deadline,"QEMU boot console unavailable")
-            time.sleep(.1)
-        require(stat.S_ISSOCK(boot_path.lstat().st_mode),"not boot console socket")
-        sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-        try:
-            sock.settimeout(10);sock.connect(str(boot_path))
-            peer=struct.unpack("3i",sock.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
-            require(peer[:2]==(proc.pid,os.geteuid()),"wrong boot console peer")
-            sock.settimeout(None)
-            boot=BootTrace(sock)
-        except BaseException:sock.close();raise
+        # Both wait-on channels can be created in either order; connect both
+        # concurrently, record successful handles even when one fails.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures={name:pool.submit(connect_trace,root/(name+".sock"),proc,markers)
+                     for name,markers in (("boot",BOOT_MARKERS),("firmware",FIRMWARE_MARKERS))}
+            errors=[]
+            for name,future in futures.items():
+                try:traces[name]=future.result()
+                except Exception as error:errors.append(error)
+            if errors:raise errors[0]
         deadline=time.monotonic()+30
         while not qmp_path.exists():
             require(proc.poll() is None and time.monotonic()<deadline,"QEMU startup unavailable")
@@ -343,7 +377,8 @@ def launch(root,hash_value,source_hash,file_limit):
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
     except BaseException:
-        if boot:print(json.dumps({"boot_diagnostic_only":boot.flags()},sort_keys=True),flush=True)
+        for name,trace in traces.items():
+            print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)
         raise
     finally:
         if qmp:qmp.close()
@@ -351,7 +386,7 @@ def launch(root,hash_value,source_hash,file_limit):
             proc.terminate()
             try:proc.wait(timeout=5)
             except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
-        if boot:boot.close()
+        for trace in traces.values():trace.close()
         if proc.stdout:proc.stdout.close()
 
 

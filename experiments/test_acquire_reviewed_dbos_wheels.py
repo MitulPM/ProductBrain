@@ -106,10 +106,16 @@ awk() { case "$scenario" in
   non_loopback_interface) printf 'lo\neth0\n' ;;
   *) echo lo ;;
 esac; }
-wc() { case "$scenario" in
-  routes_unavailable) return 1 ;;
-  ipv4_route_present_or_unreadable) echo 2 ;;
-  *) echo '  1' ;;
+reviewed_dbos_stock_ip() {
+  [[ "$scenario" != stock_iproute2_unavailable ]] || return 1
+  echo /usr/bin/ip
+}
+reviewed_dbos_routes() { case "$scenario:$2" in
+  ipv4_routes_unavailable:-4|ipv6_routes_unavailable:-6) return 1 ;;
+  ipv4_route_present_or_unreadable:-4|ipv6_route_present_or_unreadable:-6) echo '[{"dst":"default"}]' ;;
+  ipv4_empty:-4|ipv6_empty:-6) echo '' ;;
+  ipv4_malformed:-4|ipv6_malformed:-6) echo '{}' ;;
+  *) echo ' [ ] ' ;;
 esac; }
 case "$scenario" in
   parent_namespace_invalid) parent='' ;;
@@ -120,8 +126,9 @@ reviewed_dbos_preflight "$work" "$parent"
 """
             reasons=("uid_unavailable","nonroot_required","parent_namespace_invalid",
                 "child_namespace_unavailable","child_namespace_invalid","namespace_not_distinct",
-                "interfaces_unavailable","non_loopback_interface","routes_unavailable",
-                "ipv4_route_present_or_unreadable","home_mismatch","tmpdir_mismatch")
+                "interfaces_unavailable","non_loopback_interface","stock_iproute2_unavailable",
+                "ipv4_routes_unavailable","ipv4_route_present_or_unreadable","ipv6_routes_unavailable",
+                "ipv6_route_present_or_unreadable","home_mismatch","tmpdir_mismatch")
             for reason in (*reasons,"ok"):
                 with self.subTest(reason=reason):
                     result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,reason],
@@ -131,10 +138,16 @@ reviewed_dbos_preflight "$work" "$parent"
                     self.assertEqual(result.stderr,"")
                     if reason=="ok":
                         self.assertEqual(result.returncode,0)
-                        self.assertEqual(payload["status"],"verified_distinct_loopback_namespace_nonroot_disposable_paths")
+                        self.assertEqual(payload["status"],"verified_distinct_loopback_namespace_no_ipv4_or_ipv6_routes_nonroot_disposable_paths")
                     else:
                         self.assertEqual(result.returncode,1)
                         self.assertEqual(payload,{"stage":"prb011-offline-preflight","status":"held","reason":reason})
+            for family in ("ipv4","ipv6"):
+                for invalid in ("empty","malformed"):
+                    result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,family+"_"+invalid],
+                                          capture_output=True,text=True)
+                    self.assertEqual(result.returncode,1)
+                    self.assertEqual(json.loads(result.stdout)["reason"],family+"_route_present_or_unreadable")
             (work/"home").rmdir()
             result=subprocess.run(["/bin/bash","-c",script,"preflight",str(preflight),name,"ok"],capture_output=True,text=True)
             self.assertEqual(json.loads(result.stdout)["reason"],"home_missing")

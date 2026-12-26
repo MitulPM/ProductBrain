@@ -95,11 +95,30 @@ class HostCapabilityTests(TestCase):
             file.rename(root/"call.13")
             self.assertIsNone(cap.trace_summary(root))
 
+    def test_self_restriction_probe_requires_exact_fixed_completion(self):
+        for status,report,expected in (("ok",b"abi=6\ncomplete\n","synthetic-controls-observed"),
+                                      ("refused",b"abi=6\n","held"),
+                                      ("ok",b"abi=6\ncomplete\nprivate-canary","held"),
+                                      ("ok",b"complete\n","held")):
+            with TemporaryDirectory() as folder,mock.patch.object(cap,"stock",return_value=True):
+                root=Path(folder)
+                def execute(args,cwd,**kwargs):
+                    if args[0]==cap.TOOLS["cc"]:
+                        (root/"control").write_bytes(b"synthetic")
+                        return "ok",b""
+                    return status,report
+                with mock.patch.object(cap,"run",side_effect=execute):
+                    data=cap.self_restriction_probe(root)
+                self.assertEqual(data["state"],expected)
+                self.assertFalse(data["qualifies_recipient"])
+                self.assertNotIn("private-canary",str(data))
+
     def test_product_acceptance_never_emitted(self):
         with TemporaryDirectory() as folder,mock.patch.dict(os.environ,{**ENV,"RUNNER_TEMP":folder},clear=True), \
                 mock.patch.object(cap.os,"geteuid",return_value=Path(folder).stat().st_uid), \
                 mock.patch.object(cap,"namespace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"trace_probe",return_value={"state":"observed"}), \
+                mock.patch.object(cap,"self_restriction_probe",return_value={"state":"synthetic-controls-observed"}), \
                 mock.patch("builtins.print") as printed:
             if Path(folder).stat().st_uid==0:
                 self.skipTest("runtime refuses root")
@@ -168,6 +187,8 @@ class HostCapabilityTests(TestCase):
             self.assertIsNone(evidence)
             self.assertEqual(report["reason"],"unexpected-child-call")
             self.assertEqual(report["unexpected_class"],"socket-metadata")
+            self.assertEqual((report["metadata_call"],report["metadata_pair_end"],report["metadata_status"]),
+                             ("getsockopt","first","unparsed"))
             self.assertNotIn("synthetic-private-canary",str(report))
             self.assertNotIn(str(root),str(report))
             file.write_text(original.replace("+++ exited with 0 +++","+++ killed by SIGKILL +++"))

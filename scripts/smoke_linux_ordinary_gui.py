@@ -2351,12 +2351,15 @@ def qualify_baseline(api, bus_error, binary, cwd, engine, codex_executable=None,
             ui.activate(process,window,keyboard,"Quit")
             if process.wait(timeout=9)!=0:raise Failed("Normal Quit after prepared local finding failed.")
         # The actual packaged desktop owner now receives one exact run
-        # request through authenticated framed IPC; the client disconnects
-        # without reading any acknowledgement. No network/provider involved.
+        # request through authenticated framed IPC. The disposable harness
+        # observes the exact live owner's open journal descriptor while a
+        # short no-mutation SQLite reservation excludes committing the effect,
+        # disconnects during this execution, then releases the reservation.
+        # No network/provider involved.
         with owner(workspace,runtime) as disconnected:
             if disconnected("read_build_investigation",finding_request).get("state")!="pending":
                 raise Failed("Cold owner did not recover the prepared finding.")
-            disconnected("run_build_investigation",finding_request,disconnect_after_send=True)
+            disconnected("run_build_investigation",finding_request,disconnect_during_job_open=True)
             deadline=time.monotonic()+10
             found=None
             while time.monotonic()<deadline:

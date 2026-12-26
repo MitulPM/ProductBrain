@@ -16,7 +16,7 @@ MAX_OUTPUT = 128 * 1024
 SYNTHETIC = b"productbrain synthetic capability\n"
 ENV = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "LANG": "C"}
 BRANCH = "feat/ordinary-product-understanding"
-TOOLS = {name:Path("/usr/bin") / name for name in ("bwrap", "strace", "dash", "readlink", "ldd", "python3")}
+TOOLS = {name:Path("/usr/bin") / name for name in ("bwrap", "strace", "dash", "readlink", "ldd", "python3", "cc")}
 NS = ("mnt", "pid", "net", "ipc", "user")
 
 
@@ -216,7 +216,19 @@ def trace_diagnostics(root):
             elif re.fullmatch(r"socketpair\(AF_UNIX, SOCK_STREAM\|SOCK_CLOEXEC, 0, \[\.\.\.\]\)\s+=\s+0",row):
                 return reject("socketpair-array-abbreviated","expected-socket-call-shape")
             else:
-                return reject("unexpected-child-call",call_class(row))
+                classification=call_class(row)
+                if classification=="socket-metadata":
+                    metadata=re.match(r"(getsockname|getpeername|getsockopt|setsockopt)\(([0-9]+),",row)
+                    report["metadata_call"]=metadata.group(1) if metadata else "unparsed"
+                    report["metadata_pair_end"]=(
+                        "first" if metadata and len(pairs)==1 and int(metadata.group(2))==pairs[0][0]
+                        else "second" if metadata and len(pairs)==1 and int(metadata.group(2))==pairs[0][1]
+                        else "not_matched")
+                    report["metadata_status"]=(
+                        "success" if re.search(r"\)\s+=\s+0$",row)
+                        else "error" if re.search(r"\)\s+=\s+-1 [A-Z][A-Z0-9_]*\b",row)
+                        else "unparsed")
+                return reject("unexpected-child-call",classification)
     matched=(len(pairs)==1 and pairs[0][0]!=pairs[0][1]
              and sends==[pairs[0][0]] and receives==[pairs[0][1]])
     report["reason"]="complete" if matched else "socket-correspondence"
@@ -234,7 +246,21 @@ def trace_probe(root):
             "child_followed":False,"local_socket_observed":False}
     if not detail["tool_available"] or not stock(TOOLS["python3"]):
         return detail
-    child="import socket; a,b=socket.socketpair(); a.send(b'x'); assert b.recv(1)==b'x'; a.close(); b.close()"
+    # This is a calibration, not a natural Python networking trace. Use an
+    # explicit one-pair/one-byte libc control rather than socket.socketpair's
+    # incidental Python metadata calls. Keep the parser strictly fail closed.
+    child=("import ctypes as c,os,socket;"
+           "lib=c.CDLL(None,use_errno=True);pair=(c.c_int*2)();"
+           "lib.socketpair.argtypes=(c.c_int,c.c_int,c.c_int,c.POINTER(c.c_int));"
+           "lib.socketpair.restype=c.c_int;"
+           "assert lib.socketpair(socket.AF_UNIX,socket.SOCK_STREAM|socket.SOCK_CLOEXEC,0,pair)==0;"
+           "lib.sendto.argtypes=(c.c_int,c.c_void_p,c.c_size_t,c.c_int,c.c_void_p,c.c_uint);"
+           "lib.recvfrom.argtypes=(c.c_int,c.c_void_p,c.c_size_t,c.c_int,c.c_void_p,c.c_void_p);"
+           "lib.sendto.restype=c.c_ssize_t;lib.recvfrom.restype=c.c_ssize_t;"
+           "out=c.create_string_buffer(b'x');incoming=c.create_string_buffer(1);"
+           "assert lib.sendto(pair[0],out,1,0,None,0)==1;"
+           "assert lib.recvfrom(pair[1],incoming,1,0,None,None)==1 and incoming.raw==b'x';"
+           "os.close(pair[0]);os.close(pair[1])")
     parent="import subprocess,sys; subprocess.run([sys.executable,'-I','-c',"+repr(child)+"],check=True)"
     # strace v6.8 print_array_ex also limits FD array elements by -s.
     # Two is the minimum for this fixed pair; a one-byte canary is exact.
@@ -253,6 +279,28 @@ def trace_probe(root):
     return detail
 
 
+def self_restriction_probe(root):
+    """Bounded synthetic child only. Not real harness or recipient isolation."""
+    detail={"state":"unavailable","abi":None,"qualifies_recipient":False}
+    if not stock(TOOLS["cc"]):return detail
+    source=Path(__file__).resolve().with_name("host_capability_self_restriction.c")
+    if not source.is_file() or source.is_symlink() or source.stat().st_size>16384:
+        detail["state"]="source-unavailable";return detail
+    reviewed=root/"control.c";reviewed.write_bytes(source.read_bytes())
+    binary=root/"control"
+    state,_=run([TOOLS["cc"],"-Wall","-Wextra","-Werror","-O2",reviewed,"-o",binary],root,timeout=10)
+    if state!="ok" or not binary.is_file() or binary.is_symlink():
+        detail["state"]="compile-held";return detail
+    private=root/"private";private.mkdir(mode=0o700)
+    state,output=run([binary],private,timeout=5)
+    match=re.fullmatch(rb"abi=([1-9][0-9]{0,3})\n(complete\n)?",output)
+    if match and 3<=int(match.group(1))<=1000:detail["abi"]=int(match.group(1))
+    if state=="ok" and match and match.group(2) and detail["abi"] is not None:
+        detail["state"]="synthetic-controls-observed"
+    else:detail["state"]="held"
+    return detail
+
+
 def main():
     if not is_trial(os.environ):
         raise SystemExit("Hosted capability trial refused outside designated preview.")
@@ -264,9 +312,11 @@ def main():
         root=Path(folder)
         namespace=root/"namespace";namespace.mkdir(mode=0o700)
         trace=root/"trace";trace.mkdir(mode=0o700)
+        restriction=root/"restriction";restriction.mkdir(mode=0o700)
         result={"kind":"hosted-capability-observation","qualifies_product":False,
                 "delegated_trace_established":False,
-                "namespace":namespace_probe(namespace),"trace":trace_probe(trace)}
+                "namespace":namespace_probe(namespace),"trace":trace_probe(trace),
+                "self_restriction":self_restriction_probe(restriction)}
     print("Native CI capability: "+json.dumps(result,sort_keys=True,separators=(",",":")))
 
 
