@@ -134,6 +134,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
         if (
             draft_action is not None and isinstance(operation, str) and operation in {
                 "select_legacy_archive", "read_legacy_archive_record", "recheck_legacy_archive", "close_legacy_archive",
+                "select_historical_import", "publish_historical_import", "close_historical_import", "read_historical_import_source", "read_imported_history",
                 "prepare_local_artifact_document", "cancel_local_artifact_document", "save_local_artifact_document",
                 "select_project_skill_folder", "inspect_project_skill", "apply_project_skill", "close_project_skill",
                 "select_local_backup", "restore_local_backup", "close_local_backup",

@@ -10,6 +10,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+# dpkg 1.21 and newer Ubuntu dpkg use different exact preinst failure wording.
+# All independent nonzero, explicit guard message, no payload and status tests remain mandatory.
+DPKG_PREINST_DENIAL_PATTERN = (r"^ *new product-brain package (pre-installation script subprocess returned error exit status 1"
+                              r"|preinst maintainer script subprocess failed with exit status 1)$")
+
 
 
 def dpkg(*args):
@@ -49,7 +54,12 @@ def qualify_packaged_capacity_guard(candidate, listing):
         assert len(fields) == 6 and fields[2].isdigit(), "Unexpected package listing."
         size = int(fields[2])
         if fields[0].startswith("-"):
-            assert fields[5].startswith(("./usr/bin/", "./usr/lib/ProductBrain/", "./usr/share/")), ("Payload outside pre-install checked roots: " + fields[5])
+            # dpkg-deb versions display relative archive paths with or
+            # without a leading "./". Strip only that exact presentation
+            # prefix; reject absolute paths, dot components and traversal.
+            path = fields[5].removeprefix("./")
+            assert (path.startswith(("usr/bin/", "usr/lib/ProductBrain/", "usr/share/"))
+                    and all(part not in {"", ".", ".."} for part in path.split("/"))), ("Payload outside pre-install checked roots: " + fields[5])
         payload_bytes += size
     assert 0 < payload_bytes <= 512 * 1024 * 1024, "Reassess capacity guard for changed package size."
     with TemporaryDirectory(prefix="pb-package-control-", dir=candidate.parent) as folder:
@@ -88,7 +98,7 @@ def qualify_low_disk(candidate, target):
         fi
         cat "$root/denial.log"
         grep -F "ProductBrain installer withheld: insufficient free space." "$root/denial.log"
-        grep -F "pre-installation script subprocess returned error exit status 1" "$root/denial.log"
+        grep -E "$3" "$root/denial.log"
         test ! -e "$root/usr/bin/productbrain"
         test ! -e "$root/usr/lib/ProductBrain"
         test -z "$(find "$root/usr" -type f -print -quit)"
@@ -96,7 +106,7 @@ def qualify_low_disk(candidate, target):
     """
     try:
         output=subprocess.check_output(["sudo","unshare","--mount","--propagation","private","--","/bin/sh","-c",
-                                        rehearsal,"pb-low-disk",str(target),str(candidate)],text=True,
+                                        rehearsal,"pb-low-disk",str(target),str(candidate),DPKG_PREINST_DENIAL_PATTERN],text=True,
                                        stderr=subprocess.STDOUT,timeout=60)
         print(output,flush=True)
     except subprocess.CalledProcessError as exc:

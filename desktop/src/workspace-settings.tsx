@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { grantStatus, ordinarySettings, redactDiagnostics, safeDate, type BackupStatus, type Diagnostics, type SettingsState } from './workspace-settings-model';
 import './workspace-settings.css';
 import { LegacyArchiveInspection } from './legacy-archive-inspection';
+import { HistoricalImport } from './historical-import';
 import { IngestionPolicy } from './ingestion-policy';
 import { RecoveryConfiguration } from './recovery-configuration';
 import { ProjectSkillSetup } from './project-skill-setup';
@@ -112,7 +113,7 @@ export function WorkspaceSettings({state=ordinarySettings,now,onOpenEvidence,sto
       {inspectLegacyArchive&&<p>Keep any current feature membership and relationship journals with its workspace. Historical archive inspection does not recover current feature membership or dependencies or authorize imported knowledge.</p>}
       {checkBackup&&<button type="button" onClick={()=>void verify()} disabled={checking}>{backup==='denied'||backup==='unavailable'?'Try backup check again':'Check backup integrity'}</button>}
       {localRecoveryConfiguration&&<RecoveryConfiguration />}
-      {inspectLegacyArchive&&<LegacyArchiveInspection />}
+      {inspectLegacyArchive&&<><LegacyArchiveInspection />{!fixture&&<HistoricalImport />}</>}
     </section>
     <section aria-labelledby={jump('appearance')}><h3 id={jump('appearance')} tabIndex={-1}>Appearance</h3>
       <label>Color theme <select value={theme} onChange={event=>{

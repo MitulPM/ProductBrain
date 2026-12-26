@@ -1,0 +1,83 @@
+{
+  "format": "productbrain.decision-lab",
+  "schemaVersion": 11,
+  "draft": {
+    "change": "Exact Lab guest rule",
+    "cases": [
+      {
+        "id": "d29206f27418fd828d3a76ad8a98de8b",
+        "actor": "",
+        "condition": "",
+        "action": "",
+        "outcome": "",
+        "basis": {
+          "kind": "",
+          "note": "Legacy record \u00b7 separate working draft, not approved.\nAudience, condition, action, expected outcome, authority and receipt are not mapped. Graph links and source metadata stay in the backup.\nLegacy source ID: lab-synthetic-decision\nVersion: 0530d6fff45dc0cbccb1379c5f0b425a1738d40cc0f7bc9145a28ba91af761a9\nSource date as recorded: 2026-03-01\nRecorded time as stored: 2026-12-26T17:48:52.177735+00:00 (not an attachment or receipt claim)."
+        },
+        "protection": {
+          "keep": "",
+          "prevent": ""
+        },
+        "comparison": {
+          "claims": [
+            {
+              "scope": "",
+              "claim": "",
+              "basis": ""
+            },
+            {
+              "scope": "",
+              "claim": "",
+              "basis": ""
+            }
+          ],
+          "relation": "",
+          "overlap": "",
+          "incompatible": false
+        },
+        "question": {
+          "text": "",
+          "answers": [
+            "",
+            ""
+          ],
+          "choice": ""
+        },
+        "control": false,
+        "trials": [
+          "",
+          ""
+        ],
+        "decisionNote": {
+          "chosen": "",
+          "reason": "",
+          "rejected": "",
+          "reconsider": ""
+        },
+        "timeline": {
+          "document": "",
+          "effective": "",
+          "received": "",
+          "source": {
+            "id": "45612d051cb2cb163f498f5ae9f3e9ef",
+            "title": "Exact Lab guest rule",
+            "bytes": "S2VlcCBleGlzdGluZyBndWVzdHMgcmVhZC1vbmx5Lg0KUGFpZCBlZGl0b3JzIGNhbiBlZGl0LiDOuw0K",
+            "recordedAt": "2026-12-26T17:48:52.177Z"
+          }
+        },
+        "receipt": {
+          "recipient": "",
+          "date": "",
+          "reference": ""
+        },
+        "citation": {
+          "sourceId": "45612d051cb2cb163f498f5ae9f3e9ef",
+          "start": 1,
+          "end": 2,
+          "digest": "ae27980eea96b2f9cc30f5c83b11215254c96b73eefcd72dfea301561370d22b"
+        },
+        "laterSource": null
+      }
+    ]
+  }
+}

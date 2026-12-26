@@ -14,9 +14,11 @@ const {chromium}=await import(pathToFileURL(modulePath).href);
 const project=fileURLToPath(new URL('../../',import.meta.url));
 const desktop=join(project,'desktop');
 const temp=await mkdtemp(join(tmpdir(),'pb-browser-owner-'));
-const dist=join(temp,'bundle'), defaultWorkspace=join(temp,'workspace');
+const historicalImportTest=process.argv.includes('--historical-import');
+const dist=join(temp,'bundle'), defaultWorkspace=historicalImportTest?join(temp,'org.productbrain.desktop','workspace-v1'):join(temp,'workspace');
 let workspace=defaultWorkspace;
 const managedProfileTest=process.argv.includes('--managed-profiles');
+const profileTransport=managedProfileTest||historicalImportTest;
 const origin='https://productbrain-fixture.invalid';
 const contentType={'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2'};
 const draftOps=new Set(['read_draft','save_draft','read_overview','prepare_investigation','review_investigation_drain','confirm_investigation_drain','attention_observations']);
@@ -335,6 +337,23 @@ function connectorCall(operation,value){
 }
 const archivePath=join(temp,'selected-backup.sqlite3');
 let archiveWorker,cancelArchive=false;
+let historyImportWorker,historyImportPath,historyImportPending=[],historicalKey='v1',historicalStaleRead=false;
+function importCall(operation,value){
+  if(!historyImportWorker||historyImportPath!==workspace){
+    historyImportWorker?.stdin.end();historyImportPath=workspace;
+    const worker=spawn(process.env.PYTHON??'python',['-u','-c',`
+import json,sys
+from engine.python.historical_import import HistoricalImportOwner
+api=HistoricalImportOwner(sys.argv[1])
+for line in sys.stdin:
+    r=json.loads(line);print(json.dumps(api(r['operation'],r['value'])))
+`,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+    historyImportWorker=worker;
+    worker.on('exit',()=>{if(historyImportWorker===worker)for(const req of historyImportPending.splice(0))req.reject(Error('Historical owner exited'));});
+    createInterface({input:worker.stdout}).on('line',line=>historyImportPending.shift()?.resolve(JSON.parse(line)));
+  }
+  return new Promise((resolve,reject)=>{historyImportPending.push({resolve,reject});historyImportWorker.stdin.write(JSON.stringify({operation,value})+'\n');});
+}
 const archivePending=[];
 function archiveCall(operation,value){
   return new Promise((resolve,reject)=>{
@@ -360,7 +379,16 @@ function stagedFiles() {
   return JSON.parse(snapshot.stdout);
 }
 try{
-  await mkdir(workspace,{mode:0o700});
+  await mkdir(workspace,{mode:0o700,recursive:historicalImportTest});
+  if(historicalImportTest){
+    const built=spawnSync(process.env.PYTHON??'python',['-c',`
+import sys
+from pathlib import Path
+from tests.test_historical_import import rebuild
+for key in ('v1','v2','lab'):rebuild(key,Path(sys.argv[1]))
+`,temp],{cwd:project,encoding:'utf8',timeout:5000});
+    assert.equal(built.status,0,built.stderr);
+  }
   if(localConnector){
     await mkdir(selectedRoot,{mode:0o700});
     if(linkedLocalWatcher){
@@ -455,11 +483,12 @@ for line in sys.stdin:
   let holdComparisonHistory, overrideNextBuildHistory, holdRetained, holdOverview, holdArtifactEvidence, holdRelationshipPage, afterBrowseSnapshot;
   let workspaceOpens=0;
   const browserProfiles=[{id:'local-default',label:'Default workspace',path:defaultWorkspace}];
-  let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0;
+  let selectedBrowserProfile='local-default',browserProfileFrozen=false,browserProfileUnavailable=0,profileCatalogWait;
   await context.exposeFunction('productbrainBrowserOwner',async(command,args)=>{
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
-    if(managedProfileTest&&command==='list_workspace_profiles'){
+    if(profileTransport&&command==='list_workspace_profiles'){
       if(browserProfileFrozen)throw Error('Profile already open');
+      if(profileCatalogWait){const wait=profileCatalogWait;profileCatalogWait=undefined;await wait;}
       return {profiles:browserProfiles.map(({id,label})=>({id,label})),unavailable:browserProfileUnavailable};
     }
     if(managedProfileTest&&command==='create_workspace_profile'){
@@ -468,15 +497,28 @@ for line in sys.stdin:
       await mkdir(path,{mode:0o700});const profile={id,label:args.label,path};browserProfiles.push(profile);selectedBrowserProfile=id;
       return {id,label:profile.label};
     }
-    if(managedProfileTest&&command==='select_workspace_profile'){
+    if(profileTransport&&command==='select_workspace_profile'){
       if(browserProfileFrozen||!browserProfiles.some(row=>row.id===args.id))throw Error('Invalid profile selection');
       selectedBrowserProfile=args.id;return args.id;
     }
     if(command==='open_workspace'){
-      if(managedProfileTest){browserProfileFrozen=true;workspace=browserProfiles.find(row=>row.id===selectedBrowserProfile).path;}
+      if(profileTransport){browserProfileFrozen=true;workspace=browserProfiles.find(row=>row.id===selectedBrowserProfile).path;}
       workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};
     }
     if(command==='first_launch_rendered') return;
+    if(historicalImportTest&&command==='choose_historical_import'){
+      assert.ok(!args||Object.keys(args).length===0);
+      return importCall('select_historical_import',{path:join(temp,historicalKey+'.archive')});
+    }
+    if(historicalImportTest&&command==='edit_draft'&&['publish_historical_import','close_historical_import','read_historical_import_source','read_imported_history'].includes(args?.operation)){
+      const answer=await importCall(args.operation,args.value??null);
+      if(answer.state==='historical_imported') {
+        const p=answer.profile;
+        browserProfiles.push({...p,path:join(defaultWorkspace,'..','profiles-v1',p.id,'workspace-v1')});
+      }
+      return answer;
+    }
+
     if(artifactTransport&&command==='edit_draft'&&['prepare_local_artifact_document','cancel_local_artifact_document'].includes(args?.operation)){
       assert.ok(!Object.hasOwn(args.value,'path'));
       const answer=await artifactCall(args.operation,args.value);
@@ -572,6 +614,9 @@ for line in sys.stdin:
       unexpected.push([command,args?.operation]); throw Error('Unexpected native command');
     }
     const answer=engine(args.operation,args.value??null);
+    if(historicalImportTest&&historicalStaleRead&&args.operation==='read_evidence'&&answer.state==='passage'){
+      historicalStaleRead=false;answer.passage.bytes=Buffer.from('Different synthetic source bytes').toString('base64');
+    }
     actions.push({operation:args.operation,value:args.value,answer});
     if(args.operation==='local_what_if'&&args.value?.action==='trial'&&holdTrial){const wait=holdTrial;holdTrial=undefined;await wait;}
     if(args.operation==='read_overview'&&args.value?.scope==='current-case-browse'&&afterBrowseSnapshot){
@@ -729,14 +774,87 @@ for line in sys.stdin:
     assert.deepEqual(engine('read_draft',null).record,before);
     assert.deepEqual(await readFile(join(workspace,'drafts-v1.sqlite3')),bytes);
     console.log('Ordinary Settings off/unsupported before and after cold renderer reentry; no toggle or draft mutation. Host startup registry requires native witness.');
+  } else if(historicalImportTest){
+    page.setDefaultTimeout(14000);
+    await openDraft();const before=engine('read_draft',null).record;
+    const originalBytes=await readFile(join(defaultWorkspace,'drafts-v1.sqlite3'));
+    await button('Settings').press('Enter');await visible(page.getByRole('heading',{name:'Workspace settings'}));
+    for(const key of ['v1','v2','lab']){
+      historicalKey=key;
+      const sourcePath=join(temp,key+'.archive'),raw=await readFile(sourcePath);
+      await button('Review archive for import').press('Enter');
+      await visible(page.getByRole('heading',{name:'Review new workspace'}));
+      assert(await button('Create private workspace from archive').isDisabled());
+      await page.getByText('Exact historical locator 1',{exact:true}).press('Enter');
+      await button('Read archived source 1').press('Enter');
+      await visible(page.getByLabel('Exact archived source preview'));
+      await page.getByRole('textbox',{name:'New private workspace name'}).fill('Imported '+key);
+      assert(await button('Create private workspace from archive').isDisabled());
+      await page.getByRole('checkbox',{name:/Create an unapproved draft/}).check();
+      await button('Create private workspace from archive').press('Enter');
+      await visible(page.getByText('Private workspace created. Save your current work, quit and reopen ProductBrain, then choose Imported '+key+'. Imported records are evidence, not approved product knowledge.',{exact:true}));
+      assert.deepEqual(await readFile(sourcePath),raw);
+    }
+    assert.deepEqual(engine('read_draft',null).record,before);
+    assert.deepEqual(await readFile(join(defaultWorkspace,'drafts-v1.sqlite3')),originalBytes);
+    for(const key of ['v1','v2','lab']){
+      browserProfileFrozen=false;selectedBrowserProfile='local-default';workspace=defaultWorkspace;await page.reload();
+      await button('Choose a workspace').press('Enter');
+      await button('Imported '+key).press('Enter');
+      await visible(page.getByText('Imported '+key,{exact:true}));
+      await page.waitForFunction(()=>document.querySelector('[data-pb-onboarding="open"]:not(:disabled)')!==null);
+      await openDraft();
+      assert.equal(await page.getByRole('textbox',{name:'Expected outcome',exact:true}).inputValue(),'');
+      assert.notEqual(engine('read_draft',null).record.product,before.product);
+      await button('Settings').press('Enter');await button('View imported history').press('Enter');
+      await visible(page.getByRole('heading',{name:'Imported historical records'}));
+      await page.getByText('Exact historical locator 1',{exact:true}).press('Enter');
+      await button('Read imported source 1').press('Enter');
+      await visible(page.getByLabel('Exact imported source text'));
+      assert((await page.getByLabel('Exact imported source text').textContent()).length>0);
+      historicalStaleRead=true;await button('Read imported source 1').press('Enter');
+      await visible(page.getByText('Exact imported evidence changed. No replacement citation was opened.',{exact:true}));
+      assert.equal(await page.getByLabel('Exact imported source text').count(),0);
+      assert(!(await readdir(workspace)).includes('local-approvals-v1.sqlite3'));
+    }
+    assert.deepEqual(await readFile(join(defaultWorkspace,'drafts-v1.sqlite3')),originalBytes);
+    console.log('Ordinary historical import: real three SQLite owner publications and current citation readback after cold profile reselect; native picker/catalog selection transport simulated only.');
   } else if(managedProfileTest){
     // The browser bridge only transports the selection to a disposable real
     // independent SQLite workspace. Actual managed catalog/lock/native scope
     // authority is a distinct installed witness, not simulated here.
     async function choose(label,create){
+      let release;
+      if(create)profileCatalogWait=new Promise(resolve=>{release=resolve;});
       await button('Choose a workspace').press('Enter');
-      if(create){await page.getByRole('textbox',{name:'New workspace name',exact:true}).fill(label);
-        await button('Create private workspace').press('Enter');}
+      if(create){
+        const launcher=button('Close workspace chooser');
+        const name=page.getByRole('textbox',{name:'New workspace name',exact:true});
+        await visible(launcher);
+        assert(await launcher.evaluate(el=>el===document.activeElement),'loading must retain the launcher keyboard focus');
+        assert.equal(await launcher.getAttribute('aria-disabled'),'true');
+        assert(await name.isDisabled());
+        release();await page.waitForFunction(()=>document.querySelector('.pb-profile-choice input:not(:disabled)')!==null);
+        assert(await launcher.evaluate(el=>el===document.activeElement));
+        const association=await name.evaluate(el=>{
+          const label=document.getElementById(el.getAttribute('aria-labelledby'));
+          return !!label&&label.htmlFor===el.id&&!label.contains(el)&&label.textContent==='New workspace name';
+        });
+        assert(association,'workspace name requires one detached explicit accessible label');
+        for(let i=0;i<browserProfiles.length+2&&!await name.evaluate(el=>el===document.activeElement);i++)
+          await page.keyboard.press('Tab');
+        assert(await name.evaluate(el=>el===document.activeElement),'real sequential Tab must reach the exact named input');
+        const fieldVisible=await name.evaluate(el=>{const r=el.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight;});
+        assert(fieldVisible,'focused workspace name must be visible');
+        await page.keyboard.type(label);assert.equal(await name.inputValue(),label);
+        assert(await name.evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Control+a');await page.keyboard.press('Backspace');assert.equal(await name.inputValue(),'');
+        await page.keyboard.type(label);assert.equal(await name.inputValue(),label);
+        assert(await name.evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Tab');
+        const createButton=button('Create private workspace');
+        assert(await createButton.evaluate(el=>el===document.activeElement));
+        await page.keyboard.press('Enter');}
       else {
         if(browserProfileUnavailable){
           await visible(page.getByText('2 private workspace entries are unavailable. Healthy workspaces are still accessible; creating new workspaces is disabled until the catalog is intact.',{exact:true}));
@@ -780,7 +898,7 @@ for line in sys.stdin:
     assert.deepEqual(await readFile(join(aPath,'drafts-v1.sqlite3')),aBytes);
     assert.deepEqual(await readFile(join(bPath,'drafts-v1.sqlite3')),bBytes);
     assert(!(await readdir(defaultWorkspace)).includes('drafts-v1.sqlite3'));
-    console.log('Ordinary managed profile chooser: real separate SQLite A/B same title, distinct identities, cold renderer reselect A exact saved case and bytes, default untouched; bridge only, not native catalog authority.');
+    console.log('Ordinary managed profile chooser: real separate SQLite A/B same title, distinct identities, cold renderer reselect A exact saved case and bytes, default untouched; delayed catalog retains launcher focus and exact named visible Tab/clear/re-enter succeeds; bridge only, not native catalog authority.');
   } else if(process.argv.includes('--reader-resize-focus-only')){
     page.setDefaultTimeout(10000);
     const initial=engine('read_draft',null).record;
@@ -6602,7 +6720,7 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  if(!managedProfileTest&&!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!historicalImportTest&&!managedProfileTest&&!stableCaseEdit&&!scopedTemporalHistory&&!serializerRecovery&&!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup&&!backupRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,
@@ -6613,7 +6731,7 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
   backupWorker?.stdin.end();
   artifactWorker?.stdin.end();
   statementWorker?.stdin.end();
-  archiveWorker?.stdin.end();
+  archiveWorker?.stdin.end();historyImportWorker?.stdin.end();
   discoveryWorker?.stdin.end();
   connectorWorker?.stdin.end();
   await browser?.close();

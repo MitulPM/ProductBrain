@@ -455,7 +455,7 @@ class Desktop:
         "What must stay true", "Who or what is excluded", "Unresolved questions",
         "Proposed outcome", "Expected paid seats", "Previous citation, only if this is a revision",
         "Search saved cases", "Search by name or ID", "Retained manifest fingerprint",
-        "When", "Citation",
+        "When", "Citation", "New workspace name",
     })
 
     def owner_named_field(self, window, label):
@@ -11538,7 +11538,21 @@ def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
                 if ui.button(window,"Create private workspace",enabled=True):raise Failed("Damaged catalog allowed new profile creation.")
                 if not all(profile_control(window,name) for name in ("Workspace A","Workspace B")):raise Failed("Healthy profile hidden by unrelated damage.")
             if create:
-                ui.fill(process,window,keyboard,"New workspace name",label,authorized_values={"New workspace name":label},required=True)
+                try:
+                    ui.owner_field_edit(process,window,keyboard,"New workspace name",label,authorized_values={"New workspace name":label})
+                except Failed:
+                    # Scoped failure evidence, not a different focus or read path.
+                    named=ui.owner_named_field(window,"New workspace name")
+                    if named is None:
+                        print("Native workspace-name focus diagnostic: no unique named editable target.",flush=True)
+                    else:
+                        named.clearCache()
+                        print("Native workspace-name focus diagnostic: "
+                              f"role={named.getRoleName()}, "
+                              f"visible={ui.has(named,api.STATE_VISIBLE)}, showing={ui.has(named,api.STATE_SHOWING)}, "
+                              f"focused={ui.has(named,api.STATE_FOCUSED)}, editable={ui.has(named,api.STATE_EDITABLE)}, "
+                              f"sensitive={ui.has(named,api.STATE_SENSITIVE)}, focusable={ui.has(named,api.STATE_FOCUSABLE)}.",flush=True)
+                    raise
                 ui.activate(process,window,keyboard,"Create private workspace")
             else:
                 ui.tab_to(process,window,keyboard,lambda:profile_control(window,label),label,required=True)
@@ -11638,6 +11652,170 @@ def qualify_managed_workspace_profiles(api,bus_error,binary,cwd,engine):
     print("PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS",flush=True)
 
 
+def qualify_historical_import(api,bus_error,binary,cwd,engine):
+    """Ordinary installed picker, three historical formats, isolated profile and exact citation restart."""
+    from tempfile import TemporaryDirectory
+    from hashlib import sha256
+    from base64 import b64decode
+    from test_historical_import import rebuild
+    from engine.python.historical_import import inspect_import
+    from test_approval_owner_ipc import owner
+    parent=Path(os.environ["XDG_DATA_HOME"]).resolve(strict=True)
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or parent!=cwd.resolve()/"data"
+            or engine!=Path(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE",""))
+            or (parent/".productbrain-draft-smoke").exists()):
+        raise Failed("Historical import requires the exact unmarked hosted profile.")
+    parent_ws=parent/"org.productbrain.desktop"/"workspace-v1"
+    def stores(ws):return {p.name:p.read_bytes() for p in ws.glob("*.sqlite3")}
+    prior=stores(parent_ws)
+    title="Choose a historical ProductBrain archive or Lab export"
+    class ImportPicker(ManagedWindow):
+        def __init__(self,process,window_id):self.process,self.id=process,window_id;self.check()
+        def check(self,*,active=True):
+            if (self.process.poll() is not None or x11("getwindowpid",self.id)!=str(self.process.pid)
+                or x11("getwindowname",self.id)!=title or (active and x11("getactivewindow")!=self.id)):
+                raise Failed("Historical import picker identity changed.")
+    with TemporaryDirectory(prefix="pbi-",dir=cwd.resolve().parent) as folder:
+        root=Path(folder).resolve()
+        xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
+             ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
+        for value in xdg.values():Path(value).mkdir(mode=0o700)
+        env={**os.environ,**xdg};app=Path(xdg["XDG_DATA_HOME"])/"org.productbrain.desktop";default=app/"workspace-v1"
+        runtime=Path(xdg["XDG_RUNTIME_DIR"])/"productbrain"
+        if len(os.fsencode(runtime/("0"*32+".sock")))>107:raise Failed("Historical import runtime path exceeds socket limit.")
+        files={key:rebuild(key,root) for key in ("v1","v2","lab")}
+        source_bytes={k:p.read_bytes() for k,p in files.items()}
+        ui=Desktop(api,bus_error)
+        def settings(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Settings")
+            ui.wait(process,lambda:ui.find(ui.document(window),"Workspace settings",{"heading"}),"Historical import settings not exposed.")
+        def visible_source(window,label,expected):
+            doc=ui.document(window)
+            for node in ui.nodes(doc) if doc else ():
+                if ui.label(node)!=label or not ui.has(node,api.STATE_VISIBLE):continue
+                for child in (node,*ui.nodes(node)):
+                    try:
+                        if expected in ui.value(child) or expected in ui.label(child):return child
+                    except Unsupported:
+                        if expected in ui.label(child):return child
+            return None
+        def finish(process,window,keyboard):
+            ui.activate(process,window,keyboard,"Quit")
+            if process.wait(timeout=9)!=0:raise Failed("Historical import normal Quit failed.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process);finish(process,window,keyboard)
+        before=stores(default)
+        if "drafts-v1.sqlite3" not in before or not set(before)<={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:raise Failed("Unexpected initial authority journal.")
+        with launched(binary,root,env=env) as process:
+            window,keyboard=enter(ui,process);settings(process,window,keyboard)
+            def pick(selected,cancel=False):
+                label="Review archive for import"
+                ui.activate(process,window,keyboard,label)
+                def dialog():
+                    apps=[app for app in api.Registry.getDesktop(0) if app.get_process_id()==process.pid]
+                    matches=[n for app in apps for n in ui.nodes(app) if ui.label(n)==title and n.getRoleName() in {"file chooser","dialog","frame"} and ui.has(n,api.STATE_VISIBLE)]
+                    return matches[0] if len(matches)==1 else None
+                def picker():
+                    try:
+                        active=x11("getactivewindow")
+                        if active!=keyboard.id and x11("getwindowpid",active)==str(process.pid) and x11("getwindowname",active)==title and dialog() is not None:
+                            return ImportPicker(process,active)
+                    except Unsupported:return None
+                    return None
+                native=ui.wait(process,picker,"Exact native historical archive picker unavailable.",unsupported=True)
+                if cancel:native.key("Escape")
+                else:
+                    def exact_archive():return selected.resolve(strict=True)==selected and selected.parent==root and selected.read_bytes()==source_bytes[selected.stem]
+                    if not exact_archive():raise Failed("Synthetic archive selection changed.")
+                    def location():return gtk_location_field(ui,dialog())
+                    if location() is None:native.key("ctrl+l")
+                    field=ui.wait(process,location,"Historical picker Location unavailable.",unsupported=True)
+                    def owns():
+                        native.check();return location()==field
+                    if not owns():raise Failed("Historical picker lost focused Location.")
+                    native.key("ctrl+a")
+                    if not owns():raise Failed("Historical picker lost exact field.")
+                    x11("type","--clearmodifiers","--delay","18","--",str(selected))
+                    def exact():return owns() and ui.value(field)==str(selected) and exact_archive()
+                    ui.wait(process,lambda:True if exact() else None,"Exact synthetic archive path not observed.")
+                    accept_legacy_location(native,exact,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,
+                        lambda predicate,reason,**kw:ui.wait(process,predicate,reason,**kw))
+                ui.wait(process,lambda:True if dialog() is None and x11("getactivewindow")==keyboard.id else None,"Historical picker did not restore exact application window.")
+                keyboard.check()
+            pick(files["v1"],cancel=True)
+            ui.wait(process,lambda:ui.has_status(window,"No supported sealed archive was selected. Nothing was imported."),"Import cancellation not visible.")
+            if (app/"profiles-v1").exists():raise Failed("Picker cancellation created a profile.")
+            for key in files:
+                label="Historical "+key
+                pick(files[key])
+                count=1 if key=="lab" else 13
+                receipt_count=0 if key=="lab" else 1
+                review=f"{count} exact source revisions · {receipt_count} historical receipts · no inherited approvals"
+                ui.wait(process,lambda:ui.has_status(window,review),"Exact historical review inventory unavailable.")
+                if ui.button(window,"Create private workspace from archive",enabled=True):raise Failed("Historical publish was not explicitly gated.")
+                ui.reveal_citation(process,window,keyboard,lambda:ui.document(window),"Exact historical locator 1","historical source preview")
+                ui.activate(process,window,keyboard,"Read archived source 1")
+                first=inspect_import(files[key])[2]["rows"][0]["content"].decode().splitlines()[0]
+                ui.wait(process,lambda:visible_source(window,"Exact archived source preview",first),"Exact archived source was not previewed.")
+                ui.fill(process,window,keyboard,"New private workspace name",label,authorized_values={"New private workspace name":label},required=True)
+                confirmation="Create an unapproved draft and copy these exact source revisions. Preserve unsupported fields as historical only."
+                def checkbox():
+                    doc=ui.document(window)
+                    node=ui.find(doc,confirmation,{"check box"}) if doc else None
+                    return node if node is not None and ui.has(node,api.STATE_SENSITIVE) else None
+                ui.tab_to(process,window,keyboard,checkbox,confirmation,required=True);keyboard.key("space")
+                ui.activate(process,window,keyboard,"Create private workspace from archive")
+                expected="Private workspace created. Save your current work, quit and reopen ProductBrain, then choose "+label+". Imported records are evidence, not approved product knowledge."
+                ui.wait(process,lambda:ui.has_status(window,expected),"Ordinary historical import publication not confirmed.",seconds=30)
+            finish(process,window,keyboard)
+        if stores(default)!=before:raise Failed("Historical import modified the current workspace.")
+        roots=list((app/"profiles-v1").iterdir())
+        profiles={json.loads((p/"profile.json").read_text())["label"]:p for p in roots if p.is_dir()}
+        if set(profiles)!={"Historical v1","Historical v2","Historical lab"}:raise Failed("Unexpected historical profile inventory.")
+        products=set()
+        for key,selected in files.items():
+            label="Historical "+key;profile=profiles[label];ws=profile/"workspace-v1"
+            manifest=json.loads((profile/"historical-not-authority"/"manifest.json").read_text())
+            if (profile/"historical-not-authority"/"original.archive").read_bytes()!=source_bytes[key] or manifest.get("archive_sha256")!=sha256(source_bytes[key]).hexdigest():
+                raise Failed("Historical source bytes were not preserved.")
+            if set(stores(ws))!={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:raise Failed("Historical authority copied into active store.")
+            with launched(binary,root,env=env) as process:
+                window=ui.wait(process,lambda:ui.window(process),"Historical profile app unavailable.")
+                keyboard=ManagedWindow(process)
+                ui.activate(process,window,keyboard,"Choose a workspace")
+                def profile_control():
+                    doc=ui.document(window);hits=[n for n in ui.nodes(doc) if ui.label(n)==label and n.getRoleName() in {"push button","toggle button"} and all(ui.has(n,state) for state in (api.STATE_VISIBLE,api.STATE_FOCUSABLE,api.STATE_SENSITIVE))] if doc else []
+                    return hits[0] if len(hits)==1 else None
+                ui.tab_to(process,window,keyboard,profile_control,label,required=True);keyboard.key("Return")
+                ui.activate(process,window,keyboard,"Open my product",prefix=True)
+                ui.activate(process,window,keyboard,"Open decision draft")
+                for field in ("When","Expected outcome"):
+                    node=ui.wait(process,lambda:ui.field(window,field),"Historical draft field unavailable.")
+                    if ui.value(node)!="":raise Failed("Historical owner policy silently imported.")
+                settings(process,window,keyboard)
+                ui.activate(process,window,keyboard,"View imported history")
+                ui.wait(process,lambda:ui.find(ui.document(window),"Imported historical records",{"heading"}),"Cold ordinary imported history unavailable.")
+                ui.reveal_citation(process,window,keyboard,lambda:ui.document(window),"Exact historical locator 1","historical import")
+                ui.activate(process,window,keyboard,"Read imported source 1")
+                expected=inspect_import(selected)[2]["rows"][0]["content"].decode().splitlines()[0]
+                ui.wait(process,lambda:visible_source(window,"Exact imported source text",expected),"Exact imported citation not exposed.")
+                finish(process,window,keyboard)
+            with owner(ws,runtime) as send:
+                saved=send("read_draft",None)["record"]
+                if saved["product"] in products or saved["body"]["cases"][0]["outcome"] is not None:raise Failed("New imported scope was not unapproved and independent.")
+                products.add(saved["product"])
+                history=send("read_imported_history",None)
+                if history.get("state")!="imported_history" or history.get("sources")!=manifest["sources"]:raise Failed("Cold historical mapping mismatch.")
+                for mapping in history["sources"]:
+                    reply=send("read_evidence",{"reference":mapping["current_reference"],"start_line":None,"end_line":None})
+                    if reply.get("state")!="passage" or sha256(b64decode(reply["passage"]["bytes"])).hexdigest()!=mapping["content_sha256"]:
+                        raise Failed("Exact historical citation bytes changed.")
+            if selected.read_bytes()!=source_bytes[key] or set(stores(ws))!={"drafts-v1.sqlite3","evidence-v1.sqlite3"}:
+                raise Failed("Historical source or authority integrity changed.")
+        if stores(default)!=before:raise Failed("Cold historical opens modified original workspace.")
+    if stores(parent_ws)!=prior:raise Failed("Historical import modified incumbent parent.")
+    print("PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS",flush=True)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
@@ -11721,6 +11899,8 @@ def main():
                 qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("managed-workspace-profiles"):
                 qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("historical-import"):
+                qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)

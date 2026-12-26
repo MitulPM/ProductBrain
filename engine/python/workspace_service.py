@@ -30,6 +30,7 @@ if __package__:
     from .agent_reply_fixture import exercise as agent_reply_fixture
     from .paired_entrances_fixture import exercise as paired_entrances_fixture
     from .legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
+    from .historical_import import HistoricalImportOwner, OPERATIONS as import_operations
     from .discovery_api import Discovery
     from .discovery_fixture import exercise as discovery_fixture
     from .local_product_diff import read_local_product_diff, read_other_saved_cases
@@ -80,6 +81,7 @@ else:
     from agent_reply_fixture import exercise as agent_reply_fixture
     from paired_entrances_fixture import exercise as paired_entrances_fixture
     from legacy_archive_owner import LegacyArchiveOwner, OPERATIONS as legacy_operations
+    from historical_import import HistoricalImportOwner, OPERATIONS as import_operations
     from discovery_api import Discovery
     from discovery_fixture import exercise as discovery_fixture
     from local_product_diff import read_local_product_diff, read_other_saved_cases
@@ -262,6 +264,7 @@ def run(stream=None, report=None):
                 authority = LocalAuthority(workspace_root, identity.incarnation, grant_db) if is_fixture else None
 
                 legacy_archive = LegacyArchiveOwner()
+                historical_import=HistoricalImportOwner(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
                 discovery = Discovery(workspace_root, approval_owner=approvals)
 
@@ -282,6 +285,8 @@ def run(stream=None, report=None):
                         return historical_memo_action(workspace_root,name,payload)
                     if name in legacy_operations:
                         return legacy_archive(name, payload)
+                    if name in import_operations:
+                        return historical_import(name,payload) if not is_fixture else {"state":"unavailable"}
                     if name in {"read_case_aliases","review_case_alias","record_case_alias","review_case_alias_withdrawal","withdraw_case_alias"}:
                         return case_alias(approvals,name,payload)
                     if name == "read_other_saved_cases":

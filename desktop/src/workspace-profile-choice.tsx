@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 
 import {type WorkspaceProfile,validProfile,readProfiles} from './workspace-profile-model';
@@ -8,6 +8,7 @@ export function WorkspaceProfileChoice({selected,onSelect,onBusy,disabled}:{sele
   const [open,setOpen]=useState(false),[rows,setRows]=useState<WorkspaceProfile[]>([]),[label,setLabel]=useState('');
   const [unavailable,setUnavailable]=useState(0),[catalogReady,setCatalogReady]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const id=useId();
   const pending=useRef(false),alive=useRef(true),launcher=useRef<HTMLButtonElement>(null);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   async function run(operation:()=>Promise<void>){
@@ -25,18 +26,25 @@ export function WorkspaceProfileChoice({selected,onSelect,onBusy,disabled}:{sele
   function selectedDone(profile:WorkspaceProfile){if(alive.current){onSelect(profile);setOpen(false);setLabel('');requestAnimationFrame(()=>launcher.current?.focus());}}
   return <div className="pb-onboarding-note pb-profile-choice" aria-label="Workspace selection">
     <p>Workspace: <strong>{selected.label}</strong></p>
-    <button type="button" className="quiet" ref={launcher} disabled={disabled||busy} onClick={()=>open?(setOpen(false),setError('')):void run(show)}>
+    <button type="button" className="quiet" ref={launcher} disabled={disabled} aria-disabled={disabled||busy}
+      aria-expanded={open} aria-controls={id+'-panel'} onClick={()=>{
+        if(disabled||pending.current)return;
+        if(open){setOpen(false);setError('');}else void run(show);
+      }}>
       {open?'Close workspace chooser':'Choose a workspace'}
     </button>
-    {open&&<section aria-label="Choose your private workspace">
+    {open&&<section id={id+'-panel'} aria-label="Choose your private workspace">
       <p>Choose before opening ProductBrain. To change workspaces later, save your draft, quit, then reopen the app.</p>
       {rows.map(p=><button type="button" className="quiet" key={p.id} disabled={busy||disabled} aria-pressed={selected.id===p.id}
         onClick={()=>void run(async()=>{const id=await invoke<unknown>('select_workspace_profile',{id:p.id});if(id!==p.id)throw Error();selectedDone(p);})}>
         {p.label}{p.id===selected.id?' · Selected':''}
       </button>)}
       {unavailable>0&&<p role="status">{unavailable} private {unavailable===1?'workspace entry is':'workspace entries are'} unavailable. Healthy workspaces are still accessible; creating new workspaces is disabled until the catalog is intact.</p>}
-      <label>New workspace name<input type="text" aria-label="New workspace name" value={label} disabled={busy||disabled||!catalogReady||unavailable>0}
-        maxLength={80} onChange={e=>setLabel(e.target.value)}/></label>
+      <div className="pb-profile-name">
+        <label id={id+'-name-label'} htmlFor={id+'-name'}>New workspace name</label>
+        <input id={id+'-name'} type="text" aria-labelledby={id+'-name-label'} value={label} disabled={busy||disabled||!catalogReady||unavailable>0}
+          maxLength={80} onChange={e=>setLabel(e.target.value)}/>
+      </div>
       <button type="button" disabled={busy||disabled||!catalogReady||unavailable>0||!label.trim()}
         onClick={()=>void run(async()=>{const result=await invoke<unknown>('create_workspace_profile',{label:label.trim()});if(!validProfile(result)||result.id==='local-default')throw Error();selectedDone(result);})}>
         Create private workspace

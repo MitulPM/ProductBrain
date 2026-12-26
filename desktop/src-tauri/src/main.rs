@@ -919,6 +919,9 @@ struct DraftPeer {
 #[serde(rename_all = "snake_case")]
 enum DraftOperation {
     ReadLegacyArchiveRecord, RecheckLegacyArchive, CloseLegacyArchive,
+    PublishHistoricalImport, CloseHistoricalImport, ReadHistoricalImportSource, ReadImportedHistory,
+    #[serde(skip_deserializing)]
+    SelectHistoricalImport,
     ReadLocalMeasurements, PrepareLocalMeasurement, RetainLocalMeasurement, ReadMeasurementCitation,
     ReadMeasurementWatch, ReviewMeasurementWatch, RetainMeasurementWatch, EvaluateMeasurementWatch, SuspendMeasurementWatch,
     #[serde(skip_deserializing)]
@@ -1061,7 +1064,7 @@ fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOp
     {
         return Err(OFFLINE);
     }
-    let limit = Some(Duration::from_secs(if matches!(operation,DraftOperation::SelectLocalBackup|DraftOperation::RestoreLocalBackup) { 120 } else { 5 }));
+    let limit = Some(Duration::from_secs(if matches!(operation,DraftOperation::SelectLocalBackup|DraftOperation::RestoreLocalBackup|DraftOperation::SelectHistoricalImport|DraftOperation::PublishHistoricalImport|DraftOperation::ReadHistoricalImportSource|DraftOperation::ReadImportedHistory) { 120 } else { 5 }));
     socket.set_read_timeout(limit).map_err(|_| OFFLINE)?;
     socket.set_write_timeout(limit).map_err(|_| OFFLINE)?;
     let mut random = [0u8; 16];
@@ -1069,6 +1072,11 @@ fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOp
     let nonce = random.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let op = match operation {
         DraftOperation::SelectLegacyArchive => "select_legacy_archive",
+        DraftOperation::SelectHistoricalImport => "select_historical_import",
+        DraftOperation::PublishHistoricalImport => "publish_historical_import",
+        DraftOperation::CloseHistoricalImport => "close_historical_import",
+        DraftOperation::ReadHistoricalImportSource => "read_historical_import_source",
+        DraftOperation::ReadImportedHistory => "read_imported_history",
         DraftOperation::PrepareLocalArtifactDocument => "prepare_local_artifact_document",
         DraftOperation::CancelLocalArtifactDocument => "cancel_local_artifact_document",
         DraftOperation::SaveLocalArtifactDocument => "save_local_artifact_document",
@@ -1964,6 +1972,42 @@ async fn choose_legacy_archive(app: AppHandle) -> Result<serde_json::Value, Stri
         // Cancellation also revokes any earlier selection. The renderer can
         // never supply a path through edit_draft.
         draft_request(&app, DraftOperation::SelectLegacyArchive, value).map_err(String::from)
+    }).await.map_err(|_| "Could not inspect the backup.".to_string())?
+}
+
+#[tauri::command]
+async fn choose_historical_import(app: AppHandle) -> Result<serde_json::Value, String> {
+    let (send, receive) = mpsc::sync_channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        // Parent the modal chooser to the actual main application window.
+        // An unparented native dialog may leave keyboard focus on the root
+        // desktop after cancellation or selection. Fail closed if unavailable.
+        let Some(parent) = handle.get_webview_window("main").and_then(|window| window.gtk_window().ok()) else {
+            let _ = send.send(Err("The backup picker has no application window."));
+            return;
+        };
+        let dialog = gtk::FileChooserNative::new(
+            Some("Choose a historical ProductBrain archive or Lab export"), Some(&parent),
+            gtk::FileChooserAction::Open, Some("Review archive"), Some("Cancel")
+        );
+        dialog.set_modal(true);
+        dialog.set_local_only(true);
+        dialog.set_select_multiple(false);
+        let chosen = if dialog.run() == gtk::ResponseType::Accept { dialog.filename() } else { None };
+        let _ = send.send(Ok(chosen));
+    }).map_err(|_| "Could not open the backup picker.".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let chosen = receive.recv().map_err(|_| "The backup picker closed.".to_string())?.map_err(String::from)?;
+        if chosen.as_ref().is_some_and(|path|!external_profile_folder(&app,path,false)){
+            let _=draft_request(&app,DraftOperation::SelectHistoricalImport,None);
+            return Ok(serde_json::json!({"state":"unavailable"}));
+        }
+        let value = chosen.as_ref().and_then(|path| path.to_str())
+            .map(|path| serde_json::json!({"path":path}));
+        // Cancellation also revokes any earlier selection. The renderer can
+        // never supply a path through edit_draft.
+        draft_request(&app, DraftOperation::SelectHistoricalImport, value).map_err(String::from)
     }).await.map_err(|_| "Could not inspect the backup.".to_string())?
 }
 
@@ -2976,7 +3020,7 @@ fn main() {
             app.manage(LaunchState { result, smoke, workspace_smoke, workspace_hold, draft_smoke, native_ready_ms: qualification_boot_started.elapsed().as_millis() });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, list_workspace_profiles, select_workspace_profile, create_workspace_profile, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
+        .invoke_handler(tauri::generate_handler![inspect_launch, first_launch_rendered, open_workspace, list_workspace_profiles, select_workspace_profile, create_workspace_profile, edit_draft, draft_focus_observed, sample_observed, overview_observed, origins_observed, investigation_observed, material_review_probe, material_review_observed, workspace_nav_probe, workspace_nav_observed, attention_home_observed, search_probe, search_observed, product_explorer_probe, product_explorer_observed, signature_review_fixture, signature_review_observed, relationship_graph_fixture, relationship_graph_resize, relationship_graph_observed, fixed_comparison_probe, fixed_comparison_compact, fixed_comparison_observed, opportunity_comparison_probe, opportunity_comparison_compact, opportunity_comparison_observed, adaptive_catalog_probe, adaptive_catalog_observed, history_lens_probe, history_lens_observed, artifact_release_probe, artifact_release_observed, artifact_studio_probe, artifact_studio_observed, claim_conflict_fixture, claim_conflict_observed, review_lifecycle_fixture, review_lifecycle_observed, feature_detail_probe, feature_detail_observed, workspace_settings_probe, workspace_settings_observed, read_first_canvas_probe, read_first_canvas_observed, workspace_qualification_probe, workspace_qualification_compact, workspace_qualification_observed, what_if_observed, choose_discovery_folder, choose_legacy_archive, choose_historical_import, choose_local_artifact_destination, choose_project_skill_folder, choose_local_backup, choose_backup_recovery_destination, save_unsaved_draft_copy, quit])
         .build(tauri::generate_context!())
         .expect("ProductBrain could not start")
         .run(|app, event| {

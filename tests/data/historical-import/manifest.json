@@ -1,0 +1,29 @@
+{
+  "v1": {
+    "file": "v1.sql",
+    "source_pin": "20e337014068f113696ab7869a8c518b7eeeb830",
+    "producer_raw_sha256": "39f789bb6dc967563e8f5ad877ddfe132e8a8be03dfa4bfd887e06b8533211ec",
+    "text_fixture_sha256": "00d00c4ee677d7ba1b9590c384e215c788ea8e0a131581e21c04570d38c39209",
+    "logical_sha256": "fb60c5944820c398b672e2e37dfc11ca230bfe13d448dff8ec82e7e3b87638cd",
+    "source_count": 13,
+    "historical_receipt_count": 1
+  },
+  "v2": {
+    "file": "v2.sql",
+    "source_pin": "605df55b43b7c52028cabe263fe224f84feb0c26",
+    "producer_raw_sha256": "d742a840bf9c59c48ae15792b17966762a44b3a23565ae8339ff6644b835603c",
+    "text_fixture_sha256": "8c6b1126270dd58bf9c189b51656435791e1b7af03ff98000ee81b51eda2eea2",
+    "logical_sha256": "8d40438d4c915384a4de0c0a44a549e898fcea06d950fa674a62b3c6455d4f3a",
+    "source_count": 13,
+    "historical_receipt_count": 1
+  },
+  "lab": {
+    "file": "lab-export.json",
+    "source_pin": "ea70b8ada5a51fb00d5ddb5ba9747ec7d75bf401",
+    "producer_raw_sha256": "a3361a160aeff37d768243156fda31a81d883a13cfc0fb7124d29c6da063501d",
+    "text_fixture_sha256": "a3361a160aeff37d768243156fda31a81d883a13cfc0fb7124d29c6da063501d",
+    "logical_sha256": "376f4d379a742f9920f00f284fb375d25657ae630ac791c3e0b4eb2c61b9c939",
+    "source_count": 1,
+    "historical_receipt_count": 0
+  }
+}

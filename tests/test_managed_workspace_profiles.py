@@ -1,5 +1,6 @@
 """Profile boundaries which can be checked without a Rust/native runner."""
 from pathlib import Path
+import ast
 from tempfile import TemporaryDirectory
 import json
 import unittest
@@ -43,9 +44,19 @@ class ProfileBoundaries(unittest.TestCase):
 class ProfileNativeSelectionRole(unittest.TestCase):
     def test_native_profile_row_requires_exact_toggle_or_push_and_keyboard_focus(self):
         source=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
-        proof=source[source.index("def qualify_managed_workspace_profiles("):source.index("def main()",source.index("def qualify_managed_workspace_profiles("))]
+        # Scope this assertion to the exact profile witness. Adjacent
+        # ordinary historical-import witness uses its own button labels.
+        functions=[node for node in ast.parse(source).body
+                   if isinstance(node,ast.FunctionDef) and node.name=="qualify_managed_workspace_profiles"]
+        self.assertEqual(len(functions),1)
+        proof=ast.get_source_segment(source,functions[0]);self.assertIsNotNone(proof)
         self.assertIn('node.getRoleName() in {"push button","toggle button"} and ui.label(node)==label',proof)
         self.assertIn('api.STATE_VISIBLE,api.STATE_SENSITIVE,api.STATE_FOCUSABLE',proof)
         self.assertIn('return matches[0] if len(matches)==1 else None',proof)
         self.assertIn('ui.tab_to(process,window,keyboard,lambda:profile_control(window,label),label,required=True)',proof)
         self.assertNotIn('ui.activate(process,window,keyboard,label)',proof)
+        self.assertIn('ui.owner_field_edit(process,window,keyboard,"New workspace name",label,authorized_values={"New workspace name":label})',proof)
+        self.assertNotIn('ui.fill(process,window,keyboard,"New workspace name"',proof)
+        ui=(Path(__file__).resolve().parents[1]/"desktop/src/workspace-profile-choice.tsx").read_text()
+        self.assertIn('htmlFor={id+\'-name\'}',ui);self.assertIn('aria-labelledby={id+\'-name-label\'}',ui)
+        self.assertIn('ref={launcher} disabled={disabled} aria-disabled={disabled||busy}',ui)

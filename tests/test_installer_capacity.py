@@ -7,6 +7,7 @@ real bounded filesystem with a disposable dpkg root.
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -106,16 +107,46 @@ printf 'Avail\\n%s\\n' "$result"
         rehearsal.qualify_packaged_capacity_guard(package,listing)
         (payload/"usr/lib/ProductBrain").mkdir(parents=True)
         (payload/"usr/lib/ProductBrain/engine").write_bytes(b"inert qualified resource")
-        rehearsal.qualify_packaged_capacity_guard(package,pack())
+        qualified_listing=pack()
+        rehearsal.qualify_packaged_capacity_guard(package,qualified_listing)
+        # The exact same real archive is listed without "./" on newer
+        # Ubuntu dpkg-deb. Keep the tested root and payload identical.
+        def display_without_dot(listing):
+            rows=[]
+            for line in listing.splitlines():
+                parts=line.split(maxsplit=5)
+                if parts[0].startswith("-"):
+                    parts[5]=parts[5].removeprefix("./")
+                rows.append(" ".join(parts))
+            return "\n".join(rows)
+        rehearsal.qualify_packaged_capacity_guard(package,display_without_dot(qualified_listing))
+        for invalid in ("/usr/lib/ProductBrain/engine", "usr/lib/ProductBrain/../OtherProduct/engine",
+                        "usr/lib/ProductBrain/./engine", "usr/lib/ProductBrain//engine"):
+            changed=display_without_dot(qualified_listing).replace("usr/lib/ProductBrain/engine",invalid)
+            with self.assertRaisesRegex(AssertionError,"outside pre-install checked roots"):
+                rehearsal.qualify_packaged_capacity_guard(package,changed)
         (payload/"usr/lib/OtherProduct").mkdir(parents=True)
         unexpected=payload/"usr/lib/OtherProduct/unqualified"
         unexpected.write_bytes(b"inert unqualified resource")
-        with self.assertRaisesRegex(AssertionError,"outside pre-install checked roots"):
-            rehearsal.qualify_packaged_capacity_guard(package,pack())
+        unqualified_listing=pack()
+        for listing in (unqualified_listing,display_without_dot(unqualified_listing)):
+            with self.assertRaisesRegex(AssertionError,"outside pre-install checked roots"):
+                rehearsal.qualify_packaged_capacity_guard(package,listing)
         unexpected.unlink()
         (payload/"DEBIAN/preinst").write_text("#!/bin/sh\nexit 0\n")
         with self.assertRaisesRegex(AssertionError,"exact capacity guard"):
             rehearsal.qualify_packaged_capacity_guard(package,pack())
+
+    def test_exact_dpkg_preinst_denial_wording_versions_not_generic_failure(self):
+        pattern=re.compile(rehearsal.DPKG_PREINST_DENIAL_PATTERN,re.MULTILINE)
+        for phrase in ("pre-installation script subprocess returned error exit status 1",
+                       "preinst maintainer script subprocess failed with exit status 1"):
+            self.assertRegex("dpkg: error processing archive\n new product-brain package "+phrase+"\n",pattern)
+        for irrelevant in ("postinst maintainer script subprocess failed with exit status 1",
+                           "preinst maintainer script subprocess failed with exit status 2",
+                           "preinst maintainer script subprocess failed with exit status 10"):
+            self.assertNotRegex(" new product-brain package "+irrelevant+"\n",pattern)
+        self.assertNotRegex(" new unrelated package preinst maintainer script subprocess failed with exit status 1\n",pattern)
 
     @unittest.skipUnless(shutil.which("dpkg") and shutil.which("dpkg-deb"),"isolated rootless Debian tooling")
     def test_dpkg_low_capacity_controlled_fixture_refuses_before_unpack(self):
@@ -137,7 +168,7 @@ printf 'Avail\\n%s\\n' "$result"
                              env={**os.environ,"LC_ALL":"C","PB_TEST_DF_BIN":"0"},capture_output=True,text=True,timeout=10)
         self.assertNotEqual(denied.returncode,0)
         self.assertIn("ProductBrain installer withheld: insufficient free space.",denied.stderr)
-        self.assertIn("pre-installation script subprocess returned error exit status 1",denied.stderr)
+        self.assertRegex(denied.stderr,re.compile(rehearsal.DPKG_PREINST_DENIAL_PATTERN,re.MULTILINE))
         self.assertFalse((self.root/"usr/bin/productbrain").exists())
         self.assertNotIn("Status: install ok unpacked",status.read_text())
         self.assertEqual(self.workspace.read_bytes(),self.before)
