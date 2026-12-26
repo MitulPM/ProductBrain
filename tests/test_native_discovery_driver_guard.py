@@ -227,3 +227,76 @@ class NativePickerGuards(TestCase):
         button.states={1,2,3}
         group.label=expected+" extra"
         self.assertIsNone(Desktop.recovery_description(ui,None,"Choose a folder to preview",expected))
+
+
+class LocalWatchQueueObservationGuard(TestCase):
+    def test_prebound_exact_scope_observes_transition_without_full_document_scan(self):
+        from smoke_linux_ordinary_gui import LocalWatchQueueObservation, Unsupported
+        api=SimpleNamespace(STATE_VISIBLE=1,STATE_SENSITIVE=2)
+        class Node:
+            def __init__(self,role,label,parent=None):
+                self.role,self.label,self.parent=role,label,parent
+                self.children=[]
+                self.visible,self.sensitive=True,True
+                if parent is not None:parent.children.append(self)
+            def getRoleName(self):return self.role
+            def clearCache(self):pass
+        doc=Node("document web","")
+        panel=Node("section","Sources",doc)
+        heading=Node("heading","Local source access",panel)
+        status=Node("status bar",LocalWatchQueueObservation.SETTLED,panel)
+        action=Node("push button","Run queued refresh",panel)
+        other=Node("section","Other settings",doc)
+        other_status=Node("status bar","Unrelated notice",other)
+        after_bind=False
+        calls=[]
+        def nodes(root):
+            calls.append(root)
+            # Simulate expensive full-document IPC traversal completing
+            # after the transient waiting+disabled render has already ended.
+            if root is doc and after_bind:
+                status.label=LocalWatchQueueObservation.SETTLED
+                action.sensitive=True
+            yield root
+            for child in root.children:
+                yield from nodes(child)
+        ui=SimpleNamespace(api=api,bus_error=OSError,document=lambda window:doc,
+            nodes=nodes,label=lambda node:node.label,
+            value=lambda node:node.label,
+            has=lambda node,state:node.visible if state==1 else node.sensitive)
+        observer=LocalWatchQueueObservation(ui,object())
+        self.assertIs(observer.scope,panel)
+        after_bind=True
+        status.label=LocalWatchQueueObservation.WAITING
+        action.sensitive=False
+        calls.clear()
+        self.assertIs(observer.waiting(),status)
+        self.assertEqual(calls,[])
+        # A full-document scan would consume the transient render.
+        list(nodes(doc));self.assertTrue(action.sensitive)
+        self.assertIsNone(observer.waiting())
+        # Wrong-section matching text is never sufficient, even with disabled action.
+        other_status.label=LocalWatchQueueObservation.WAITING
+        action.sensitive=False
+        calls.clear()
+        self.assertIsNone(observer.waiting())
+        self.assertNotIn(doc,calls)
+        # A replaced exact status node can be rediscovered only within scope.
+        status.visible=False
+        fresh=Node("status bar",LocalWatchQueueObservation.WAITING,panel)
+        self.assertIs(observer.waiting(),fresh)
+        self.assertNotIn(doc,calls)
+        action.sensitive=True
+        self.assertIsNone(observer.waiting())
+        # WebKit can flatten the live region into nested same-text nodes,
+        # even if the containing section has no visible-state flag of its own.
+        panel.visible=False
+        fresh.visible=False
+        paragraph=Node("paragraph",LocalWatchQueueObservation.WAITING,panel)
+        Node("static",LocalWatchQueueObservation.WAITING,paragraph)
+        action.sensitive=False
+        self.assertIs(observer.waiting(),paragraph)
+        paragraph.visible=False
+        # An unrelated sibling with the same text is ambiguous, not proof.
+        second=Node("static",LocalWatchQueueObservation.WAITING,panel)
+        self.assertIsNone(observer.waiting())

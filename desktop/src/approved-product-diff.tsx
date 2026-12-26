@@ -161,7 +161,7 @@ function SelectedProductDiff({scope,name,citation,onClose,onReviseCorrection,onU
     return ()=>{active=false;};
   },[scope.product,scope.draft,scope.case_id,scope.revision,scope.receipt,refresh,scopeKey]);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
-  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name}
+  if(openPacket&&typeof state!=='string')return <ImplementationPacketPreview onUsePastedOutcome={onUsePastedOutcome} name={name} draftScope={scope}
     selection={{product:scope.product,case_id:scope.case_id,baseline_receipt:state.accepted.receipt,
       baseline_version:state.accepted.version,citation,check_receipt:null}}
     onClose={()=>{

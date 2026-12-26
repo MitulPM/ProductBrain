@@ -51,12 +51,14 @@ def main():
         root = Path(folder).resolve()
         home = root / "home"
         project = root / "project"
-        home.mkdir()
-        project.mkdir()
+        home.mkdir(mode=0o700)
+        project.mkdir(mode=0o700)
         env = {"PATH": os.defpath, "HOME": str(home), "CODEX_HOME": str(home)}
         subprocess.run(["git", "init", "-q", str(project)], check=True, env=env)
-        legacy = project / ".agents/skills/productbrain-graph"
-        legacy.mkdir(parents=True)
+        skills = project / ".agents/skills"
+        legacy = skills / "productbrain-graph"
+        for directory in (skills.parent, skills, legacy):
+            directory.mkdir(mode=0o700)
         (legacy / "SKILL.md").write_text(
             "---\nname: productbrain-graph\ndescription: Use for legacy graph-only requests.\n---\n")
         assert set(probe(executable, env, project)) == {"productbrain-graph"}

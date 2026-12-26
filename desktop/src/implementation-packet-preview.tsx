@@ -4,6 +4,7 @@ import {invoke} from '@tauri-apps/api/core';
 import './implementation-packet-preview.css';
 import {EvidenceReader} from './evidence';
 import {PastedOutcomeReview} from './pasted-outcome-review';
+import {ReviewedCheckContractExport} from './reviewed-check-contract-export';
 
 type Citation={reference:string;start_line:number|null;end_line:number|null};
 export type ImplementationPacketSelection={product:string;case_id:string;baseline_receipt:string;baseline_version:number;citation:Citation;check_receipt:null};
@@ -30,7 +31,7 @@ function BoundaryText({title,value,unknown,none}:{title:string;value:Boundary;un
     value.state==='none'?none:unknown}</dd></div>;
 }
 
-export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome}:{name:string;selection:ImplementationPacketSelection;onClose:(refresh?:boolean)=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void}){
+export function ImplementationPacketPreview({name,selection,onClose,onUsePastedOutcome,draftScope}:{name:string;selection:ImplementationPacketSelection;onClose:(refresh?:boolean)=>void;onUsePastedOutcome?:(ticket:PastedAdoptionInput)=>void;draftScope?:{product:string;draft:string;case_id:string;revision:number;receipt:string}}){
   const id=useId(),heading=useRef<HTMLHeadingElement>(null);
   const [state,setState]=useState<{reply:Reply;key:string}|'pending'|'unavailable'>('pending');
   const [paste,setPaste]=useState<string>();
@@ -49,10 +50,11 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
     if(!citationOpen&&returnFromCitation.current){returnFromCitation.current=false;(citationButton.current??heading.current)?.focus();}
   },[citationOpen]);
   const [details,setDetails]=useState(false);
+  const [contractOpen,setContractOpen]=useState(false);
   useLayoutEffect(()=>{heading.current?.focus();},[]);
   useEffect(()=>{
     let active=true;
-    setState('pending');setDetails(false);setPaste(undefined);setCitationOpen(undefined);setCitationFailed(undefined);citationEpoch.current++;
+    setState('pending');setDetails(false);setContractOpen(false);setPaste(undefined);setCitationOpen(undefined);setCitationFailed(undefined);citationEpoch.current++;
     void invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection}).then(value=>{
       if(active)setState(value?.state==='implementation_packet'&&matches(value,selection)?{reply:value,key:selectionKey}:'unavailable');
     }).catch(()=>{if(active)setState('unavailable');});
@@ -102,6 +104,14 @@ export function ImplementationPacketPreview({name,selection,onClose,onUsePastedO
         <div><dt>Guest comment</dt><dd>{packet.checks.expected_comment?'Persists after the change':'Does not persist after the change'}</dd></div>
         <div><dt>Paid seats</dt><dd>{packet.checks.expected_seats}</dd></div>
       </dl>:<p>No single reviewed set of build checks is available. Do not infer one.</p>}
+      {packet.checks.state==='reviewed'&&draftScope&&<>
+        <button className="quiet" type="button" aria-expanded={contractOpen} onClick={()=>setContractOpen(value=>!value)}>{contractOpen?'Hide checked contract':'Save build checks to a file'}</button>
+        {contractOpen&&<ReviewedCheckContractExport scope={draftScope} selection={selection} typed={packet.checks}
+          basis={{conditions:packet.conditions,outcome:packet.outcome,protections:packet.protections,exclusions:packet.exclusions,questions:packet.questions}}
+          recheck={async()=>{try{const current=await invoke<Reply|{state:'unavailable'}>('edit_draft',{operation:'preview_implementation_packet',value:selection});
+            return current.state==='implementation_packet'&&matches(current,selection)&&current.packet_digest===reply.packet_digest;
+          }catch{return false;}}}/>}
+      </>}
       <button className="quiet" type="button" ref={citationButton}
         onClick={()=>setCitationOpen(reply.packet_digest)}>Open exact citation</button>
       <button className="quiet" type="button" aria-expanded={details} aria-controls={id+'-details'}

@@ -255,3 +255,26 @@ class NativeProofInputs(TestCase):
         self.assertIn('focus(opener)',proof)
         self.assertIn('if snapshot(parent_workspace)!=parent_before',proof)
         self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS "$1/ordinary-baseline.log"',wrapper)
+
+    def test_reviewed_check_contracts_have_actual_native_reader_and_scope_fences(self):
+        script=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        workflow=(Path(__file__).resolve().parents[1]/".github/workflows/desktop-linux.yml").read_text()
+        self.assertIn('verify_reviewed_contract_files(folder/"ProductBrain-checks.md",folder/"ProductBrain-checks.json",folder/"ProductBrain-checks.csv",spreadsheet=True)',script)
+        self.assertIn('sha256(path.read_bytes()).hexdigest()!=exact["digest"]',script)
+        self.assertIn('trigger="Save reviewed contract…"',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_REVIEWED_CHECK_CONTRACTS_PASS "$1/ordinary-baseline.log"',wrapper)
+        self.assertIn('command -v soffice >/dev/null || readers+=(libreoffice-calc)',workflow)
+        self.assertIn("/usr/bin/python3 -c 'import openpyxl'",workflow)
+
+    def test_project_skill_native_scope_and_real_offline_discovery_are_required(self):
+        script=(Path(__file__).resolve().parents[1]/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
+        start=script.index("def qualify_project_skill_setup(")
+        end=script.index("\ndef qualify_pending_investigation(",start)
+        proof=script[start:end]
+        self.assertIn('gtk_discovery_accept_button(ui,dialog(),label="Preview skill setup")',proof)
+        self.assertIn('set(probe(str(codex_executable),host_env,project))!={"productbrain-graph"}',proof)
+        self.assertIn('set(discovered)!={"productbrain","productbrain-graph"}',proof)
+        self.assertIn('if snapshot()!=before',proof)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_PROJECT_SKILL_SETUP_PASS "$1/ordinary-baseline.log"',wrapper)

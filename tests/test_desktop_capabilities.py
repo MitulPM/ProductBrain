@@ -54,3 +54,14 @@ class DesktopCapabilitiesTests(unittest.TestCase):
         self.assertIsNotNone(review)
         self.assertNotIn("path",review.group(1))
         self.assertNotIn("document",review.group(1))
+
+    def test_project_skill_path_is_native_chooser_only(self):
+        source=(DESKTOP/"src/main.rs").read_text()
+        enum=re.search(r"enum DraftOperation \{(.*?)\n\}",source,re.S)
+        chooser=re.search(r"async fn choose_project_skill_folder\((.*?)\nfn draft_fixture_enabled",source,re.S)
+        self.assertIsNotNone(enum)
+        self.assertIsNotNone(chooser)
+        self.assertRegex(enum.group(1),r"#\[serde\(skip_deserializing\)\]\s+SelectProjectSkillFolder,")
+        for exact in ("dialog.set_modal(true)","dialog.set_local_only(true)","dialog.set_select_multiple(false)",
+                      "fs::symlink_metadata(&path)","fs::canonicalize(&path)","info.dev()","info.ino()","info.uid()"):
+            self.assertIn(exact,chooser.group(1))

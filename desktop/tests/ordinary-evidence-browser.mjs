@@ -179,7 +179,35 @@ const fixedSearch=process.argv.slice(2).includes('--fixed-search');
 const attachmentSearch=process.argv.slice(2).includes('--attachment-search');
 let afterNextEvidence, overrideNextSearch, waitForSearch, holdInvestigation, holdLineageCaseRead, holdTrial, holdPendingInvestigation;
 const artifactReview=process.argv.slice(2).includes('--saved-case-artifact');
+const skillSetup=process.argv.includes('--ordinary-skill-setup');
+const skillProject=join(temp,'skill-project'),skillOther=join(temp,'skill-other'),skillHome=join(temp,'skill-home');
+let skillWorker,skillPending=[];
+function skillCall(operation,value){
+  if(!skillWorker){
+    skillWorker=spawn(process.env.PYTHON??'python',['-u','-c',`
+import json,sys
+from engine.python.local_skill_owner import LocalSkillOwner
+owner=LocalSkillOwner(sys.argv[1])
+for line in sys.stdin:
+    req=json.loads(line)
+    name,value=req['operation'],req['value']
+    if name=='select_project_skill_folder': result=owner.select(value)
+    elif name=='inspect_project_skill': result=owner.inspect()
+    elif name=='apply_project_skill': result=owner.apply(value)
+    elif name=='close_project_skill': result=owner.close()
+    else: raise ValueError('Unexpected skill operation')
+    print(json.dumps(result))
+`,workspace],{cwd:project,stdio:['pipe','pipe','inherit'],env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+    skillWorker.on('exit',()=>{for(const request of skillPending.splice(0))request.reject(Error('Disposable skill owner exited'));});
+    createInterface({input:skillWorker.stdout}).on('line',line=>skillPending.shift()?.resolve(JSON.parse(line)));
+  }
+  return new Promise((resolve,reject)=>{skillPending.push({resolve,reject});skillWorker.stdin.write(JSON.stringify({operation,value})+'\n');});
+}
+
 const artifactExport=process.argv.includes('--approved-artifact-export');
+const reviewedContractExport=process.argv.includes('--reviewed-contract-export');
+const artifactTransport=artifactExport||reviewedContractExport;
+if(reviewedContractExport&&!baselineApproval)throw Error('--reviewed-contract-export requires --baseline-approval.');
 if(artifactExport&&!baselineApproval)throw Error('--approved-artifact-export requires --baseline-approval.');
 const artifactExportFolder=join(temp,'private-document-copies');
 let artifactWorker,artifactPending=[],cancelArtifactSave=false;
@@ -386,18 +414,28 @@ for line in sys.stdin:
     if(command==='inspect_launch') return {state:'ready',app_version:'browser test bridge',engine_version:'source',protocol_version:1};
     if(command==='open_workspace'){workspaceOpens++;return {phase:'owned',message:'Disposable browser test'};}
     if(command==='first_launch_rendered') return;
-    if(artifactExport&&command==='edit_draft'&&['prepare_local_artifact_document','cancel_local_artifact_document'].includes(args?.operation)){
+    if(artifactTransport&&command==='edit_draft'&&['prepare_local_artifact_document','cancel_local_artifact_document'].includes(args?.operation)){
       assert.ok(!Object.hasOwn(args.value,'path'));
       const answer=await artifactCall(args.operation,args.value);
       actions.push({operation:args.operation,value:args.value,answer});return answer;
     }
-    if(artifactExport&&command==='choose_local_artifact_destination'){
+    if(artifactTransport&&command==='choose_local_artifact_destination'){
       assert.deepEqual(Object.keys(args),['review']);
       assert.deepEqual(Object.keys(args.review).sort(),['digest','format','ticket']);
       if(cancelArtifactSave){cancelArtifactSave=false;return artifactCall('cancel_local_artifact_document',{ticket:args.review.ticket});}
       const folder=await stat(artifactExportFolder);
       return artifactCall('save_local_artifact_document',{confirmation:{...args.review,choice:'save_reviewed_copy'},
         destination:{path:artifactExportFolder,device:folder.dev,inode:folder.ino}});
+    }
+    if(skillSetup&&command==='choose_project_skill_folder'){
+      assert.ok(!args||Object.keys(args).length===0);
+      const info=await stat(skillProject);
+      const answer=await skillCall('select_project_skill_folder',{path:skillProject,device:info.dev,inode:info.ino,uid:info.uid,mode:info.mode&0o7777});
+      return answer;
+    }
+    if(skillSetup&&command==='edit_draft'&&['inspect_project_skill','apply_project_skill','close_project_skill'].includes(args?.operation)){
+      assert.ok(!Object.hasOwn(args.value??{},'path'));
+      return skillCall(args.operation,args.value);
     }
     if(command==='edit_draft'&&statementOps.has(args?.operation)){
       const answer=await statementCall(args.operation,args.value);
@@ -579,7 +617,68 @@ for line in sys.stdin:
     await button('Open citation').click();
   }
   await page.goto(origin+'/index.html');
-  if(process.argv.includes('--ordinary-sample-isolation')){
+  if(skillSetup){
+    await mkdir(skillProject,{mode:0o700});await mkdir(skillOther,{mode:0o700});await mkdir(skillHome,{mode:0o700});
+    const initialized=spawnSync('git',['init','-q',skillProject],{encoding:'utf8'});assert.equal(initialized.status,0);
+    const legacy=join(skillProject,'.agents/skills/productbrain-graph');
+    await mkdir(legacy,{recursive:true,mode:0o700});
+    const graphText='---\nname: productbrain-graph\ndescription: Use for legacy graph-only requests.\n---\n';
+    await writeFile(join(legacy,'SKILL.md'),graphText);
+    const unrelated=join(skillProject,'.agents/settings.json');
+    await writeFile(unrelated,'{"unrelated":true}');
+    const probe=()=>{
+      const result=spawnSync(process.env.PYTHON??'python',['-c',`
+import json,os,shutil,sys
+from pathlib import Path
+sys.path.insert(0,str(Path.cwd()/"scripts"))
+from probe_codex_skill_discovery import probe
+executable=shutil.which("codex")
+if not executable:raise RuntimeError("Local no-model Codex discovery unavailable.")
+print(json.dumps(probe(executable,{"PATH":os.defpath,"HOME":sys.argv[2],"CODEX_HOME":sys.argv[2]},Path(sys.argv[1]))))
+`,skillProject,skillHome],{cwd:project,encoding:'utf8',timeout:15000});
+      assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);
+    };
+    assert.deepEqual(Object.keys(probe()),['productbrain-graph']);
+    await openHome();await button('Settings').press('Enter');
+    const section=page.getByRole('region',{name:'Codex project skill',exact:true});
+    await visible(section);
+    const before=await Promise.all((await readdir(workspace)).map(async name=>[name,await readFile(join(workspace,name))]));
+    await section.getByRole('button',{name:'Set up Codex project skill',exact:true}).press('Enter');
+    await section.getByRole('button',{name:'Choose Codex project folder',exact:true}).press('Enter');
+    await visible(section.getByRole('heading',{name:'Review skill installation',exact:true}));
+    await visible(section.getByText('Existing graph skill detected. It stays unchanged and retains its own triggers.',{exact:true}));
+    const install=section.getByRole('button',{name:'Install project skill',exact:true});assert.equal(await install.isDisabled(),true);
+    await section.getByRole('button',{name:'Review exact file differences',exact:true}).press('Enter');
+    const diff=section.getByRole('region',{name:'Exact project skill differences'});
+    await visible(diff);assert.match(await diff.textContent(),/CSS-only/);
+    assert.equal(await diff.locator('pre').count(),4);
+    const target=join(skillProject,'.agents/skills/productbrain');
+    await install.press('Enter');
+    await visible(section.getByText('ProductBrain skill installed in this project. No host settings or data access changed.',{exact:true}));
+    const receipt=JSON.parse(await readFile(join(target,'.productbrain-install.json'),'utf8'));
+    assert.equal(receipt.version,'1');assert.equal(receipt.project,skillProject);assert.equal(receipt.host,'codex');
+    assert.deepEqual(Object.keys(receipt.files).sort(),['SKILL.md','references/read.md','references/unavailable.md'].sort());
+    const discovered=probe();
+    assert.deepEqual(Object.keys(discovered).sort(),['productbrain','productbrain-graph']);
+    assert.equal(discovered.productbrain.path,join(target,'SKILL.md'));
+    assert.equal(discovered.productbrain.enabled,true);assert.match(discovered.productbrain.description,/CSS-only/);
+    await section.getByRole('button',{name:'Inspect selected project again',exact:true}).press('Enter');
+    await visible(section.getByRole('heading',{name:'Review skill removal',exact:true}));
+    await section.getByRole('button',{name:'Review exact file differences',exact:true}).press('Enter');
+    await visible(diff);
+    if(process.env.PB_BROWSER_SKILL_CAPTURE)await section.screenshot({path:process.env.PB_BROWSER_SKILL_CAPTURE});
+    await section.getByRole('button',{name:'Remove unchanged project skill',exact:true}).press('Enter');
+    await visible(section.getByText('ProductBrain skill removed. Other project skills and settings are unchanged.',{exact:true}));
+    assert.deepEqual(Object.keys(probe()),['productbrain-graph']);
+    await assert.rejects(readFile(join(target,'SKILL.md')),{code:'ENOENT'});
+    assert.equal(await readFile(join(legacy,'SKILL.md'),'utf8'),graphText);
+    assert.equal(await readFile(unrelated,'utf8'),'{"unrelated":true}');
+    assert.deepEqual(await readdir(skillOther),[]);
+    assert.deepEqual(await Promise.all((await readdir(workspace)).map(async name=>[name,await readFile(join(workspace,name))])),before);
+    await section.getByRole('button',{name:'Close project skill setup',exact:true}).press('Enter');
+    assert.equal(await section.getByRole('button',{name:'Set up Codex project skill'}).count(),1);
+    console.log('Ordinary project-local skill setup: real exact selected folder bridge, four file diff, owner confirmation/version receipt, actual Codex offline skills/list with legacy sibling, explicit uninstall and no project/owner authority side effects. No native picker or model turn.');
+  } else if(process.argv.includes('--ordinary-sample-isolation')){
     const sample=button('Explore a fictional example');
     const sampleHeading=page.getByRole('heading',{name:'Would free comments change billing?',exact:true});
     await sample.press('Enter');
@@ -1460,7 +1559,7 @@ for line in sys.stdin:
     await nav.getByRole('button',{name:'Home',exact:true}).press('Enter');
     console.log('Ordinary discovery: exact distinct retained source receipts and bytes survived same-root retry; no approved product knowledge.');
   } else await openHome();
-  if(!featureMembership&&!relationshipOwner&&!pendingRecovery){
+  if(!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup){
   if(process.argv.includes('--product-browse-focus')){
     const nav=page.getByRole('navigation',{name:'Workspace destinations',exact:true});
     await nav.getByRole('button',{name:'Product',exact:true}).press('Enter');
@@ -3680,6 +3779,59 @@ with own_workspace(sys.argv[1]) as fd:
     await visible(page.getByText('The draft keeps the recorded condition and outcome wording.',{exact:true}));
     await button('Preview approved implementation packet').press('Enter');
     await visible(page.getByRole('region',{name:'Implementation packet',exact:true}));
+    if(reviewedContractExport){
+      await mkdir(artifactExportFolder,{recursive:true,mode:0o700});
+      const files=['drafts-v1.sqlite3','evidence-v1.sqlite3','local-approvals-v1.sqlite3','reviewed-checks-v1.sqlite3'];
+      const before=await Promise.all(files.map(name=>readFile(join(workspace,name))));
+      await button('Save build checks to a file').press('Enter');
+      const region=page.getByRole('region',{name:'Save reviewed build checks',exact:true});
+      const format=region.getByRole('combobox',{name:'Contract format',exact:true});
+      assert.equal(await format.locator('option[value="gherkin"]').isDisabled(),true);
+      const prepare=region.getByRole('button',{name:'Prepare checked contract'});
+      const save=region.getByRole('button',{name:'Save reviewed contract…'});
+      for(const [kind,filename] of [['engineering-markdown','ProductBrain-checks.md'],['coding-agent-json','ProductBrain-checks.json'],['qa-csv','ProductBrain-checks.csv']]){
+        await format.selectOption(kind);
+        await prepare.press('Enter');
+        const preview=region.getByRole('article',{name:'Reviewed contract contents',exact:true});
+        await visible(preview);
+        await visible(preview.getByText('Expected: 10 seats',{exact:true}));
+        await visible(preview.getByText('Forbidden: Any count other than 10 seats',{exact:true}));
+        await visible(preview.locator(':scope > ul > li').filter({hasText:'Existing paid editors keep access.'}));
+        const prepared=actions.filter(row=>row.operation==='prepare_local_artifact_document').at(-1).answer;
+        assert.equal(prepared.format,kind);
+        if(kind==='engineering-markdown'){
+          const originalViewport=page.viewportSize();
+          await page.setViewportSize({width:1280,height:900});
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+          await preview.getByRole('heading',{name:'Review private checked contract'}).evaluate(node=>node.scrollIntoView({block:'center'}));
+          if(process.env.PB_BROWSER_CONTRACT_CAPTURE)await page.screenshot({path:process.env.PB_BROWSER_CONTRACT_CAPTURE});
+          await page.setViewportSize({width:320,height:800});
+          assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+          if(process.env.PB_BROWSER_CONTRACT_MOBILE_CAPTURE)await region.screenshot({path:process.env.PB_BROWSER_CONTRACT_MOBILE_CAPTURE});
+          await page.setViewportSize(originalViewport);
+        }
+        await save.press('Enter');
+        await visible(region.getByText('Saved '+filename+' privately. Nothing was executed or sent.',{exact:true}));
+        assert.equal((await stat(join(artifactExportFolder,filename))).mode&0o777,0o600);
+        assert.equal(await readFile(join(artifactExportFolder,filename),'utf8'),prepared.document);
+      }
+      const parsed=spawnSync(process.env.PYTHON??'python',['-c',`
+import json,sys
+from pathlib import Path
+sys.path.insert(0,str(Path.cwd()/"tests"))
+from verify_reviewed_contract_files import verify_reviewed_contract_files
+p=Path(sys.argv[1])
+print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"ProductBrain-checks.json",p/"ProductBrain-checks.csv",spreadsheet=True)))
+`,artifactExportFolder],{cwd:project,encoding:'utf8',timeout:60000});
+      assert.equal(parsed.status,0,parsed.stderr);
+      const verification=JSON.parse(parsed.stdout);
+      assert.equal(verification.spreadsheet,true);
+      await format.selectOption('qa-csv');await prepare.press('Enter');await visible(save);await save.press('Enter');
+      await visible(region.getByText('No copy confirmed. Choose an empty private folder and prepare a fresh review.',{exact:true}));
+      await button('Hide checked contract').press('Enter');
+      assert.deepEqual(await Promise.all(files.map(name=>readFile(join(workspace,name)))),before);
+      console.log('Ordinary reviewed check contracts: actual three private files, real Pandoc and JSON and LibreOffice reader, same exact controlled scope and check digest, seat 10/forbidden inequality, blocked items and duplicate refusal; no send/execution.');
+    }
     // Ordinary implementation packet opens the real saved review (no fixture
     // response or stage/adopt). Type and close twice; verify explicit labels
     // before and after editing without writing proposal or changing approval.
@@ -5182,13 +5334,14 @@ with own_workspace(sys.argv[1]) as fd:
   }
   assert.deepEqual(unexpected,[]);
   assert.deepEqual(requests,[]);
-  if(!featureMembership&&!relationshipOwner&&!pendingRecovery)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
+  if(!featureMembership&&!relationshipOwner&&!pendingRecovery&&!skillSetup)console.log(JSON.stringify({mode:'Ordinary Vite bundle + real draft/evidence actions; no installed Tauri or IPC',
     chromium:browser.version(),save_once:true,exact_original_crlf:true,linked_correction:true,
     rejected_missing_no_substitute:true,unchanged_saved_receipt:true,unexpected_requests:0,...(fixedSearch?{fixed_dialog_keyboard_trap:true,compact_same_dialog:true,modal_siblings_hidden:true,nested_escape_and_focus_return:true,search_after_route_transition:true}:{}),...(paperShell?{paper_iris_rail_px:224,paper_iris_toolbar_px:56,three_destinations:true,scoped_nested_draft:true,keyboard_search_focus_return:true,compact_forced_colors_no_overflow:true}:{}),...(attachmentSearch ? {scope_explicit:true,citations_freshly_opened:true,stale_or_foreign_hits_withheld:true,search_wrote_nothing:true}:{}),...(compactWorkspace ? {compact_single_page_scroll:true,compact_keyboard_product_evidence_dirty_return:true}:{}),...(savedReview||staleReview||transferReview||previousReview||billingReview||artifactReview ? {
       saved_case_review:true,scoped_before_after:true,missing_no_substitute:true,
       unchanged_receipt_on_review:true,...(artifactReview ? {private_role_previews:true,design_leadership_private_previews:true,unreviewed_public_and_agent_roles_blocked:true,exact_brief_citation:true,brief_wrote_nothing:true,investor_missing_public_wording_blocked:true,prior_private_payload_invalidated:true,delayed_qa_result_discarded:true,...(staleReview?{stale_brief_withheld:true}:{})}:{}),...(billingReview ? {billing_checklist_expected_only:true,independent_billing_evidence_required:true,billing_checklist_wrote_nothing:true}:{}),...(previousReview ? {explicit_linked_previous_whole_source:true,current_excerpt_kept:true,previous_review_no_mutation:true}:{}),...(transferReview ? {transferred_locator_fresh_read:true,sole_case_selected_without_read:true,unchanged_sqlite_main_files:true}:{}),...(staleReview ? {discarded_passage_after_independent_test_write:true}:{}),...(reloadReview ? {explicit_scoped_latest_draft_reload:true,reloaded_review_starts_blank:true,reload_wrote_nothing:true}:{}),
     }:{})}));
 }finally{
+  skillWorker?.stdin.end();
   artifactWorker?.stdin.end();
   statementWorker?.stdin.end();
   archiveWorker?.stdin.end();

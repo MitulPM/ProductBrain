@@ -337,12 +337,14 @@ chmod 700 "$work/run"
           grep -qx PRODUCTBRAIN_NATIVE_DRAFT_ADOPTION_PASS "$1/ordinary-baseline.log"
           if [[ "$chain" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_DIFF_HISTORY_CODEX_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_PROJECT_SKILL_SETUP_PASS "$1/ordinary-baseline.log"
           fi
           if [[ "$9" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_IMPLEMENTATION_PACKET_CODEX_BUILD_PASS "$1/ordinary-baseline.log"
           fi
           if [[ "$7" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_MISMATCH_REVIEW_PASS "$1/ordinary-baseline.log"
+            grep -qx PRODUCTBRAIN_ORDINARY_REVIEWED_CHECK_CONTRACTS_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_REPAIR_BRIEF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_MISSING_BILLING_PROOF_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_BUILD_PAIR_COMPARISON_PASS "$1/ordinary-baseline.log"
