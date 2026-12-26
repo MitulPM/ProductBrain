@@ -83,3 +83,47 @@ class ReadFirstMode(TestCase):
         jsx=(root/"desktop/src/draft.tsx").read_text()
         self.assertIn('aria-pressed={readFirst}',jsx)
         self.assertIn("{readFirst ? 'Use standard editor' : 'Read-first view'}",jsx)
+
+    def test_exact_two_case_selector_requires_unique_fresh_focus(self):
+        full={"visible","sensitive","focusable","focused"}
+        for role in ("combo box","popup button"):
+            node=self.node("Case (2)",role,full)
+            with mock.patch.object(self.ui,"document",return_value=self.document), \
+                    mock.patch.object(self.ui,"nodes",side_effect=lambda _:iter([node])):
+                self.assertIs(self.ui.read_first_case_selector(self.window,focused=True),node)
+                node.clearCache.assert_called()
+        for label,role,states in (
+                ("Case (2)","push button",full),
+                ("Case (2) private selected value","combo box",full),
+                ("Case (1)","combo box",full),
+                ("Case (2)","combo box",full-{"visible"}),
+                ("Case (2)","combo box",full-{"sensitive"}),
+                ("Case (2)","combo box",full-{"focusable"}),
+                ("Case (2)","combo box",full-{"focused"})):
+            target=self.node(label,role,states)
+            with mock.patch.object(self.ui,"document",return_value=self.document), \
+                    mock.patch.object(self.ui,"nodes",side_effect=lambda _:iter([target])):
+                self.assertIsNone(self.ui.read_first_case_selector(self.window,focused=True))
+                diagnostic=self.ui.read_first_case_focus_diagnostic(self.window)
+                self.assertTrue(all(type(value) is bool for value in diagnostic.values()))
+                self.assertNotIn("private selected value",repr(diagnostic))
+        a=self.node("Case (2)","combo box",full)
+        b=self.node("Case (2)","popup button",full-{"focused"})
+        with mock.patch.object(self.ui,"document",return_value=self.document), \
+                mock.patch.object(self.ui,"nodes",side_effect=lambda _:iter([a,b])):
+            self.assertIsNone(self.ui.read_first_case_selector(self.window,focused=True))
+
+    def test_stable_reorder_checks_actual_focused_select_after_move(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        witness=script[script.index("def qualify_stable_case_edit("):script.index("def qualify_rename_recovery(")]
+        self.assertIn('activate_required(process,window,keyboard,"Move case later")',witness)
+        self.assertIn('ui.wait(process,lambda:ui.read_first_case_selector(window,focused=True)',witness)
+        jsx=(root/"desktop/src/read-first-canvas.tsx").read_text()
+        self.assertIn("aria-labelledby={heading+'-case-label'}",jsx)
+        self.assertIn("htmlFor={heading+'-case'}",jsx)
+        self.assertIn("requested.body === working && requested.id === selected",jsx)
+        self.assertIn("control?.value === selected && !control.disabled",jsx)
+        self.assertIn("caseFocusAfterMove.current = null",jsx)
+        move=jsx[jsx.index("function moveSelected("):jsx.index("const pin =")]
+        self.assertNotIn(".focus(",move)

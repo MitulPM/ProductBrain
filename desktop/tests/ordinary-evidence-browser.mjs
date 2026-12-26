@@ -795,14 +795,36 @@ for line in sys.stdin:
     await button('Read-first view').press('Enter');
     await page.setViewportSize({width:320,height:800});
     assert.ok(await editorScope.getByRole('button',{name:'Move case earlier',exact:true}).isDisabled());
-    await editorScope.getByRole('button',{name:'Move case later',exact:true}).press('Enter');
     const select=editorScope.getByRole('combobox',{name:'Case (2)',exact:true});
+    const precommitFocusChallenge=process.argv.includes('--stable-case-precommit-focus-challenge');
+    if(precommitFocusChallenge){
+      // Test-only fault model: a focus request made while the options still
+      // have their old order is lost. The production DOM must request focus
+      // after the actual reorder commit, not just before the event returns.
+      await select.evaluate(node=>{
+        const before=Array.from(node.options,item=>item.value).join(':');
+        const original=node.focus.bind(node);
+        node.focus=(...args)=>{
+          if(Array.from(node.options,item=>item.value).join(':')===before) return;
+          original(...args);
+        };
+      });
+    }
+    await editorScope.getByRole('button',{name:'Move case later',exact:true}).press('Enter');
     assert.ok(await select.evaluate(node=>node===document.activeElement));
     assert.equal(await select.inputValue(),guestRow.id);
     assert.ok(await editorScope.getByRole('button',{name:'Move case later',exact:true}).isDisabled());
     assert.ok(await editorScope.getByRole('button',{name:'Move case earlier',exact:true}).isEnabled());
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'case order controls must fit the compact viewport');
     assert.deepEqual(await select.locator('option').allTextContents(),[editorRow.name,movedName]);
+    if(precommitFocusChallenge){
+      // A subsequent ordinary state render must not steal focus back.
+      await editorScope.getByRole('button',{name:'Show local copy',exact:true}).press('Enter');
+      const hide=editorScope.getByRole('button',{name:'Hide local copy',exact:true});
+      assert.ok(await hide.evaluate(node=>node===document.activeElement));
+      await hide.press('Enter');
+      assert.equal(await select.evaluate(node=>node===document.activeElement),false);
+    }
     assert.deepEqual(engine('read_draft',null).record,renamed);
     await editorScope.getByRole('button',{name:'Save draft',exact:true}).press('Enter');
     await visible(editorScope.getByText('Draft saved · revision 4',{exact:true}));

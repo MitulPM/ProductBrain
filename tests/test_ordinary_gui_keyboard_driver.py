@@ -159,3 +159,22 @@ class ScopedAlertTests(TestCase):
             tree[mock.sentinel.document] = [unrelated, region]
             region.getState.return_value.contains.return_value = False
             self.assertIsNone(ui.scoped_alert(mock.sentinel.window, "Saved product case", expected))
+
+class RequiredBooleanProofTests(TestCase):
+    def test_false_proof_is_pending_until_exact_match_and_never_counts_as_success(self):
+        ui = driver.Desktop(mock.Mock(), RuntimeError)
+        process = mock.Mock()
+        process.poll.return_value = None
+        # Desktop.wait deliberately uses None as its pending sentinel. Returning
+        # False directly is not a valid exact-receipt, history, or width proof.
+        self.assertIsNone(driver.proof_or_pending(False))
+        self.assertIs(driver.proof_or_pending(True), True)
+        with mock.patch.object(driver.time, "monotonic", side_effect=[1, 1.1, 1.2]), \
+                mock.patch.object(driver.time, "sleep") as sleep:
+            candidates = iter([False, True])
+            self.assertIs(ui.wait(process, lambda: driver.proof_or_pending(next(candidates)), "exact proof"), True)
+            sleep.assert_called_once_with(0.15)
+        with mock.patch.object(driver.time, "monotonic", side_effect=[1, 1.1, 13]), \
+                mock.patch.object(driver.time, "sleep"):
+            with self.assertRaisesRegex(driver.Failed, "exact proof absent"):
+                ui.wait(process, lambda: driver.proof_or_pending(False), "exact proof absent")

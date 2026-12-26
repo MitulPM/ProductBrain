@@ -126,6 +126,11 @@ def private_capture(output, keyboard, name):
         image.write(result)
 
 
+def proof_or_pending(condition):
+    """A boolean proof is pending until true; Desktop.wait uses None as pending."""
+    return True if condition else None
+
+
 class Desktop:
     def __init__(self, api, bus_error):
         self.api = api
@@ -260,6 +265,47 @@ class Desktop:
                         self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))):
                 return node
         return None
+
+    def read_first_case_selector(self, window, *, focused=False):
+        """Exact two-case canvas selector, uniquely eligible, with fresh AT-SPI state."""
+        document = self.document(window)
+        matches = []
+        for node in self.nodes(document) if document is not None else ():
+            if node.getRoleName() not in {"combo box", "popup button"}:
+                continue
+            node.clearCache()
+            if (node.getRoleName() in {"combo box", "popup button"} and self.label(node) == "Case (2)"
+                    and all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))):
+                matches.append(node)
+        if len(matches) != 1:
+            return None
+        node = matches[0]
+        if focused and not self.has(node, self.api.STATE_FOCUSED):
+            return None
+        return node
+
+    def read_first_case_focus_diagnostic(self, window):
+        """Bounded booleans only: no case names, selected values or AX labels."""
+        record = {"combo_role": False, "exact_name": False, "eligible": False,
+                  "exact_focused": False, "any_combo_focused": False, "unavailable": False}
+        try:
+            document = self.document(window)
+            for node in self.nodes(document) if document is not None else ():
+                if node.getRoleName() not in {"combo box", "popup button"}:
+                    continue
+                node.clearCache()
+                record["combo_role"] = True
+                focused = self.has(node, self.api.STATE_FOCUSED)
+                record["any_combo_focused"] |= focused
+                if self.label(node) == "Case (2)":
+                    record["exact_name"] = True
+                    record["eligible"] |= all(self.has(node, state) for state in (
+                        self.api.STATE_VISIBLE, self.api.STATE_SENSITIVE, self.api.STATE_FOCUSABLE))
+                    record["exact_focused"] |= focused
+        except (LookupError, RuntimeError, self.bus_error):
+            record["unavailable"] = True
+        return record
 
     def search_launcher(self, window):
         document = self.document(window)
@@ -5046,13 +5092,13 @@ def qualify_stable_case_edit(api,bus_error,binary,cwd,engine):
             compare(process,window,keyboard,0,changed,renamed,2,0,True)
             activate_required(process,window,keyboard,"Read-first view")
             activate_required(process,window,keyboard,"Move case later")
-            def focused_case():
-                node=selector(window,"Case (2)")
-                if node is not None:
-                    node.clearCache()
-                    if ui.has(node,api.STATE_FOCUSED):return node
-                return None
-            ui.wait(process,focused_case,"Case reorder did not retain keyboard focus at stable case selector.")
+            try:
+                ui.wait(process,lambda:ui.read_first_case_selector(window,focused=True),
+                        "Case reorder did not retain keyboard focus at stable case selector.")
+            except Failed:
+                print("Native stable case selector diagnostic: "+json.dumps(
+                    ui.read_first_case_focus_diagnostic(window),sort_keys=True),flush=True)
+                raise
             ui.wait(process,lambda:ui.has_status(window,"Unsaved edits"),"Reordering did not preserve an unsaved presentation.")
             if rows()!=renamed_rows:raise Failed("Case reorder implicitly persisted a change.")
             activate_required(process,window,keyboard,"Save draft")
@@ -5102,13 +5148,13 @@ def qualify_stable_case_edit(api,bus_error,binary,cwd,engine):
                         try:words.add(ui.value(node).strip())
                         except Unsupported:pass
                 return words
-            ui.wait(process,lambda:approved["receipt"] in region_words("Approval history"),
+            ui.wait(process,lambda:proof_or_pending(approved["receipt"] in region_words("Approval history")),
                     "Renamed and reordered case lost its archived approval receipt.")
             activate_required(process,window,keyboard,"Read decision for baseline 1")
             def historical_version():
                 words=region_words("Recorded decision for baseline 1")
-                return {guest["outcome"],guest["condition"],"No new paid seat.",
-                        "Historical decision. It does not establish what applies now."}<=words and changed_outcome not in words
+                return proof_or_pending({guest["outcome"],guest["condition"],"No new paid seat.",
+                        "Historical decision. It does not establish what applies now."}<=words and changed_outcome not in words)
             ui.wait(process,historical_version,"Historical approval was substituted with edited draft wording.")
             opener="Inspect original citation 1 for baseline 1"
             activate_required(process,window,keyboard,opener)
@@ -10015,7 +10061,7 @@ def qualify_exact_reader_error_return(api,bus_error,binary,cwd,engine):
             previous=condition
             for width in (1200,320):
                 keyboard.check();x11("windowsize",keyboard.id,str(width),"800")
-                ui.wait(process,lambda:geometry(width),"Installed reader client did not reach exact requested width.")
+                ui.wait(process,lambda:proof_or_pending(geometry(width)),"Installed reader client did not reach exact requested width.")
                 dirty="Unsaved caller at "+str(width)+" pixels."
                 ui.owner_field_edit(process,window,keyboard,"When",dirty,expected=previous,authorized_values={"When":dirty})
                 previous=dirty
@@ -11152,6 +11198,14 @@ def main():
         with qualification_timing("ordinary-draft"):
             qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
+            # These two independent witnesses create their own disposable
+            # workspace, and verify parent bytes unchanged. Run them before
+            # the long shared baseline chain so a new keyboard failure is
+            # caught early. Every full marker and inherited gate still runs.
+            with qualification_timing("stable-case-edit"):
+                qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+            with qualification_timing("exact-reader-error-return"):
+                qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)
@@ -11163,8 +11217,6 @@ def main():
         if args.baseline_engine:
             with qualification_timing("rename-recovery"):
                 qualify_rename_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("stable-case-edit"):
-                qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("product-understanding"):
                 qualify_product_case_understanding(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.build_results:
@@ -11186,8 +11238,6 @@ def main():
                 qualify_scoped_temporal_history(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("fixed-case-matrix"):
                 qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("exact-reader-error-return"):
-                qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             with qualification_timing("feature-approved-retrieval"):
                 qualify_feature_approved_retrieval(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.same_profile_codex:

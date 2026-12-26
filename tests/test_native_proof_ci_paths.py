@@ -356,6 +356,16 @@ class NativeProofInputs(TestCase):
         self.assertIn('qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))',script)
         self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"',wrapper)
 
+    def test_new_history_and_reader_boolean_proofs_remain_pending_until_true(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        stable=script[script.index("def qualify_stable_case_edit("):script.index("def qualify_rename_recovery(")]
+        reader=script[script.index("def qualify_exact_reader_error_return("):script.index("def qualify_scoped_temporal_history(")]
+        self.assertIn('lambda:proof_or_pending(approved["receipt"] in region_words("Approval history"))',stable)
+        self.assertIn('return proof_or_pending({guest["outcome"],guest["condition"],"No new paid seat.",',stable)
+        self.assertIn('and changed_outcome not in words)',stable)
+        self.assertIn('lambda:proof_or_pending(geometry(width))',reader)
+
     def test_unsaved_draft_file_native_proof_is_required(self):
         root=Path(__file__).resolve().parents[1]
         script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
