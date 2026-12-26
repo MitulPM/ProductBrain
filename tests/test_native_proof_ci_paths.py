@@ -96,6 +96,7 @@ class NativeProofInputs(TestCase):
         for marker in ("PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS",
                        "PRODUCTBRAIN_ORDINARY_HISTORICAL_CITATION_PASS",
                        "PRODUCTBRAIN_ORDINARY_HISTORICAL_CUTOFFS_PASS",
+                       "PRODUCTBRAIN_ORDINARY_SCOPED_TEMPORAL_HISTORY_PASS",
                        "PRODUCTBRAIN_ORDINARY_BACKDATED_MEMO_PASS",
                        "PRODUCTBRAIN_ORDINARY_HISTORICAL_LINKED_CORRECTIONS_PASS"):
             self.assertIn(f'grep -qx {marker} "$1/ordinary-baseline.log"',shell)
@@ -104,6 +105,8 @@ class NativeProofInputs(TestCase):
         self.assertIn('send("read_historical_decision",correction_query)!=linked_history',witness)
         self.assertIn('check_correction_text("Original linked citation 1",raw)',witness)
         self.assertIn('check_correction_text("Latest linked revision 1",corrected)',witness)
+        self.assertIn('qualify_scoped_temporal_history(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))',witness)
+        self.assertIn('unknown_applicability',witness[witness.index('def qualify_scoped_temporal_history'):witness.index('def qualify_serializer_recovery')])
 
     def test_recovery_configuration_requires_packaged_and_ordinary_markers(self):
         shell=(Path(__file__).resolve().parents[1]/"scripts/verify_desktop_linux.sh").read_text()
@@ -327,6 +330,32 @@ class NativeProofInputs(TestCase):
             self.assertEqual(_path(destination),destination)
 
 
+    def test_stable_historical_version_native_proof_requires_original_receipt_and_citation(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        witness=script[script.index("def qualify_stable_case_edit("):script.index("def qualify_rename_recovery(")]
+        for exact in ('send("read_historical_decision",archived_scope)!=original_history',
+                      'send("read_evidence",source_scope)!=original_source','region_words("Recorded decision for baseline 1")',
+                      'changed_outcome not in words','check_original("Original cited text"," ".join(raw.decode("utf-8").split()))',
+                      'compare(process,window,keyboard,0,changed,renamed,2,0,True)','snapshot(parent)!=parent_before'):
+            self.assertIn(exact,witness)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS "$1/ordinary-baseline.log"',wrapper)
+
+    def test_stable_case_edit_native_proof_requires_exact_history_focus_and_authority(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        witness=script[script.index("def qualify_stable_case_edit("):script.index("def qualify_rename_recovery(")]
+        for exact in ("Discard this second outcome.",'keyboard.key("Escape")',"append_exact(initial_rows,expected_changed,2)",
+                      "append_exact(changed_rows,expected_renamed,3)","append_exact(renamed_rows,expected_reordered,4)",
+                      'compare(process,window,keyboard,0,changed,renamed,2,0,True)',
+                      '"Move case later"',"api.STATE_FOCUSED","authority_unchanged()",
+                      'previous["previous"]["case"]!=row','snapshot(parent)!=parent_before'):
+            self.assertIn(exact,witness)
+        self.assertIn('qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"',wrapper)
+
     def test_unsaved_draft_file_native_proof_is_required(self):
         root=Path(__file__).resolve().parents[1]
         script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
@@ -390,3 +419,18 @@ class NativeProofInputs(TestCase):
         self.assertIn('No-report feature substituted unrelated observations.',witness)
         self.assertIn('Cold no-report feature changed protected or scoped behavior.',witness)
         self.assertIn('No-report feature read changed private authority.',witness)
+
+
+    def test_exact_reader_error_return_requires_native_scope_and_compact_focus(self):
+        root=Path(__file__).resolve().parents[1]
+        script=(root/"scripts/smoke_linux_ordinary_gui.py").read_text()
+        wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
+        proof=script[script.index("def qualify_exact_reader_error_return("):script.index("def qualify_serializer_recovery(")]
+        for exact in ('exact_read(original)!={"state":"damaged"}','exact_read(foreign)!={"state":"missing"}',
+                      'for width in (1200,320)','x11("windowsize",keyboard.id,str(width),"800")',
+                      'ui.wait(process,lambda:showing_focus(opener)','ui.value(node)==dirty',
+                      'journals(workspace)!=protected','send("read_draft",None)["record"]!=saved',
+                      'Cited source text','physical phone/keyboard not qualified'):
+            self.assertIn(exact,proof)
+        self.assertIn('qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))',script)
+        self.assertIn('grep -qx PRODUCTBRAIN_ORDINARY_EXACT_READER_ERROR_RETURN_PASS "$1/ordinary-baseline.log"',wrapper)

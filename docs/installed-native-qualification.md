@@ -11,3 +11,30 @@ The previous managed-host attempt saw the app enter its unsaved state after typi
 - **Fast evidence-change loop:** from the repository root, run `python -m unittest discover -s tests -p 'test_retained_discovery_evidence.py' -v`, then the existing `test_discovery_api.py` and `test_evidence*.py` discovery patterns, `npm --prefix desktop run typecheck`, and `git diff --check`. Use test discovery, not package-qualified test names: repository tests can import peer helpers from the discovery path. These local results are not native verification.
 - **Native gate:** queue the checked change once, record the exact head and merge preview, and advance a separate task while CI builds. Before integration, verify the checkout and emitted marker in the successful job log, plus standard rollback. Re-run only when the input tree or test infrastructure changed, or when an identified transient failure needs a retry. A browser executable reported by `command -v` can still be a broken wrapper; check `--version` before preparing browser replays.
 - **Retained discovery replay:** `PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_OWNER_PASS` is the packaged local owner proof of explicit keep, exact bytes, replay, discard, and restart. `PRODUCTBRAIN_ORDINARY_RETAINED_DISCOVERY_UI_PASS` additionally exercises normal keyboard navigation to Product and Evidence, opening the retained source and restoring focus. The native folder picker, real customer sources and knowledge approval from discovered material are not qualified by this replay.
+
+### Qualification efficiency trial (not acceptance evidence)
+
+Native qualification is still the full configured gate. PB_NATIVE_PROFILE=1
+records fixed timing, operation-count and aggregate runner observations without
+including local data. PB_NATIVE_FAST_AX=1 is an independent opt-in comparison:
+find operations reject unrelated roles/names before requesting visibility;
+required keyboard paths avoid a redundant diagnostic focus walk, while still
+locating the exact target afresh and requiring its actual focused state.
+Optional paths retain their original diagnostic classification. Neither flag
+changes assertions, terminal markers, deadlines, keyboard actions, or durable
+journal fences. Only the same-repository integration preview opts in; the
+actual develop gate retains the original search behavior.
+
+The selection shadow compares exact Git parent/HEAD identities and the native
+wrapper's literal marker registry. Its output is informational only, even for
+documentation-only hints; no gate reads it. Unknown, mixed, added, removed
+or unverified inputs remain full. The wrapper remains the authority, including
+dynamic repeated marker checks, process exits and rollback. Dependency caching
+is limited to npm's downloaded package cache keyed by the desktop lockfile;
+npm ci, desktop tests, typecheck, native build and installed checks still
+execute. Desktop tests/typecheck move before native prerequisites to fail early.
+No installer, workspace, compiled output, credential or public artifact is
+cached or published by these changes. No reduced native runtime has yet been
+measured. Compare full-marker preview and actual develop timing on the same
+candidate, record runner contention and actual failures, then reconsider
+default enablement only after evidence supports it.

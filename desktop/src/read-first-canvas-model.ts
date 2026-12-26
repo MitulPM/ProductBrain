@@ -29,6 +29,18 @@ export function updateCase(body: CanvasBody, id: string, field: CanvasField, val
   }) };
 }
 
+/** Move the named case in its presentation order, without changing its ID,
+ * authored fields, selected-case identity or any other row. */
+export function moveCase(body: CanvasBody, id: string, offset: -1 | 1): CanvasBody {
+  if (offset !== -1 && offset !== 1) return body;
+  const from = body.cases.findIndex(row => row.id === id);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= body.cases.length) return body;
+  const cases = [...body.cases];
+  [cases[from], cases[to]] = [cases[to], cases[from]];
+  return {...body, cases};
+}
+
 // Exclude labels, ordering and selected-case presentation from behavior comparison.
 // Unknown and absent legacy action are equivalent, never a claim of implemented behavior.
 const behavior = (row: CanvasCase) => [row.condition, row.action ?? null, row.outcome];

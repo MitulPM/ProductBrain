@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import {
-  behaviorChanges, committedSave, evidenceForCase, hasScope, portableCopy, updateCase,
+  behaviorChanges, committedSave, evidenceForCase, hasScope, moveCase, portableCopy, updateCase,
 } from './read-first-canvas-model';
 import type {
   CanvasBody, CanvasField, CanvasRevision, PinnedEvidence, SessionEvidencePin,
@@ -49,6 +49,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
   const [saving, setSaving] = useState(false);
   const locked = useRef(false);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const caseSelect = useRef<HTMLSelectElement>(null);
   const fieldButtons = useRef<Partial<Record<Field, HTMLButtonElement | null>>>({});
   const focusAfter = useRef<Field | null>(null);
   const heading = useId();
@@ -65,6 +66,16 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
   }, [edit?.field, edit?.caseId]);
 
   const current = row;
+  const position = working.cases.findIndex(candidate => candidate.id === selected);
+  function moveSelected(offset: -1 | 1) {
+    if (edit || locked.current) return;
+    setWorking(old => moveCase(old, selected, offset));
+    setNotice('');
+    setError('');
+    // The moved control may become disabled at the new boundary. Return
+    // focus to the still-selected case rather than losing keyboard position.
+    caseSelect.current?.focus();
+  }
   const pin = evidenceForCase(reference, saved, selected);
   const textOf = (field: Field) => field === 'title' ? working.title : current?.[field] ?? '';
   const editable = (field: Field) => field !== 'action' || actionWritable === true;
@@ -161,7 +172,7 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
     <div className="read-first__layout">
       <div className="read-first__main">
         <label>Case ({working.cases.length})
-          <select value={selected} disabled={!!edit || saving}
+          <select ref={caseSelect} value={selected} disabled={!!edit || saving}
             onChange={event => {
               const caseId = event.currentTarget.value;
               setSelected(caseId); onSelectCase?.(caseId);
@@ -170,6 +181,12 @@ function Canvas({initial, prior, reference, actionWritable, save, openReference,
               <option value={item.id} key={item.id}>{item.name || `Case ${index + 1}`}</option>)}
           </select>
         </label>
+        {working.cases.length > 1 && <div className="read-first__actions" role="group" aria-label="Case order">
+          <button type="button" className="quiet" disabled={!!edit || saving || position <= 0}
+            onClick={() => moveSelected(-1)}>Move case earlier</button>
+          <button type="button" className="quiet" disabled={!!edit || saving || position >= working.cases.length - 1}
+            onClick={() => moveSelected(1)}>Move case later</button>
+        </div>}
         {full ? <fieldset disabled={saving}>
           <legend>{saved.revision === 0 ? 'Write the first case' : 'Full draft editor'}</legend>
           {editorFields.map(key => editable(key)
