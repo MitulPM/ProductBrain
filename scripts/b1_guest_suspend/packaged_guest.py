@@ -28,6 +28,12 @@ MAX_ENGINE=64*1024**2
 MAX_LINE=2048
 JOURNAL="fixture-suspend-jobs-v1.sqlite3"
 FIELDS={"candidate","tree","package_sha256","engine_sha256","engine_size","package","version","architecture"}
+CONTROL_STAGES=frozenset({"guard","manifest","home","run_noexec","handshake_launch","handshake_return","handshake_identity",
+    "unmarked_owner_boot","unmarked_owner_ready","unmarked_denial","unmarked_cleanup","marked_marker",
+    "marked_owner_boot","marked_owner_ready","prepare_command","prepare_operation","prepare_snapshot","prepare_receipt",
+    "resume_command","resume_operation","ack","cold_owner","cleanup"})
+WRAPPER_STAGES=frozenset({"start","prepare","resume"})
+FIXTURE_STAGES=frozenset({"start","initialized","policy_wait","policy_ready","source_ready","prepare","prepared","worker_ready"})
 PASS_FIELDS={"same_owner","before_ack","expired_worker_denied","fresh_fence","one_effect_per_job","cold_replay","ordinary_denied","cleanup_complete"}
 
 
@@ -158,45 +164,97 @@ def validate_snapshot(value,complete):
         require(row==(job,expected,effect,receipt),"packaged result receipt mismatch")
 
 
-def controller(expected):
+def controller(expected,stage):
+    stage("guard")
     require(os.geteuid()==UID and {p.name for p in Path("/sys/class/net").iterdir()}=={"lo"},"wrong packaged controller scope")
     require(ROOT.is_dir() and ROOT.resolve()==ROOT and ROOT.stat().st_uid==UID and stat.S_IMODE(ROOT.stat().st_mode)==0o700,"packaged private root")
+    stage("manifest")
     evidence=manifest((ROOT/"manifest.json").read_bytes(),expected)
     engine=ROOT/"productbrain-engine"
     require(engine.stat().st_size==evidence["engine_size"] and sha(engine)==evidence["engine_sha256"],"packaged engine digest")
+    stage("home")
     home=ROOT/"home";home.mkdir(mode=0o700)
+    # This is an observation, not a remount or an execution-policy bypass.
+    if os.statvfs(home).f_flag & os.ST_NOEXEC:
+        stage("run_noexec")
+        raise RuntimeError("packaged execution mount unavailable")
     challenge=uuid4().hex
     env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(home),"LANG":"C"}
+    stage("handshake_launch")
     reply=subprocess.run([str(engine),"--handshake",challenge],cwd=home,env=env,stderr=subprocess.DEVNULL,stdout=subprocess.PIPE,timeout=15,check=True).stdout
+    stage("handshake_identity")
     require(json.loads(reply)=={"engine":"productbrain","engine_version":"0.0.3-dev","protocol_version":1,"target_arch":"x86_64","target_os":"linux","challenge":challenge},"packaged version handshake")
+    stage("handshake_return")
     runtime=ROOT/"r";runtime.mkdir(mode=0o700)
     workspace=ROOT/"org.productbrain.desktop"/"workspace-v1";workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
     path=workspace/JOURNAL
+    stage("unmarked_owner_boot")
     with owner(engine,workspace,runtime,home) as (send,_,_):
+        stage("unmarked_owner_ready")
+        stage("unmarked_denial")
         require(send("suspend-prepare")=={"state":"unavailable"} and not path.exists(),"ordinary packaged fixture denied")
+        stage("unmarked_cleanup")
+    stage("marked_marker")
     (ROOT/".productbrain-draft-smoke").write_bytes(b"fixture!\n")
+    stage("marked_owner_boot")
     with owner(engine,workspace,runtime,home) as (send,incarnation,token):
+        stage("marked_owner_ready")
         sendline(sys.stdout.buffer,{"state":"initialized"})
+        stage("prepare_command")
         require(sys.stdin.buffer.readline(32)==b"prepare\n","packaged controller prepare command")
+        stage("prepare_operation")
         prepared=send("suspend-prepare")
         require(type(prepared) is dict and set(prepared)=={"state","expires","fence"} and prepared["state"]=="suspend_prepared"
                 and type(prepared["expires"]) is int and type(prepared["fence"]) is int and prepared["fence"]==1,"packaged prepare boundary")
+        stage("prepare_snapshot")
         before=snapshot(path);rows,results=before;validate_snapshot(before,False)
+        stage("prepare_receipt")
         require(rows[1][3]==prepared["expires"] and time.time_ns()//1_000_000<prepared["expires"],"packaged effect before ack")
         sendline(sys.stdout.buffer,{"state":"prepared","expires":prepared["expires"]})
+        stage("resume_command")
         require(sys.stdin.buffer.readline(32)==b"resume\n","packaged controller command")
         require(identity(incarnation[0])==incarnation and snapshot(path)==before and time.time_ns()//1_000_000>=prepared["expires"],"packaged owner or lease changed during S3")
+        stage("resume_operation")
         resumed=send("suspend-resume")
         require(resumed=={"state":"suspend_resumed","former_denied":True,"fresh_fence":2,"results":2},"packaged former worker refusal")
+        stage("ack")
         ack=send("suspend-ack")
         require(ack=={"state":"suspend_acknowledged","receipt":results[0][3]} and send("suspend-ack")=={"state":"unavailable"},"packaged exact held ack")
         cold=send("suspend-reopen")
         require(cold.get("state")=="suspend_reopened" and cold.get("results")==2 and cold["receipts"][0]==ack["receipt"],"packaged receipt recovery")
         final=snapshot(path);validate_snapshot(final,True)
         require(final[1][0]==results[0] and cold["receipts"]==[r[3] for r in final[1]],"packaged independent exact result proof")
+    stage("cold_owner")
     with owner(engine,workspace,runtime,home) as (send,new_owner,new_token):
         require(new_token!=token and send("suspend-reopen")==cold and send("suspend-reopen")==cold and snapshot(path)==final,"packaged cold replay")
+    stage("cleanup")
     sendline(sys.stdout.buffer,{"state":"passed",**{key:True for key in PASS_FIELDS}})
+
+
+def controller_frame(stream,timeout,wrapper_stage,diagnostic):
+    require(wrapper_stage in WRAPPER_STAGES,"invalid packaged wrapper stage")
+    try:result=line(stream,timeout)
+    except Exception:
+        diagnostic("PACKAGED_WRAPPER_STAGE_"+wrapper_stage.upper())
+        raise RuntimeError("packaged controller frame held") from None
+    if type(result) is dict and result.get("state")=="held":
+        if set(result)=={"state","stage"} and type(result["stage"]) is str and result["stage"] in CONTROL_STAGES:
+            diagnostic("PACKAGED_CONTROL_HELD_STAGE_"+result["stage"].upper())
+        else:diagnostic("PACKAGED_WRAPPER_STAGE_"+wrapper_stage.upper())
+        raise RuntimeError("packaged controller held")
+    return result
+
+
+def run_controller(expected,output):
+    current="guard"
+    def stage(value):
+        nonlocal current
+        require(value in CONTROL_STAGES,"invalid packaged stage")
+        current=value
+    try:controller(expected,stage)
+    except Exception:
+        sendline(output,{"state":"held","stage":current})
+        raise SystemExit(1) from None
 
 
 class PackagedGuest:
@@ -228,28 +286,28 @@ class PackagedGuest:
             os.chown(path,UID,UID);path.chmod(mode)
         self.expected=expected;self.process=None;self.child=None;self.ready=None
 
-    def start(self):
+    def start(self,diagnostic=lambda _:None):
         require(self.process is None,"packaged controller already started")
         self.process=subprocess.Popen(["/usr/bin/python3",str(Path(__file__).resolve()),"controller",self.expected],cwd=ROOT,
             env={"PATH":"/usr/bin:/bin","HOME":str(ROOT),"TMPDIR":str(ROOT),"LANG":"C","PYTHONDONTWRITEBYTECODE":"1"},
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,user=UID,group=UID,extra_groups=[],umask=0o077,start_new_session=True)
         self.child=identity(self.process.pid)
-        require(line(self.process.stdout,60)=={"state":"initialized"},"packaged controller initialization")
+        require(controller_frame(self.process.stdout,60,"start",diagnostic)=={"state":"initialized"},"packaged controller initialization")
 
-    def prepare(self):
+    def prepare(self,diagnostic=lambda _:None):
         # Commit only immediately before the other fixture lease; do not let
         # package startup or the 60-second interval consume the lease.
         require(self.process is not None and self.ready is None and identity(self.process.pid)==self.child,"packaged controller not initialized")
         self.process.stdin.write(b"prepare\n");self.process.stdin.flush()
-        result=line(self.process.stdout,5)
+        result=controller_frame(self.process.stdout,5,"prepare",diagnostic)
         require(type(result) is dict and set(result)=={"state","expires"} and result["state"]=="prepared" and type(result["expires"]) is int and
                 time.time_ns()//1_000_000<result["expires"],"packaged readiness unavailable")
         self.ready=result
 
-    def resume(self):
+    def resume(self,diagnostic=lambda _:None):
         require(self.ready is not None and identity(self.process.pid)==self.child and time.time_ns()//1_000_000>=self.ready["expires"],"packaged controller not preserved")
         self.process.stdin.write(b"resume\n");self.process.stdin.flush()
-        result=line(self.process.stdout,45)
+        result=controller_frame(self.process.stdout,45,"resume",diagnostic)
         require(type(result) is dict and result=={"state":"passed",**{key:True for key in PASS_FIELDS}} and
                 all(type(result[k]) is bool for k in PASS_FIELDS),"packaged recovery proof incomplete")
         self.process.stdin.close();require(self.process.wait(timeout=5)==0 and self.process.stdout.read(1)==b"","packaged controller cleanup")
@@ -269,4 +327,4 @@ class PackagedGuest:
 
 if __name__=="__main__":
     require(len(sys.argv)==3 and sys.argv[1]=="controller","fixed controller command")
-    controller(sys.argv[2])
+    run_controller(sys.argv[2],sys.stdout.buffer)

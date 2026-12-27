@@ -78,6 +78,48 @@ class PackagedGuestTransport(unittest.TestCase):
                     ([(a,'done',1,None,digest),(b,'done',1,None,digest)],done[1])):
             with self.assertRaises(RuntimeError):guest.validate_snapshot(bad,True)
 
+    def test_controller_held_projection_never_exposes_raw_payload(self):
+        candidates=(
+            ({"state":"held","stage":"run_noexec"},"PACKAGED_CONTROL_HELD_STAGE_RUN_NOEXEC"),
+            ({"state":"held","stage":"private-canary"},"PACKAGED_WRAPPER_STAGE_START"),
+            ({"state":"held","stage":"guard","extra":"private-canary"},"PACKAGED_WRAPPER_STAGE_START"),
+            ({"state":"held","stage":[]},"PACKAGED_WRAPPER_STAGE_START"),
+        )
+        for row,expected in candidates:
+            diag=Mock()
+            with patch.object(guest,"line",return_value=row),self.assertRaisesRegex(RuntimeError,"controller held"):
+                guest.controller_frame(None,60,"start",diag)
+            diag.assert_called_once_with(expected)
+        diag=Mock()
+        with patch.object(guest,"line",side_effect=ValueError("private-canary")),self.assertRaisesRegex(RuntimeError,"frame held"):
+            guest.controller_frame(None,60,"start",diag)
+        diag.assert_called_once_with("PACKAGED_WRAPPER_STAGE_START")
+        with patch.object(guest,"line",return_value={"state":"initialized"}):
+            self.assertEqual(guest.controller_frame(None,60,"start",diag),{"state":"initialized"})
+
+    def test_controller_exception_reports_only_fixed_stage(self):
+        out=io.BytesIO()
+        def fail(expected,stage):
+            stage("unmarked_owner_boot")
+            raise OSError("private-canary")
+        with patch.object(guest,"controller",side_effect=fail),self.assertRaises(SystemExit) as caught:
+            guest.run_controller("a"*64,out)
+        self.assertEqual(caught.exception.code,1)
+        self.assertEqual(json.loads(out.getvalue()),{"state":"held","stage":"unmarked_owner_boot"})
+        self.assertNotIn(b"private-canary",out.getvalue())
+
+    def test_packaged_boot_projection_requires_complete_fixed_lines(self):
+        sock=Mock()
+        sock.recv.side_effect=[b"unknown PB_B1_BOOT PACKAGED_FIXTURE_STAGE_INITIALIZED\n",
+                               b"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_START\r",b"\n",
+                               b"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_RUN_NOEXEC_SUFFIX\n",
+                               b"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_RUN_NOEXEC\n",
+                               b"PB_B1_BOOT PACKAGED_WRAPPER_STAGE_START",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2);flags=trace.flags()
+        self.assertTrue(flags["packaged_fixture_start"]);self.assertTrue(flags["packaged_control_run_noexec"])
+        self.assertFalse(flags["packaged_fixture_initialized"]);self.assertFalse(flags["packaged_wrapper_start"])
+        self.assertNotIn("unknown PB",str(flags));trace.close()
+
     def test_partial_child_frame_has_bounded_deadline(self):
         read,write=os.pipe()
         try:

@@ -196,13 +196,27 @@ def control(pipe, repetitions):
         os._exit(2)
 
 
+def buffer_readback(requested_kb, raw):
+    # Stock x86 Linux reports the allocated ring size, rounded by the usable
+    # bytes per page (4096 minus the ring header). A 256 KiB request can read
+    # back as 259 KiB. Allow only this bounded page rounding, not arbitrary
+    # expansion. The tiny overflow buffer still requires actual known loss.
+    value = raw.strip()
+    require(re.fullmatch(r"[0-9]{1,4}", value) is not None,
+            "unexpected_buffer_size")
+    size = int(value)
+    require((requested_kb == 256 and 256 <= size <= 260)
+            or (requested_kb == 1 and 1 <= size <= 16),
+            "unexpected_buffer_size")
+    return size
+
+
 def run_phase(instance, repetitions, buffer_kb, phase):
     require(phase in ("positive", "overflow"), "invalid_phase")
     with at(phase+"_buffer"):
         write(instance, "tracing_on", "0")
         write(instance, "buffer_size_kb", str(buffer_kb))
-        require(int(bounded(instance / "buffer_size_kb").strip()) <= max(16, buffer_kb),
-                "unexpected_buffer_size")
+        buffer_readback(buffer_kb, bounded(instance / "buffer_size_kb"))
         write(instance, "trace", "")
     with at(phase+"_loss_before"):
         before = stats(instance)

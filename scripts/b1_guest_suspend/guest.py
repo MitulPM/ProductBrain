@@ -333,7 +333,8 @@ def run_fixture(packaged=None):
     from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
     from unittest.mock import patch
     context=mp.get_context("spawn")
-    if packaged is not None:packaged.start()
+    if packaged is not None:
+        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
@@ -341,25 +342,30 @@ def run_fixture(packaged=None):
         return grant["token"] if s==scope and now()<grant["expires"] else None
     policy.opt_in(scope,now())
     # Real policy interval; no injected clock or shortening.
+    if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_WAIT")
     deadline=policy.status()["next"]
     while now()<deadline:
         time.sleep(max(0,min(1,(deadline-now())/1000)))
+    if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
     grant["expires"]=now()+60_000
     check=policy.prepare(now(),resolve);require(check is not None,"pre-sleep local check missing")
     with tempfile.TemporaryDirectory(prefix="pb-guest-work-") as tmp:
         root=Path(tmp)
         db=str(root/"jobs.sqlite3")
         owner,key,workspace=selected_source(root)
+        if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_SOURCE_READY")
         journal=lambda:{p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
         protected=journal()
         parent,child=context.Pipe()
         ack,parent_ack=context.Pipe(duplex=False)
-        if packaged is not None:packaged.prepare()
+        if packaged is not None:
+            diagnostic("PACKAGED_FIXTURE_STAGE_PREPARE");packaged.prepare(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_PREPARED")
         old=context.Process(target=old_worker,args=(db,child,parent_ack))
         old.start();child.close();parent_ack.close()
         fresh=None
         try:
             expires_a,expires_b,old_fence=read_pipe(parent)
+            if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_WORKER_READY")
             worker=identity(old.pid)
             rows,results=snapshot(db)
             require(len(rows)==2 and rows[0][:2]==(A,"done") and rows[1][:2]==(B,"leased"),
@@ -411,7 +417,7 @@ def run_fixture(packaged=None):
                 expired_selected_grant_no_fetch=True,journals_unchanged=True)
             emit("fixture_pass",proof)
             if packaged is not None:
-                result=packaged.resume()
+                result=packaged.resume(diagnostic)
                 emit("packaged_pass",{"cycle_id":proof["cycle_id"],"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"],**result})
         finally:
             for worker in (old,fresh):

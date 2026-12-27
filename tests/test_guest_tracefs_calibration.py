@@ -19,6 +19,16 @@ class GuestTracefsCalibrationTests(unittest.TestCase):
         self.assertFalse(M.mount_identity(valid + "\n" + valid))
         self.assertFalse(M.mount_identity(""))
 
+    def test_bounded_stock_ring_page_rounding(self):
+        for size in (256, 259, 260):
+            self.assertEqual(M.buffer_readback(256, str(size)+"\n"), size)
+        for size in (1, 7, 16):
+            self.assertEqual(M.buffer_readback(1, str(size)+"\n"), size)
+        for requested, value in ((256,"255"),(256,"261"),(256,"0"),(256,"259 X"),
+                                  (1,"0"),(1,"17"),(1,"256"),(4,"4"),(256,"PRIVATE")):
+            with self.subTest(requested=requested,value=value), self.assertRaises(M.Held):
+                M.buffer_readback(requested,value)
+
     def test_loss_requires_all_kernel_counters_and_monotonicity(self):
         zero = M.parse_stats("entries: 4\noverrun: 0\ncommit overrun: 0\ndropped events: 0")
         lost = M.parse_stats("entries: 8\noverrun: 7\ncommit overrun: 0\ndropped events: 0")

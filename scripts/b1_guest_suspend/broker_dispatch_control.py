@@ -209,7 +209,10 @@ def client(stage):
                 identity = os.fstat(adopted.fileno())
                 call = dbus.lowlevel.MethodCallMessage(destination, OBJ, IFACE, "Transfer")
                 call.append(dbus.types.UnixFd(adopted.fileno()), signature="h")
-                reply = bus.send_message_with_reply_and_block(call, timeout=3)
+                # dbus-python lowlevel Connection takes timeout_s, unlike
+                # the high-level call_blocking timeout keyword. Positional
+                # timeout works with the stock C binding and remains 3s.
+                reply = bus.send_message_with_reply_and_block(call, 3)
                 stage.set("first_fd_transfer" if not index else "second_fd_transfer")
                 require(reply.get_reply_serial() == call.get_serial())
                 peer = str(reply.get_sender())

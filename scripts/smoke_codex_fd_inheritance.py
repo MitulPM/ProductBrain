@@ -41,9 +41,20 @@ class Held(ValueError):
     pass
 
 
-def require(value):
+def require(value, reason="guard"):
     if not value:
-        raise Held()
+        raise Held(reason)
+
+
+def response_error(packet):
+    # Only standard, fixed error classes. Never copy a vendor message, data,
+    # method name, or unrecognized error code from the host into diagnostics.
+    error=packet.get("error")
+    code=error.get("code") if type(error) is dict else None
+    if type(code) is not int:return "rpc_error_malformed"
+    return {-32700:"rpc_parse_error",-32600:"rpc_invalid_request",
+            -32601:"rpc_method_missing",-32602:"rpc_invalid_params",
+            -32603:"rpc_internal_error"}.get(code,"rpc_other_error")
 
 
 def identity(path):
@@ -123,35 +134,44 @@ def exchange(process, method, params, sequence, state, overall_deadline):
             if not select.select([process.stdout],[],[],max(0,deadline-time.monotonic()))[0]:
                 break
             raw=os.read(process.stdout.fileno(),8192)
-            if not raw:break
+            if not raw:raise Held("host_eof")
             state[0]+=raw
-            require(len(state[0])<=MAX_FRAME)
+            require(len(state[0])<=MAX_FRAME,"frame_limit")
             continue
         line,state[0]=state[0].split(b"\n",1)
         seen+=1
-        require(seen<=128)
-        response=json.loads(line)
-        require(type(response) is dict)
+        require(seen<=128,"message_limit")
+        try:response=json.loads(line)
+        except (ValueError,RecursionError):raise Held("invalid_json") from None
+        require(type(response) is dict,"invalid_packet")
         if "method" in response:
-            require(allowed_notification(response))
+            require(allowed_notification(response),
+                    "server_request_forbidden" if "id" in response else "notification_forbidden")
             continue
-        require(type(response.get("id")) is int and response["id"]==sequence
-                and "error" not in response and type(response.get("result")) is dict)
+        require(type(response.get("id")) is int and response["id"]==sequence,"response_id")
+        if "error" in response:raise Held(response_error(response))
+        require(type(response.get("result")) is dict,"result_shape")
         return response["result"]
-    raise Held()
+    raise Held("response_timeout")
 
 
 def broker(endpoint,pinned,host_exe,helper_exe,nonce,report,peer_handles):
+    stage="nonce_send"
     try:
         endpoint.settimeout(8)
         endpoint.sendall(nonce)
+        stage="nonce_receive"
         message,anc,flags,_=endpoint.recvmsg(18,socket.CMSG_SPACE(struct.calcsize("3i")))
+        stage="nonce_check"
         require(not flags&(socket.MSG_TRUNC|socket.MSG_CTRUNC) and message==nonce+b"R" and len(anc)==1)
+        stage="peer_credentials"
         level,kind,payload=anc[0]
         require((level,kind)==(socket.SOL_SOCKET,socket.SCM_CREDENTIALS))
         peer,uid,gid=struct.unpack("3i",payload)
         require((uid,gid)==(os.getuid(),os.getgid()) and peer!=pinned[0])
+        stage="peer_ancestry"
         require(identity(Path(f"/proc/{pinned[0]}/exe"))==host_exe and from_owner(peer,pinned))
+        stage="peer_identity"
         helperfd=os.pidfd_open(peer)
         try:
             start=proc(peer)[1]
@@ -160,19 +180,21 @@ def broker(endpoint,pinned,host_exe,helper_exe,nonce,report,peer_handles):
             # Keep exact authenticated helper pidfd through host teardown.
             peer_handles.append(helperfd)
             helperfd=None
+            stage="passage_send"
             endpoint.sendall(PASSAGE)
+            stage="peer_recheck"
             require(proc(peer)[1]==start and from_owner(peer,pinned))
-            report.append(True)
+            report.append("observed")
         finally:
             if helperfd is not None:os.close(helperfd)
     except (Held,OSError,ValueError,IndexError):
-        report.append(False)
+        report.append(stage)
 
 
 def run(binary,root):
     profile=root/"profile";project=root/"project";runtime=root/"runtime"
     for folder in (profile,project,runtime):folder.mkdir(mode=0o700)
-    stage="setup";process=None;worker=None;pidfd=None;peer_handles=[]
+    stage="setup";process=None;worker=None;pidfd=None;peer_handles=[];report=[]
     overall_deadline=time.monotonic()+26
     parent,child=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET|socket.SOCK_CLOEXEC)
     with parent,child:
@@ -222,14 +244,23 @@ def run(binary,root):
             result=exchange(process,"mcpServer/tool/call",{"threadId":thread,"server":SERVER,
                 "tool":TOOL,"arguments":{"reference":REF}},4,state,overall_deadline)
             worker.join(3)
-            require(not worker.is_alive())
-            if report!=[True]:
-                return {"state":"fd-inheritance-held","phase":"inherited_channel"}
-            require(result.get("isError") is not True and
-                    result.get("structuredContent")=={"reference":REF,"quote":PASSAGE.decode("ascii")})
+            require(not worker.is_alive(),"broker_pending")
+            if report!=["observed"]:
+                return {"state":"fd-inheritance-held","phase":"inherited_channel",
+                        "broker_stage":report[0] if report else "pending"}
+            require(result.get("isError") is not True,"tool_error")
+            require(result.get("structuredContent")=={"reference":REF,"quote":PASSAGE.decode("ascii")},
+                    "tool_result_mismatch")
             return {"state":"synthetic-inherited-channel-observed","phase":"direct_tool_return"}
-        except (Held,OSError,ValueError,KeyError,IndexError,subprocess.SubprocessError,AttributeError):
-            return {"state":"fd-inheritance-held","phase":stage}
+        except (Held,OSError,ValueError,KeyError,IndexError,subprocess.SubprocessError,AttributeError) as failure:
+            result={"state":"fd-inheritance-held","phase":stage}
+            if stage=="direct_tool":
+                # The exception is internal, with a fixed literal reason.
+                # Never stringify OS/JSON/subprocess exceptions or vendor data.
+                result["reason"]=failure.args[0] if isinstance(failure,Held) and failure.args else "transport_failure"
+                # Snapshot before cleanup, which deliberately shuts down the peer.
+                result["broker_stage"]=report[0] if report else "pending"
+            return result
         finally:
             if inherited>=0:os.close(inherited)
             # Closing the endpoint cancels a pending control. No persistent

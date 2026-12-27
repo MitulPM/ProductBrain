@@ -33,6 +33,11 @@ try:
 except ModuleNotFoundError:
     from scripts.b1_guest_suspend.tracefs_calibration import STAGES as TRACEFS_STAGES
 
+try:
+    from packaged_guest import CONTROL_STAGES as PACKAGED_STAGES, WRAPPER_STAGES as PACKAGED_WRAPPER_STAGES, FIXTURE_STAGES as PACKAGED_FIXTURE_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.packaged_guest import CONTROL_STAGES as PACKAGED_STAGES, WRAPPER_STAGES as PACKAGED_WRAPPER_STAGES, FIXTURE_STAGES as PACKAGED_FIXTURE_STAGES
+
 ROOT=Path(__file__).resolve().parents[2]
 IMAGE_RELEASE="https://cloud-images.ubuntu.com/releases/noble/release-20261213/"
 IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
@@ -94,6 +99,12 @@ def fixture_bootcmd(source_hash,packaged_hash=None):
 
 
 BOOT_MARKERS={
+    **{f"packaged_control_{stage}":f"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_STAGES},
+    **{f"packaged_wrapper_{stage}":f"PB_B1_BOOT PACKAGED_WRAPPER_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_WRAPPER_STAGES},
+    **{f"packaged_fixture_{stage}":f"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_FIXTURE_STAGES},
     **{f"tracefs_stage_{stage}":f"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
        for stage in TRACEFS_STAGES},
     **{f"broker_stage_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
@@ -324,7 +335,7 @@ class BootTrace:
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -337,7 +348,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
