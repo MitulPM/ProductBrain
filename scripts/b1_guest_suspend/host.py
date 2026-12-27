@@ -31,7 +31,7 @@ MAX_PAYLOAD=3*1024*1024
 # Only this intentionally NIC-less disposable guest needs its networkd
 # wait service masked at runtime. Never mask any host or other guest unit.
 GUEST_UNITS=("systemd-networkd-wait-online.service","network-online.target","cloud-config.service",
-             "multi-user.target","time-sync.target","rc-local.service","cloud-final.service","snapd.seeded.service")
+             "multi-user.target","time-sync.target","rc-local.service","cloud-final.service","snapd.seeded.service","pb-suspend-fixture.service")
 GUEST_STAGES=(30,120,180)
 GUEST_UNIT_STATES=("active","inactive","activating","deactivating","failed","unknown")
 OFFLINE_BOOTCMD=(
@@ -49,11 +49,33 @@ OFFLINE_BOOTCMD=(
     'printf "PB_B1_BOOT UNIT_%s_%s_%s\\n" "$stage" "$i" "$state" > /dev/ttyS0; i=$((i+1)); done; done) '
     '</dev/null >/dev/null 2>&1 &'
 )
-SLEEP_PHASES=("calibration","fixture")
+SLEEP_PHASES=("calibration","fixture","combined")
 SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
               "signal_wake","after_ok","callback_failed","request_failed","timeout",
               "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
+def fixture_bootcmd(source_hash):
+    require(re.fullmatch(r"[0-9a-f]{64}",source_hash) is not None,"invalid fixture manifest digest")
+    # Bootcmd runs before write_files, so enqueue instead of waiting for an
+    # ordered transient service. Cloud-config completes after init/write_files.
+    # The guest identity and NIC checks precede all state change, and a private
+    # runtime latch prevents a second admission even after the service exits.
+    return (
+        'set -eu; [ "$(id -u)" = 0 ]; '
+        '[ "$(cat /sys/class/dmi/id/product_serial)" = "ProductBrain-B1-Suspend-Guest ds=nocloud" ]; '
+        '[ "$(ls -1 /sys/class/net)" = lo ]; '
+        'if mkdir -m 700 /run/pb-suspend-fixture-once && '
+        'timeout 10 /usr/bin/systemd-run --no-block --unit=pb-suspend-fixture '
+        '--property="After=cloud-config.service systemd-logind.service dbus.service" '
+        '--property="Requires=cloud-config.service systemd-logind.service dbus.service" '
+        '--property=Type=exec --property=Restart=no --property=StandardOutput=tty '
+        '--property=TTYPath=/dev/ttyS0 --property=StandardError=null '
+        '/usr/bin/python3 /run/pb-suspend-preview/guest.py '+source_hash+' >/dev/null 2>&1; '
+        'then printf "%s\\n" "PB_B1_BOOT FIXTURE_UNIT_QUEUED" > /dev/ttyS0; '
+        'else printf "%s\\n" "PB_B1_BOOT FIXTURE_UNIT_HELD" > /dev/ttyS0; exit 1; fi'
+    )
+
+
 BOOT_MARKERS={
     **{f"cycle_{phase}_{stage}":f"PB_B1_BOOT CYCLE_{phase.upper()}_{stage.upper()}".encode("ascii")
        for phase in SLEEP_PHASES for stage in SLEEP_STAGES},
@@ -63,10 +85,10 @@ BOOT_MARKERS={
     "cloud_config":b"modules:config","datasource_none":b"DataSourceNone",
     "networkd_wait":b"networkd-wait-online","cloud_error":b"Traceback",
     **{stage.lower():b"PB_B1_BOOT "+stage.encode("ascii") for stage in (
-        "SEED_APPLIED","OFFLINE_WAIT_MASKED","OFFLINE_WAIT_HELD","RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
+        "SEED_APPLIED","OFFLINE_WAIT_MASKED","OFFLINE_WAIT_HELD","RUNCMD","FIXTURE_UNIT_QUEUED","FIXTURE_UNIT_HELD","PAYLOAD_VERIFIED","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
         "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
         "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
-        "COM2_WRITE_OK","COM2_WRITE_FAILED")},
+        "COM2_WRITE_OK","COM2_WRITE_FAILED","BROKER_CONTROL_PASS","BROKER_CONTROL_HELD")},
     **{f"unit_{stage}_{i}_{state}":f"PB_B1_BOOT UNIT_{stage}_{i}_{state}".encode("ascii")
        for stage in GUEST_STAGES for i in range(len(GUEST_UNITS)) for state in GUEST_UNIT_STATES},
 }
@@ -81,12 +103,12 @@ FIRMWARE_MARKERS={
     "no_bootable_device":b"No bootable device",
 }
 PHASES={
-    "calibration_ready":{"sleep_signal_subscribed","delay_inhibitor"},
-    "calibration_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
-    "fixture_ready":{"sleep_signal_subscribed","delay_inhibitor"},
-    "fixture_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep",
+    "calibration_ready":{"cycle_id","sleep_signal_subscribed","delay_inhibitor"},
+    "calibration_pass":{"cycle_id","suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
+    "fixture_ready":{"cycle_id","sleep_signal_subscribed","delay_inhibitor"},
+    "fixture_pass":{"cycle_id","suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep",
                      "commit_before_ack","old_worker_same","expired_worker_denied","fresh_fence","one_effect_per_job","exact_cold_replay",
-                     "sleep_policy_paused","overdue_policy_rechecked","one_fresh_local_check","expired_selected_grant_no_fetch","journals_unchanged"},    "fixture_complete":{"cleanup_complete"},
+                     "sleep_policy_paused","overdue_policy_rechecked","one_fresh_local_check","expired_selected_grant_no_fetch","journals_unchanged"},    "fixture_complete":{"cycle_id","cleanup_complete"},
 }
 
 
@@ -166,22 +188,28 @@ def seed(root):
     paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
     paths=[path for path in paths if re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",path)]
     paths.append("scripts/b1_guest_suspend/guest.py")
+    if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
+        paths.append("scripts/b1_guest_suspend/broker_dispatch_control.py")
     require(len(paths)<250,"guest source inventory over budget")
     files=[];size=0;manifest=[]
     for path in paths:
         raw=git("show","HEAD:"+path);size+=len(raw)
         require(size<=MAX_PAYLOAD,"guest source too large")
-        guest_path=path if path.startswith("engine/") else "guest.py"
+        guest_path=path if path.startswith("engine/") else Path(path).name
         manifest.append((guest_path,hashlib.sha256(raw).hexdigest()))
         files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
                       "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
     # Explicit offline NoCloud DMI identity selects the local datasource
     # before CIDATA scanning; no seed URL, networking or package action.
     # https://docs.cloud-init.io/en/24.2/reference/datasources/nocloud.html
+    manifest_raw=json.dumps(manifest,separators=(",",":")).encode("ascii")
+    source_hash=hashlib.sha256(manifest_raw).hexdigest()
+    files.append({"path":"/run/pb-suspend-preview/manifest.json","owner":"root:root","permissions":"0644",
+                  "encoding":"b64","content":base64.b64encode(manifest_raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
             "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
-                       ["/bin/sh","-c",OFFLINE_BOOTCMD]],
-            "write_files":files,"runcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT RUNCMD" > /dev/ttyS0; exec /usr/bin/python3 /run/pb-suspend-preview/guest.py > /dev/ttyS0']]}
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash)]],
+            "write_files":files}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
     (root/"network-config").write_text("version: 2\nethernets: {}\n")
@@ -196,7 +224,7 @@ def seed(root):
         raw=checked(["isoinfo","-R","-i",str(root/"seed.img"),"-x","/"+name],capture_output=True).stdout
         require(raw==(root/name).read_bytes(),"NoCloud seed content mismatch")
     (root/"seed.img").chmod(0o400)
-    return hashlib.sha256(json.dumps(manifest,separators=(",",":")).encode()).hexdigest()
+    return source_hash
 
 
 def parse_record(line):
@@ -214,8 +242,9 @@ def parse_record(line):
     require(type(body) is dict and body.get("phase") in PHASES,"unqualified or unexpected guest phase")
     phase=body.pop("phase");require(set(body)==PHASES[phase],"guest record shape")
     for key,value in body.items():
-        if key=="suspend_ms":
-            require(type(value) is int and (3000 if phase=="calibration_pass" else 60000)<=value<=120000,"guest sleep duration")
+        if key=="cycle_id":require(type(value) is str and re.fullmatch(r"[0-9a-f]{64}",value) is not None,"guest cycle identity")
+        elif key=="suspend_ms":
+            require(type(value) is int and 60000<=value<=120000,"guest sleep duration")
         elif key=="kernel_success_delta":require(type(value) is int and value==1,"guest kernel success")
         else:require(value is True,"guest evidence failed")
     return phase,body
@@ -387,6 +416,43 @@ def require_cycle(qmp,serial,seconds):
         raise
 
 
+def combined_cycle(qmp,serial,hash_value,source_hash):
+    try:ready=serial.expect("calibration_ready",300)
+    except queue.Empty:raise RuntimeError("guest calibration record absent") from None
+    fixture_ready=serial.expect("fixture_ready",150)
+    require(fixture_ready==ready,"guest pre-cycle identity mismatch")
+    # Exactly one real guest S3; both preconditions already received.
+    require_cycle(qmp,serial,70)
+    calibration=serial.expect("calibration_pass",35)
+    require(calibration["cycle_id"]==ready["cycle_id"],"guest calibration identity mismatch")
+    print(json.dumps({"qualification":"real_guest_S3_combined_cycle_calibration_only","candidate":os.environ["GITHUB_SHA"],
+                      "image_sha256":hash_value,"source_manifest_sha256":source_hash,"calibration":calibration},sort_keys=True),flush=True)
+    fixture=serial.expect("fixture_pass",60)
+    require({key:fixture[key] for key in PHASES["calibration_pass"]}==calibration,"guest common S3 proof mismatch")
+    complete=serial.expect("fixture_complete",15)
+    require(complete["cycle_id"]==ready["cycle_id"],"guest completion identity mismatch")
+    return calibration,fixture
+
+
+def optional_broker_result(trace,timeout):
+    # Optional and post-complete only. No live QMP operation or serial gate.
+    # A missing, conflicting, or truncated observation is held.
+    try:
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            flags=trace.flags()
+            if flags["broker_control_held"] or flags["capped"] or flags["read_error"]:
+                return "held"
+            if flags["broker_control_pass"]:
+                return "synthetic_controls_observed"
+            if flags["eof"]:
+                return "held"
+            time.sleep(.05)
+    except Exception:
+        pass
+    return "held"
+
+
 def launch(root,hash_value,source_hash,file_limit):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
@@ -416,24 +482,26 @@ def launch(root,hash_value,source_hash,file_limit):
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        try:serial.expect("calibration_ready",300)
-        except queue.Empty:raise RuntimeError("guest calibration record absent") from None
-        require_cycle(qmp,serial,6)
-        calibration=serial.expect("calibration_pass",35)
-        print(json.dumps({"qualification":"real_guest_S3_calibration_only","candidate":os.environ["GITHUB_SHA"],
-                          "image_sha256":hash_value,"source_manifest_sha256":source_hash,"calibration":calibration},sort_keys=True),flush=True)
-        serial.expect("fixture_ready",150);require_cycle(qmp,serial,70)
-        fixture=serial.expect("fixture_pass",60)
-        serial.expect("fixture_complete",15)
+        calibration,fixture=combined_cycle(qmp,serial,hash_value,source_hash)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
+        # COM2 strict proof is already complete. Optional control uses only
+        # COM1 fixed diagnostics, never changes the strict schema or result.
+        broker_control = None
+        if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
+            broker_control=optional_broker_result(traces["boot"],15)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
-        print(json.dumps({"qualification":"real_guest_S3_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
+        print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+        if broker_control is not None:
+            print(json.dumps({"qualification":"guest_private_broker_control_diagnostic_only",
+                              "state":broker_control,"qualifies_product":False,
+                              "whole_broker_loss_accounted":False,"delegated_kernel_observed":False},
+                             sort_keys=True),flush=True)
     except BaseException:
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)

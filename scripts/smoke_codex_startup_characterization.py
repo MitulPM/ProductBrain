@@ -20,7 +20,13 @@ if __package__:
 else:
     from smoke_linux_host_capability import is_trial, stock, TOOLS
 
-MAX = 256 * 1024
+# Bound transient line memory AND total work; no retained raw trace.
+TRACE_BYTES = 16 * 1024 * 1024
+TRACE_LINES = 100_000
+TRACE_LINE = 8192
+STDOUT_BYTES = 256 * 1024
+STDOUT_LINES = 1024
+STDOUT_LINE = 64 * 1024
 CALLS = {
     "file": "open openat openat2 access faccessat faccessat2 stat lstat newfstatat statx readlink readlinkat mkdir mkdirat unlink unlinkat rename renameat renameat2 chmod fchmodat getcwd chdir",
     "process": "execve execveat clone clone3 fork vfork wait4 waitid exit exit_group",
@@ -53,27 +59,119 @@ def path_class(value, root, binary):
     return "other_absolute"
 
 
-def summarize(data, root, binary):
-    counts = dict.fromkeys((*CALLS, "other", "unparsed", "resumed", "signals_or_exits"), 0)
-    paths = dict.fromkeys(("pinned_binary", "disposable", "system_library", "proc", "device", "system_config", "other_absolute", "unresolved"), 0)
-    for row in data.decode("ascii", errors="replace").splitlines():
-        row = re.sub(r"^\[pid\s+[0-9]+\]\s+", "", row)
+class StreamHeld(ValueError):
+    def __init__(self, state):
+        self.state = state
+        super().__init__("Startup characterization stream held.")
+
+
+class Frames:
+    """Chunk-to-line framing, retaining only one bounded incomplete frame."""
+    def __init__(self, label, max_line, max_lines, max_bytes, consume):
+        self.label = label
+        self.max_line, self.max_lines, self.max_bytes = max_line, max_lines, max_bytes
+        self.consume = consume
+        self.pending = b""
+        self.lines = self.total = 0
+
+    def feed(self, chunk):
+        self.total += len(chunk)
+        if self.total > self.max_bytes:
+            raise StreamHeld(self.label+"-byte-limit")
+        # os.read supplies at most 8192 bytes; no retained raw records.
+        rows = (self.pending + chunk).split(b"\n")
+        self.pending = rows.pop()
+        if len(self.pending) > self.max_line:
+            raise StreamHeld(self.label+"-line-limit")
+        for row in rows:
+            if len(row) > self.max_line:
+                raise StreamHeld(self.label+"-line-limit")
+            self.lines += 1
+            if self.lines > self.max_lines:
+                raise StreamHeld(self.label+"-record-limit")
+            self.consume(row)
+
+    def finish(self):
+        if self.pending:
+            raise StreamHeld(self.label+"-truncated")
+
+
+class Trace:
+    def __init__(self, root, binary):
+        self.root, self.binary = root, binary
+        self.counts = dict.fromkeys((*CALLS, "other", "unparsed", "resumed", "signals_or_exits"), 0)
+        self.paths = dict.fromkeys(("pinned_binary", "disposable", "system_library", "proc", "device", "system_config", "other_absolute", "unresolved"), 0)
+        self.frames = Frames("trace",TRACE_LINE,TRACE_LINES,TRACE_BYTES,self.consume)
+
+    def consume(self, raw):
+        row = re.sub(r"^\[pid\s+[0-9]+\]\s+", "", raw.decode("ascii", errors="replace"))
         if row.startswith(("--- ", "+++ ")):
-            counts["signals_or_exits"] += 1
-            continue
+            self.counts["signals_or_exits"] += 1
+            return
         if row.startswith("<... "):
-            counts["resumed"] += 1
-            continue
+            self.counts["resumed"] += 1
+            return
         match = re.match(r"([a-z0-9_]+)\(", row)
         if not match:
-            counts["unparsed"] += 1
-            continue
+            self.counts["unparsed"] += 1
+            return
         category = CLASSES.get(match[1], "other")
-        counts[category] += 1
+        self.counts[category] += 1
         if category == "file":
             quoted = re.search(r'"([^"\\]*)"(?!\.\.\.)', row)
-            paths[path_class(quoted[1], root, binary) if quoted else "unresolved"] += 1
-    return {"call_categories": counts, "first_path_classes": paths}
+            self.paths[path_class(quoted[1], self.root, self.binary) if quoted else "unresolved"] += 1
+
+    def result(self):
+        return {"call_categories": self.counts, "first_path_classes": self.paths}
+
+
+def summarize(data, root, binary):
+    # Retained test helper; production feeds chunks of at most 8192 bytes.
+    trace = Trace(root,binary)
+    trace.frames.feed(data)
+    trace.frames.finish()
+    return trace.result()
+
+
+class Initialization:
+    def __init__(self, ready):
+        self.initialized = False
+        self.ready = ready
+        self.frames = Frames("stdout",STDOUT_LINE,STDOUT_LINES,STDOUT_BYTES,self.consume)
+
+    def consume(self, raw):
+        try:
+            reply = json.loads(raw)
+        except (UnicodeError, ValueError):
+            raise StreamHeld("stdout-invalid") from None
+        if type(reply) is not dict:
+            raise StreamHeld("stdout-invalid")
+        if "id" not in reply:
+            # Host notifications only. Never respond to a server request.
+            if type(reply.get("method")) is not str:
+                raise StreamHeld("stdout-invalid")
+            return
+        result = reply.get("result")
+        if (self.initialized or type(reply["id"]) is not int or reply["id"] != 1
+                or "method" in reply or "error" in reply or type(result) is not dict):
+            raise StreamHeld("initialize-refused")
+        version = result.get("userAgent", "")
+        if not isinstance(version, str) or not re.search(r"\b0\.172\.0(?:-alpha\.2)?\b",version):
+            raise StreamHeld("initialize-refused")
+        self.ready()
+        self.initialized = True
+
+
+def terminal_result(trace, initialization, exit_code, drained):
+    if not drained:
+        return {"state":"stream-timeout"}
+    trace.frames.finish()
+    initialization.frames.finish()
+    if exit_code != 0:
+        return {"state":"process-exit-held"}
+    if not initialization.initialized or not trace.frames.lines:
+        return {"state":"inconclusive"}
+    return {"state":"startup-observed", **trace.result()}
 
 
 def probe(binary, root):
@@ -90,42 +188,33 @@ def probe(binary, root):
                "-e", "raw=execve,execveat,%network", str(binary), "app-server", "--listen", "stdio://"]
     child = subprocess.Popen(command, cwd=project, env=env, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
-    trace = bytearray()
-    output = bytearray()
-    initialized = False
+    trace = Trace(root,binary)
+    def ready():
+        child.stdin.write(READY)
+        child.stdin.flush()
+        child.stdin.close()
+    initialization = Initialization(ready)
     try:
         child.stdin.write(INIT)
         child.stdin.flush()
         with selectors.DefaultSelector() as sel:
-            sel.register(child.stdout, selectors.EVENT_READ, output)
-            sel.register(child.stderr, selectors.EVENT_READ, trace)
+            sel.register(child.stdout, selectors.EVENT_READ, initialization.frames)
+            sel.register(child.stderr, selectors.EVENT_READ, trace.frames)
             deadline = time.monotonic() + 15
             while sel.get_map() and time.monotonic() < deadline:
                 for key, _ in sel.select(max(0, deadline-time.monotonic())):
                     chunk = os.read(key.fileobj.fileno(), 8192)
                     if not chunk:
+                        key.data.finish()
                         sel.unregister(key.fileobj)
                         continue
-                    key.data.extend(chunk)
-                    if len(key.data) > MAX:
-                        return {"state": "oversized"}
-                if not initialized and b"\n" in output:
-                    for row in output.splitlines(keepends=True):
-                        if not row.endswith(b"\n"):
-                            break
-                        reply = json.loads(row)
-                        if reply.get("id") == 1:
-                            version = reply.get("result", {}).get("userAgent", "")
-                            if not isinstance(version, str) or not re.search(r"\b0\.172\.0(?:-alpha\.2)?\b", version):
-                                return {"state": "initialize-refused"}
-                            child.stdin.write(READY)
-                            child.stdin.flush()
-                            child.stdin.close()
-                            initialized = True
-                            break
-            if sel.get_map() or child.wait(timeout=1) or not initialized:
-                return {"state": "inconclusive"}
-        return {"state": "startup-observed", **summarize(trace, root, binary)}
+                    key.data.feed(chunk)
+            drained = not sel.get_map()
+        if not drained:
+            return {"state":"stream-timeout"}
+        return terminal_result(trace,initialization,child.wait(timeout=1),drained)
+    except StreamHeld as exc:
+        return {"state":exc.state}
     except (OSError, ValueError, subprocess.TimeoutExpired, AttributeError):
         return {"state": "inconclusive"}
     finally:

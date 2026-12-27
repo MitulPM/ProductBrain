@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -19,7 +20,7 @@ EFFECT = {"result":"Existing editors retain access"}
 BUS = "org.freedesktop.login1"
 OBJ = "/org/freedesktop/login1"
 IFACE = BUS+".Manager"
-SLEEP_PHASES=("calibration","fixture")
+SLEEP_PHASES=("calibration","fixture","combined")
 SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
               "signal_wake","after_ok","callback_failed","request_failed","timeout",
@@ -55,7 +56,45 @@ def diagnostic(stage):
     print("PB_B1_BOOT "+stage,flush=True)
 
 
-def guest_guard():
+def verify_payload(root, expected):
+    """Authenticate the bounded exact NoCloud tracked source before imports."""
+    require(re.fullmatch(r"[0-9a-f]{64}",expected) is not None,"invalid guest source digest")
+    root=root.resolve(strict=True)
+    def bounded_file(name,limit):
+        path=root/name
+        info=path.lstat()
+        require(path.resolve(strict=True)==path and stat.S_ISREG(info.st_mode) and info.st_nlink==1
+                and info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o644 and 0<info.st_size<=limit,
+                "guest source file unavailable")
+        with path.open("rb") as file:raw=file.read(limit+1)
+        require(len(raw)==info.st_size,"guest source changed")
+        return raw
+    raw=bounded_file("manifest.json",65536)
+    require(hashlib.sha256(raw).hexdigest()==expected,"guest source manifest mismatch")
+    entries=json.loads(raw)
+    require(type(entries) is list and 0<len(entries)<250,"guest source inventory unavailable")
+    names=set();total=0
+    for row in entries:
+        require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
+        name,digest=row
+        require((name in {"guest.py","broker_dispatch_control.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+                all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
+                re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
+        names.add(name)
+        data=bounded_file(name,3*1024*1024-total);total+=len(data)
+        require(hashlib.sha256(data).hexdigest()==digest,"guest source bytes mismatch")
+    require("guest.py" in names and "engine/python/local_jobs.py" in names,"required guest source unavailable")
+    actual=set()
+    for i,path in enumerate(root.rglob("*")):
+        require(i<512 and not path.is_symlink(),"guest source inventory unavailable")
+        info=path.lstat()
+        require(info.st_uid==os.geteuid() and not stat.S_IMODE(info.st_mode)&0o022,"guest source ownership unavailable")
+        if stat.S_ISREG(info.st_mode):actual.add(str(path.relative_to(root)))
+        else:require(stat.S_ISDIR(info.st_mode),"unexpected guest source entry")
+    require(actual==names|{"manifest.json"},"unexpected guest source inventory")
+
+
+def guest_guard(source_hash):
     # This is additionally only delivered by the reviewed NoCloud seed. The
     # fixed SMBIOS identity and no-NIC check prevent any host suspend fallback.
     require(os.geteuid()==0, "guest controller root required")
@@ -68,6 +107,11 @@ def guest_guard():
     require(subprocess.run(["systemd-detect-virt","--vm"],capture_output=True,text=True,timeout=5).stdout.strip()=="qemu",
             "not TCG QEMU guest")
     diagnostic("QEMU_OK")
+    require(subprocess.run(["systemctl","show","-p","ActiveState","--value","cloud-config.service"],
+                           capture_output=True,text=True,check=True,timeout=5).stdout.strip()=="active",
+            "guest config stage incomplete")
+    verify_payload(Path("/run/pb-suspend-preview"),source_hash)
+    diagnostic("PAYLOAD_VERIFIED")
     require("mem" in text("/sys/power/state").split() and "deep" in text("/sys/power/mem_sleep").replace("[","").replace("]","").split(),"S3 unsupported")
     diagnostic("S3_SUPPORTED")
     require("[none]" in text("/sys/power/pm_test"),"kernel PM test mode")
@@ -140,6 +184,7 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
     boot=text("/proc/sys/kernel/random/boot_id"); instance=identity(os.getpid())
     successes=int(text("/sys/power/suspend_stats/success"));entries,exits=kernel_pair()
     times=clock_pair()
+    cycle_id=hashlib.sha256(json.dumps([boot,instance,times[1]],separators=(",",":")).encode("ascii")).hexdigest()
     def close_lock():
         nonlocal lock
         if lock is not None:
@@ -172,7 +217,9 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
         failures.append(True);loop.quit();return False
     timeout=GLib.timeout_add_seconds(35,timed_out)
     try:
-        emit(phase+"_ready",{"sleep_signal_subscribed":True,"delay_inhibitor":True})
+        require(phase=="combined","expected one combined real S3 cycle")
+        ready={"cycle_id":cycle_id,"sleep_signal_subscribed":True,"delay_inhibitor":True}
+        emit("calibration_ready",ready);emit("fixture_ready",ready)
         try:
             manager.Suspend(dbus.Boolean(False),reply_handler=lambda:sleep_diagnostic(phase,"reply"),error_handler=error,timeout=25)
             sleep_diagnostic(phase,"request_sent")
@@ -190,7 +237,7 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
         slept=(end[0]-times[0]-(end[1]-times[1]))//1_000_000
         require(minimum_ms<=slept<=120_000,"actual suspend clock delta unavailable")
         require(end[2]>times[2],"guest wall clock did not advance")
-        return {"suspend_ms":slept,"kernel_success_delta":1,"same_boot_process":True,
+        return {"cycle_id":cycle_id,"suspend_ms":slept,"kernel_success_delta":1,"same_boot_process":True,
                 "logind_signal_pair":True,"kernel_pm_pair":True,"delay_released_before_sleep":lock is None}
     finally:
         close_lock();match.remove()
@@ -317,7 +364,10 @@ def run_fixture():
                 policy.transition("sleep")
                 require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
             def after():policy.transition("wake")
-            proof=sleep_cycle("fixture",60_000,before,after)
+            proof=sleep_cycle("combined",60_000,before,after)
+            # Same actual QMP/logind/kernel cycle, separate stock proof before
+            # any fixture post-resume predicates. No second control is implied.
+            emit("calibration_pass",proof)
             require(identity(old.pid)==worker and time.time_ns()//1_000_000>=max(expires_a,expires_b),"former worker or expiry not preserved")
             require(not ack.poll() and snapshot(db)==(rows,results),"effect/ack changed during suspend")
             require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append)
@@ -358,6 +408,32 @@ def run_fixture():
             for worker in (old,fresh):
                 if worker is not None and worker.is_alive():
                     worker.terminate();worker.join(3)
+    return proof["cycle_id"]
+
+
+def optional_broker_control():
+    # Only a manifest-verified optional payload, after strict fixture_complete.
+    # No raw child output on COM1/COM2 and no effect on the S3 result.
+    script=Path("/run/pb-suspend-preview/broker_dispatch_control.py")
+    if not script.is_file():
+        return
+    try:
+        expected={"state":"synthetic_dispatch_controls_observed","control_calls":2,
+                  "control_replies":2,"fd_adoptions":2,"service_pidfd_terminal":True,
+                  "omission_refused":True,"incarnation_mismatch_refused":True,
+                  "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,
+                  "qualifies_product":False}
+        result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+                              env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              timeout=13,check=True)
+        require(len(result.stdout)<=1024,"optional result cap")
+        observed=json.loads(result.stdout)
+        require(type(observed) is dict and observed==expected and all(type(observed[k]) is type(v) for k,v in expected.items()),"optional result shape")
+    except Exception:
+        diagnostic("BROKER_CONTROL_HELD")
+    else:
+        diagnostic("BROKER_CONTROL_PASS")
 
 
 def main():
@@ -366,15 +442,16 @@ def main():
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
     stage="preflight"
     try:
-        guest_guard()
-        stage="calibration";emit("calibration_pass",sleep_cycle("calibration",3000))
-        stage="fixture";run_fixture()
-        emit("fixture_complete",{"cleanup_complete":True})
+        require(len(sys.argv)==2,"expected exact source manifest digest")
+        guest_guard(sys.argv[1])
+        stage="fixture";cycle_id=run_fixture()
+        emit("fixture_complete",{"cleanup_complete":True,"cycle_id":cycle_id})
     except BaseException:
         # Only a fixed unqualified stage, never raw path or value.
         try:emit("failed",{"stage":stage})
         except Exception:pass
         raise
+    optional_broker_control()
 
 
 if __name__=="__main__":

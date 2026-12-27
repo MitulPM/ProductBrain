@@ -56,4 +56,7 @@ jobs:
           dpkg-query -W "${packages[@]}"
       - name: Bounded real guest S3 source fixture (not installed acceptance)
         timeout-minutes: 19
+        env:
+          # Independent finite synthetic dispatch control only, after strict S3 completion.
+          PB_B1_BROKER_CONTROL: "1"
         run: python3 scripts/b1_guest_suspend/host.py

@@ -1,8 +1,10 @@
 """Source checks only; never boot a guest, acquire an image or use host sleep."""
 import importlib.util
+import hashlib
 import io
 import json
 import queue
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -27,7 +29,7 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertTrue(host.stock_guest_packages(packages));self.assertFalse(host.stock_guest_packages(packages.replace('python3-dbus 1','')))
     def test_fixed_guest_schema_strict_positive_and_negative(self):
         phase='fixture_pass';record={'phase':phase,**{k:True for k in host.PHASES[phase]}}
-        record.update(suspend_ms=70000,kernel_success_delta=1)
+        record.update(suspend_ms=70000,kernel_success_delta=1,cycle_id="a"*64)
         wire=lambda row:b'PB_GUEST_SUSPEND '+json.dumps(row).encode()
         self.assertEqual(host.parse_record(wire(record))[0],phase)
         for modified in ({**record,'suspend_ms':0},{**record,'one_effect_per_job':False},{**record,'untrusted':'no'},
@@ -37,11 +39,27 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertEqual(host.parse_record(wire({'phase':'failed','stage':'calibration'})),('failed',{'stage':'calibration'}))
         with self.assertRaises(RuntimeError):host.parse_record(wire({'phase':'failed','stage':'arbitrary'}))
     def test_terminal_cleanup_requires_explicit_completion_and_exact_eof(self):
-        complete=b'PB_GUEST_SUSPEND {"phase":"fixture_complete","cleanup_complete":true}\n'
-        serial=host.Serial(io.BytesIO(complete));self.assertEqual(serial.expect('fixture_complete',1),{'cleanup_complete':True});serial.finish(1)
+        value={"cycle_id":"a"*64,"cleanup_complete":True}
+        complete=b"PB_GUEST_SUSPEND "+json.dumps({"phase":"fixture_complete",**value}).encode()+b"\n"
+        serial=host.Serial(io.BytesIO(complete));self.assertEqual(serial.expect("fixture_complete",1),value);serial.finish(1)
         for extra in (b'unexpected text\n',complete,b'PB_GUEST_SUSPEND {"phase":"failed","stage":"fixture"}\n'):
             serial=host.Serial(io.BytesIO(complete+extra));serial.expect('fixture_complete',1)
             with self.assertRaises(RuntimeError):serial.finish(1)
+
+    def test_optional_broker_is_post_complete_and_held_independent(self):
+        flags={"broker_control_held":False,"broker_control_pass":True,
+               "capped":False,"read_error":False,"eof":False}
+        trace=Mock();trace.flags.return_value=flags
+        self.assertEqual(host.optional_broker_result(trace,1),"synthetic_controls_observed")
+        for key in ("broker_control_held","capped","read_error"):
+            trace.flags.return_value={**flags,key:True}
+            self.assertEqual(host.optional_broker_result(trace,1),"held")
+        trace.flags.side_effect=RuntimeError("optional fault")
+        self.assertEqual(host.optional_broker_result(trace,1),"held")
+        source=(ROOT/"scripts/b1_guest_suspend/guest.py").read_text().split("def main():",1)[1]
+        self.assertLess(source.index('emit("fixture_complete"'),source.index("optional_broker_control()"))
+        self.assertNotIn("broker",str(host.PHASES))
+        self.assertNotIn("broker",str(host.QMP_METHODS))
 
     def test_boot_trace_is_bounded_receive_only_and_redacted(self):
         sock=Mock()
@@ -120,6 +138,79 @@ class GuestSourceGuardTests(unittest.TestCase):
         serial.items.put(('fixture_pass',{'untrusted':'private-canary'}))
         self.assertNotIn('private-canary',str(host.serial_failure_flags(serial)))
         qmp.cycle.assert_called_once_with(70)
+
+    def test_transient_fixture_boot_command_is_guarded_and_one_shot(self):
+        digest="a"*64
+        cmd=host.fixture_bootcmd(digest)
+        for guard in ("id -u",host.SERIAL,"ls -1 /sys/class/net","mkdir -m 700 /run/pb-suspend-fixture-once"):
+            self.assertLess(cmd.index(guard),cmd.index("systemd-run"))
+        self.assertIn("--no-block --unit=pb-suspend-fixture",cmd)
+        self.assertIn("After=cloud-config.service systemd-logind.service dbus.service",cmd)
+        self.assertIn("Requires=cloud-config.service systemd-logind.service dbus.service",cmd)
+        self.assertIn("--property=Restart=no",cmd)
+        self.assertIn("/run/pb-suspend-preview/guest.py "+digest,cmd)
+        self.assertEqual(cmd.count("/run/pb-suspend-preview/guest.py"),1)
+        self.assertNotIn('"runcmd":',(ROOT/"scripts/b1_guest_suspend/host.py").read_text())
+        self.assertIn("fixture_unit_queued",host.BOOT_MARKERS)
+        self.assertIn("payload_verified",host.BOOT_MARKERS)
+        with self.assertRaises(RuntimeError):host.fixture_bootcmd("bad; command")
+
+    def test_guest_manifest_requires_exact_bounded_files(self):
+        with TemporaryDirectory() as name:
+            root=Path(name);(root/"engine/python").mkdir(parents=True)
+            rows=[]
+            for relative in ("guest.py","engine/python/local_jobs.py"):
+                path=root/relative;path.write_bytes(b"# exact disposable fixture\n");path.chmod(0o644)
+                rows.append([relative,hashlib.sha256(path.read_bytes()).hexdigest()])
+            manifest=root/"manifest.json"
+            def write(rows):
+                raw=json.dumps(rows,separators=(",",":")).encode("ascii");manifest.write_bytes(raw);manifest.chmod(0o644)
+                return hashlib.sha256(raw).hexdigest()
+            digest=write(rows);guest.verify_payload(root,digest)
+            with self.assertRaises(RuntimeError):guest.verify_payload(root,"f"*64)
+            extra=root/"untracked.py";extra.write_bytes(b"unexpected")
+            with self.assertRaises(RuntimeError):guest.verify_payload(root,digest)
+            extra.unlink()
+            self.assertRaises(RuntimeError,guest.verify_payload,root,write(rows+rows[:1]))
+            digest=write(rows)
+            (root/"guest.py").write_bytes(b"changed")
+            with self.assertRaises(RuntimeError):guest.verify_payload(root,digest)
+
+    def test_combined_cycle_two_strict_records_one_suspend_and_identity(self):
+        identity="a"*64
+        ready={"cycle_id":identity,"sleep_signal_subscribed":True,"delay_inhibitor":True}
+        cal={k:True for k in host.PHASES["calibration_pass"]}
+        cal.update(cycle_id=identity,suspend_ms=70000,kernel_success_delta=1)
+        fixture={k:True for k in host.PHASES["fixture_pass"]};fixture.update(cal)
+        complete={"cycle_id":identity,"cleanup_complete":True}
+        records=[("calibration_ready",ready),("fixture_ready",ready),("calibration_pass",cal),
+                 ("fixture_pass",fixture),("fixture_complete",complete)]
+        def serial(rows):
+            return host.Serial(io.BytesIO(b"".join(b"PB_GUEST_SUSPEND "+json.dumps({"phase":phase,**body}).encode()+b"\n" for phase,body in rows)))
+        with patch.dict(os.environ,{"GITHUB_SHA":"exact-disposable-test"}),patch("builtins.print") as output:
+            qmp=Mock();wire=serial(records)
+            self.assertEqual(host.combined_cycle(qmp,wire,"image","source"),(cal,fixture));wire.finish(1)
+            qmp.cycle.assert_called_once_with(70)
+            self.assertEqual(json.loads(output.call_args.args[0])["qualification"],"real_guest_S3_combined_cycle_calibration_only")
+            for altered in (
+                [records[0],("fixture_ready",{**ready,"cycle_id":"b"*64}),*records[2:]],
+                [records[0],records[0],*records[2:]],
+                [records[0],records[2],*records[3:]],
+            ):
+                qmp=Mock()
+                with self.assertRaises(RuntimeError):host.combined_cycle(qmp,serial(altered),"image","source")
+                qmp.cycle.assert_not_called()
+            for altered in (
+                [*records[:2],("calibration_pass",{**cal,"cycle_id":"b"*64}),*records[3:]],
+                [*records[:3],("fixture_pass",{**fixture,"suspend_ms":71000}),records[4]],
+                [*records[:3],records[2],records[4]],
+                [*records[:4],("fixture_complete",{**complete,"cycle_id":"b"*64})],
+                [*records[:3],("fixture_pass",{k:v for k,v in fixture.items() if k!="journals_unchanged"}),records[4]],
+            ):
+                qmp=Mock()
+                with self.assertRaises(RuntimeError):host.combined_cycle(qmp,serial(altered),"image","source")
+                qmp.cycle.assert_called_once_with(70)
+        with self.assertRaises(RuntimeError):host.parse_record(b"PB_GUEST_SUSPEND "+json.dumps({"phase":"calibration_pass",**cal,"suspend_ms":6000}).encode())
 
     def test_fixed_qmp_allowlist_denies_before_any_socket(self):
         client=object.__new__(host.QMP)
