@@ -136,3 +136,27 @@ The disposable overlay is destroyed when the owned guest terminates. This is
 not a real host account or ordinary recipient grant; no credential, model,
 or product acceptance is inferred. Actual signed-guest qualification remains
 required, including all prior isolation and terminal checks.
+
+### Disabled immutable owner product-binding seam
+
+The read-only same-job startup media manifest now includes the exact shared
+`protected_mcp_wire.py` source; unchanged manifest hash/content verification
+covers that addition in the next exact diagnostic. The separate future
+**disabled** root preparation contract requires the exact same lock-bearing
+media and supplied verified lock digest, plus canonical binding bytes and
+binding SHA from a trusted reviewed owner/session admission. The root writes
+only immutable root-owned `product-binding.json`; canonical admission records
+its hash, admitted session ID, and exact wire module hash/size. The binding
+contains only the exact product and opaque session ID, not owner keys, grant
+tokens, receipt or evidence bytes.
+
+Before eventual helper use, the fixed UID reader requires immutable
+root-owned regular single-link 0444 files, canonical admission, descriptor
+stability, exact wire module hash and exact binding SHA/session. No product is
+accepted from tool arguments. Missing/forged/noncanonical/mismatched binding
+or reference refuses before a socket is opened. The old literal-product
+request remains explicitly source-only synthetic socketpair coverage; the
+disabled real helper route always requires a verified binding and cannot
+fall back to it. No root provisioning, service launch or production flags have
+been enabled; actual controller transport from ordinary reviewed owner,
+stock mount qualification and real named recipient remain outstanding.

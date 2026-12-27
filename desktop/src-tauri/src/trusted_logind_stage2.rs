@@ -334,3 +334,293 @@ mod tests {
         }
     }
 }
+
+// Private test-only counterpart of engine/python/owner_metadata_channel.py.
+// No pathname, renderer credential, process launch or inherited Codex route.
+// A future reviewed supervisor must retain the actual directly launched owner
+// child handle until its terminal state, and must not pass an arbitrary PID.
+const OWNER_FRAME_LIMIT:usize=1024;
+
+fn private_owner_pair()->Result<(OwnedFd,OwnedFd)>{
+    use std::os::fd::FromRawFd;
+    let mut raw=[-1;2];
+    if unsafe{libc::socketpair(libc::AF_UNIX,libc::SOCK_SEQPACKET|libc::SOCK_CLOEXEC,0,raw.as_mut_ptr())}!=0{
+        return Err(Hold::Refused);
+    }
+    let pair=unsafe{(OwnedFd::from_raw_fd(raw[0]),OwnedFd::from_raw_fd(raw[1]))};
+    let yes:libc::c_int=1;
+    // Both ends before any peer can send (creation-time SO_PEERCRED is not
+    // process authentication for an inherited socketpair).
+    for fd in [&pair.0,&pair.1]{
+        if unsafe{libc::setsockopt(fd.as_raw_fd(),libc::SOL_SOCKET,libc::SO_PASSCRED,
+            (&yes as *const libc::c_int).cast(),std::mem::size_of_val(&yes) as libc::socklen_t)}!=0{
+            return Err(Hold::Refused);
+        }
+    }
+    Ok(pair)
+}
+
+fn socket_setting(fd:&OwnedFd,name:libc::c_int)->Result<libc::c_int>{
+    let mut value:libc::c_int=0;
+    let mut size=std::mem::size_of_val(&value) as libc::socklen_t;
+    if unsafe{libc::getsockopt(fd.as_raw_fd(),libc::SOL_SOCKET,name,(&mut value as *mut libc::c_int).cast(),&mut size)}!=0
+        || size as usize!=std::mem::size_of_val(&value){return Err(Hold::Refused);}
+    Ok(value)
+}
+
+fn canonical_owner_frame(raw:&[u8])->bool{
+    if raw.is_empty() || raw.len()>OWNER_FRAME_LIMIT{return false;}
+    let Ok(row)=serde_json::from_slice::<serde_json::Value>(raw) else{return false;};
+    canonical_wire(row).is_ok_and(|bytes|bytes==raw)
+}
+
+struct OwnerPeerChannel{
+    socket:Option<OwnedFd>,pidfd:OwnedFd,pid:libc::pid_t,uid:libc::uid_t,gid:libc::gid_t,
+    outstanding:bool,
+}
+impl OwnerPeerChannel {
+    fn bind(socket:OwnedFd,pid:libc::pid_t)->Result<Self>{
+        use std::os::fd::FromRawFd;
+        if pid<=1 || socket_setting(&socket,libc::SO_DOMAIN)?!=libc::AF_UNIX
+            || socket_setting(&socket,libc::SO_TYPE)?!=libc::SOCK_SEQPACKET
+            || socket_setting(&socket,libc::SO_PASSCRED)?!=1{return Err(Hold::Refused);}
+        let fd=unsafe{libc::syscall(libc::SYS_pidfd_open,pid,0u32)};
+        if fd<0{return Err(Hold::Refused);}
+        let value=Self{socket:Some(socket),pidfd:unsafe{OwnedFd::from_raw_fd(fd as libc::c_int)},pid,
+            uid:unsafe{libc::geteuid()},gid:unsafe{libc::getegid()},outstanding:false};
+        if !value.live(){return Err(Hold::Refused);}
+        Ok(value)
+    }
+    fn live(&self)->bool{
+        let mut row=libc::pollfd{fd:self.pidfd.as_raw_fd(),events:libc::POLLIN,revents:0};
+        (unsafe{libc::poll(&mut row,1,0)==0}) && row.revents==0
+    }
+    fn lose<T>(&mut self)->Result<T>{self.socket.take();self.outstanding=false;Err(Hold::Refused)}
+    fn send(&mut self,raw:&[u8])->Result<()> {
+        if self.outstanding || !self.live() || !canonical_owner_frame(raw){return self.lose();}
+        let Some(socket)=self.socket.as_ref() else{return Err(Hold::Refused);};
+        let size=unsafe{libc::send(socket.as_raw_fd(),raw.as_ptr().cast(),raw.len(),libc::MSG_DONTWAIT|libc::MSG_NOSIGNAL)};
+        if size<0 || size as usize!=raw.len() || !self.live(){return self.lose();}
+        self.outstanding=true;Ok(())
+    }
+    // One bounded nonblocking receive per serviced GLib tick. No retry of a
+    // request until its exact pending reply is consumed; errors close the
+    // channel and never become an OwnerAckGate terminal receipt.
+    fn receive(&mut self)->Result<Option<Vec<u8>>>{
+        if !self.outstanding || !self.live(){return self.lose();}
+        let Some(socket)=self.socket.as_ref() else{return Err(Hold::Refused);};
+        let mut data=[0u8;OWNER_FRAME_LIMIT+1];
+        // usize backing ensures cmsghdr alignment. Bound to memory here even
+        // if the peer sends many descriptors; Linux closes excess truncated
+        // rights, and every complete returned descriptor below is closed.
+        let mut control=[0usize;16];
+        let mut iov=libc::iovec{iov_base:data.as_mut_ptr().cast(),iov_len:data.len()};
+        let mut msg:libc::msghdr=unsafe{std::mem::zeroed()};
+        msg.msg_iov=&mut iov;msg.msg_iovlen=1;
+        msg.msg_control=control.as_mut_ptr().cast();msg.msg_controllen=std::mem::size_of_val(&control);
+        let size=unsafe{libc::recvmsg(socket.as_raw_fd(),&mut msg,libc::MSG_DONTWAIT|libc::MSG_CMSG_CLOEXEC)};
+        if size<0{
+            if std::io::Error::last_os_error().raw_os_error()==Some(libc::EAGAIN) && self.live(){return Ok(None);}
+            return self.lose();
+        }
+        let mut credentials=0usize;let mut valid=msg.msg_controllen<=std::mem::size_of_val(&control);
+        if valid {
+            unsafe {
+                let start=msg.msg_control as usize;let end=start+msg.msg_controllen;
+                let header_len=libc::CMSG_LEN(0) as usize;
+                let mut cmsg=libc::CMSG_FIRSTHDR(&msg);
+                while !cmsg.is_null(){
+                    let addr=cmsg as usize;
+                    if addr<start || end.saturating_sub(addr)<header_len{valid=false;break;}
+                    let length=(*cmsg).cmsg_len as usize;
+                    if length<header_len || length>end-addr{valid=false;break;}
+                    let payload=libc::CMSG_DATA(cmsg);let count=length-header_len;
+                    if (*cmsg).cmsg_level==libc::SOL_SOCKET && (*cmsg).cmsg_type==libc::SCM_RIGHTS {
+                        // Never retain, use, or accept a received descriptor.
+                        for offset in (0..count/std::mem::size_of::<libc::c_int>()).map(|n|n*std::mem::size_of::<libc::c_int>()){
+                            let fd=std::ptr::read_unaligned(payload.add(offset).cast::<libc::c_int>());
+                            libc::close(fd);
+                        }
+                        valid=false;
+                    }else if (*cmsg).cmsg_level==libc::SOL_SOCKET && (*cmsg).cmsg_type==libc::SCM_CREDENTIALS
+                        && count==std::mem::size_of::<libc::ucred>() {
+                        let cred=std::ptr::read_unaligned(payload.cast::<libc::ucred>());
+                        credentials+=1;
+                        if cred.pid!=self.pid || cred.uid!=self.uid || cred.gid!=self.gid{valid=false;}
+                    }else{valid=false;}
+                    cmsg=libc::CMSG_NXTHDR(&msg,cmsg);
+                }
+            }
+        }
+        if !valid || credentials!=1 || msg.msg_flags&(libc::MSG_TRUNC|libc::MSG_CTRUNC)!=0
+            || size==0 || size as usize>OWNER_FRAME_LIMIT || !self.live(){return self.lose();}
+        let raw=&data[..size as usize];
+        if !canonical_owner_frame(raw){return self.lose();}
+        self.outstanding=false;Ok(Some(raw.to_vec()))
+    }
+}
+
+#[cfg(test)]
+mod channel_tests {
+    use super::*;
+    fn send_raw(fd:&OwnedFd,raw:&[u8]){
+        assert_eq!(unsafe{libc::send(fd.as_raw_fd(),raw.as_ptr().cast(),raw.len(),libc::MSG_NOSIGNAL)},raw.len() as isize);
+    }
+    #[test]
+    fn actual_seqpacket_credentials_and_pending_gate(){
+        let (native,owner)=private_owner_pair().unwrap();
+        let mut channel=OwnerPeerChannel::bind(native,unsafe{libc::getpid()}).unwrap();
+        let f=Arc::new(SignalFence::new());f.arm().unwrap();f.sleep(true);
+        let binding=OwnerBinding{workspace:"a:b".into(),incarnation:"c".repeat(32),lease:"d".repeat(32),epoch:7};
+        let mut gate=OwnerAckGate::new(binding,OwnerFenceEvent::Sleep,"a".repeat(32),f.clone()).unwrap();
+        let raw=gate.request(&f).unwrap();channel.send(&raw).unwrap();
+        assert!(channel.receive().unwrap().is_none());
+        let mut buf=[0u8;OWNER_FRAME_LIMIT];
+        let n=unsafe{libc::recv(owner.as_raw_fd(),buf.as_mut_ptr().cast(),buf.len(),0)};
+        assert!(n>0);assert_eq!(&buf[..n as usize],raw.as_slice());
+        for state in ["pending","quiescent"]{
+            let mut fields:serde_json::Value=serde_json::from_slice(&raw).unwrap();
+            fields["state"]=state.into();send_raw(&owner,&canonical_wire(fields).unwrap());
+            let reply=channel.receive().unwrap().unwrap();
+            let ack=gate.terminal(&reply,&f).unwrap();assert_eq!(ack.is_some(),state=="quiescent");
+            if state=="pending"{
+                channel.send(&raw).unwrap();
+                let n=unsafe{libc::recv(owner.as_raw_fd(),buf.as_mut_ptr().cast(),buf.len(),0)};
+                assert!(n>0);assert_eq!(&buf[..n as usize],raw.as_slice());
+            }
+        }
+    }
+    #[test]
+    fn malformed_duplicate_and_oversized_frames_are_terminal(){
+        for raw in [b"{\"x\":1,\"x\":2}".to_vec(),b"{ \"x\":1}".to_vec(),vec![b'x';OWNER_FRAME_LIMIT+2]]{
+            let (native,owner)=private_owner_pair().unwrap();
+            let mut channel=OwnerPeerChannel::bind(native,unsafe{libc::getpid()}).unwrap();
+            channel.send(b"{}").unwrap();send_raw(&owner,&raw);
+            assert!(channel.receive().is_err());assert!(channel.socket.is_none());
+            assert!(channel.send(b"{}").is_err());
+        }
+    }
+    #[test]
+    fn ancillary_rights_are_refused(){
+        let (native,owner)=private_owner_pair().unwrap();
+        let mut channel=OwnerPeerChannel::bind(native,unsafe{libc::getpid()}).unwrap();
+        channel.send(b"{}").unwrap();
+        let mut raw=*b"{}";
+        let mut iov=libc::iovec{iov_base:raw.as_mut_ptr().cast(),iov_len:raw.len()};
+        let mut ancillary=[0usize;8];
+        let mut msg:libc::msghdr=unsafe{std::mem::zeroed()};
+        msg.msg_iov=&mut iov;msg.msg_iovlen=1;msg.msg_control=ancillary.as_mut_ptr().cast();
+        unsafe{
+            msg.msg_controllen=libc::CMSG_SPACE(std::mem::size_of::<libc::c_int>() as u32) as usize;
+            let header=libc::CMSG_FIRSTHDR(&msg);
+            assert!(!header.is_null());
+            (*header).cmsg_len=libc::CMSG_LEN(std::mem::size_of::<libc::c_int>() as u32) as usize;
+            (*header).cmsg_level=libc::SOL_SOCKET;(*header).cmsg_type=libc::SCM_RIGHTS;
+            std::ptr::write_unaligned(libc::CMSG_DATA(header).cast::<libc::c_int>(),owner.as_raw_fd());
+            assert_eq!(libc::sendmsg(owner.as_raw_fd(),&msg,libc::MSG_NOSIGNAL),2);
+        }
+        assert!(channel.receive().is_err());assert!(channel.socket.is_none());
+        assert!(unsafe{libc::fcntl(owner.as_raw_fd(),libc::F_GETFD)}>=0);
+    }
+    #[test]
+    fn duplicate_request_and_wrong_process_credentials_close(){
+        let (native,_owner)=private_owner_pair().unwrap();
+        let mut channel=OwnerPeerChannel::bind(native,unsafe{libc::getpid()}).unwrap();
+        channel.send(b"{}").unwrap();assert!(channel.send(b"{}").is_err());
+        let (native,owner)=private_owner_pair().unwrap();
+        let mut channel=OwnerPeerChannel::bind(native,unsafe{libc::getpid()}).unwrap();
+        // Deliberately incorrect expected sender; actual kernel packet still
+        // carries this real test process PID and must be refused.
+        channel.pid=channel.pid.checked_add(1).unwrap();channel.send(b"{}").unwrap();
+        send_raw(&owner,b"{}");assert!(channel.receive().is_err());assert!(channel.socket.is_none());
+    }
+}
+
+// Private no-work diagnostic, distinct from the disabled production lifecycle
+// lease. No Suspend, signal simulation, owner grant or metadata dispatch.
+const PROBE_WHO:&str="ProductBrain B1 delay control";
+const PROBE_WHY:&str="Disposable guest no-work lease";
+fn delay_budget(value:&Variant)->Result<u64>{
+    if value.type_().as_str()!="(v)"{return Err(Hold::Refused);}
+    let usec=value.child_value(0).as_variant().and_then(|v|v.get::<u64>()).ok_or(Hold::Refused)?;
+    if !(1_000_000..=30_000_000).contains(&usec){return Err(Hold::Refused);}
+    Ok(usec)
+}
+fn probe_count(value:&Variant,pid:u32,uid:u32)->Result<usize>{
+    if value.type_().as_str()!="(a(ssssuu))"{return Err(Hold::Refused);}
+    let rows=value.child_value(0);
+    if rows.n_children()>128{return Err(Hold::Refused);}
+    let mut own=0;
+    for i in 0..rows.n_children(){
+        let (what,who,why,mode,row_uid,row_pid)=rows.child_value(i).get::<(String,String,String,String,u32,u32)>().ok_or(Hold::Refused)?;
+        if [&what,&who,&why,&mode].into_iter().any(|s|s.len()>512){return Err(Hold::Refused);}
+        if who==PROBE_WHO || why==PROBE_WHY {
+            if what!="sleep" || who!=PROBE_WHO || why!=PROBE_WHY || mode!="delay" || row_uid!=uid || row_pid!=pid {return Err(Hold::Refused);}
+            own+=1;
+        }
+    }
+    Ok(own)
+}
+fn listed(context:&MainContext,outer:&Cancellable,c:&DBusConnection,peer:&str)->Result<usize>{
+    let result=strict_reply(context,outer,c,peer,LOGIN_PATH,MANAGER,"ListInhibitors",&().to_variant(),"(a(ssssuu))")?;
+    probe_count(&result,std::process::id(),unsafe{libc::geteuid()})
+}
+pub(super) fn delay_probe(context:&MainContext,outer:&Cancellable)->Result<()>{
+    if !context.is_owner() || MainContext::thread_default().as_ref()!=Some(context)
+        || context==&MainContext::default(){return Err(Hold::Refused);}
+    let c=connect(context,outer)?;
+    let work=(||{
+        let peer=owner(context,outer,&c)?;
+        snapshot(context,outer,&c)?;
+        let budget=strict_reply(context,outer,&c,&peer,LOGIN_PATH,"org.freedesktop.DBus.Properties","Get",
+            &(MANAGER,"InhibitDelayMaxUSec").to_variant(),"(v)")?;
+        let delay=delay_budget(&budget)?;
+        if !c.capabilities().contains(DBusCapabilityFlags::UNIX_FD_PASSING) || listed(context,outer,&c,&peer)?!=0
+            || owner(context,outer,&c)?!=peer{return Err(Hold::Refused);}
+        let held_at=Instant::now();
+        let reply=raw_reply(context,outer,&c,&peer,LOGIN_PATH,MANAGER,"Inhibit",
+            &("sleep",PROBE_WHO,PROBE_WHY,"delay").to_variant())?;
+        let fd=fd_reply(&reply)?;drop(reply);
+        // This diagnostic has NO worker, hence no synthetic terminal ACK.
+        // Bound actual observed hold and immediately drop the sole local FD
+        // even when the read fails. No successful receipt on error.
+        let present=listed(context,outer,&c,&peer);
+        let within=held_at.elapsed()<Duration::from_micros(delay.min(3_000_000));
+        drop(fd);
+        if present?!=1 || !within{return Err(Hold::Refused);}
+        let deadline=Instant::now()+Duration::from_secs(2);
+        loop {
+            let remaining=listed(context,outer,&c,&peer)?;
+            if remaining==0{break;}
+            if remaining!=1 || Instant::now()>=deadline{return Err(Hold::Refused);}
+            thread::sleep(Duration::from_millis(20));
+        }
+        snapshot(context,outer,&c)?;
+        if owner(context,outer,&c)?!=peer || c.is_closed(){return Err(Hold::Refused);}
+        Ok(())
+    })();
+    // Even an invalid or late acquisition is closed, never called success.
+    let close_cancel=Cancellable::new();
+    let closed=phase(context,&close_cancel,|cancel,done|c.close(Some(cancel),done),drop);
+    if closed.is_err() || !c.is_closed(){return Err(Hold::CloseUnconfirmed);}
+    work
+}
+#[cfg(test)]
+mod delay_tests{
+    use super::*;
+    #[test]
+    fn bounded_actual_delay_type(){
+        for v in [1_000_000u64,5_000_000,30_000_000]{assert_eq!(delay_budget(&(v.to_variant(),).to_variant()),Ok(v));}
+        for v in [0u64,999_999,30_000_001,u64::MAX]{assert!(delay_budget(&(v.to_variant(),).to_variant()).is_err());}
+        assert!(delay_budget(&(5000000u32.to_variant(),).to_variant()).is_err());
+    }
+    #[test]
+    fn exact_no_work_lease_row(){
+        let row=("sleep",PROBE_WHO,PROBE_WHY,"delay",65534u32,777u32);
+        assert_eq!(probe_count(&(vec![row],).to_variant(),777,65534),Ok(1));
+        assert_eq!(probe_count(&(Vec::<(&str,&str,&str,&str,u32,u32)>::new(),).to_variant(),777,65534),Ok(0));
+        assert!(probe_count(&(vec![row],).to_variant(),778,65534).is_err());
+        assert!(probe_count(&(vec![("sleep",PROBE_WHO,PROBE_WHY,"block",65534u32,777u32)],).to_variant(),777,65534).is_err());
+        assert_eq!(probe_count(&(vec![row,row],).to_variant(),777,65534),Ok(2));
+    }
+}

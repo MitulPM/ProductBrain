@@ -36,6 +36,7 @@ PAYLOAD={
     "preflight.py":"scripts/b1_guest_suspend/protected_recipient_preflight.py",
     "mcp_stdio.py":"engine/python/mcp_stdio.py",
     "operations.py":"engine/python/operations.py",
+    "protected_mcp_wire.py":"engine/python/protected_mcp_wire.py",
 }
 FILES=frozenset(PAYLOAD)|{"codex"}
 MAX_MANIFEST=8192
@@ -172,7 +173,7 @@ def create_transport(root,startup_raw,startup_sha):
     # Exact existing pinned public artifact only; no npm invocation or
     # dependency acquisition. Hard refusal before any host/file action.
     require(REVIEWED_ROOT_PROVISION is True)
-    return _create_media(root,startup_raw,startup_sha)
+    return _create_media(root,startup_raw,startup_sha,include_lock=True)
 
 
 def create_read_only_probe_media(root,startup_raw,startup_sha):
@@ -264,7 +265,7 @@ def create_file(path,raw,mode):
     if raw:service.exact_file(path,digest(raw),len(raw),max(len(raw),1),mode=mode)
 
 
-def prepare_root(expected,candidate,tree,session_id,controller_pid):
+def prepare_root(expected,candidate,tree,session_id,controller_pid,*,owner_binding_raw=None,owner_binding_sha=None,lock_sha=None):
     """Future signed no-NIC guest only, never launch or configure a service.
 
     Base must be absent, no reuse/overwrite. On any partial failure the
@@ -275,12 +276,19 @@ def prepare_root(expected,candidate,tree,session_id,controller_pid):
     require(Path(__file__).resolve()==Path("/run/pb-suspend-preview/protected_recipient_root.py"))
     require(type(controller_pid) is int and controller_pid==os.getpid() and controller_pid>1
             and type(session_id) is str and re.fullmatch(r"[a-f0-9]{32}",session_id))
+    # Future trusted owner controller supplies exact canonical binding bytes
+    # from prepare_mcp_boundary, independent of all MCP tool input. A parsed
+    # binding never qualifies the recipient or enables this guarded path.
+    from engine.python.protected_mcp_wire import parse_binding
+    require(parse_binding(owner_binding_raw,owner_binding_sha,session_id).session_id==session_id)
     for path in (Path("/"),Path("/run"),Path("/opt"),service.BROKER.parent):root_directory(path)
     sock=service.BROKER.lstat()
     require(service.BROKER.resolve(strict=True)==service.BROKER and stat.S_ISSOCK(sock.st_mode)
             and sock.st_uid==0 and sock.st_gid==service.UID and stat.S_IMODE(sock.st_mode)==0o660)
     mounted_media()
-    require({path.name for path in MEDIA.iterdir()}==FILES|{"manifest.json","startup.json"})
+    require({path.name for path in MEDIA.iterdir()}==FILES|{"manifest.json","startup.json","package-lock.json"})
+    lock=read_exact(MEDIA/"package-lock.json",1024*1024,0)
+    require(type(lock_sha) is str and SHA.fullmatch(lock_sha) and digest(lock)==lock_sha and lock_identity(lock))
     raw=read_exact(MEDIA/"manifest.json",MAX_MANIFEST,0);row=manifest(raw,expected)
     require((row["candidate"],row["tree"])==(candidate,tree))
     startup=startup_record(read_exact(MEDIA/"startup.json",2048,0),row["startup_sha256"])
@@ -312,8 +320,10 @@ def prepare_root(expected,candidate,tree,session_id,controller_pid):
     admission={"candidate":candidate,"tree":tree,"binary_sha256":row["files"]["codex"]["sha256"],
         "binary_size":row["files"]["codex"]["size"],"helper_sha256":row["files"]["mcp_helper.py"]["sha256"],
         "helper_size":row["files"]["mcp_helper.py"]["size"],"config_sha256":row["config_sha256"],
-        "controller_pid":controller_pid,"session_id":session_id}
+        "controller_pid":controller_pid,"session_id":session_id,"binding_sha256":owner_binding_sha,
+        "wire_sha256":row["files"]["protected_mcp_wire.py"]["sha256"],"wire_size":row["files"]["protected_mcp_wire.py"]["size"]}
     data=canonical(admission);require(service.admission(data)==admission)
+    create_file(service.ROOT/"opt/productbrain/product-binding.json",owner_binding_raw,0o444)
     create_file(service.ROOT/"opt/productbrain/admission.json",data,0o444)
     # Only after all preparation: exact objects for future isolation proof.
     info=lambda p:p.lstat()

@@ -5,6 +5,8 @@ have already verified the signed NIC-less guest payload. Failure is held and
 the outer disposable guest is disposed; never fall back to host services.
 """
 import json
+import hashlib
+import re
 import os
 from pathlib import Path
 import select
@@ -44,6 +46,10 @@ require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
 STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
+MOUNT_DIAGNOSTIC=None
+MOUNT_DIAG_CAP=4096
+MOUNT_DIAG_MAX_ROWS=32
+MOUNT_DIAG_PREFIX=b'PB_B1_BOOT STOCK_MOUNT_DIAGNOSTIC '
 
 def stage(value):
     global STAGE
@@ -150,6 +156,43 @@ _STOCK_KERNEL={"/proc/mtrr","/proc/timer_stats","/sys/fs/bpf","/sys/fs/selinux",
                "/sys/kernel/debug","/sys/kernel/tracing"}
 _STOCK_HOME={"/home","/run/user","/root"}
 
+_MOUNT_CATEGORY=frozenset(("dev","proc","sys","run","home","root","usr","data","tmp","var","other"))
+_MOUNT_FS=frozenset(("tmpfs","devtmpfs","devpts","proc","sysfs","cgroup2","ext4","mqueue","hugetlbfs",
+                     "securityfs","debugfs","tracefs","bpf","ramfs","overlay","other"))
+_MOUNT_KNOWN=frozenset(("device","shared","kernel","home","credentials","unknown"))
+# Hash only the mountpoint in this exact synthetic disposable service. Never
+# include source paths, devices, mount IDs, options, raw names or content.
+def mount_projection(raw):
+    if type(raw)is not str or not 0<len(raw)<=isolation.MAX_PROC:return None
+    points={};rows=[]
+    for line in raw.splitlines():
+        row=line.split()
+        if row.count("-")!=1:return None
+        sep=row.index("-")
+        if sep<6 or len(row)!=sep+4:return None
+        point=row[4];flags=frozenset(row[5].split(","))
+        if not point.startswith("/") or point in points or ("ro" in flags)==("rw" in flags):return None
+        points[point]=True
+        if point in isolation.REQUIRED|isolation.OPTIONAL and point not in _STOCK_SHARED:continue
+        category=point.split("/")[1] if point!="/" else "root"
+        if category not in _MOUNT_CATEGORY:category="other"
+        fs=row[sep+1] if row[sep+1] in _MOUNT_FS else "other"
+        known=("device" if point in _STOCK_DEVICES else "shared" if point in _STOCK_SHARED
+               else "kernel" if point in _STOCK_KERNEL else "home" if point in _STOCK_HOME
+               else "credentials" if point=="/run/credentials/"+UNIT else "unknown")
+        rows.append([hashlib.sha256(point.encode("utf-8")).hexdigest(),category,fs,"ro" if "ro" in flags else "rw",known])
+    # Never truncate and pretend all unknown mounts were captured.
+    if len(rows)>MOUNT_DIAG_MAX_ROWS:return None
+    return sorted(rows)
+
+def validate_mount_projection(value):
+    require(type(value)is list and len(value)<=MOUNT_DIAG_MAX_ROWS)
+    require(all(type(row)is list and len(row)==5 and type(row[0])is str and re.fullmatch(r"[a-f0-9]{64}",row[0])
+                and type(row[1])is str and row[1] in _MOUNT_CATEGORY and type(row[2])is str and row[2] in _MOUNT_FS
+                and row[3] in ("ro","rw") and type(row[4])is str and row[4] in _MOUNT_KNOWN for row in value))
+    require(len({row[0] for row in value})==len(value) and value==sorted(value))
+    return value
+
 def mount_issue(raw,device_identity,inaccessible_identity):
     """Return one fixed failure category, never a raw path, object or claim.
 
@@ -230,7 +273,10 @@ def observe(pid,controller,expected):
                 and source.st_uid==source.st_gid==0 and observed.st_uid==observed.st_gid==0
                 and stat.S_IMODE(observed.st_mode)==0 and isolation.pin(source)==isolation.pin(observed))
     issue=mount_issue(raw,device_identity,inaccessible_identity)
-    if issue is not None:stage(issue);require(False)
+    if issue is not None:
+        global MOUNT_DIAGNOSTIC
+        MOUNT_DIAGNOSTIC=mount_projection(raw)
+        stage(issue);require(False)
     stage('observe_objects')
     for name,info in expected.items():
         require(isolation.pin((p/'root'/name.lstrip('/')).stat())==info)
@@ -404,6 +450,8 @@ if __name__=='__main__':
         if Path(__file__).resolve()==CHILD:
             if STAGE.startswith('child_') and STAGE in STAGES:print('PB_STOCK_CHILD_HELD '+STAGE,flush=True)
         else:
-            print(json.dumps({'state':'held','stage':STAGE,'qualifies_recipient':False,'qualifies_product':False},
-                             sort_keys=True,separators=(',',':')),flush=True)
+            row={'state':'held','stage':STAGE,'qualifies_recipient':False,'qualifies_product':False}
+            if STAGE.startswith('mount_') and MOUNT_DIAGNOSTIC is not None:
+                row['mount_projection']=validate_mount_projection(MOUNT_DIAGNOSTIC)
+            print(json.dumps(row,sort_keys=True,separators=(',',':')),flush=True)
         raise SystemExit(3) from None

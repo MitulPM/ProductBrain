@@ -19,7 +19,9 @@ fn root_dir(path: &str) -> bool {
             && m.gid() == 0 && m.permissions().mode() & 0o022 == 0)
 }
 
-fn admitted() -> bool {
+const DELAY_ATTESTATION: &str = "ProductBrain-B1-Suspend-Guest ds=nocloud\nno_work_delay_native_probe\n";
+
+fn admitted(attestation:&str) -> bool {
     let uid_ok = unsafe { libc::getuid() == UID && libc::geteuid() == UID
         && libc::getgid() == UID && libc::getegid() == UID };
     if !uid_ok || std::env::args_os().count() != 1 ||
@@ -30,8 +32,8 @@ fn admitted() -> bool {
     let marker = Path::new(ROOT).join("admission");
     if !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.uid() == 0
         && m.gid() == 0 && m.nlink() == 1 && m.permissions().mode() & 0o7777 == 0o444
-        && m.len() == ATTESTATION.len() as u64)
-        || fs::read(&marker).ok().as_deref() != Some(ATTESTATION.as_bytes()) {
+        && m.len() == attestation.len() as u64)
+        || fs::read(&marker).ok().as_deref() != Some(attestation.as_bytes()) {
         return false;
     }
     let binary = fs::symlink_metadata(EXE);
@@ -48,14 +50,17 @@ fn admitted() -> bool {
 }
 
 fn main() {
-    if !admitted() {
+    let delay=admitted(DELAY_ATTESTATION);
+    if !delay && !admitted(ATTESTATION) {
         println!("PB_GIO_PREFLIGHT=held_guard");
         std::process::exit(2);
     }
     let context = MainContext::new();
     let result = context.with_thread_default(|| {
         let outer = Cancellable::new();
-        let result = trusted_logind::preflight(&context, &outer);
+        let result = trusted_logind::preflight(&context, &outer).and_then(|_| {
+            if delay {trusted_logind::delay_probe(&context,&outer)}else{Ok(())}
+        });
         if result.is_err() {
             // Drain any queued async cleanup within a private bounded context,
             // but never turn a timed-out or unconfirmed close into success.
@@ -68,7 +73,7 @@ fn main() {
         result
     });
     match result {
-        Ok(Ok(())) => println!("PB_GIO_PREFLIGHT=read_only_closed"),
+        Ok(Ok(())) => println!("{}",if delay {"PB_GIO_DELAY=no_work_lease_closed"} else {"PB_GIO_PREFLIGHT=read_only_closed"}),
         Ok(Err(trusted_logind::Hold::TimeoutCleanupPending)) => {
             println!("PB_GIO_PREFLIGHT=held_timeout_cleanup_pending");
             std::process::exit(3);

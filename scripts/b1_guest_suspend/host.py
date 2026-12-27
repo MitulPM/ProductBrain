@@ -89,9 +89,10 @@ def gio_suffix(gio):
         from .native_logind_transport import canonical, manifest
     else:
         from native_logind_transport import canonical, manifest
-    row,expected=gio
+    require(type(gio) is tuple and (len(gio)==2 or len(gio)==3 and gio[2] is True),"native GIO mode")
+    row,expected=gio[:2]
     require(manifest(canonical(row),expected)==row,"native GIO manifest")
-    return " gio "+" ".join((expected,row["candidate"],row["tree"],row["source_sha256"],row["binary_sha256"]))
+    return (" gio-delay " if len(gio)==3 else " gio ")+" ".join((expected,row["candidate"],row["tree"],row["source_sha256"],row["binary_sha256"]))
 
 
 def startup_media_suffix(media):
@@ -133,10 +134,10 @@ def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None,media
 DEFERRED_STAGES=frozenset({'prior_controls','timeout','launch','output','cleanup','unknown'})
 
 try:
-    from protected_stock_actuator import STAGES as STOCK_STAGES
+    from protected_stock_actuator import STAGES as STOCK_STAGES,MOUNT_DIAG_CAP,MOUNT_DIAG_PREFIX,validate_mount_projection
     from protected_startup_media_guest import STAGES as MEDIA_STAGES
 except ModuleNotFoundError:
-    from scripts.b1_guest_suspend.protected_stock_actuator import STAGES as STOCK_STAGES
+    from scripts.b1_guest_suspend.protected_stock_actuator import STAGES as STOCK_STAGES,MOUNT_DIAG_CAP,MOUNT_DIAG_PREFIX,validate_mount_projection
     from scripts.b1_guest_suspend.protected_startup_media_guest import STAGES as MEDIA_STAGES
 
 BOOT_MARKERS={
@@ -265,9 +266,12 @@ def authenticate_image(root):
 
 
 def verify_image_manifest(root):
-    keyring=Path("/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg")
-    require(keyring.is_file() and keyring.stat().st_uid==0,"stock cloud image keyring unavailable")
-    verified=checked(["gpgv","--status-fd","1","--keyring",str(keyring),str(root/"SHA256SUMS.gpg"),str(root/"SHA256SUMS")],capture_output=True)
+    if __package__:
+        from .pinned_ubuntu_keyring import snapshot
+    else:
+        from pinned_ubuntu_keyring import snapshot
+    with snapshot(root,"cloud") as keyring:
+        verified=checked(["gpgv","--status-fd","1","--keyring",str(keyring),str(root/"SHA256SUMS.gpg"),str(root/"SHA256SUMS")],capture_output=True)
     valid=[line.split() for line in verified.stdout.decode("ascii").splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
     require(len(valid)==1 and valid[0][2]==SIGNER,"unexpected cloud image signer")
     signed=(root/"SHA256SUMS").read_text()
@@ -436,9 +440,11 @@ class BootTrace:
         self.lock=threading.Lock()
         self.seen={name:False for name in markers}
         self.gio_counts={name:0 for name in markers if name.startswith("native_gio_")}
+        self.gio_delay_before_preflight=False
         self.deferred_counts={name:0 for name in markers if name.startswith("deferred_")}
         self.stock_counts={name:0 for name in markers if name.startswith("stock_actuator_")}
         self.media_counts={name:0 for name in markers if name.startswith("startup_media_")}
+        self.stock_mount_count=0;self.stock_mount_rows=None
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         self.started=time.monotonic();self.source_first={};self.packaged_first={};self.boot_first={}
         def read():
@@ -448,6 +454,8 @@ class BootTrace:
             # line retention even on arbitrary console output.
             exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_","startup_media_","stock_stage_","media_stage_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
+            stock_diagnostic="stock_actuator_held" in markers
+            if stock_diagnostic:max_line=max(max_line,MOUNT_DIAG_CAP+len(MOUNT_DIAG_PREFIX)+1)
             partial=b"";overlong=False
             try:
                 while chunk:=sock.recv(4096):
@@ -478,9 +486,22 @@ class BootTrace:
                                         if not overlong:
                                             line=partial[:-1] if partial.endswith(b"\r") else partial
                                             name=exact.get(line)
+                                            if stock_diagnostic and line.startswith(MOUNT_DIAG_PREFIX):
+                                                self.stock_mount_count+=1
+                                                self.stock_mount_rows=None
+                                                try:
+                                                    raw=line[len(MOUNT_DIAG_PREFIX):]
+                                                    if self.stock_mount_count==1 and 0<len(raw)<=MOUNT_DIAG_CAP:
+                                                        value=validate_mount_projection(json.loads(raw))
+                                                        if json.dumps(value,separators=(',',':'),ensure_ascii=True).encode('ascii')==raw:
+                                                            self.stock_mount_rows=value
+                                                except (ValueError,TypeError,UnicodeError,RecursionError):pass
                                             if name is not None:
                                                 self.seen[name]=True
-                                                if name in self.gio_counts:self.gio_counts[name]+=1
+                                                if name in self.gio_counts:
+                                                    if name.startswith("native_gio_delay_") and self.gio_counts.get("native_gio_pass")!=1:
+                                                        self.gio_delay_before_preflight=True
+                                                    self.gio_counts[name]+=1
                                                 if name in self.deferred_counts:self.deferred_counts[name]+=1
                                                 if name in self.stock_counts:self.stock_counts[name]+=1
                                                 if name in self.media_counts:self.media_counts[name]+=1
@@ -515,12 +536,17 @@ class BootTrace:
     def media_snapshot(self):
         with self.lock:return dict(self.media_counts),self.capped or self.read_error,self.eof
 
+    def stock_mount_snapshot(self):
+        with self.lock:
+            return self.stock_mount_rows if self.stock_mount_count==1 and self.eof and not self.capped and not self.read_error else None
     def stock_snapshot(self):
         with self.lock:return dict(self.stock_counts),self.capped or self.read_error,self.eof
 
     def native_gio_snapshot(self):
         with self.lock:
             return dict(self.gio_counts),self.capped or self.read_error,self.eof
+    def native_delay_ordered(self):
+        with self.lock:return not self.gio_delay_before_preflight
     def deferred_snapshot(self):
         with self.lock:return dict(self.deferred_counts),self.capped or self.read_error,self.eof
     def source_timing(self):
@@ -810,8 +836,11 @@ def gio_markers(gio):
     if gio is None:return BOOT_MARKERS
     gio_suffix(gio)
     expected=gio[1].encode("ascii")
-    return {**BOOT_MARKERS,"native_gio_pass":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_PASS "+expected,
+    rows={**BOOT_MARKERS,"native_gio_pass":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_PASS "+expected,
             "native_gio_held":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_HELD "+expected}
+    if len(gio)==3:rows.update(native_gio_delay_pass=b"PB_B1_BOOT NATIVE_GIO_DELAY_PASS "+expected,
+                             native_gio_delay_held=b"PB_B1_BOOT NATIVE_GIO_DELAY_HELD "+expected)
+    return rows
 
 
 def startup_media_markers(markers,media):
@@ -821,11 +850,12 @@ def startup_media_markers(markers,media):
             "startup_media_held":b"PB_B1_BOOT STARTUP_MEDIA_HELD "+expected}
 
 
-def optional_gio_wait(trace,timeout=45):
+def optional_gio_wait(trace,timeout=45,delay=False):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         counts,bad,eof=trace.native_gio_snapshot()
-        if bad or eof or any(counts.values()):return
+        if bad or eof or counts.get("native_gio_held") or (counts.get("native_gio_pass") and
+                (not delay or counts.get("native_gio_delay_pass") or counts.get("native_gio_delay_held"))):return
         time.sleep(.05)
 
 
@@ -834,7 +864,14 @@ def optional_gio_result(trace):
     # A missing/duplicate/conflicting/capped receipt cannot qualify.
     counts,bad,eof=trace.native_gio_snapshot()
     return ("read_only_native_preflight_closed" if eof and not bad
-            and counts=={"native_gio_pass":1,"native_gio_held":0} else "held")
+            and counts.get("native_gio_pass")==1 and counts.get("native_gio_held")==0 else "held")
+
+
+def optional_delay_result(trace):
+    counts,bad,eof=trace.native_gio_snapshot()
+    return ("no_work_native_delay_lease_closed" if eof and not bad and trace.native_delay_ordered()
+            and counts=={"native_gio_pass":1,"native_gio_held":0,"native_gio_delay_pass":1,"native_gio_delay_held":0}
+            else "held")
 
 
 def deferred_result(trace,prior):
@@ -923,8 +960,9 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
             # Strict source/package/ordinary result already complete. Never
             # wait for GIO at the expense of the original 9-minute host cap
             # or clean owned process/serial completion.
-            remaining=max(0,min(45,gio_deadline-time.monotonic()))
-            if remaining>0:optional_gio_wait(traces["boot"],remaining)
+            delay=len(gio)==3
+            remaining=max(0,min(75 if delay else 45,gio_deadline-time.monotonic()))
+            if remaining>0:optional_gio_wait(traces["boot"],remaining,delay)
         stock_requested=packaged is None and os.environ.get("PB_B1_STOCK_ACTUATOR")=="1"
         stock_state="held"
         if stock_requested and source_deadline is not None:
@@ -973,6 +1011,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         if stock_requested:
             print(json.dumps({"qualification":"guest_stock_unit_preflight_diagnostic_only","state":stock_state,"held_stage":stock_stage,
                 "candidate":os.environ["GITHUB_SHA"],"source_manifest_sha256":source_hash,
+                "mount_diagnostic":traces["boot"].stock_mount_snapshot() if stock_stage is not None and stock_stage.startswith("mount_") else None,
                 "codex_startup_bound":False,"qualifies_recipient":False,"qualifies_product":False},sort_keys=True),flush=True)
         if packaged is not None:
             print(json.dumps({"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":os.environ["GITHUB_SHA"],
@@ -988,6 +1027,15 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
                               "actual_read_only":state=="read_only_native_preflight_closed",
                               "inhibitor_acquired":False,"monitoring_enabled":False,"qualifies_product":False},
                              sort_keys=True),flush=True)
+            if len(gio)==3:
+                delay_state=optional_delay_result(traces["boot"])
+                observed=delay_state=="no_work_native_delay_lease_closed"
+                print(json.dumps({"qualification":"guest_native_logind_no_work_delay_diagnostic_only","state":delay_state,
+                    "manifest_sha256":gio[1],"candidate":gio[0]["candidate"],"tree":gio[0]["tree"],
+                    "source_sha256":gio[0]["source_sha256"],"binary_sha256":gio[0]["binary_sha256"],
+                    "actual_read_only":state=="read_only_native_preflight_closed","inhibitor_acquired":observed,
+                    "inhibitor_released":observed,"monitoring_enabled":False,"owner_worker_exercised":False,
+                    "sleep_exercised":False,"qualifies_product":False},sort_keys=True),flush=True)
         if broker_control is not None:
             print(json.dumps({"qualification":"guest_private_broker_control_diagnostic_only",
                               "state":broker_control,"qualifies_product":False,
@@ -1177,6 +1225,14 @@ def native_gio_requested():
     return requested
 
 
+def native_delay_requested():
+    requested=os.environ.get("PB_B1_NATIVE_GIO_DELAY_REVIEWED")=="1"
+    if requested:
+        require(native_gio_requested() and os.environ.get("PB_OPTIONAL_MANDATORY_OUTCOME")=="success"
+                and os.environ.get("PB_B1_ORDINARY_SUSPEND_REVIEWED")=="1","native delay prerequisite")
+    return requested
+
+
 def main():
     guard()
     host_started=time.monotonic()
@@ -1184,6 +1240,9 @@ def main():
     try:native_gio=native_gio_requested()
     except Exception:
         native_gio=False;print("B1_NATIVE_GIO_PREFLIGHT=held_admission",flush=True)
+    try:native_delay=native_delay_requested()
+    except Exception:
+        native_delay=False;print("B1_NATIVE_GIO_DELAY=held_admission",flush=True)
     with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         root=Path(tmp).resolve()
         require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
@@ -1201,6 +1260,7 @@ def main():
                 else:
                     from native_logind_transport import create_iso
                 gio=create_iso(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
+                if native_delay:gio=(*gio,True)
             except Exception:
                 gio=None;print("B1_NATIVE_GIO_PREFLIGHT=held_admission",flush=True)
         media=None

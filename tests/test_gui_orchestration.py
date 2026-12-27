@@ -64,11 +64,11 @@ class OrchestrationTests(unittest.TestCase):
     def test_entire_host_bundle_preflight_has_fixed_failure_boundaries(self):
         import os
         from pathlib import Path
-        import stat
+        from contextlib import contextmanager
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
         from unittest.mock import patch
-        from scripts.b1_guest_suspend import host,gui_offline_bundle as bundle,gui_offline_transport as transport
+        from scripts.b1_guest_suspend import host,gui_offline_bundle as bundle,gui_offline_transport as transport,pinned_ubuntu_keyring as pins
         with TemporaryDirectory() as tmp:
             runner=Path(tmp).resolve();root=runner/'private';root.mkdir(mode=0o700)
             image=root/host.IMAGE_NAME;manifest=root/host.IMAGE_MANIFEST
@@ -77,11 +77,10 @@ class OrchestrationTests(unittest.TestCase):
             sums=root/'SHA256SUMS';sums.write_text(f'{image_sha} *{host.IMAGE_NAME}\n{base} *{host.IMAGE_MANIFEST}\n')
             signature=root/'SHA256SUMS.gpg';signature.write_bytes(b'synthetic signer receipt')
             iso=root/'gui.iso';iso.write_bytes(b'fixture iso');iso.chmod(0o400)
-            keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg');original_lstat=Path.lstat
-            keyring_info=SimpleNamespace(st_mode=stat.S_IFREG|0o644,st_uid=0)
-            def stat_path(path):
-                if path==keyring:return keyring_info
-                return original_lstat(path)
+            @contextmanager
+            def keyring_snapshot(directory,kind):
+                self.assertEqual((directory,kind),(root,'cloud'))
+                yield root/'snapshot.gpg'
             signer=SimpleNamespace(stdout=f'[GNUPG:] VALIDSIG {host.SIGNER}\n'.encode())
             env={'RUNNER_TEMP':str(runner),o.REVIEW_FLAG:'1','GITHUB_SHA':'a'*40}
             def call(**overrides):
@@ -92,7 +91,7 @@ class OrchestrationTests(unittest.TestCase):
                 with self.assertRaises(o.StageHeld) as error:call(**overrides)
                 self.assertEqual(error.exception.stage,stage)
                 self.assertEqual(o.held_projection(stage),{'state':'held','stage':stage,'qualifies_product':False})
-            with patch.dict(os.environ,env,clear=True),patch.object(Path,'lstat',stat_path),patch.object(host,'guard'),\
+            with patch.dict(os.environ,env,clear=True),patch.object(pins,'snapshot',keyring_snapshot),patch.object(host,'guard'),\
                  patch.object(o.subprocess,'run',return_value=signer),patch.object(host,'git',side_effect=lambda *a:b'b'*40+b'\n' if a[0]=='rev-parse' else b'fixture driver'),\
                  patch.object(transport,'create_gui_bundle',return_value=(iso,'e'*64)):
                 self.assertEqual(call()[0],iso)
@@ -103,10 +102,7 @@ class OrchestrationTests(unittest.TestCase):
                 # or linked signed cache member.
                 signature_link=root/'second-signature';os.link(signature,signature_link)
                 held('bundle_signature_file');signature_link.unlink()
-                keyring_info.st_mode=stat.S_IFLNK|0o777;held('bundle_keyring_identity')
-                keyring_info.st_mode=stat.S_IFREG|0o644;keyring_info.st_uid=1000;held('bundle_keyring_identity')
-                keyring_info.st_uid=0;keyring_info.st_mode=stat.S_IFREG|0o664;held('bundle_keyring_permissions')
-                keyring_info.st_mode=stat.S_IFREG|0o644
+                with patch.object(pins,'snapshot',side_effect=pins.KeyringHeld):held('bundle_keyring_pinned')
                 with patch.object(o.subprocess,'run',side_effect=RuntimeError('private')):held('bundle_signed_image_recheck')
                 with patch.object(o.subprocess,'run',return_value=SimpleNamespace(stdout=b'invalid signer')):held('bundle_signer')
                 image.write_bytes(b'wrong image');held('bundle_image_rehash');image.write_bytes(b'fixture image')

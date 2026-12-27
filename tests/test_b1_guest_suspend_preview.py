@@ -531,4 +531,17 @@ class HostExecutableEntrypointTests(unittest.TestCase):
         self.assertNotIn("unapproved_raw_path",trace.boot_timing())
         trace.close()
 
+
+    def test_stock_mount_projection_strict_single_terminal_diagnostic(self):
+        import json
+        row=[["a"*64,"run","tmpfs","ro","unknown"]]
+        line=host.MOUNT_DIAG_PREFIX+json.dumps(row,separators=(',',':')).encode()+b"\n"
+        for chunks,expected in (([line[:30],line[30:]],row),([line,line],None),
+                                ([host.MOUNT_DIAG_PREFIX+b'["raw-private"]\n'],None),
+                                ([b"prefix"+line],None)):
+            sock=Mock();sock.recv.side_effect=[*chunks,b""]
+            trace=host.BootTrace(sock);trace.reader.join(2)
+            self.assertEqual(trace.stock_mount_snapshot(),expected)
+            trace.close()
+
 if __name__=='__main__':unittest.main()

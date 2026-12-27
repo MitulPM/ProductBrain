@@ -26,6 +26,8 @@ BINARY=INNER/"codex"
 HELPER=INNER/"mcp_helper.py"
 WRAPPER=INNER/"preflight.py"
 ADMISSION=INNER/"admission.json"
+BINDING=INNER/"product-binding.json"
+WIRE=INNER/"protected_mcp_wire.py"
 CONFIG=Path("/data/profile/config.toml")
 CONFIG_SOURCE=BASE/"config.toml"
 # Exact official @openai/codex 0.172.0-linux-x64 ELF member from
@@ -37,7 +39,7 @@ SHA=re.compile(r"[a-f0-9]{64}")
 HEX=re.compile(r"[a-f0-9]{40}")
 REVIEWED_HOST_PROOF=None
 FIELDS={"candidate","tree","binary_sha256","binary_size","helper_sha256","helper_size",
-        "config_sha256","controller_pid","session_id"}
+        "config_sha256","controller_pid","session_id","binding_sha256","wire_sha256","wire_size"}
 
 
 class Held(ValueError):
@@ -61,10 +63,11 @@ def admission(raw):
     require(type(value) is dict and set(value)==FIELDS)
     for key in ("candidate","tree"):
         require(type(value[key]) is str and HEX.fullmatch(value[key]))
-    for key in ("binary_sha256","helper_sha256","config_sha256"):
+    for key in ("binary_sha256","helper_sha256","config_sha256","binding_sha256","wire_sha256"):
         require(type(value[key]) is str and SHA.fullmatch(value[key]))
     require(type(value["binary_size"]) is int and 0<value["binary_size"]<=MAX_BINARY
             and type(value["helper_size"]) is int and 0<value["helper_size"]<=65536
+            and type(value["wire_size"]) is int and 0<value["wire_size"]<=65536
             and type(value["controller_pid"]) is int and value["controller_pid"]>1
             and type(value["session_id"]) is str and re.fullmatch(r"[a-f0-9]{32}",value["session_id"]))
     return value
@@ -165,13 +168,42 @@ def negative_unix(path):
         raise Held("Protected recipient IPC held.")
 
 
+def read_immutable_control(path,maximum):
+    """Fixed installed control file; root owned, immutable, exact descriptor."""
+    info=path.lstat()
+    require(path.resolve(strict=True)==path and stat.S_ISREG(info.st_mode)
+            and info.st_uid==info.st_gid==0 and info.st_nlink==1
+            and stat.S_IMODE(info.st_mode)==0o444 and 0<info.st_size<=maximum)
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    with os.fdopen(fd,"rb") as stream:
+        before=os.fstat(stream.fileno());raw=stream.read(maximum+1);after=os.fstat(stream.fileno())
+    sig=lambda s:(s.st_dev,s.st_ino,s.st_uid,s.st_gid,s.st_mode,s.st_nlink,s.st_size,s.st_ctime_ns,s.st_mtime_ns)
+    require(sig(info)==sig(before)==sig(after)==sig(path.lstat()) and len(raw)==info.st_size)
+    return raw
+
+
+def read_binding():
+    """Internal fixed child only; never accepts a path or product from MCP."""
+    require(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==UID and set(os.getgroups())<={UID})
+    raw=read_immutable_control(ADMISSION,4096)
+    record=admission(raw)
+    require(json.dumps(record,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")==raw)
+    exact_file(WIRE,record["wire_sha256"],record["wire_size"],65536,mode=0o444)
+    if __package__:
+        from engine.python.protected_mcp_wire import parse_binding
+    else:
+        from protected_mcp_wire import parse_binding
+    return parse_binding(read_immutable_control(BINDING,256),record["binding_sha256"],record["session_id"])
+
+
 def child_preflight():
     """Internal future wrapper step. No launch, no real data, no model call."""
     require(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==UID and set(os.getgroups())<= {UID})
     info=ADMISSION.lstat()
     require(ADMISSION.resolve(strict=True)==ADMISSION and stat.S_ISREG(info.st_mode)
             and info.st_uid==0 and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o444 and 0<info.st_size<=4096)
-    record=admission(ADMISSION.read_bytes())
+    record=admission(read_immutable_control(ADMISSION,4096))
+    read_binding()
     require(record["binary_size"]==PINNED_BINARY_SIZE and record["binary_sha256"]==PINNED_BINARY_SHA256)
     exact_file(BINARY,record["binary_sha256"],record["binary_size"],MAX_BINARY,mode=0o555)
     exact_file(HELPER,record["helper_sha256"],record["helper_size"],65536,mode=0o444)

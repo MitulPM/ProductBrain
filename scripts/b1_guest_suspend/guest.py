@@ -750,10 +750,13 @@ def optional_deferred_control(prerequisites):
 def parse_guest_arguments(args):
     # Preserve exact old argument forms; one optional fixed GIO suffix.
     args=list(args);gio=None
-    if len(args)>=7 and args[-6]=="gio":
-        gio=tuple(args[-5:]);args=args[:-6]
+    if len(args)>=7 and args[-6] in ("gio","gio-delay"):
+        mode=args[-6];gio=tuple(args[-5:]);args=args[:-6]
         require(all(re.fullmatch(r"[0-9a-f]{64}" if i in (0,3,4) else r"[0-9a-f]{40}",value)
                     for i,value in enumerate(gio)),"native GIO identity")
+        if mode=="gio-delay":
+            require(len(args)==3 and args[2]=="ordinary","native delay requires ordinary packaged guest")
+            gio=(*gio,True)
     require(len(args) in (1,2,3) and (len(args)!=3 or args[2]=="ordinary")
             and all(re.fullmatch(r"[0-9a-f]{64}",value) for value in args[:2]),"expected exact source manifest digest")
     return args,gio
@@ -761,7 +764,8 @@ def parse_guest_arguments(args):
 
 def optional_native_gio(gio):
     if gio is None:return
-    expected,candidate,tree,source,binary=gio
+    expected,candidate,tree,source,binary=gio[:5]
+    delay=len(gio)==6 and gio[5] is True
     try:
         if __package__:
             from .native_logind_guest import run
@@ -779,29 +783,44 @@ def optional_native_gio(gio):
     except Exception:
         # Fixed exact manifest token only, no raw error, source/data or bus.
         diagnostic("NATIVE_GIO_PREFLIGHT_HELD "+expected)
+        return
+    if delay:
+        try:
+            observed=run(expected,candidate,tree,source,delay=True,prior=value,reviewed=True)
+            expected_delay={**expected_value,"state":"no_work_native_delay_lease_closed","inhibitor_acquired":True,
+                "inhibitor_released":True,"owner_worker_exercised":False,"sleep_exercised":False}
+            require(type(observed) is dict and observed==expected_delay and
+                    all(type(observed[k]) is type(v) for k,v in expected_delay.items()),"native delay exact receipt")
+            diagnostic("NATIVE_GIO_DELAY_PASS "+expected)
+        except Exception:
+            diagnostic("NATIVE_GIO_DELAY_HELD "+expected)
 
 
 def optional_stock_actuator():
     # Only present through the authenticated source seed, separate from S3.
     script=Path("/run/pb-suspend-preview/protected_stock_actuator.py")
     if not script.is_file():return
-    passed=False;held_stage="unknown"
+    passed=False;held_stage="unknown";mount_rows=None
     try:
-        from protected_stock_actuator import RESULT,STAGES
+        from protected_stock_actuator import RESULT,STAGES,MOUNT_DIAG_CAP,validate_mount_projection
         result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
                               env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C"},
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               timeout=25,check=False)
         raw=result.stdout
-        require(0<len(raw)<=1024,"stock actuator result unavailable")
+        require(0<len(raw)<=MOUNT_DIAG_CAP,"stock actuator result unavailable")
         value=json.loads(raw)
         passed=(result.returncode==0 and type(value) is dict and value==RESULT and
                 all(type(value[k]) is type(v) for k,v in RESULT.items()))
-        if (type(value) is dict and set(value)=={"state","stage","qualifies_recipient","qualifies_product"}
+        if (type(value) is dict and set(value) in ({"state","stage","qualifies_recipient","qualifies_product"},{"state","stage","qualifies_recipient","qualifies_product","mount_projection"})
                 and value["state"]=="held" and value["qualifies_recipient"] is False and value["qualifies_product"] is False
                 and type(value["stage"]) is str and value["stage"] in STAGES and result.returncode!=0):
             held_stage=value["stage"]
+            if held_stage.startswith('mount_') and "mount_projection" in value:
+                mount_rows=validate_mount_projection(value["mount_projection"])
     except Exception:pass
+    if not passed and mount_rows is not None:
+        diagnostic("STOCK_MOUNT_DIAGNOSTIC "+json.dumps(mount_rows,separators=(',',':'),ensure_ascii=True))
     if not passed:diagnostic("STOCK_ACTUATOR_HELD_STAGE_"+held_stage.upper())
     diagnostic("STOCK_ACTUATOR_PASS" if passed else "STOCK_ACTUATOR_HELD")
 

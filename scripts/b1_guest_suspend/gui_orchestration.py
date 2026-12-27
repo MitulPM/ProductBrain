@@ -24,6 +24,7 @@ COMMIT=re.compile(r'[0-9a-f]{40}\Z')
 HOST_PAYLOAD_PATHS=(
     'scripts/b1_guest_suspend/gui_orchestration.py',
     'scripts/b1_guest_suspend/gui_offline_bundle.py',
+    'scripts/b1_guest_suspend/pinned_ubuntu_keyring.py',
     'scripts/b1_guest_suspend/gui_offline_guest.py',
     'scripts/b1_guest_suspend/gui_first_launch_driver.py',
     'scripts/b1_guest_suspend/gui_first_launch_storage.py',
@@ -43,7 +44,7 @@ class Held(ValueError):pass
 HOST_STAGES=frozenset({'admission','artifact','private_root','image_selection','image_cache_contract','image_cache_reverify',
     'image_fresh_authenticated','image_source_binding','artifact_recheck','bundle','bundle_admission','bundle_signed_image_recheck',
     'bundle_import','bundle_signed_files','bundle_signer','bundle_image_rehash','bundle_source_binding','bundle_iso_binding',
-    'bundle_sums_file','bundle_signature_file','bundle_manifest_file','bundle_keyring_identity','bundle_keyring_permissions',
+    'bundle_sums_file','bundle_signature_file','bundle_manifest_file','bundle_keyring_pinned','bundle_archive_keyring_pinned',
     'bundle_transfer','bundle_package_inventory','bundle_package_archive','bundle_apt_config','bundle_apt_update','bundle_indexes',
     'bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
 class StageHeld(Held):
@@ -143,20 +144,20 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
         return cap
     cap=at('bundle_admission',admit_bundle)
     sums=root/'SHA256SUMS';signature=root/'SHA256SUMS.gpg';manifest=root/host.IMAGE_MANIFEST
-    keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg')
     # Preserve the exact independent file checks; reveal only the fixed
     # boundary, never the actual path, mode, bytes or filesystem error.
     at('bundle_sums_file',lambda:bundle.digest(sums,65536))
     at('bundle_signature_file',lambda:bundle.digest(signature,65536))
     at('bundle_manifest_file',lambda:bundle.digest(manifest,65536))
-    def keyring_identity():
-        info=keyring.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_uid==0)
-        return info
-    info=at('bundle_keyring_identity',keyring_identity)
-    at('bundle_keyring_permissions',lambda:require(not info.st_mode&0o022))
-    env={'PATH':'/usr/bin:/bin','HOME':str(root),'LANG':'C'}
-    checked=at('bundle_signed_image_recheck',lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
+    def signed_image():
+        if __package__:
+            from .pinned_ubuntu_keyring import snapshot
+        else:
+            from pinned_ubuntu_keyring import snapshot
+        with snapshot(root,'cloud') as keyring:
+            env={'PATH':'/usr/bin:/bin','HOME':str(root),'LANG':'C'}
+            return at('bundle_signed_image_recheck',lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
+    checked=at('bundle_keyring_pinned',signed_image)
     def signer():
         valid=[line.split() for line in checked.stdout.decode('ascii').splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
         require(len(valid)==1 and valid[0][2]==host.SIGNER)

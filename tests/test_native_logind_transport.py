@@ -99,3 +99,29 @@ class HostTransportGuardTest(unittest.TestCase):
                 n.create_iso(None,None,"a"*40,"b"*40)
             guard.assert_not_called()
             path.assert_not_called()
+
+
+class DelayProbeGuardTest(unittest.TestCase):
+    def test_distinct_no_work_receipt_and_terminal_required(self):
+        args=(0,b"PB_GIO_DELAY=no_work_lease_closed\n",b"")
+        row=n.delay_result(*args,group_terminal=True,cleanup_complete=True)
+        self.assertTrue(row["inhibitor_acquired"] and row["inhibitor_released"])
+        for name in ("monitoring_enabled","owner_worker_exercised","sleep_exercised","qualifies_product"):
+            self.assertIs(row[name],False)
+        with self.assertRaises(n.Held):n.result(*args,group_terminal=True,cleanup_complete=True)
+        for altered in ((1,args[1],b""),(0,b"PB_GIO_PREFLIGHT=read_only_closed\n",b""),(0,args[1],b"err")):
+            with self.assertRaises(n.Held):n.delay_result(*altered,group_terminal=True,cleanup_complete=True)
+        with self.assertRaises(n.Held):n.delay_result(*args,group_terminal=False,cleanup_complete=True)
+    def test_delay_is_hard_disabled_and_requires_exact_prior(self):
+        from unittest.mock import patch
+        from scripts.b1_guest_suspend import native_logind_guest as g
+        identity=("e"*64,"a"*40,"b"*40,"c"*64)
+        prior={**n.result(0,b"PB_GIO_PREFLIGHT=read_only_closed\n",b"",group_terminal=True,cleanup_complete=True),
+               "candidate":identity[1],"tree":identity[2],"manifest_sha256":identity[0],
+               "source_sha256":identity[3],"binary_sha256":"d"*64}
+        with (patch.object(g,"require_guest"),patch.object(g,"ROOT") as root):
+            with self.assertRaises(n.Held):g.run(*identity,delay=True,prior=prior)
+            with patch.object(g,"REVIEWED_NO_WORK_DELAY",True):
+                for bad in (None,{**prior,"actual_read_only":1},{**prior,"candidate":"f"*40},{**prior,"binary_sha256":""}):
+                    with self.assertRaises(n.Held):g.run(*identity,delay=True,prior=bad,reviewed=True)
+            root.mkdir.assert_not_called()

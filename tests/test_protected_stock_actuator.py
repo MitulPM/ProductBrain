@@ -90,3 +90,19 @@ class StockActuator(unittest.TestCase):
         self.assertIn("--property=PrivateIPC=yes",args)
         self.assertIn("--property=ReadOnlyPaths=/proc /sys",args)
         self.assertIn("--property=InaccessiblePaths=/dev/shm /dev/mqueue /dev/hugepages",args)
+
+    def test_mount_diagnostic_all_unknown_hashed_no_raw(self):
+        import hashlib,json
+        points=[("/private-synthetic/canary","ext4","rw"),("/run/credentials/"+probe.UNIT,"tmpfs","ro"),
+                ("/dev/hugepages","hugetlbfs","rw"),("/dev/null","devtmpfs","ro"),("/sys/mystery","inventedfs","ro")]
+        raw="\n".join(f"{i+1} 1 0:1 / {path} {mode} - {fs} ignored-source {mode}" for i,(path,fs,mode) in enumerate(points))
+        result=probe.validate_mount_projection(probe.mount_projection(raw))
+        self.assertEqual(len(result),len(points))
+        self.assertEqual({v[0] for v in result},{hashlib.sha256(p.encode()).hexdigest() for p,_,_ in points})
+        text=json.dumps(result)
+        for p,_,_ in points:self.assertNotIn(p,text)
+        self.assertNotIn("ignored-source",text)
+        self.assertNotIn("inventedfs",text)
+        self.assertIn("credentials",text)
+        self.assertIsNone(probe.mount_projection(raw+"\n"+raw.splitlines()[0]))
+        with self.assertRaises(service.Held):probe.validate_mount_projection(result+result)

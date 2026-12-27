@@ -43,3 +43,24 @@ class HelperTest(unittest.TestCase):
                 capture_output=True,timeout=5)
             self.assertEqual(result.returncode,0,result.stderr.decode())
         self.assertEqual(helper.main(),3)
+
+    def test_bound_request_uses_immutable_reviewed_product_not_literal(self):
+        from engine.python import protected_mcp_wire as wire
+        binding=wire.Binding("a"*32,"b"*32);reference="c"*32+"#text"
+        a,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+        with a,b:
+            a.settimeout(1);b.settimeout(1)
+            b.send(json.dumps({"state":"passage","passage":{"reference":reference,"bytes":"c2VsZWN0ZWQ="}}).encode())
+            self.assertEqual(helper.read_from_connected(a,reference,binding=binding),{"reference":reference,"quote":"selected"})
+            self.assertEqual(json.loads(b.recv(4096)),{"operation":"read_evidence","product":"a"*32,"reference":reference,"fields":["bytes","reference"]})
+            self.assertIsNone(helper.read_from_connected(a,"kept#text",binding=binding))
+        from unittest.mock import patch
+        with patch.object(helper.socket,"socket",side_effect=AssertionError("No socket")):
+            self.assertIsNone(helper.connect_fixed(reference,None))
+            self.assertIsNone(helper.connect_fixed(reference,{"product":"forged"}))
+            self.assertIsNone(helper.connect_fixed("bad",binding))
+
+    def test_fixed_main_remains_disabled_before_binding_read(self):
+        from unittest.mock import patch
+        with patch.object(helper.socket,"socket",side_effect=AssertionError("No socket")):
+            self.assertEqual(helper.main(),3)

@@ -163,25 +163,27 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
         archives=temporary/"archives";archives.mkdir();(archives/"partial").mkdir()
         status=temporary/"status";status.touch()
         sources=temporary/"sources";sources.mkdir()
-        stage="bundle_apt_config"
-        source=temporary/"ubuntu.list"
-        source.write_text("".join(f"deb [arch=amd64 signed-by={STOCK_KEY}] {url} {suite} main universe\n" for suite,url in sorted(URLS.items())))
-        config,values=private_apt_config(temporary,source,lists,status,archives);env["APT_CONFIG"]=str(config)
-        validate_apt_dump(command(["/usr/bin/apt-config","dump"],env),values)
-        common=["/usr/bin/apt-get","-o","Dir::Cache::pkgcache=",
-                "-o","Dir::Cache::srcpkgcache=","-o","Debug::NoLocking=true","-o","APT::Architecture=amd64",
-                "-o","Acquire::Languages=none","-o","Acquire::Retries=0","-o","Acquire::AllowInsecureRepositories=false",
-                "-o","APT::Get::AllowUnauthenticated=false"]
-        stage="bundle_apt_update"
-        command([*common,"-o","APT::Update::Error-Mode=any","update"],env,timeout=100)
-        stage="bundle_indexes"
-        indexes,stock,metadata,locations=package_indexes(lists,bundle,temporary,env,datetime.now(timezone.utc))
-        stage="bundle_solver"
-        status.write_text(solver_hint(baseline,metadata))
-        install=["--no-install-recommends","--no-remove","install",str(bundle/"candidate.deb"),*sorted(REQUIRED_TOOLS)]
-        plan=fresh_solver_plan(command([*common,"-s",*install],env,timeout=30),baseline,metadata,key)
-        stage="bundle_download"
-        command([*common,"--download-only","-y",*install],env,timeout=120)
+        stage="bundle_archive_keyring_pinned"
+        with stock_keyring_snapshot(temporary,"archive") as keyring:
+            stage="bundle_apt_config"
+            source=temporary/"ubuntu.list"
+            source.write_text("".join(f"deb [arch=amd64 signed-by={keyring}] {url} {suite} main universe\n" for suite,url in sorted(URLS.items())))
+            config,values=private_apt_config(temporary,source,lists,status,archives);env["APT_CONFIG"]=str(config)
+            validate_apt_dump(command(["/usr/bin/apt-config","dump"],env),values)
+            common=["/usr/bin/apt-get","-o","Dir::Cache::pkgcache=",
+                    "-o","Dir::Cache::srcpkgcache=","-o","Debug::NoLocking=true","-o","APT::Architecture=amd64",
+                    "-o","Acquire::Languages=none","-o","Acquire::Retries=0","-o","Acquire::AllowInsecureRepositories=false",
+                    "-o","APT::Get::AllowUnauthenticated=false"]
+            stage="bundle_apt_update"
+            command([*common,"-o","APT::Update::Error-Mode=any","update"],env,timeout=100)
+            stage="bundle_indexes"
+            indexes,stock,metadata,locations=package_indexes(lists,bundle,temporary,env,datetime.now(timezone.utc))
+            stage="bundle_solver"
+            status.write_text(solver_hint(baseline,metadata))
+            install=["--no-install-recommends","--no-remove","install",str(bundle/"candidate.deb"),*sorted(REQUIRED_TOOLS)]
+            plan=fresh_solver_plan(command([*common,"-s",*install],env,timeout=30),baseline,metadata,key)
+            stage="bundle_download"
+            command([*common,"--download-only","-y",*install],env,timeout=120)
         found={}
         for downloaded in sorted(archives.glob("*.deb")):
             ident,installed_kib=package_metadata(downloaded,env)

@@ -108,6 +108,15 @@ def result(returncode, stdout, stderr, *, group_terminal, cleanup_complete):
             "inhibitor_acquired": False, "monitoring_enabled": False, "qualifies_product": False}
 
 
+def delay_result(returncode, stdout, stderr, *, group_terminal, cleanup_complete):
+    require(type(returncode) is int and returncode == 0
+            and stdout == b"PB_GIO_DELAY=no_work_lease_closed\n" and stderr == b""
+            and group_terminal is True and cleanup_complete is True)
+    return {"state":"no_work_native_delay_lease_closed", "actual_read_only":True,
+            "inhibitor_acquired":True,"inhibitor_released":True,"monitoring_enabled":False,
+            "owner_worker_exercised":False,"sleep_exercised":False,"qualifies_product":False}
+
+
 def create_iso(root, checkout, candidate, tree):
     """Prepare only an exact already-built native example; no VM or network.
 
