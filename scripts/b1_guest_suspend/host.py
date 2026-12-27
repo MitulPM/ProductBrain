@@ -421,6 +421,14 @@ class Serial:
         require(self.items.get_nowait()==("eof",{}) and self.items.empty(),"unexpected final guest serial record")
 
 
+# Fixed observation labels only; these are host monotonic console arrival
+# times, NOT guest uptime, progress authorization or a new readiness gate.
+BOOT_TIMING_LABELS=("kernel","init_local","init_stage","seed_applied",
+                    "offline_wait_masked","fixture_unit_queued","cloud_config","cloud_final","script",
+                    "payload_verified","deep_selected")
+BOOT_UNIT_TIMING_LABELS=tuple(f"unit_{stage}_{phase}" for stage in GUEST_STAGES for phase in ("started","complete"))
+
+
 class BootTrace:
     """Receive-only COM1 diagnostic; never retain or print raw console."""
     def __init__(self,sock,markers=BOOT_MARKERS):
@@ -432,7 +440,7 @@ class BootTrace:
         self.stock_counts={name:0 for name in markers if name.startswith("stock_actuator_")}
         self.media_counts={name:0 for name in markers if name.startswith("startup_media_")}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
-        self.started=time.monotonic();self.source_first={};self.packaged_first={}
+        self.started=time.monotonic();self.source_first={};self.packaged_first={};self.boot_first={}
         def read():
             tail=b""
             # Broker diagnostics are exact complete lines. A terminal HELD
@@ -453,6 +461,9 @@ class BootTrace:
                             for name,needle in markers.items():
                                 if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_","startup_media_","stock_stage_","media_stage_")):
                                     self.seen[name]=self.seen[name] or needle in data
+                            # Diagnostic only: reuse existing observed booleans
+                            # and never retain timestamped raw console bytes.
+                            self._observe_boot_timing()
                             tail=data[-128:]
                             if exact:
                                 parts=sample.split(b"\n")
@@ -483,6 +494,20 @@ class BootTrace:
                 with self.lock:self.read_error=True
         self.reader=threading.Thread(target=read,daemon=True)
         self.reader.start()
+    def _observe_boot_timing(self):
+        # Caller holds self.lock. Fixed labels and monotonic first-seen only.
+        now=time.monotonic()
+        for name in BOOT_TIMING_LABELS:
+            if self.seen.get(name):self.boot_first.setdefault(name,now)
+        for stage in GUEST_STAGES:
+            groups=[any(self.seen.get(f"unit_{stage}_{i}_{state}") for state in GUEST_UNIT_STATES)
+                    for i in range(len(GUEST_UNITS))]
+            if any(groups):self.boot_first.setdefault(f"unit_{stage}_started",now)
+            if all(groups):self.boot_first.setdefault(f"unit_{stage}_complete",now)
+    def boot_timing(self):
+        with self.lock:
+            return {name:round(min(600,max(0,self.boot_first[name]-self.started)),3)
+                    for name in BOOT_TIMING_LABELS+BOOT_UNIT_TIMING_LABELS if name in self.boot_first}
     def flags(self):
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
@@ -999,6 +1024,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)
             if name=="boot":
+                print(json.dumps({"boot_phase_timing_diagnostic_only":trace.boot_timing()},sort_keys=True),flush=True)
                 if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":trace.source_timing()},sort_keys=True),flush=True)
                 else:print(json.dumps({"packaged_stage_timing_diagnostic_only":trace.packaged_timing()},sort_keys=True),flush=True)
         raise

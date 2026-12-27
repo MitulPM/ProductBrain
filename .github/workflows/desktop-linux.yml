@@ -277,18 +277,21 @@ jobs:
           PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
         shell: bash
         run: |
-          # Keep four full minutes plus the kill grace outside the optional
-          # process. A late required result can use a shorter diagnostic window;
-          # no timeout, proof, or mandatory-result check is relaxed.
+          # After mandatory success, preserve a full independent 12-minute
+          # GUI window. If both minima cannot fit, install only the same
+          # signed stock prerequisites and explicitly hold the packaged VM.
+          # On the admitted sole-AX failure GUI is ineligible, unchanged.
           start=${PB_NATIVE_JOB_START_SECONDS:-}
           now=$(cut -d. -f1 /proc/uptime)
-          cap=600
-          if [[ "$start" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && (( now >= start )); then
-            cap=$((64*60-(now-start)-255))
-            if (( cap > 840 )); then cap=840; fi
-            if (( cap < 600 )); then cap=600; fi
-          fi
-          PB_PACKAGED_GUEST_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh
+          read -r mode cap extra < <(python3 -I scripts/b1_guest_suspend/optional_guest_budget.py "$start" "$now" "$PB_OPTIONAL_MANDATORY_OUTCOME")
+          [[ -z "$extra" && "$cap" =~ ^[0-9]+$ ]]
+          case "$mode" in
+            held) echo 'state=held_budget' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            prerequisites) prep=1 ;;
+            packaged) prep=0 ;;
+            *) exit 1 ;;
+          esac
+          PB_PACKAGED_PREREQUISITES_ONLY="$prep" PB_PACKAGED_GUEST_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh
       - name: Report optional packaged guest outcome separately
         if: >-
           always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
@@ -309,6 +312,10 @@ jobs:
               held) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held' ;;
               *) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held_missing' ;;
             esac
+          elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_gui_priority ]]; then
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_gui_priority'
+            echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held_gui_priority'
+            echo 'B1_NATIVE_GIO_RUNTIME_OPTIONAL_RESULT=held_gui_priority'
           elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_budget ]]; then
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_budget'
           elif [[ "$OPTIONAL_OUTCOME" == skipped ]]; then

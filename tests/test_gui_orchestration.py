@@ -28,7 +28,7 @@ class OrchestrationTests(unittest.TestCase):
         witness={'state':'ordinary_storage_and_syscall_window_observed_routes_held','ordinary':ordinary,
                  'positive_socket_control':True,'trace_loss_zero':True,'event_counts':counts,'post_quit_observation_seconds':2,
                  'fd_object_causality_qualified':False,'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False,
-                 'direct_socket_taxonomy':obs.domain_held(),'negative_connect_control':neg.held()}
+                 'direct_socket_taxonomy':obs.domain_held(),'negative_connect_control':neg.held(),'direct_connect_inventory':obs.connect_held()}
         result=o.validate_receipt(witness,self.record);self.assertEqual(result['state'],'ordinary_storage_observed_privacy_held');self.assertFalse(result['qualifies_product'])
         self.assertEqual(result['negative_connect_control'],neg.held())
         positive={"state":"denied_loopback_connect_observed","stage":"none",**{key:True for key in neg.PROOF_FIELDS},
@@ -38,6 +38,14 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(result['direct_socket_taxonomy'],obs.domain_held())
         self.assertFalse(result['provider_trace_observed'])
         self.assertFalse(result['qualifies_product'])
+        connect={'state':'finite_direct_connect_syscalls_observed','stage':'none','product_execs':2,'owned_task_generations':3,
+                 'attempts':2,'returned_zero':1,'returned_negative':1,'async_or_interrupted':1,
+                 'endpoint_qualified':False,'delegated_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
+        result=o.validate_receipt({**witness,'negative_connect_control':positive,'direct_connect_inventory':connect},self.record)
+        self.assertEqual(result['direct_connect_inventory'],connect)
+        with self.assertRaises(o.Held):o.validate_receipt({**witness,'direct_connect_inventory':connect},self.record)
+        with self.assertRaises(o.Held):o.validate_receipt({**witness,'negative_connect_control':positive,'direct_connect_inventory':{**connect,'endpoint_qualified':True}},self.record)
+        with self.assertRaises(o.Held):o.validate_receipt({**witness,'negative_connect_control':positive,'direct_connect_inventory':{**connect,'attempts':3}},self.record)
         from scripts.b1_guest_suspend import gui_only_host as h
         raw=h.MARKER+o.canonical({**result,'admission_sha256':'d'*64})+b'\n'+h.TERMINAL+b'\n'
         self.assertEqual(h.receipt(raw,self.record,'d'*64)['negative_connect_control'],positive)

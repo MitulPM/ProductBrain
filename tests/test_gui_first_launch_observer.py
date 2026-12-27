@@ -77,6 +77,22 @@ class DirectDomainTests(unittest.TestCase):
         self.assertEqual(report['attempts'],{'af_unix':1,'af_inet':1,'af_inet6':1,'other':0})
         self.assertEqual(report['failed_attempts'],{'af_unix':0,'af_inet':1,'af_inet6':0,'other':0})
         self.assertFalse(report['provider_trace_observed']);self.assertFalse(report['qualifies_product'])
+    def test_direct_connect_pairs_owned_generations_not_broker_or_endpoint(self):
+        rows=self.rows()
+        first=[(60,'sys_connect(fd: 4, uservaddr: 1234, addrlen: 10)'),(60,'sys_connect -> 0x0')]
+        worker=[(61,'sys_connect(fd: 4, uservaddr: 1234, addrlen: 10)'),(61,'sys_connect -> 0xffffffffffffff8d')]
+        foreign=[(61,'sys_connect(fd: 4, uservaddr: 1234, addrlen: 10)'),(61,'sys_connect -> 0xffffffffffffff91')]
+        seq=rows[:6]+first+rows[6:9]+worker+rows[9:14]+foreign+rows[14:]
+        report=obs.direct_connect_inventory(self.raw(seq),self.binding)
+        self.assertEqual((report['attempts'],report['returned_zero'],report['returned_negative'],report['async_or_interrupted']),(2,1,1,1))
+        self.assertEqual(report['owned_task_generations'],3)
+        self.assertFalse(report['endpoint_qualified']);self.assertFalse(report['delegated_qualified']);self.assertFalse(report['provider_trace_observed'])
+        self.assertEqual(obs.direct_connect_inventory(self.raw(rows),self.binding)['attempts'],0)
+        for bad in (rows[:6]+first[:1]+rows[6:],rows[:6]+first[1:]+rows[6:],
+                    rows[:6]+[(60,'sys_connect -> 0x1')]+rows[6:],
+                    rows[:6]+[(60,'sys_enter_connect: fd=4')]+rows[6:]):
+            with self.assertRaises(obs.trace.Held):obs.direct_connect_inventory(self.raw(bad),self.binding)
+
     def test_missing_generation_terminal_and_unknown_grammar_held(self):
         rows=self.rows()
         for bad in (rows[:2]+rows[3:],rows[:9]+rows[10:],rows[:-2]+rows[-1:],

@@ -100,6 +100,7 @@ def receipt(raw,record,admission_sha):
               'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False,
               'direct_socket_taxonomy':o.validate_taxonomy(value.get('direct_socket_taxonomy') if type(value)is dict else None),
               'negative_connect_control':o.validate_negative_connect(value.get('negative_connect_control') if type(value)is dict else None)}
+    expected['direct_connect_inventory']=o.validate_connect_inventory(value.get('direct_connect_inventory') if type(value)is dict else None,expected['negative_connect_control'])
     o.require(type(value)is dict and value==expected and all(type(value[k])is type(v) for k,v in expected.items()))
     return expected
 

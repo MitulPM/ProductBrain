@@ -506,4 +506,29 @@ class HostExecutableEntrypointTests(unittest.TestCase):
             self.assertIn(reason,result.stderr)
             self.assertNotIn("NameError",result.stderr)
 
+
+    def test_fixed_boot_phase_timing_no_raw_content_or_progress_authority(self):
+        import json,time
+        sock=Mock()
+        sock.recv.side_effect=[b"private-path /private/canary PB_B1_BOOT SEED_APPLIED\n",
+            b"PB_B1_BOOT OFFLINE_WAIT_MASKED\nPB_B1_BOOT UNIT_30_0_inactive\n",
+            b"".join(f"PB_B1_BOOT UNIT_30_{i}_inactive\n".encode() for i in range(1,len(host.GUEST_UNITS))),
+            b"PB_B1_BOOT SEED_APPLIED\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        row=trace.boot_timing()
+        self.assertEqual(set(row),{"seed_applied","offline_wait_masked","unit_30_started","unit_30_complete"})
+        self.assertLessEqual(row["seed_applied"],row["unit_30_complete"])
+        self.assertLessEqual(row["unit_30_started"],row["unit_30_complete"])
+        self.assertNotIn("private",json.dumps(row))
+        self.assertTrue(all(type(v)is float and 0<=v<=600 for v in row.values()))
+        self.assertFalse(trace.recent_packaged_progress())
+        self.assertFalse(trace.recent_source_progress())
+        with trace.lock:
+            original=trace.boot_first["seed_applied"]
+            trace.boot_first["unapproved_raw_path"]=time.monotonic()
+            trace._observe_boot_timing()
+            self.assertEqual(trace.boot_first["seed_applied"],original)
+        self.assertNotIn("unapproved_raw_path",trace.boot_timing())
+        trace.close()
+
 if __name__=='__main__':unittest.main()

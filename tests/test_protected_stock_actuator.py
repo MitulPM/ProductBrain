@@ -68,3 +68,25 @@ class StockActuator(unittest.TestCase):
         with mock.patch.object(service,'stock_guest_guard'),mock.patch.object(probe,'SOURCE',Path(probe.__file__).resolve().parent),mock.patch.object(probe,'absent',return_value=True),mock.patch.object(probe,'unit'),mock.patch.object(probe.os.path,'lexists',return_value=False),mock.patch.object(pwd,'getpwnam',return_value=object()),mock.patch.object(probe.subprocess,'run',side_effect=AssertionError):
             with self.assertRaises(service.Held):probe.provision_stock_identity()
             self.assertEqual(probe.STAGE,'identity_absent')
+
+    def test_stock_mount_projection_requires_inaccessible_shared_and_ro_api_mounts(self):
+        def rows(changes=None,extra=None):
+            names=sorted(probe.isolation.REQUIRED|probe._STOCK_SHARED)
+            values={p:("tmpfs","rw" if p in probe._STOCK_WRITABLE else "ro") for p in names}
+            values["/proc"]=("proc","ro")
+            values.update(changes or {});values.update(extra or {})
+            return "\n".join(f"{i+1} 1 0:1 / {p} {flags} - {fs} none {flags}" for i,(p,(fs,flags)) in enumerate(values.items()))
+        known=lambda path:probe._STOCK_DEVICES[path]
+        good=lambda _:True
+        self.assertIsNone(probe.mount_issue(rows(),known,good))
+        self.assertEqual(probe.mount_issue(rows({"/dev/shm":("tmpfs","rw")}),known,good),"mount_stock_shared")
+        self.assertEqual(probe.mount_issue(rows(),known,lambda _:False),"mount_stock_shared")
+        self.assertEqual(probe.mount_issue(rows({"/proc":("proc","rw")}),known,good),"mount_flags_proc")
+        self.assertEqual(probe.mount_issue(rows({"/dev":("tmpfs","rw")}),known,good),"mount_flags_dev")
+        self.assertEqual(probe.mount_issue(rows(extra={"/unreviewed":("tmpfs","ro")}),known,good),"mount_unknown")
+        self.assertEqual(probe.mount_issue(rows(extra={"/dev/null":("devtmpfs","ro")}),known,good),"mount_stock_devices")
+        self.assertEqual(probe.mount_issue(rows(extra={"/dev/null":("devtmpfs","ro")}),lambda _:(8,0),good),"mount_device_identity")
+        args=probe.argv()
+        self.assertIn("--property=PrivateIPC=yes",args)
+        self.assertIn("--property=ReadOnlyPaths=/proc /sys",args)
+        self.assertIn("--property=InaccessiblePaths=/dev/shm /dev/mqueue /dev/hugepages",args)

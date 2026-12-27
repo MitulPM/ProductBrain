@@ -212,13 +212,34 @@ def validate_negative_connect(value):
     except negative.trace.Held:raise Held("GUI negative control receipt held") from None
 
 
+def validate_connect_inventory(value,negative):
+    if __package__:from . import gui_first_launch_observer as observer
+    else:import gui_first_launch_observer as observer
+    expected=observer.connect_held()
+    require(type(value)is dict and set(value)==set(expected))
+    require(all(value[key] is False for key in ('endpoint_qualified','delegated_qualified','provider_trace_observed','qualifies_product')))
+    if value['state']=='held':
+        require(type(value['stage'])is str and value['stage'] in observer.CONNECT_HELD_STAGES
+                and value==observer.connect_held(value['stage']))
+    else:
+        require(negative['state']=='denied_loopback_connect_observed'
+                and value['state']=='finite_direct_connect_syscalls_observed' and value['stage']=='none'
+                and type(value['product_execs'])is int and value['product_execs']==2
+                and type(value['owned_task_generations'])is int and 2<=value['owned_task_generations']<=1000000)
+        require(all(type(value[key])is int and 0<=value[key]<=1000000 for key in
+                    ('attempts','returned_zero','returned_negative','async_or_interrupted')))
+        require(value['attempts']==value['returned_zero']+value['returned_negative']
+                and value['async_or_interrupted']<=value['returned_negative'])
+    return value
+
+
 def validate_receipt(witness,record):
     if __package__:
         from .gui_first_launch_observer import NAMES
     else:
         from gui_first_launch_observer import NAMES
     fields={'state','ordinary','positive_socket_control','trace_loss_zero','event_counts','post_quit_observation_seconds',
-            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product','direct_socket_taxonomy','negative_connect_control'}
+            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product','direct_socket_taxonomy','negative_connect_control','direct_connect_inventory'}
     require(type(witness) is dict and set(witness)==fields and witness['state']=='ordinary_storage_and_syscall_window_observed_routes_held')
     require(witness['positive_socket_control'] is True and witness['trace_loss_zero'] is True and
             type(witness['post_quit_observation_seconds']) is int and witness['post_quit_observation_seconds']==2 and
@@ -233,13 +254,14 @@ def validate_receipt(witness,record):
             all(type(witness['ordinary'][key]) is type(value) for key,value in ordinary.items()))
     taxonomy=validate_taxonomy(witness['direct_socket_taxonomy'])
     negative=validate_negative_connect(witness['negative_connect_control'])
+    connect=validate_connect_inventory(witness['direct_connect_inventory'],negative)
     # Fixed shape only, no raw events, never a privacy/product pass.
     return {'state':'ordinary_storage_observed_privacy_held','candidate':record['candidate'],'tree':record['tree'],
             'source_manifest_sha256':record['source_manifest_sha256'],'package_sha256':record['package_sha256'],
             'engine_sha256':record['engine_sha256'],'bundle_sha256':record['bundle_sha256'],
             'positive_socket_control':True,'trace_loss_zero':True,'zero_imported_sample_records':True,
             'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False,
-            'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative}
+            'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative,'direct_connect_inventory':connect}
 
 
 def run_guest(raw,expected_sha,verified_source_sha,*,reviewed=False):

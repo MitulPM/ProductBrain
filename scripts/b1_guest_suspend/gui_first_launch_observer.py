@@ -66,6 +66,10 @@ DOMAIN_ENTER=re.compile(r'^sys_(socket|socketpair)\(family: ([0-9a-f]{1,16}), ty
 DOMAIN_EXIT=re.compile(r'^sys_(socket|socketpair) -> 0x([0-9a-f]{1,16})$')
 ORDERED=re.compile(r'^\s*.+?-([0-9]+)\s+\[([0-9]+)\]\s+.*?([0-9]+)\.([0-9]{1,9}):\s+(.*)$')
 DOMAIN_FIELDS=('af_unix','af_inet','af_inet6','other')
+DOMAIN_PREFIXES=('sys_socket(', 'sys_socketpair(', 'sys_socket ->','sys_socketpair ->','sys_enter_socket','sys_exit_socket')
+CONNECT_PREFIXES=('sys_connect(', 'sys_connect ->','sys_enter_connect','sys_exit_connect')
+CONNECT_ENTER=re.compile(r'^sys_connect\(fd: [0-9a-f]{1,16}, uservaddr: [0-9a-f]{1,16}, addrlen: [0-9a-f]{1,16}\)$')
+CONNECT_EXIT=re.compile(r'^sys_connect -> 0x([0-9a-f]{1,16})$')
 
 
 def family_event(payload):
@@ -79,8 +83,9 @@ def family_event(payload):
     raise trace.Held('domain_grammar_held')
 
 
-def direct_socket_taxonomy(raw,private):
-    """Exact two driver-bound product generations; never publishes identities."""
+def owned_lifecycle(raw,private,prefixes):
+    """Private exact driver/descendant lineage; event prefixes are fixed."""
+    require(prefixes in (DOMAIN_PREFIXES,CONNECT_PREFIXES))
     require(type(private)is dict and set(private)=={'driver_pid','product_pids'} and type(private['driver_pid'])is int and private['driver_pid']>1 and
             type(private['product_pids'])is list and len(private['product_pids'])==2 and all(type(pid)is int and pid>1 and pid!=private['driver_pid'] for pid in private['product_pids']))
     parse_inventory(raw)  # strict full-window header/counter/known event gate
@@ -100,7 +105,7 @@ def direct_socket_taxonomy(raw,private):
         match=ORDERED.fullmatch(line);require(match is not None)
         raw_pid,cpu,sec,frac,payload=match.groups();pid=int(raw_pid)
         stamp=int(sec)*10**9+int(frac.ljust(9,'0'));require(stamp>=previous_stamp)
-        relevant=payload.startswith(('sched_process_','sys_socket(', 'sys_socketpair(', 'sys_socket ->','sys_socketpair ->','sys_enter_socket','sys_exit_socket'))
+        relevant=payload.startswith(('sched_process_',*prefixes))
         require(stamp!=previous_stamp or cpu==previous_cpu or not(relevant or previous_relevant))
         previous_stamp,previous_cpu,previous_relevant=stamp,cpu,relevant
         if payload.startswith('sched_process_fork:'):
@@ -119,7 +124,7 @@ def direct_socket_taxonomy(raw,private):
         elif payload.startswith('sched_process_exit:'):
             row=LIFE_EXIT.fullmatch(payload);require(row is not None and int(row.group(1))==pid and pid>0)
             key=current(pid);ended.add(key);del active[pid]
-        elif payload.startswith(('sys_socket(', 'sys_socketpair(', 'sys_socket ->','sys_socketpair ->','sys_enter_socket','sys_exit_socket')):
+        elif payload.startswith(prefixes):
             domain.append((current(pid),payload))
     require(driver is not None and driver in ended and len(roots)==2 and all(root in ended for root in roots))
     # Roots' exact observed births include pre-exec activity; fixed ancestry
@@ -129,6 +134,12 @@ def direct_socket_taxonomy(raw,private):
     for key,ancestor in parent.items():
         if key in rootset or ancestor in owned:owned.add(key)
     require(owned and owned<=ended)
+    return owned,domain
+
+
+def direct_socket_taxonomy(raw,private):
+    """Exact two driver-bound product generations; never publishes identities."""
+    owned,domain=owned_lifecycle(raw,private,DOMAIN_PREFIXES)
     attempts={name:0 for name in DOMAIN_FIELDS};failed={name:0 for name in DOMAIN_FIELDS};pending={}
     for key,payload in domain:
         if key not in owned:continue
@@ -141,6 +152,40 @@ def direct_socket_taxonomy(raw,private):
     require(not pending and sum(attempts.values())>0)
     return {'state':'finite_direct_socket_domains_observed','stage':'none','product_execs':2,'owned_task_generations':len(owned),
             'attempts':attempts,'failed_attempts':failed,'provider_trace_observed':False,'qualifies_product':False}
+
+
+CONNECT_HELD_STAGES=frozenset({'clock_unavailable','negative_control_unavailable','lineage_or_grammar_held'})
+
+
+def connect_held(stage='lineage_or_grammar_held'):
+    require(stage in CONNECT_HELD_STAGES)
+    return {'state':'held','stage':stage,'product_execs':None,'owned_task_generations':None,
+            'attempts':None,'returned_zero':None,'returned_negative':None,'async_or_interrupted':None,
+            'endpoint_qualified':False,'delegated_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
+
+
+def direct_connect_inventory(raw,private):
+    """Pair actual owned connect syscalls, never infer endpoint or FD object."""
+    import errno
+    owned,events=owned_lifecycle(raw,private,CONNECT_PREFIXES)
+    attempts=zero=negative=async_or_interrupted=0;pending=set()
+    for key,payload in events:
+        if key not in owned:continue
+        if CONNECT_ENTER.fullmatch(payload):
+            require(key not in pending);pending.add(key);attempts+=1
+        else:
+            result=CONNECT_EXIT.fullmatch(payload);require(result is not None and key in pending)
+            pending.remove(key);value=int(result.group(1),16)
+            if value==0:zero+=1
+            else:
+                require((1<<64)-4095<=value<(1<<64));negative+=1
+                if (1<<64)-value in (errno.EALREADY,errno.EINPROGRESS,errno.EINTR):
+                    async_or_interrupted+=1
+    require(not pending and attempts==zero+negative)
+    return {'state':'finite_direct_connect_syscalls_observed','stage':'none','product_execs':2,
+            'owned_task_generations':len(owned),'attempts':attempts,'returned_zero':zero,
+            'returned_negative':negative,'async_or_interrupted':async_or_interrupted,
+            'endpoint_qualified':False,'delegated_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
 
 
 DOMAIN_HELD_STAGES=frozenset({'clock_unavailable','positive_domain_unavailable','lineage_or_grammar_held'})
@@ -281,10 +326,15 @@ def observe(launch):
         if global_clock and domain_calibrated:
             try:taxonomy=direct_socket_taxonomy(raw,private)
             except (trace.Held,ValueError,KeyError,TypeError):pass
+        connect=connect_held('clock_unavailable' if not global_clock else
+            'negative_control_unavailable' if negative_connect['state']!='denied_loopback_connect_observed' else 'lineage_or_grammar_held')
+        if global_clock and negative_connect['state']=='denied_loopback_connect_observed':
+            try:connect=direct_connect_inventory(raw,private)
+            except (trace.Held,ValueError,KeyError,TypeError):pass
         require(all(counts[name]>0 for name in ('sched_process_exec','sched_process_exit','sys_enter_socket')))
         return {'state':'ordinary_storage_and_syscall_window_observed_routes_held',
                 'ordinary':result,'positive_socket_control':True,'trace_loss_zero':True,'event_counts':counts,
-                'post_quit_observation_seconds':2,'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative_connect,'fd_object_causality_qualified':False,
+                'post_quit_observation_seconds':2,'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative_connect,'direct_connect_inventory':connect,'fd_object_causality_qualified':False,
                 'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
     finally:
         try:

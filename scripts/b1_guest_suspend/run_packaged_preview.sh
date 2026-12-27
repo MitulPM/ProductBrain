@@ -19,15 +19,27 @@ PY
 now=$(cut -d. -f1 /proc/uptime)
 start=${PB_NATIVE_JOB_START_SECONDS:-}
 cap=${PB_PACKAGED_GUEST_CAP_SECONDS:-840}
-# The workflow caps the entire subprocess, including setup and cleanup. Keep
-# four minutes and the five-second kill grace free under the original job cap.
-# A minimum ten-minute diagnostic window avoids knowingly futile acquisition.
-if [[ ! "$start" =~ ^[0-9]+$ || ! "$now" =~ ^[0-9]+$ || ! "$cap" =~ ^[0-9]+$ ]] ||     (( now < start || cap < 600 || cap > 840 || now-start+cap+245 > 64*60 )); then
+# Recheck the exact optional budget after the step transition. Success
+# reserves 720 seconds for the independent GUI and 255 seconds for cleanup.
+# The existing failure-only diagnostic keeps its original package budget.
+prep=${PB_PACKAGED_PREREQUISITES_ONLY:-0}
+outcome=${PB_OPTIONAL_MANDATORY_OUTCOME:-}
+[[ "$prep" == 0 || "$prep" == 1 ]]
+reserve=245
+minimum=600
+maximum=840
+if [[ "$outcome" == success ]]; then reserve=$((720+255)); fi
+if [[ "$prep" == 1 ]]; then
+  [[ "$outcome" == success ]]
+  minimum=120
+  maximum=180
+fi
+if [[ ! "$start" =~ ^[0-9]+$ || ! "$now" =~ ^[0-9]+$ || ! "$cap" =~ ^[0-9]+$ ]] ||     (( now < start || cap < minimum || cap > maximum || now-start+cap+reserve > 64*60 )); then
   echo 'state=held_budget' >> "$GITHUB_OUTPUT"
   echo '::notice::Optional packaged guest held: insufficient bounded diagnostic time within the 64-minute native job budget (or start clock unavailable).'
   exit 0
 fi
-printf 'Optional packaged guest admitted with %s seconds; 245-second job reserve retained.\n' "$cap"
+printf 'Optional packaged guest admitted with %s seconds; %s-second remaining reserve retained.\n' "$cap" "$reserve"
 # Mandatory gate already built, installed and rolled back this artifact. No
 # package acquisition, local build, upload or release of ProductBrain here.
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
@@ -35,11 +47,11 @@ test -s "$RUNNER_TEMP/prb013-install/candidate.deb"
 test -s desktop/src-tauri/generated/productbrain-engine
 # On the sole admitted known mandatory serializer observation failure, verify
 # the exact retained package and engine hashes again before acquisition.
-if [[ "${PB_OPTIONAL_MANDATORY_OUTCOME:-}" == failure ]]; then
+if [[ "${PB_OPTIONAL_MANDATORY_OUTCOME:-}" == failure || "$prep" == 1 ]]; then
   [[ "${PB_OPTIONAL_PACKAGE_SHA:-}" =~ ^[0-9a-f]{64}$ && "${PB_OPTIONAL_ENGINE_SHA:-}" =~ ^[0-9a-f]{64}$ ]]
   [[ "$(sha256sum "$RUNNER_TEMP/prb013-install/candidate.deb" | cut -d' ' -f1)" == "$PB_OPTIONAL_PACKAGE_SHA" ]]
   [[ "$(sha256sum desktop/src-tauri/generated/productbrain-engine | cut -d' ' -f1)" == "$PB_OPTIONAL_ENGINE_SHA" ]]
-  echo 'Optional packaged diagnostic only: mandatory_gate_failed=true'
+  if [[ "${PB_OPTIONAL_MANDATORY_OUTCOME:-}" == failure ]]; then echo 'Optional packaged diagnostic only: mandatory_gate_failed=true'; fi
 fi
 # Existing shallow native checkout remains unchanged for mandatory work. Only
 # deepen this exact public commit if the independently qualified source head
@@ -107,6 +119,11 @@ for name in "${packages[@]}"; do
 done
 timeout --kill-after=5s 155s sudo apt-get "${options[@]}" install -y --no-install-recommends --no-remove --no-upgrade "${exact[@]}"
 dpkg-query -W "${packages[@]}"
+if [[ "$prep" == 1 ]]; then
+  echo 'state=held_gui_priority' >> "$GITHUB_OUTPUT"
+  echo '::notice::Stock prerequisites ready; packaged S3 held to preserve the independent GUI window.'
+  exit 0
+fi
 # Host code performs signed image, exact local package, readonly ISO and strict
 # real packaged guest proof. No private broker control in this optional run.
 PB_B1_PACKAGED_SUSPEND_REVIEWED=1 PB_B1_BROKER_CONTROL=0 \

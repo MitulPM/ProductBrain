@@ -42,7 +42,7 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
-STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
 
 def stage(value):
@@ -59,6 +59,12 @@ def argv():
             for part in service.fixed_launch_argv()]
     require(result[-1]==str(service.WRAPPER))
     result[-1]=str(CHILD)
+    # Stock systemd PrivateDevices binds these host-guest API filesystems
+    # inside the private /dev. Do not expose those shared IPC objects.
+    # v255 namespace.c orders exact child mounts after the parent and
+    # MOUNT_INACCESSIBLE recursively unmounts/shadows the target.
+    result[3:3]=["--property=PrivateIPC=yes","--property=ReadOnlyPaths=/proc /sys",
+                 "--property=InaccessiblePaths=/dev/shm /dev/mqueue /dev/hugepages"]
     return result
 
 
@@ -131,6 +137,71 @@ def child():
     print('PB_STOCK_CHILD_DONE',flush=True)
 
 
+
+# Named stock device/kernel/home rows classify refusal only. Shared
+# children may be admitted solely as exact inaccessible objects.
+# systemd-v255 src/core/namespace.c: clone_device_node, mount_private_dev,
+# protect_kernel_tunables_* and protect_home_yes_table.
+_STOCK_DEVICES={"/dev/null":(1,3),"/dev/zero":(1,5),"/dev/full":(1,7),
+                "/dev/random":(1,8),"/dev/urandom":(1,9),"/dev/tty":(5,0),"/dev/ptmx":(5,2)}
+_STOCK_SHARED={"/dev/shm","/dev/mqueue","/dev/hugepages"}
+_STOCK_WRITABLE=isolation.WRITABLE-({"/dev"}|_STOCK_SHARED)
+_STOCK_KERNEL={"/proc/mtrr","/proc/timer_stats","/sys/fs/bpf","/sys/fs/selinux",
+               "/sys/kernel/debug","/sys/kernel/tracing"}
+_STOCK_HOME={"/home","/run/user","/root"}
+
+def mount_issue(raw,device_identity,inaccessible_identity):
+    """Return one fixed failure category, never a raw path, object or claim.
+
+    Unknown rows remain held. Only exact stock shared child mounts replaced
+    by the independently pinned inaccessible directory may be admitted. Named device classification additionally
+    requires the actual char-device major/minor from the observed process.
+    """
+    if type(raw)is not str or not 0<len(raw)<=isolation.MAX_PROC:return "mount_shape"
+    points={}
+    for line in raw.splitlines():
+        row=line.split()
+        if row.count("-")!=1:return "mount_shape"
+        sep=row.index("-")
+        if sep<6 or len(row)!=sep+4:return "mount_shape"
+        point=row[4]
+        if not point.startswith("/") or "\\" in point:return "mount_escaped"
+        if point in points:return "mount_duplicate"
+        flags=frozenset(row[5].split(","))
+        if ("ro" in flags)==("rw" in flags):return "mount_shape"
+        points[point]=(row[sep+1],flags)
+    unexpected=set(points)-isolation.REQUIRED-isolation.OPTIONAL
+    if unexpected-set(_STOCK_DEVICES)-_STOCK_SHARED-_STOCK_KERNEL-_STOCK_HOME:return "mount_unknown"
+    devices=unexpected&set(_STOCK_DEVICES)
+    if devices:
+        try:
+            if any(device_identity(path)!=_STOCK_DEVICES[path] for path in devices):return "mount_device_identity"
+        except (OSError,ValueError):return "mount_device_identity"
+    # Known stock device/kernel/home rows are NOT an allow-list. Reject
+    # shared IPC exposure ahead of incidental device rows.
+    # These exact stock shared mounts are accepted only as independently
+    # verified inaccessible nodes, not as rw API filesystems/unknown mounts.
+    if not _STOCK_SHARED<=set(points):return "mount_stock_shared"
+    try:
+        if any(points[path][0]!="tmpfs" or "ro" not in points[path][1]
+               or inaccessible_identity(path) is not True for path in _STOCK_SHARED):
+            return "mount_stock_shared"
+    except (OSError,ValueError):return "mount_stock_shared"
+    if devices:return "mount_stock_devices"
+    if unexpected&_STOCK_KERNEL:return "mount_stock_kernel"
+    if unexpected&_STOCK_HOME:return "mount_stock_home"
+    if not isolation.REQUIRED<=set(points):return "mount_required"
+    for point,(fs,flags) in points.items():
+        if ("rw" in flags)!=(point in _STOCK_WRITABLE):
+            if point=="/proc":return "mount_flags_proc"
+            if point=="/dev":return "mount_flags_dev"
+            if point=="/sys":return "mount_flags_sys"
+            return "mount_flags_other"
+    if (any(points[path][0] not in ("ext4","tmpfs") for path in ("/","/usr","/data",isolation.BROKER,isolation.CONFIG))
+            or points["/proc"][0]!="proc" or points["/dev"][0]!="tmpfs"):return "mount_fs_types"
+    return None
+
+
 def observe(pid,controller,expected):
     p=Path('/proc')/str(pid)
     # Independent stock UID/capabilities, process identity, exact cgroup and
@@ -143,11 +214,23 @@ def observe(pid,controller,expected):
     stage('observe_cgroup')
     require(isolation.proc_text(p/'cgroup')=='0::'+GROUP+'\n')
     stage('observe_namespaces')
-    require(all((p/'ns'/name).stat().st_ino!=(controller/'ns'/name).stat().st_ino for name in ('mnt','net')))
+    require(all((p/'ns'/name).stat().st_ino!=(controller/'ns'/name).stat().st_ino for name in ('mnt','net','ipc')))
     stage('observe_mounts')
-    mounts=isolation.mountinfo(isolation.proc_text(p/'mountinfo'))
-    for point in mounts:
-        require(('rw' in mounts[point].flags)==(point in isolation.WRITABLE))
+    raw=isolation.proc_text(p/'mountinfo')
+    def device_identity(path):
+        info=(p/'root'/path.lstrip('/')).lstat()
+        if not stat.S_ISCHR(info.st_mode):raise service.Held()
+        return os.major(info.st_rdev),os.minor(info.st_rdev)
+    def inaccessible_identity(path):
+        # Root of the signed disposable guest, not the real runner. Exact
+        # stock inaccessible dir inode, mode000, root-owned, no symlink.
+        source=Path("/run/systemd/inaccessible/dir").lstat()
+        observed=(p/'root'/path.lstrip('/')).lstat()
+        return (stat.S_ISDIR(source.st_mode) and stat.S_IMODE(source.st_mode)==0
+                and source.st_uid==source.st_gid==0 and observed.st_uid==observed.st_gid==0
+                and stat.S_IMODE(observed.st_mode)==0 and isolation.pin(source)==isolation.pin(observed))
+    issue=mount_issue(raw,device_identity,inaccessible_identity)
+    if issue is not None:stage(issue);require(False)
     stage('observe_objects')
     for name,info in expected.items():
         require(isolation.pin((p/'root'/name.lstrip('/')).stat())==info)

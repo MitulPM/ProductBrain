@@ -217,9 +217,9 @@ class PackagedGuestTransport(unittest.TestCase):
         for gate in ('!cancelled()',"steps.installed_verify.outcome == 'success'","steps.installed_verify.outputs.optional_artifact_ready == '1'",'github.event.pull_request.draft == true','github.event.pull_request.head.repo.full_name == github.repository','timeout-minutes: 15'):
             self.assertIn(gate,block)
         self.assertIn('timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh',block)
-        self.assertIn('cap=$((64*60-(now-start)-255))',block)
-        self.assertIn('if (( cap > 840 )); then cap=840; fi',block)
-        self.assertIn('if (( cap < 600 )); then cap=600; fi',block)
+        self.assertIn('optional_guest_budget.py',block)
+        self.assertIn('prerequisites) prep=1',block)
+        self.assertIn('held) echo',block)
         self.assertIn('timeout-minutes: 64',workflow)
         self.assertIn('B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled',workflow[report:])
         script=ROOT/'scripts/b1_guest_suspend/run_packaged_preview.sh'
@@ -228,7 +228,7 @@ class PackagedGuestTransport(unittest.TestCase):
             event.write_text(json.dumps({'repository':{'private':False,'full_name':'MitulPM/ProductBrain'},
                 'pull_request':{'draft':True,'base':{'ref':'develop'},'head':{'ref':'feat/ordinary-product-understanding','repo':{'full_name':'MitulPM/ProductBrain'}}}}))
             env={**os.environ,'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_EVENT_NAME':'pull_request','GITHUB_REPOSITORY':'MitulPM/ProductBrain',
-                 'GITHUB_SHA':'a'*40,'GITHUB_EVENT_PATH':str(event),'GITHUB_OUTPUT':str(output),'PB_NATIVE_JOB_START_SECONDS':'invalid'}
+                 'GITHUB_SHA':'a'*40,'GITHUB_EVENT_PATH':str(event),'GITHUB_OUTPUT':str(output),'PB_NATIVE_JOB_START_SECONDS':'invalid','PB_OPTIONAL_MANDATORY_OUTCOME':'failure'}
             # Exact budget-held path returns before Git/package/APT/QEMU. The
             # synthetic event has no usable package or runner artifact location.
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
@@ -255,6 +255,19 @@ class PackagedGuestTransport(unittest.TestCase):
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
             self.assertIn(b'admitted with 740 seconds',result.stdout)
+            # Success at 42 minutes cannot spend a 600s packaged cap; it
+            # reserves the independent GUI and may only prepare stock tools.
+            env.update(PB_OPTIONAL_MANDATORY_OUTCOME='success',PB_NATIVE_JOB_START_SECONDS=str(now-42*60),
+                       PB_PACKAGED_GUEST_CAP_SECONDS='600',PB_PACKAGED_PREREQUISITES_ONLY='0')
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(output.read_text(),'state=held_budget\n')
+            output.unlink();env.update(PB_PACKAGED_GUEST_CAP_SECONDS='180',PB_PACKAGED_PREREQUISITES_ONLY='1')
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
+            self.assertIn(b'admitted with 180 seconds',result.stdout)
+            env['PB_OPTIONAL_MANDATORY_OUTCOME']='failure'
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
             env['GITHUB_REPOSITORY']='foreign/repository'
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())

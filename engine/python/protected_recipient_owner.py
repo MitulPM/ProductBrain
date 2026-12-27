@@ -11,18 +11,50 @@ from threading import get_ident
 
 if __package__:
     from .approval_owner import ApprovalOwner
-    from .approved_passage_selection import select_current_passage
+    from .approved_passage_selection import PassageSelection,select_current_passage
+    from . import protected_mcp_wire as wire
     from .protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds
     from .grant_store import Denied
 else:
     from approval_owner import ApprovalOwner
-    from approved_passage_selection import select_current_passage
+    from approved_passage_selection import PassageSelection,select_current_passage
+    import protected_mcp_wire as wire
     from protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds
     from grant_store import Denied
 
 OWNER_ACTIONS=frozenset({"review_protected_passage","confirm_protected_passage","revoke_protected_passage"})
 REVIEW_FIELDS=frozenset({"product","case_id","receipt","version","reference","start_line","end_line","purpose","ttl_seconds"})
 UNAVAILABLE={"state":"unavailable"}
+
+
+def prepare_mcp_boundary(owner,scope,session,send_verified_session):
+    """Revalidate owner scope; build immutable binding and guarded release.
+
+    Only a separately qualified root/session adapter may call this. The send
+    callback is the existing trusted one nonblocking atomic transport release,
+    not a caller-provided endpoint or deferred raw bytes. No grant, live
+    recipient proof or ordinary route is created here.
+    """
+    if (not isinstance(owner,ApprovalOwner) or type(scope) is not PassageSelection
+            or type(session) is not ProtectedSession or not callable(send_verified_session)
+            or (session.workspace_binding,session.owner_session)!=(owner.workspace_binding,owner.session)
+            or (scope.workspace_binding,scope.owner_session)!=(owner.workspace_binding,owner.session)):
+        raise Denied()
+    current=select_current_passage(owner,scope.product,scope.case_id,scope.receipt,scope.version,
+                                   scope.reference,scope.start_line,scope.end_line)
+    if current!=scope:raise Denied()
+    try:binding=wire.Binding(scope.product,session.session_id)
+    except ValueError:raise Denied() from None
+
+    def guarded_release(actual,projection):
+        if actual is not session:raise Denied()
+        try:raw=wire.encode_passage(projection,scope.reference,scope.digest)
+        except ValueError:raise Denied() from None
+        # Called only inside existing consent deliver's final grant/revision
+        # fences. Serialization and send stay in that guarded call.
+        return send_verified_session(actual,raw) is True
+
+    return wire.binding_bytes(binding),guarded_release
 
 
 class ProtectedRecipientOwner:
