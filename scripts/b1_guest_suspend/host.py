@@ -119,7 +119,11 @@ def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None):
     )
 
 
+DEFERRED_STAGES=frozenset({'prior_controls','timeout','launch','output','cleanup','unknown'})
+
 BOOT_MARKERS={
+    **{f'deferred_stage_{stage}':f'PB_B1_BOOT DEFERRED_CONTROL_HELD_STAGE_{stage.upper()}'.encode('ascii') for stage in DEFERRED_STAGES},
+    'deferred_pass':b'PB_B1_BOOT DEFERRED_CONTROL_PASS','deferred_held':b'PB_B1_BOOT DEFERRED_CONTROL_HELD',
     **{f"fd_causality_stage_{stage}":f"PB_B1_BOOT FD_CAUSALITY_HELD_STAGE_{stage.upper()}".encode("ascii")
        for stage in FD_CAUSALITY_STAGES},
     "fd_causality_pass":b"PB_B1_BOOT FD_CAUSALITY_PASS","fd_causality_held":b"PB_B1_BOOT FD_CAUSALITY_HELD",
@@ -234,6 +238,13 @@ def authenticate_image(root):
                  "--max-time","180","--max-filesize",str(limit),"--output",str(root/name),IMAGE_RELEASE+name],timeout=185,env=clean)
         require(0<(root/name).stat().st_size<=limit,"image acquisition size out of bounds")
     for name in ("SHA256SUMS","SHA256SUMS.gpg",IMAGE_MANIFEST):acquire(name,65536)
+    # Authenticate the small signed inventory before acquiring the image.
+    expected=verify_image_manifest(root)
+    acquire(IMAGE_NAME,800*1024**2)
+    return verify_image(root,expected=expected)
+
+
+def verify_image_manifest(root):
     keyring=Path("/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg")
     require(keyring.is_file() and keyring.stat().st_uid==0,"stock cloud image keyring unavailable")
     verified=checked(["gpgv","--status-fd","1","--keyring",str(keyring),str(root/"SHA256SUMS.gpg"),str(root/"SHA256SUMS")],capture_output=True)
@@ -245,14 +256,17 @@ def authenticate_image(root):
     require(stock_guest_packages(manifest_text),"stock guest dependency unavailable")
     if os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
         require(any(line.split()==["strace","6.8-0ubuntu2"] for line in manifest_text.splitlines()),"stock finite FD observer unavailable")
-    expected=image_hash(signed)
-    acquire(IMAGE_NAME,800*1024**2)
+    return image_hash(signed)
+
+
+def verify_image(root,*,expected=None,check_reserve=True):
+    if expected is None:expected=verify_image_manifest(root)
     require(digest(root/IMAGE_NAME)==expected,"cloud image checksum mismatch")
     info=json.loads(checked(["qemu-img","info","--output=json",str(root/IMAGE_NAME)],capture_output=True).stdout)
     require(info.get("format")=="qcow2" and not info.get("backing-filename") and 0<info["virtual-size"]<=8*1024**3,"unexpected signed image layout")
     (root/IMAGE_NAME).chmod(0o400)
     limit=info["virtual-size"]+128*1024**2
-    require(shutil.disk_usage(root).free>=limit+2*1024**3,"guest overlay reserve unavailable")
+    if check_reserve:require(shutil.disk_usage(root).free>=limit+2*1024**3,"guest overlay reserve unavailable")
     return expected,limit
 
 
@@ -276,6 +290,9 @@ def seed(root,packaged_hash=None,ordinary=False,gio=None):
         require(os.environ.get("PB_B1_BROKER_CONTROL")=="1" and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1",
                 "finite FD proof requires both prior controls")
         paths.append("scripts/b1_guest_suspend/broker_fd_causality.py")
+    if packaged_hash is None and os.environ.get('PB_B1_DEFERRED_CONTROL')=='1':
+        require(os.environ.get('PB_B1_BROKER_CONTROL')=='1' and os.environ.get('PB_B1_TRACEFS_CONTROL')=='1','deferred control requires both prior controls')
+        paths.append('scripts/b1_guest_suspend/broker_deferred_control.py')
     require(len(paths)<250,"guest source inventory over budget")
     files=[];size=0;manifest=[]
     for path in paths:
@@ -377,6 +394,7 @@ class BootTrace:
         self.lock=threading.Lock()
         self.seen={name:False for name in markers}
         self.gio_counts={name:0 for name in markers if name.startswith("native_gio_")}
+        self.deferred_counts={name:0 for name in markers if name.startswith("deferred_")}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         self.started=time.monotonic();self.source_first={}
         def read():
@@ -384,7 +402,7 @@ class BootTrace:
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -397,7 +415,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -416,6 +434,7 @@ class BootTrace:
                                             if name is not None:
                                                 self.seen[name]=True
                                                 if name in self.gio_counts:self.gio_counts[name]+=1
+                                                if name in self.deferred_counts:self.deferred_counts[name]+=1
                                                 if name.startswith("source_fixture_") and name not in self.source_first:
                                                     self.source_first[name]=time.monotonic()
                                         partial=b"";overlong=False
@@ -431,6 +450,8 @@ class BootTrace:
     def native_gio_snapshot(self):
         with self.lock:
             return dict(self.gio_counts),self.capped or self.read_error,self.eof
+    def deferred_snapshot(self):
+        with self.lock:return dict(self.deferred_counts),self.capped or self.read_error,self.eof
     def source_timing(self):
         with self.lock:
             return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.source_first.items()}
@@ -694,7 +715,18 @@ def optional_gio_result(trace):
             and counts=={"native_gio_pass":1,"native_gio_held":0} else "held")
 
 
-def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,gio=None):
+def deferred_result(trace,prior):
+    counts,bad,eof=trace.deferred_snapshot()
+    expected={'deferred_pass','deferred_held'}|{'deferred_stage_'+s for s in DEFERRED_STAGES}
+    if (prior and eof and not bad and set(counts)==expected and counts['deferred_pass']==1 and
+            all(n==0 for key,n in counts.items() if key!='deferred_pass')):
+        return 'private_deferred_stock_control_observed','none'
+    stages=[s for s in DEFERRED_STAGES if counts.get('deferred_stage_'+s)==1]
+    stage=stages[0] if eof and not bad and len(stages)==1 and counts.get('deferred_held')==1 and counts.get('deferred_pass')==0 and sum(n for k,n in counts.items() if k.startswith('deferred_stage_'))==1 else 'unknown'
+    return 'held',stage
+
+
+def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,gio=None,gio_deadline=None,source_deadline=None):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
     args=qemu_args(root,packaged=packaged is not None,gio=gio is not None)
@@ -755,13 +787,27 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
                         fd_causality="finite_fd_causality_observed"
                     break
                 time.sleep(.05)
-        if gio is not None:optional_gio_wait(traces["boot"])
+        deferred_requested=packaged is None and os.environ.get('PB_B1_DEFERRED_CONTROL')=='1'
+        if deferred_requested and source_deadline is not None:
+            # Source step retains its original 19-minute outer cap; optional
+            # control waits at most 30s and never consumes cleanup reserve.
+            until=min(time.monotonic()+30,source_deadline)
+            while time.monotonic()<until:
+                rows,bad,eof=traces['boot'].deferred_snapshot()
+                if bad or eof or rows['deferred_pass'] or rows['deferred_held']:break
+                time.sleep(.05)
+        if gio is not None and gio_deadline is not None:
+            # Strict source/package/ordinary result already complete. Never
+            # wait for GIO at the expense of the original 9-minute host cap
+            # or clean owned process/serial completion.
+            remaining=max(0,min(45,gio_deadline-time.monotonic()))
+            if remaining>0:optional_gio_wait(traces["boot"],remaining)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
-        if gio is not None:traces["boot"].reader.join(2)
+        if gio is not None or deferred_requested:traces["boot"].reader.join(2)
         print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
@@ -795,6 +841,13 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
                               "forced_overrun_observation":"held_due_to_loss" if observed else "unknown",
                               "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False,**tracefs_detail},
                              sort_keys=True),flush=True)
+        if deferred_requested:
+            state,stage=deferred_result(traces['boot'],broker_control=='synthetic_controls_observed' and tracefs_control=='synthetic_loss_calibration_observed')
+            observed=state=='private_deferred_stock_control_observed'
+            print(json.dumps({'qualification':'guest_private_deferred_stock_control_diagnostic_only','state':state,'stage':stage,
+                              'one_request':observed,'caller_terminal_before_effect':observed,'fd_identity_and_canary':observed,
+                              'service_terminal':observed,'finite_queue_effect_once':observed,'system_bus_qualified':False,
+                              'whole_broker_loss_accounted':False,'qualifies_product':False},sort_keys=True),flush=True)
         if fd_causality is not None:
             print(json.dumps({"qualification":"guest_private_finite_fd_causality_diagnostic_only",
                               "state":fd_causality,"stage":fd_stage,
@@ -817,47 +870,47 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         if proc.stdout:proc.stdout.close()
 
 
-# Actual independently reviewed base packaged S3 proof, job161014592571.
-# Prior fixture feasibility only, never ordinary acceptance. Ordinary remains
-# off unless this exact record, ancestry and explicit preview opt-in pass.
-REVIEWED_ORDINARY_BASE_PROOF={'base': '5908d19eab871c1b15394aa6ccc1edfce61e7460',
- 'job_id': 161014592571,
+# Actual independently reviewed packaged + ordinary S3 proof, job161056094434.
+# Prior feasibility only; every new candidate must independently re-prove
+# strict source/packaged/ordinary same-cycle predicates. Explicit opt-in.
+REVIEWED_ORDINARY_BASE_PROOF={'base': '5b842a3a53b8541562081cad1d4f3c07126787f3',
+ 'job_id': 161056094434,
  'mandatory_outcome': 'success',
  'optional_terminal': 'qualified_fixture_only',
- 'packaged': {'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
-              'manifest_sha256': '594ab00ad4a0ba27a88abb7cb8f24d0bd38d9304a1760e899b67d62b123ee5fe',
+ 'packaged': {'candidate': '5298320e7d6254625255c7f2ee594ef321de41c4',
+              'manifest_sha256': '06454260fed2a7061e6dfdc85c4095a464ad1b1b6ed6079c6253096c6c8a82d9',
               'package': {'architecture': 'amd64',
-                          'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
-                          'engine_sha256': 'f4af960d6b9528fc065a09bc2f3ef5ba3ab5532e9f612504ac22bc92f71c6de0',
-                          'engine_size': 24408952,
+                          'candidate': '5298320e7d6254625255c7f2ee594ef321de41c4',
+                          'engine_sha256': '9027c064640d4047fa9ce57cae8a642f5b25936e35cbc8fece80091b6008ac6d',
+                          'engine_size': 24415648,
                           'package': 'product-brain',
-                          'package_sha256': '8dc2d2055a6009f199897a09ca0d362eec4953a6f8bfde802ccf406ebefeaa66',
-                          'tree': 'd4ecb16f343a55b7529bdc6242d3b65fa89d82c6',
+                          'package_sha256': '5f1928ce716cc0409d6d46cbdf09f8c287c603ad4a82e65a594ce5f157931ddd',
+                          'tree': '6458e99f01622fb1bc7166ab09f051088183d8df',
                           'version': '0.0.3'},
               'proof': {'before_ack': True,
                         'cleanup_complete': True,
                         'cold_replay': True,
-                        'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
-                        'engine_sha256': 'f4af960d6b9528fc065a09bc2f3ef5ba3ab5532e9f612504ac22bc92f71c6de0',
+                        'cycle_id': '0e069e61f64203d2b8920841c976f0995d96760bbeaf24a7c780885e9d2fa586',
+                        'engine_sha256': '9027c064640d4047fa9ce57cae8a642f5b25936e35cbc8fece80091b6008ac6d',
                         'expired_worker_denied': True,
                         'fresh_fence': True,
-                        'manifest_sha256': '594ab00ad4a0ba27a88abb7cb8f24d0bd38d9304a1760e899b67d62b123ee5fe',
+                        'manifest_sha256': '06454260fed2a7061e6dfdc85c4095a464ad1b1b6ed6079c6253096c6c8a82d9',
                         'one_effect_per_job': True,
                         'ordinary_denied': True,
                         'same_owner': True},
               'qualification': 'real_guest_S3_packaged_owner_fixture_only'},
- 'preview': 'ecb3dcf459094524aac3f98e28e95db323168522',
- 'run_id': 52073857223,
- 'source': {'calibration': {'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
+ 'preview': '5298320e7d6254625255c7f2ee594ef321de41c4',
+ 'run_id': 52086824791,
+ 'source': {'calibration': {'cycle_id': '0e069e61f64203d2b8920841c976f0995d96760bbeaf24a7c780885e9d2fa586',
                             'delay_released_before_sleep': True,
                             'kernel_pm_pair': True,
                             'kernel_success_delta': 1,
                             'logind_signal_pair': True,
                             'same_boot_process': True,
-                            'suspend_ms': 70149},
-            'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
+                            'suspend_ms': 69984},
+            'candidate': '5298320e7d6254625255c7f2ee594ef321de41c4',
             'fixture': {'commit_before_ack': True,
-                        'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
+                        'cycle_id': '0e069e61f64203d2b8920841c976f0995d96760bbeaf24a7c780885e9d2fa586',
                         'delay_released_before_sleep': True,
                         'exact_cold_replay': True,
                         'expired_selected_grant_no_fetch': True,
@@ -873,12 +926,12 @@ REVIEWED_ORDINARY_BASE_PROOF={'base': '5908d19eab871c1b15394aa6ccc1edfce61e7460'
                         'overdue_policy_rechecked': True,
                         'same_boot_process': True,
                         'sleep_policy_paused': True,
-                        'suspend_ms': 70149},
+                        'suspend_ms': 69984},
             'image_sha256': 'ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2',
             'qualification': 'real_guest_S3_combined_cycle_source_fixture_only',
-            'source_manifest_sha256': '809ed3389507f5beeb9943e378cd3ab36d51be663eb8ed42a0573923cf5e3614'},
- 'source_head': '8c2cbd96ad76526233d84e3c76341a6dbdceb6d9',
- 'tree': 'd4ecb16f343a55b7529bdc6242d3b65fa89d82c6'}
+            'source_manifest_sha256': '7f9df04d7a4575741a66908181b4584be7b959d82956148f3c77b44d1860e175'},
+ 'source_head': '820915660c371baa8ef04244a579c8326a377579',
+ 'tree': '6458e99f01622fb1bc7166ab09f051088183d8df'}
 
 
 def ordinary_base_admission(record):
@@ -943,9 +996,10 @@ def ordinary_requested():
     return requested
 
 
-# No workflow or reviewed current same-job build/budget admission yet.
-# This staged orchestration is hard disabled even if an env flag is supplied.
-NATIVE_GIO_ORCHESTRATION_REVIEWED=False
+# Explicit test-only option. No default activation or ordinary app route.
+# Exact same-job compile receipt, signed source witness and budget are
+# required by the existing private host guard and create_iso.
+NATIVE_GIO_ORCHESTRATION_REVIEWED=True
 
 
 def native_gio_requested():
@@ -957,8 +1011,11 @@ def native_gio_requested():
 
 def main():
     guard()
+    host_started=time.monotonic()
     ordinary=ordinary_requested()
-    native_gio=native_gio_requested()
+    try:native_gio=native_gio_requested()
+    except Exception:
+        native_gio=False;print("B1_NATIVE_GIO_PREFLIGHT=held_admission",flush=True)
     with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         root=Path(tmp).resolve()
         require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
@@ -969,13 +1026,50 @@ def main():
         require(not ordinary or packaged is not None,"ordinary proof requires exact package")
         gio=None
         if native_gio:
-            if __package__:
-                from .native_logind_transport import create_iso
-            else:
-                from native_logind_transport import create_iso
-            gio=create_iso(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
+            try:
+                require(packaged is not None and ordinary,"native GIO requires exact ordinary packaged candidate")
+                if __package__:
+                    from .native_logind_transport import create_iso
+                else:
+                    from native_logind_transport import create_iso
+                gio=create_iso(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
+            except Exception:
+                gio=None;print("B1_NATIVE_GIO_PREFLIGHT=held_admission",flush=True)
         image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary,gio)
-        launch(root,image,source,limit,packaged,ordinary,gio)
+        launch(root,image,source,limit,packaged,ordinary,gio,host_started+540-20 if gio else None,host_started+19*60-25 if packaged is None else None)
+        # Optional producer after the exact guest completes and QEMU is gone.
+        if packaged is not None and os.environ.get("PB_B1_SIGNED_IMAGE_REUSE_REVIEWED")=="1":
+            try:
+                if __package__:
+                    from . import signed_image_reuse as reuse
+                else:
+                    import signed_image_reuse as reuse
+                require(reuse.requested(),"image reuse not reviewed")
+                # Rehash and signed-manifest verification are optional.
+                # Bound in a separately owned local process group: optional
+                # cache work must never consume the previously qualified
+                # strict ordinary result or the original 9-minute host cap.
+                require(host_started+540-time.monotonic()>=50,"image handoff budget held")
+                child=subprocess.Popen([sys.executable,str(ROOT/"scripts/b1_guest_suspend/signed_image_reuse.py"),
+                                        "--publish",str(root)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL,start_new_session=True)
+                try:status=child.wait(timeout=25)
+                except subprocess.TimeoutExpired:
+                    try:os.killpg(child.pid,signal.SIGTERM)
+                    except ProcessLookupError:pass
+                    try:child.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        try:os.killpg(child.pid,signal.SIGKILL)
+                        except ProcessLookupError:pass
+                        child.wait(timeout=2)
+                    raise RuntimeError("image handoff held")
+                require(status==0,"image handoff held")
+                try:os.killpg(child.pid,0)
+                except ProcessLookupError:pass
+                else:raise RuntimeError("image handoff child group still present")
+                print("B1_SIGNED_IMAGE_REUSE=prepared_same_job",flush=True)
+            except Exception:
+                print("B1_SIGNED_IMAGE_REUSE=held",flush=True)
 
 
 if __name__=="__main__":

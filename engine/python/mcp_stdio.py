@@ -8,10 +8,8 @@ import sys
 from threading import Event, Lock, Thread
 
 if __package__:
-    from .context_transport import exchange
     from .operations import _constant, _pairs
 else:
-    from context_transport import exchange
     from operations import _constant, _pairs
 
 VERSION = "2025-06-18"
@@ -169,6 +167,13 @@ def _grant(path):
 
 
 def main():
+    # Only the ordinary local client needs the workspace transport. The
+    # exact shared stdio protocol can be used in a confined synthetic helper
+    # without importing the owner service, storage or workspace modules.
+    if __package__:
+        from .context_transport import exchange
+    else:
+        from context_transport import exchange
     workspace=Path(os.environ.get("PB_CONTEXT_WORKSPACE",""))
     runtime=Path(os.environ.get("PB_CONTEXT_RUNTIME",""))
     grant=_grant(Path(os.environ.get("PB_MCP_LEASE_FILE","")))

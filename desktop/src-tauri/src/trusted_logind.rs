@@ -229,3 +229,10 @@ mod tests {
         assert_eq!(bad.child_value(0).as_variant().and_then(|v|v.get::<bool>()),None);
     }
 }
+
+
+// Compile the disabled next-boundary source only in the explicit example
+// test target. The read-only diagnostic executable cannot acquire a lease.
+#[cfg(test)]
+#[path = "trusted_logind_stage2.rs"]
+mod stage2;

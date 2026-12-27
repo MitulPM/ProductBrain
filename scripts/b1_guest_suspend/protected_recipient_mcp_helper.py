@@ -96,3 +96,24 @@ def serve_fixed(source,sink,server):
     # Explicit test seam; pass exact existing mcp_stdio.serve from verified
     # root image in future. No caller-selected executable or arbitrary path.
     return server(source,sink,connect_fixed)
+
+
+# No service or ordinary route is enabled. Future exact supervised guest
+# preflight must qualify the immutable source root and peer namespace first.
+MCP_HELPER_REVIEWED=False
+
+
+def main():
+    import sys
+    if (not MCP_HELPER_REVIEWED or Path(__file__).resolve()!=Path("/opt/productbrain/mcp_helper.py")
+            or (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(65533,)*4):
+        return 3
+    # Only the immutable verified root may supply these two protocol modules.
+    sys.path.insert(0,"/opt/productbrain")
+    from mcp_stdio import serve
+    serve_fixed(sys.stdin.buffer,sys.stdout,serve)
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

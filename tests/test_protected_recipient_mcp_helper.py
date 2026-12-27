@@ -30,3 +30,16 @@ class HelperTest(unittest.TestCase):
             b.send(b'{"state":"passage","passage":{"reference":"kept#text","bytes":"c2VsZWN0ZWQ="}}')
             self.assertEqual(helper.read_from_connected(a,"kept#text"),{"reference":"kept#text","quote":"selected"})
             self.assertEqual(b.recv(4096),helper.request("kept#text"))
+
+
+    def test_exact_shared_protocol_imports_without_owner_transport(self):
+        import subprocess,sys,shutil,tempfile
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]/"engine/python"
+        with tempfile.TemporaryDirectory() as work:
+            for name in ("mcp_stdio.py","operations.py"):shutil.copyfile(root/name,Path(work)/name)
+            result=subprocess.run([sys.executable,"-I","-c",
+                "import sys;sys.path.insert(0,sys.argv[1]);import mcp_stdio;assert callable(mcp_stdio.serve);assert 'context_transport' not in sys.modules;assert 'workspace_service' not in sys.modules",work],
+                capture_output=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr.decode())
+        self.assertEqual(helper.main(),3)

@@ -63,4 +63,6 @@ jobs:
           PB_B1_TRACEFS_CONTROL: "1"
           # Finite actual stock descriptor correlation, only after both controls pass.
           PB_B1_FD_CAUSALITY_CONTROL: "1"
+          # Separate private deferred activation control; no system-bus or whole-provider claim.
+          PB_B1_DEFERRED_CONTROL: "1"
         run: python3 scripts/b1_guest_suspend/host.py

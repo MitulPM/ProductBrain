@@ -95,7 +95,7 @@ class FiniteFDCausalityTests(TestCase):
             (b"sendmsg(5, {msg_control=..., msg_controllen=24}, 0) = 8","fd_control_unknown"),
             (b"sendmmsg(5, [], 1, 0) = 1","fd_mmsg"),
             (b"sendmsg(5, {}, 0) = ?","fd_return_shape"),
-            (b"sendmsg(5, {}, 0) = 1","fd_control_count"),
+            (b"sendmsg(5, {}, 0) = 1","fd_zero_fields"),
         ):
             bad=self.fixture();bad[12]=bad[12].replace(b"+++ exited with 0 +++",syscall+b"\n+++ exited with 0 +++")
             with self.subTest(reason=reason),self.assertRaises(fd.CorrelationHeld) as caught:fd.correlate(bad,self.receipt)
@@ -129,6 +129,14 @@ class FiniteFDCausalityTests(TestCase):
         sample='sendmsg(5<UNIX:[201->202]>, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="s"..., iov_len=20}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 20'
         self.assertTrue(fd.omitted_zero_control(sample))
         self.assertTrue(fd.omitted_zero_control(sample.replace("sendmsg","recvmsg").replace("}, 0)","}, MSG_DONTWAIT)")))
+        # Linux v6.8 net/socket.c preserves the requested MSG_CMSG_CLOEXEC
+        # bit in returned recvmsg.msg_flags. The actual local syscall witness
+        # below confirms kernel behavior; these strings are synthetic parser tests.
+        received=sample.replace("sendmsg","recvmsg").replace("msg_flags=0","msg_flags=MSG_CMSG_CLOEXEC").replace("}, 0)","}, MSG_DONTWAIT|MSG_CMSG_CLOEXEC)")
+        self.assertTrue(fd.omitted_zero_control(received))
+        self.assertFalse(fd.omitted_zero_control(received.replace("recvmsg","sendmsg")))
+        self.assertFalse(fd.omitted_zero_control(received.replace("MSG_DONTWAIT|MSG_CMSG_CLOEXEC)","MSG_DONTWAIT)")))
+        self.assertEqual(fd.zero_control_stage(received.replace("recvmsg","sendmsg")),"fd_zero_flags")
         good=self.fixture()
         good[12]=good[12].replace(b"+++ exited with 0 +++",sample.encode()+b"\n+++ exited with 0 +++")
         self.assertTrue(fd.correlate(good,self.receipt))
@@ -144,3 +152,15 @@ class FiniteFDCausalityTests(TestCase):
                 self.assertFalse(fd.omitted_zero_control(bad))
                 trace=self.fixture();trace[12]=trace[12].replace(b"+++ exited with 0 +++",bad.encode()+b"\n+++ exited with 0 +++")
                 with self.assertRaises(fd.Held):fd.correlate(trace,self.receipt)
+
+    def test_actual_local_zero_control_recv_preserves_cloexec_flag(self):
+        import socket
+        try:a,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+        except OSError:self.skipTest("Synthetic Unix socketpair unavailable")
+        with a,b:
+            a.settimeout(1);b.settimeout(1)
+            self.assertEqual(a.send(b"x"),1)
+            data,ancillary,flags,_=b.recvmsg(8,0,socket.MSG_CMSG_CLOEXEC)
+            self.assertEqual(data,b"x")
+            self.assertEqual(ancillary,[])
+            self.assertEqual(flags,socket.MSG_CMSG_CLOEXEC)

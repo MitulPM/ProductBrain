@@ -57,8 +57,8 @@ git merge-base --is-ancestor "$reviewed" HEAD
 # merge preview need not be in this checkout ancestry; fetch only its
 # fixed SHA if missing. No ref/checkout move, account or data transfer.
 if [[ "${PB_B1_ORDINARY_SUSPEND_REVIEWED:-}" == 1 ]]; then
-  ordinary_preview=ecb3dcf459094524aac3f98e28e95db323168522
-  ordinary_source=8c2cbd96ad76526233d84e3c76341a6dbdceb6d9
+  ordinary_preview=5298320e7d6254625255c7f2ee594ef321de41c4
+  ordinary_source=820915660c371baa8ef04244a579c8326a377579
   if ! git cat-file -e "$ordinary_preview^{commit}" 2>/dev/null; then
     GIT_TERMINAL_PROMPT=0 timeout --kill-after=3s 20s git -c credential.helper= -c http.extraHeader= \
       fetch --no-tags --depth=2 https://github.com/MitulPM/ProductBrain.git "$ordinary_preview"

@@ -940,6 +940,36 @@ def qualify(api, bus_error, binary, cwd):
     print("PASS: native X11 keyboard-only launch, edit, save, quit and reopen preserved the draft; saved review opened and restored focus. Physical keyboard unverified.")
 
 
+
+def prepare_early_shard_parent(api,bus_error,binary,cwd):
+    """Real independent ordinary parent setup, not a duplicate witness.
+
+    No copied data/authority or acceptance markers. The original qualify()
+    remains unchanged on the baseline lane. Every early independent phase
+    still fences its own actual saved unmarked incumbent before/after.
+    """
+    profile=Path(os.environ['XDG_DATA_HOME']).resolve(strict=True)
+    runtime=Path(os.environ['XDG_RUNTIME_DIR']).resolve(strict=True)
+    if profile!=cwd.resolve()/'data' or runtime!=cwd.resolve()/'run' or os.environ.get('GITHUB_ACTIONS')!='true' or os.geteuid()==0:
+        raise Failed('Early shard requires a fresh private hosted profile.')
+    workspace=profile/'org.productbrain.desktop'/'workspace-v1'
+    if any(path.exists() or path.is_symlink() for path in (workspace,runtime/'productbrain',profile/'.productbrain-draft-smoke')):
+        raise Failed('Early shard parent must be fresh.')
+    verify_startup=autostart_sentinel(cwd)
+    ui=Desktop(api,bus_error)
+    with launched(binary,cwd) as process:
+        window,keyboard=enter(ui,process)
+        for label,value in FIELDS.items():ui.fill(process,window,keyboard,label,value)
+        ui.activate(process,window,keyboard,'Save draft')
+        ui.wait(process,lambda:ui.button(window,'Review saved case',enabled=True),'Early shard real saved parent unavailable.')
+        ui.activate(process,window,keyboard,'Quit')
+        if process.wait(timeout=9)!=0:raise Failed('Early shard parent Quit did not complete.')
+    verify_startup()
+    # Independent fence subsequently requires complete private parent bytes,
+    # no active owner/runtime endpoint, and exact orphan/window cleanup.
+    from smoke_linux_phase_guard import incumbent_snapshot
+    incumbent_snapshot(cwd)
+
 BASELINE_FROM = "2020-01-02T03:04:05Z"
 
 
@@ -12282,7 +12312,14 @@ def main():
                         help="Hosted-only normal GTK folder chooser witness in a fresh private profile.")
     parser.add_argument("--linked-watch-engine",type=Path,help="Exact installed owner for the isolated discovery-profile linked watch witness.")
     parser.add_argument("--missed-local-watch-only",action="store_true",help="Separate fresh hosted discovery and missed leaf notification witness.")
+    parser.add_argument('--early-independent-only',action='store_true',help='Reviewed independent early shard with own actual saved parent.')
+    parser.add_argument('--early-independent-sharded',action='store_true',help='Original ordinary lane, early phases run on mandatory separately checked shard.')
     args = parser.parse_args()
+    if (args.early_independent_only or args.early_independent_sharded) and (
+            os.environ.get('PB_ORDINARY_EARLY_SHARD_REVIEWED')!='1' or os.environ.get('GITHUB_ACTIONS')!='true' or
+            not args.baseline_engine or args.legacy_picker_only or args.discovery_picker_only or
+            args.early_independent_only and (args.early_independent_sharded or args.same_profile_codex or args.build_results or args.private_capture_dir or args.native_first_attachment)):
+        parser.error('Early independent shard requires exact reviewed isolated hosted mode.')
     if args.missed_local_watch_only and (not args.discovery_picker_only or not args.linked_watch_engine or os.environ.get("GITHUB_ACTIONS")!="true"):
         parser.error("Missed local watch requires a separate fresh hosted discovery profile and exact installed owner.")
     if args.linked_watch_engine and (not args.discovery_picker_only or os.environ.get("GITHUB_ACTIONS")!="true"):
@@ -12338,8 +12375,13 @@ def main():
             with qualification_timing("missed-local-watch" if args.missed_local_watch_only else "discovery-picker"):
                 qualify_discovery_picker(pyatspi,GLib.Error,binary,Path.cwd(),args.linked_watch_engine.resolve(strict=True) if args.linked_watch_engine else None,missed_local_watch=args.missed_local_watch_only)
             return 0
-        with qualification_timing("ordinary-draft"):
-            qualify(pyatspi, GLib.Error, binary, Path.cwd())
+        if args.early_independent_only:
+            prepare_owner_test_imports()
+            with qualification_timing('early-shard-parent-setup'):
+                prepare_early_shard_parent(pyatspi,GLib.Error,binary,Path.cwd())
+        else:
+            with qualification_timing("ordinary-draft"):
+                qualify(pyatspi, GLib.Error, binary, Path.cwd())
         if args.baseline_engine:
             prepare_owner_test_imports()
             # Independent phases use their own disposable profiles; a known
@@ -12355,11 +12397,13 @@ def main():
                     independent.run(phase,lambda:independent_fence(Path.cwd(),phase),action)
                 except IsolationUnverified as error:
                     raise Failed("Independent continuation refused: "+str(error)) from error
-            run_independent("stable-case-edit",lambda:qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
-            run_independent("exact-reader-error-return",lambda:qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
-            run_independent("managed-workspace-profiles",lambda:qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
-            run_independent("historical-import",lambda:qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
-            run_independent("local-lifecycle",lambda:qualify_local_lifecycle(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            if not args.early_independent_sharded:
+                run_independent("stable-case-edit",lambda:qualify_stable_case_edit(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+                run_independent("exact-reader-error-return",lambda:qualify_exact_reader_error_return(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+                run_independent("managed-workspace-profiles",lambda:qualify_managed_workspace_profiles(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+                run_independent("historical-import",lambda:qualify_historical_import(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+                run_independent("local-lifecycle",lambda:qualify_local_lifecycle(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            if args.early_independent_only:return independent.status()
             with qualification_timing("baseline-and-build"):
                 qualify_baseline(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True),
                                  args.same_profile_codex.resolve(strict=True) if args.same_profile_codex else None,args.build_results,capture)

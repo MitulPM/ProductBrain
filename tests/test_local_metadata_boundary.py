@@ -130,6 +130,60 @@ class RetainedRootTest(unittest.TestCase):
         self.addCleanup(item.close)
         return item
 
+    def test_real_foreground_watch_borrows_same_exact_tmpfs_scope(self):
+        from engine.python.selected_file_watch import SelectedFileWatch
+        if boundary._filesystem(self.fd)!=boundary._TMPFS:
+            self.skipTest("No actual tmpfs disposable mount.")
+        watch=SelectedFileWatch(self.root,(self.target,),self.grant,lambda:self.current,
+                                lambda *_:None,clock=lambda:self.now,notifications=True)
+        self.addCleanup(watch.disable)
+        item=watch.borrow_metadata_root()
+        self.addCleanup(item.close)
+        self.assertEqual(item.metadata(),_stamp(self.leaf.stat()))
+        self.leaf.write_text("changed synthetic")
+        self.assertEqual(item.metadata(),_stamp(self.leaf.stat()))
+        self.assertEqual(watch.fetch_attempts,0)
+        # Actual owner revocation synchronously fences the borrowed scope
+        # before withdrawing mutable authority.
+        watch.disable();self.current=None
+        with self.assertRaises(boundary.MetadataUnavailable):item.metadata()
+        self.assertEqual(item._root._fd,-1)
+
+    def test_real_owner_worker_uses_fenced_projection_not_owner_resolver(self):
+        from threading import get_ident
+        from engine.python.selected_file_watch import SelectedFileWatch
+        from engine.python.owner_metadata_lifecycle import OwnerMetadataLifecycle
+        from engine.python.owner_metadata_runtime import OwnerMetadataRuntime
+        if boundary._filesystem(self.fd)!=boundary._TMPFS:
+            self.skipTest("No actual tmpfs disposable mount.")
+        owner=get_ident()
+        def resolve():
+            self.assertEqual(get_ident(),owner,"worker used thread-bound owner resolver")
+            return self.current
+        watch=SelectedFileWatch(self.root,(self.target,),self.grant,resolve,
+                                lambda *_:None,clock=lambda:self.now,notifications=True)
+        self.addCleanup(watch.disable)
+        borrowed=watch.borrow_metadata_root()
+        self.addCleanup(borrowed.close)
+        policy=OwnerMetadataLifecycle()
+        runtime=OwnerMetadataRuntime(policy,lambda:self.now,resolve,lambda _:True)
+        native=object()
+        self.assertTrue(runtime.admit(borrowed,self.target.selected.stamp,self.grant,native))
+        self.leaf.write_text("changed synthetic");self.now=60
+        self.assertTrue(runtime.dispatch(native))
+        worker=runtime._worker
+        worker.thread.join(2)
+        self.assertFalse(worker.thread.is_alive())
+        self.assertTrue(runtime.poll_terminal(native))
+        self.assertTrue(runtime.status()["selected_metadata_changed"])
+        self.assertEqual(watch.fetch_attempts,0)
+        # Exact owner fence before mutable authority changes; no content import.
+        watch.disable();self.current=None
+        self.assertEqual(runtime.authority_tick(native),"quiescent")
+        self.assertFalse(runtime.status()["selected_metadata_changed"])
+        self.assertTrue(runtime.inhibitor_releasable(native))
+        self.assertEqual(borrowed._root._fd,-1)
+
     def test_real_tmpfs_separate_mount_positive_and_revoke(self):
         if boundary._filesystem(self.fd)!=boundary._TMPFS:
             self.skipTest("No actual tmpfs disposable mount.")

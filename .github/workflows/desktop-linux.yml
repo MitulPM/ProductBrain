@@ -104,6 +104,7 @@ jobs:
           fi
           echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
       - name: Characterize pinned offline Codex startup (diagnostic only)
+        id: protected_startup
         if: >-
           github.event_name == 'pull_request' && github.base_ref == 'develop'
           && github.head_ref == 'feat/ordinary-product-understanding'
@@ -120,6 +121,12 @@ jobs:
           fi
           digest=$(sha256sum "$native" | cut -d' ' -f1)
           parent_net=$(readlink /proc/self/ns/net)
+          if ! startup_private=$(mktemp -d "$RUNNER_TEMP/pb-startup-receipt-XXXXXX") ||
+             ! chmod 700 "$startup_private"; then
+            echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
+            exit 0
+          fi
+          trap 'rm -f -- "$startup_private/startup.log" || true; rmdir "$startup_private" || true' EXIT
           # Same existing private offline runner boundary as native verification.
           # Never forward GitHub or provider credentials to the synthetic process.
           if ! timeout --kill-after=3s 25s sudo unshare --net -- sudo -u "$USER" env -i \
@@ -127,8 +134,17 @@ jobs:
             GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=develop GITHUB_HEAD_REF=feat/ordinary-product-understanding \
             PB_HOST_CAPABILITY_TRIAL=1 PB_CODEX_STARTUP_CHARACTERIZATION=1 \
             PB_STARTUP_PARENT_NET="$parent_net" PB_CODEX_STARTUP_SHA256="$digest" RUNNER_TEMP="$RUNNER_TEMP" \
-            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py; then
+            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py | tee "$startup_private/startup.log"; then
             printf '%s\n' 'Codex startup characterization held; mandatory product gate unchanged.'
+          elif receipt="$(timeout --kill-after=2s 10s python3 scripts/b1_guest_suspend/seal_protected_startup_receipt.py "$startup_private/startup.log" "$digest")" &&
+               [[ "$receipt" =~ ^[0-9a-f]{64}$ ]]; then
+            if printf 'state=observed\nreceipt_sha=%s\n' "$receipt" >> "$GITHUB_OUTPUT"; then
+              echo 'B1_PROTECTED_STARTUP_RECEIPT=observed_not_confinement'
+            else
+              echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
+            fi
+          else
+            echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
           fi
       - name: Prepare the installed keyboard qualification
         if: >-
@@ -144,6 +160,15 @@ jobs:
         env:
           # Phase 0 observational trial: only the same-repository integration
           # preview. The actual merged check still runs the full default gate.
+          # Measure one separately isolated early shard only in the exact
+          # reviewed same-repository draft. Original mandatory markers and
+          # serial develop default remain authoritative.
+          PB_ORDINARY_EARLY_SHARD_REVIEWED: >-
+            ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
+            && github.head_ref == 'feat/ordinary-product-understanding'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+            && github.event.pull_request.draft == true) && '1' || '0' }}
           PB_NATIVE_PROFILE: >-
             ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
             && github.head_ref == 'feat/ordinary-product-understanding'
@@ -201,6 +226,22 @@ jobs:
             fi
           fi
           bash scripts/verify_desktop_linux.sh
+      - name: Optional offline native logind example compile (not installed acceptance)
+        id: native_gio_compile
+        if: >-
+          !cancelled() && steps.installed_verify.outcome == 'success'
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          PB_B1_NATIVE_GIO_COMPILE_REVIEWED: '1'
+          PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
+        shell: bash
+        run: timeout --kill-after=3s 90s bash scripts/b1_guest_suspend/compile_native_logind_preview.sh
       # This is separate from the mandatory installed+rollback gate above.
       # It starts after the full gate, or a strictly admitted single AX failure,
       # and never changes its result. Missing budget or proof is explicitly held.
@@ -219,6 +260,9 @@ jobs:
           # Actual prior packaged fixture proof has been independently reviewed.
           # This explicit opt-in qualifies ordinary disposable recovery only.
           PB_B1_ORDINARY_SUSPEND_REVIEWED: '1'
+          PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED: ${{ steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled' && '1' || '0' }}
+          PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA: ${{ steps.native_gio_compile.outputs.receipt_sha }}
+          PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && '1' || '0' }}
           PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
           PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
           PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
@@ -264,6 +308,44 @@ jobs:
             echo '::warning::Optional packaged guest proof held, not an installed acceptance result.'
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled'
           fi
+      - name: Optional installed GUI first-launch storage and trace (privacy held)
+        id: optional_gui_guest
+        if: >-
+          !cancelled() && steps.installed_verify.outcome == 'success'
+          && steps.optional_packaged_guest.outcome == 'success' && steps.optional_packaged_guest.outputs.state == 'passed'
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          PB_B1_GUI_OFFLINE_PROVISION_REVIEWED: '1'
+          PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: '1'
+          PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
+          PB_GUI_PRIOR_PACKAGED_OUTCOME: ${{ steps.optional_packaged_guest.outcome }}
+          PB_GUI_PRIOR_PACKAGED_STATE: ${{ steps.optional_packaged_guest.outputs.state }}
+          PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
+          PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
+        shell: bash
+        run: bash scripts/b1_guest_suspend/run_gui_only_preview.sh
+      - name: Discard unused same-job signed image handoff
+        if: >-
+          always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          from scripts.b1_guest_suspend.signed_image_reuse import discard
+          discard(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True),os.environ)
+          PYTHON
   prb012-host-capability:
     name: B1 hosted capability observation (not product acceptance)
     if: >-

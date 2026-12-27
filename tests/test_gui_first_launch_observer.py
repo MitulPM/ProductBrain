@@ -48,3 +48,39 @@ class SameRunGuestAdmissionTest(unittest.TestCase):
             launch.return_value={**witness,"qualifies_product":True}
             with self.assertRaises(guest.Held):
                 guest.run(*("a"*64,)*4,observed=scope)
+
+class DirectDomainTests(unittest.TestCase):
+    binding={'driver_pid':50,'product_pids':[60,60]}
+    def rows(self):
+        return [(10,'sched_process_fork: comm=run pid=10 child_comm=run child_pid=50'),
+                (50,'sched_process_exec: filename=/usr/bin/python3 pid=50 old_pid=50'),
+                (50,'sched_process_fork: comm=python3 pid=50 child_comm=python3 child_pid=60'),
+                (60,'sched_process_exec: filename=/usr/bin/productbrain pid=60 old_pid=60'),
+                (60,'sys_socket(family: 2, type: 1, protocol: 0)'),(60,'sys_socket -> 0xfffffffffffffff3'),
+                (60,'sched_process_fork: comm=productbrain pid=60 child_comm=productbrain child_pid=61'),
+                (61,'sys_socket(family: a, type: 1, protocol: 0)'),(61,'sys_socket -> 0x4'),
+                (61,'sched_process_exit: comm=worker pid=61 prio=120'),
+                (60,'sched_process_exit: comm=productbrain pid=60 prio=120'),
+                (10,'sched_process_fork: comm=run pid=10 child_comm=other child_pid=61'),
+                (61,'sys_socket(family: 2, type: 1, protocol: 0)'),(61,'sys_socket -> 0x5'),
+                (61,'sched_process_exit: comm=other pid=61 prio=120'),
+                (50,'sched_process_fork: comm=python3 pid=50 child_comm=python3 child_pid=60'),
+                (60,'sched_process_exec: filename=/usr/bin/productbrain pid=60 old_pid=60'),
+                (60,'sys_socketpair(family: 1, type: 5, protocol: 0, usockvec: 1234)'),(60,'sys_socketpair -> 0x0'),
+                (60,'sched_process_exit: comm=productbrain pid=60 prio=120'),
+                (50,'sched_process_exit: comm=python3 pid=50 prio=120')]
+    def raw(self,rows):
+        return '# entries-in-buffer/entries-written: {0}/{0}   #P:2\n'.format(len(rows))+''.join(f'test-{pid} [001] .... 1.{i:06}: {payload}\n' for i,(pid,payload) in enumerate(rows))
+    def test_driver_exact_pid_reuse_descendants_and_failed(self):
+        report=obs.direct_socket_taxonomy(self.raw(self.rows()),self.binding)
+        self.assertEqual(report['product_execs'],2);self.assertEqual(report['owned_task_generations'],3)
+        self.assertEqual(report['attempts'],{'af_unix':1,'af_inet':1,'af_inet6':1,'other':0})
+        self.assertEqual(report['failed_attempts'],{'af_unix':0,'af_inet':1,'af_inet6':0,'other':0})
+        self.assertFalse(report['provider_trace_observed']);self.assertFalse(report['qualifies_product'])
+    def test_missing_generation_terminal_and_unknown_grammar_held(self):
+        rows=self.rows()
+        for bad in (rows[:2]+rows[3:],rows[:9]+rows[10:],rows[:-2]+rows[-1:],
+                    rows[:4]+[(60,'sys_enter_socket: family=2')]+rows[5:],
+                    rows[:3]+[(60,'sched_process_exec: filename=/usr/bin/productbrain pid=60 old_pid=99')]+rows[4:]):
+            with self.assertRaises(obs.trace.Held):obs.direct_socket_taxonomy(self.raw(bad),self.binding)
+        with self.assertRaises(obs.trace.Held):obs.direct_socket_taxonomy(self.raw(rows),{'driver_pid':51,'product_pids':[60,60]})

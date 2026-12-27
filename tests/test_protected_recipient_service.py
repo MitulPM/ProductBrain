@@ -21,7 +21,9 @@ class ServiceContract(TestCase):
         self.assertIn("--property=RootDirectory=/opt/pb-protected-recipient/root",argv)
         self.assertIn("--property=PrivateNetwork=yes",argv)
         self.assertIn("--property=RestrictAddressFamilies=AF_UNIX",argv)
-        self.assertIn("--property=BindReadOnlyPaths=/run/pb-protected-recipient/broker.sock:/run/productbrain-context/broker.sock",argv)
+        binds=[arg for arg in argv if arg.startswith("--property=BindReadOnlyPaths=")]
+        self.assertEqual(len(binds),1)
+        self.assertIn("/run/pb-protected-recipient/broker.sock:/run/productbrain-context/broker.sock",binds[0])
         self.assertEqual(argv[-4:],["--","/usr/bin/python3","-I","/opt/productbrain/preflight.py"])
         self.assertNotIn("--collect",argv)
 

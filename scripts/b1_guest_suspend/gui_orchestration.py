@@ -140,13 +140,29 @@ def seal_host(prepared,source_manifest_raw,*,remaining,already_booted=False):
     return raw,digest(raw)
 
 
+def validate_taxonomy(value):
+    fields={'state','stage','product_execs','owned_task_generations','attempts','failed_attempts','provider_trace_observed','qualifies_product'}
+    require(type(value)is dict and set(value)==fields and value['provider_trace_observed'] is False and value['qualifies_product'] is False)
+    if value['state']=='held':
+        require(type(value['stage'])is str and value['stage'] in {'clock_unavailable','positive_domain_unavailable','lineage_or_grammar_held'})
+        require(all(value[k] is None for k in ('product_execs','owned_task_generations','attempts','failed_attempts')))
+    else:
+        require(value['state']=='finite_direct_socket_domains_observed' and value['stage']=='none' and type(value['product_execs'])is int and value['product_execs']==2 and
+                type(value['owned_task_generations'])is int and 2<=value['owned_task_generations']<=1000000)
+        keys={'af_unix','af_inet','af_inet6','other'}
+        for name in ('attempts','failed_attempts'):
+            require(type(value[name])is dict and set(value[name])==keys and all(type(n)is int and 0<=n<=1000000 for n in value[name].values()))
+        require(0<sum(value['attempts'].values())<=1000000 and all(value['failed_attempts'][k]<=value['attempts'][k] for k in keys))
+    return value
+
+
 def validate_receipt(witness,record):
     if __package__:
         from .gui_first_launch_observer import NAMES
     else:
         from gui_first_launch_observer import NAMES
     fields={'state','ordinary','positive_socket_control','trace_loss_zero','event_counts','post_quit_observation_seconds',
-            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product'}
+            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product','direct_socket_taxonomy'}
     require(type(witness) is dict and set(witness)==fields and witness['state']=='ordinary_storage_and_syscall_window_observed_routes_held')
     require(witness['positive_socket_control'] is True and witness['trace_loss_zero'] is True and
             type(witness['post_quit_observation_seconds']) is int and witness['post_quit_observation_seconds']==2 and
@@ -159,12 +175,14 @@ def validate_receipt(witness,record):
               'provider_trace_observed':False,'owned_worker_trace_observed':False,'qualifies_product':False}
     require(type(witness['ordinary']) is dict and witness['ordinary']==ordinary and
             all(type(witness['ordinary'][key]) is type(value) for key,value in ordinary.items()))
+    taxonomy=validate_taxonomy(witness['direct_socket_taxonomy'])
     # Fixed shape only, no raw events, never a privacy/product pass.
     return {'state':'ordinary_storage_observed_privacy_held','candidate':record['candidate'],'tree':record['tree'],
             'source_manifest_sha256':record['source_manifest_sha256'],'package_sha256':record['package_sha256'],
             'engine_sha256':record['engine_sha256'],'bundle_sha256':record['bundle_sha256'],
             'positive_socket_control':True,'trace_loss_zero':True,'zero_imported_sample_records':True,
-            'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False}
+            'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False,
+            'direct_socket_taxonomy':taxonomy}
 
 
 def run_guest(raw,expected_sha,verified_source_sha,*,reviewed=False):

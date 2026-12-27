@@ -27,8 +27,10 @@ class OrchestrationTests(unittest.TestCase):
                   'provider_trace_observed':False,'owned_worker_trace_observed':False,'qualifies_product':False}
         witness={'state':'ordinary_storage_and_syscall_window_observed_routes_held','ordinary':ordinary,
                  'positive_socket_control':True,'trace_loss_zero':True,'event_counts':counts,'post_quit_observation_seconds':2,
-                 'fd_object_causality_qualified':False,'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
+                 'fd_object_causality_qualified':False,'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False,
+                 'direct_socket_taxonomy':obs.domain_held()}
         result=o.validate_receipt(witness,self.record);self.assertEqual(result['state'],'ordinary_storage_observed_privacy_held');self.assertFalse(result['qualifies_product'])
         for wrong in ({'qualifies_product':True},{'provider_trace_observed':True},{'event_counts':{}},{'raw':'private'},
-                      {'ordinary':{**ordinary,'candidate':'f'*40}},{'trace_loss_zero':False}):
+                      {'ordinary':{**ordinary,'candidate':'f'*40}},{'trace_loss_zero':False},
+                      {'direct_socket_taxonomy':{**obs.domain_held(),'product_execs':2}}):
             with self.assertRaises(o.Held):o.validate_receipt({**witness,**wrong},self.record)

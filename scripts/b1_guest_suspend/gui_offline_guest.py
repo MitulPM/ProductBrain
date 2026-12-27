@@ -238,10 +238,14 @@ done
     expected={"state":"ordinary_empty_storage_observed","candidate":preview,"tree":tree,
               "zero_imported_sample_records":True,"quit_writer_released":True,"ordinary_reopen_empty":True,
               "provider_trace_observed":False,"owned_worker_trace_observed":False,"qualifies_product":False}
+    require(len(rows)==1 and type(rows[0])is dict and set(rows[0])==set(expected)|{'private_trace_binding'})
+    binding=rows[0].pop('private_trace_binding')
     require(rows==[expected] and all(type(rows[0][k])is type(v) for k,v in expected.items()))
+    require(type(binding)is dict and set(binding)=={'driver_pid','product_pids'} and type(binding['driver_pid'])is int and binding['driver_pid']>1 and
+            type(binding['product_pids'])is list and len(binding['product_pids'])==2 and all(type(pid)is int and pid>1 and pid!=binding['driver_pid'] for pid in binding['product_pids']))
     # Root leaves all private trees for outer guest teardown even on success;
     # the observer is not yet qualified to attest all child service processes.
-    return expected
+    return {**expected,"private_trace_binding":binding}
 
 
 def launch_installed_first_use_observed(candidate,preview,tree,driver_sha,driver_size):

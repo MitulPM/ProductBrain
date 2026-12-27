@@ -118,6 +118,17 @@ echo "synthetic joins checked"
                     self.assertNotIn("PRODUCTBRAIN_", result.stdout)
 
 
+
+    def test_fixed_active_phase_and_early_lane_only(self):
+        with TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"gui-ordinary.log").write_bytes(b"Native phase start: baseline-and-build\nsecret path never output\n")
+            (root/"gui-early.log").write_bytes(b"Native phase start: stable-case-edit\nPRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS\n")
+            row=json.loads(progress.progress_line(root,1200,None,(None,None)).split(": ",1)[1])
+            self.assertEqual(row["active_phases"],{"ordinary":"baseline-and-build","early":"stable-case-edit"})
+            self.assertEqual(row["terminal_counts"]["early"],1)
+            self.assertNotIn("secret",str(row))
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

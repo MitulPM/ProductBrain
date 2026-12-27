@@ -12,6 +12,7 @@ from math import ceil, isfinite
 
 if __package__:
     from .owner_metadata_lifecycle import OwnerMetadataLifecycle
+    from .owner_metadata_runtime import OwnerMetadataRuntime
     from .draft_store import DraftStore, _readonly
     from .draft_api import action as draft_action
     from .evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
@@ -20,6 +21,7 @@ if __package__:
     from .selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 else:
     from owner_metadata_lifecycle import OwnerMetadataLifecycle
+    from owner_metadata_runtime import OwnerMetadataRuntime
     from draft_store import DraftStore, _readonly
     from draft_api import action as draft_action
     from evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
@@ -67,6 +69,24 @@ class Discovery:
         self._last_change = None
         self._notification_mode=False
         self._metadata_lifecycle=OwnerMetadataLifecycle()
+        # No scheduler or IPC enables this runtime. The existing ordinary
+        # owner remains default-off until exact native admission is qualified.
+        self._metadata_runtime=OwnerMetadataRuntime(self._metadata_lifecycle,grant_clock,
+            lambda:self._grant,self._metadata_scope_current)
+
+    def _metadata_scope_current(self,grant):
+        # Only the serialized owner loop calls this: never the filesystem
+        # worker. Revalidate mutable owner authority, ingestion policy and
+        # active product before dispatch and after actual worker termination.
+        try:
+            return (self._grant==grant and self._eligible is not None
+                    and self._notification_mode and self._watch is not None
+                    and self._watch.active() and self._watch.metadata_borrow_current()
+                    and not ingestion_policy(self.workspace)["paused"]
+                    and _existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))==grant.product
+                    and self._eligible["product"]==grant.product)
+        except (OSError,ValueError,KeyError,sqlite3.Error):
+            return False
 
     @staticmethod
     def _utc(value):
@@ -151,7 +171,9 @@ class Discovery:
     def _stop_connector(self,state="revoked"):
         # Future background mode must share this exact owner revocation edge.
         # No worker or inhibitor is activated by the current ordinary path.
-        self._metadata_lifecycle.stop(state)
+        self._metadata_runtime.stop(state)
+        if self._watch is not None:
+            self._watch.invalidate_metadata_borrow()
         self._grant=None
         if self._watch is not None:
             self._fetch_attempts=self._watch.fetch_attempts
@@ -258,6 +280,9 @@ class Discovery:
             else:self._stop_connector("expired" if grant_clock()>=self._grant.expires_at else "unavailable")
         elif name=="run_local_connector":
             if self._connector_state=="queued" and self._watch is not None:
+                # Explicit visible owner review supersedes any retained
+                # background metadata scope before content can be read.
+                self._metadata_runtime.stop("foreground_review")
                 result=self._watch.tick(reconcile=True,limit=1)
                 self._fetch_attempts=self._watch.fetch_attempts
                 if result.changes:

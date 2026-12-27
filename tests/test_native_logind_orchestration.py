@@ -13,7 +13,9 @@ class NativeGioOrchestrationTests(TestCase):
     def test_default_off_and_explicit_env_cannot_run(self):
         with mock.patch.dict(host.os.environ,{},clear=True):self.assertFalse(host.native_gio_requested())
         with mock.patch.dict(host.os.environ,{"PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED":"1"},clear=True):
-            with self.assertRaises(RuntimeError):host.native_gio_requested()
+            with mock.patch.object(host,"NATIVE_GIO_ORCHESTRATION_REVIEWED",False):
+                with self.assertRaises(RuntimeError):host.native_gio_requested()
+            self.assertTrue(host.native_gio_requested())
 
     def test_exact_optional_args_and_iso_only_when_requested(self):
         binding=self.binding();source="f"*64;package="e"*64

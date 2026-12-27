@@ -124,12 +124,22 @@ python_bin="$(command -v python)"
 # Opt-in qualification; an absent desktop accessibility capability is not a pass.
 smoke_ordinary_gui() {
 local mode="${1:-ordinary}" display_start="${2:-99}"
-[[ "$display_start" =~ ^(99|199|299)$ ]] || return 1
+[[ "$display_start" =~ ^(99|199|299|499)$ ]] || return 1
 local -a display_args=(-a -n "$display_start")
 if [[ "$#" -eq 2 ]]; then display_args=(-n "$display_start"); fi
 local work="$RUNNER_TEMP/PB ordinary GUI"
 if [[ "$mode" == legacy ]]; then work="$RUNNER_TEMP/PB ordinary legacy"; fi
 if [[ "$mode" == discovery ]]; then work="$RUNNER_TEMP/PB ordinary discovery"; fi
+if [[ "$mode" == early ]]; then
+  # Separate short parent prevents sibling-inventory collisions with the
+  # incumbent lane (both use fixed pbc-/pbd- prefixes in separate phases).
+  [[ "${early_shard:-0}" == 1 ]] || return 1
+  local shard_parent="$RUNNER_TEMP/pbsh"
+  mkdir -m 700 "$shard_parent" || return 1
+  work="$shard_parent/p"
+  local shard_socket="$shard_parent/pbc-00000000/run/productbrain/00000000000000000000000000000000.sock"
+  [[ "$(printf '%s' "$shard_socket" | wc -c)" -le 107 ]] || return 1
+fi
 local driver="$PWD/scripts/smoke_linux_ordinary_gui.py"
 local executable baseline_engine= same_profile_codex= build_chain=0 gui_timeout=95
 local native_profile=0 native_fast_ax=0
@@ -140,12 +150,13 @@ local first_attach="${PB_ORDINARY_NATIVE_FIRST_ATTACHMENT_SMOKE:-0}"
 local packet_chain="${PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE:-0}" parent_net=
 if [[ "$mode" == legacy ]]; then packet_chain=0; first_attach=0; gui_timeout=170; fi
 if [[ "$mode" == discovery ]]; then packet_chain=0; first_attach=0; gui_timeout=730; fi
+if [[ "$mode" == early ]]; then packet_chain=0; first_attach=0; capture_dir=; gui_timeout=1200; fi
 if [[ "$packet_chain" == 1 ]]; then
   [[ "${PB_ORDINARY_CODEX_CHAIN_SMOKE:-0}" == 1 && "${PB_ORDINARY_BUILD_CHAIN_SMOKE:-0}" == 1 ]] || return 1
   parent_net="$(readlink /proc/self/ns/net)" || return 1
 fi
 executable="$(command -v productbrain)"
-if [[ "$mode" == discovery ]]; then
+if [[ "$mode" == discovery || "$mode" == early ]]; then
   baseline_engine="${approval_engines[0]:-}"
   [[ "${#approval_engines[@]}" == 1 && -n "$baseline_engine" && -x "$baseline_engine" ]] || { echo "Exact installed approval engine unavailable for $mode GUI." >&2; return 1; }
 fi
@@ -261,6 +272,16 @@ chmod 700 "$work/home" "$work/run"
         fi
         args=("$3")
         if [[ -n "$4" ]]; then args+=(--baseline-engine "$4"); fi
+        if [[ "${13}" == 1 && "${12}" == ordinary ]]; then args+=(--early-independent-sharded); fi
+        if [[ "${12}" == early ]]; then
+          env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 PB_ORDINARY_EARLY_SHARD_REVIEWED=1 GITHUB_ACTIONS="$6" LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 PB_APPROVAL_PACKAGED_ENGINE="$4" PB_ORDINARY_CODEX_CHAIN_SMOKE=0 PB_ORDINARY_BUILD_CHAIN_SMOKE=0 PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE=0 PYTHONDONTWRITEBYTECODE=1 \
+            /usr/bin/python3 -u "$2" "${args[@]}" --early-independent-only | tee "$1/ordinary-early.log"
+          for marker in STABLE_CASE_EDIT COLD_DRAFT_CONFLICT STABLE_HISTORICAL_VERSION EXACT_READER_ERROR_RETURN MANAGED_WORKSPACE_PROFILES HISTORICAL_IMPORT LOCAL_LIFECYCLE; do
+            [[ "$(grep -xc "PRODUCTBRAIN_ORDINARY_${marker}_PASS" "$1/ordinary-early.log")" == 1 ]]
+          done
+          [[ "$(grep -Ec "^PRODUCTBRAIN_[A-Z0-9_]+_PASS$" "$1/ordinary-early.log")" == 7 ]]
+          exit
+        fi
         chain=0
         if [[ -n "$5" ]]; then chain=1; args+=(--same-profile-codex "$5"); fi
         if [[ "$7" == 1 ]]; then args+=(--build-results); fi
@@ -268,15 +289,15 @@ chmod 700 "$work/home" "$work/run"
         if [[ "${11}" == 1 ]]; then args+=(--native-first-attachment); fi
         if [[ -n "$4" ]]; then
           env TMPDIR="$1" PB_ORDINARY_GUI_SMOKE=1 LC_ALL=C.UTF-8 GTK_MODULES=atk-bridge NO_AT_BRIDGE=0 \
-            GITHUB_ACTIONS="$6" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
+            GITHUB_ACTIONS="$6" PB_ORDINARY_EARLY_SHARD_REVIEWED="${13}" PB_ORDINARY_CODEX_CHAIN_SMOKE="$chain" PB_APPROVAL_PACKAGED_ENGINE="$4" \
             PB_ORDINARY_BUILD_CHAIN_SMOKE="$7" PB_ORDINARY_CODEX_PACKET_CHAIN_SMOKE="$9" \
             PB_ORDINARY_PARENT_NET_NS="${10}" PYTHONDONTWRITEBYTECODE=1 \
             /usr/bin/python3 -u "$2" "${args[@]}" | tee "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_LIFECYCLE_PASS "$1/ordinary-baseline.log"
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_MANAGED_WORKSPACE_PROFILES_PASS "$1/ordinary-baseline.log"; fi
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_IMPORT_PASS "$1/ordinary-baseline.log"; fi
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_LOCAL_LIFECYCLE_PASS "$1/ordinary-baseline.log"; fi
           if [[ "${11}" == 1 ]]; then
             grep -qx PRODUCTBRAIN_ORDINARY_NATIVE_FIRST_ATTACHMENT_PASS "$1/ordinary-baseline.log"
             grep -qx PRODUCTBRAIN_ORDINARY_EVIDENCE_REFRESH_CANCEL_RETURN_PASS "$1/ordinary-baseline.log"
@@ -291,7 +312,7 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_HISTORICAL_BASELINE_PAIR_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_OTHER_SAVED_CASES_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_FIXED_CASE_MATRIX_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_EXACT_READER_ERROR_RETURN_PASS "$1/ordinary-baseline.log"
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_EXACT_READER_ERROR_RETURN_PASS "$1/ordinary-baseline.log"; fi
           grep -qx PRODUCTBRAIN_ORDINARY_FEATURE_APPROVED_RETRIEVAL_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRIVATE_WHAT_IF_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_WHAT_IF_TRIAL_PASS "$1/ordinary-baseline.log"
@@ -338,9 +359,9 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_KEPT_EVIDENCE_SEARCH_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_KEPT_CONTEXT_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_RENAME_RECOVERY_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS "$1/ordinary-baseline.log"
-          grep -qx PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS "$1/ordinary-baseline.log"
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_STABLE_CASE_EDIT_PASS "$1/ordinary-baseline.log"; fi
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_COLD_DRAFT_CONFLICT_PASS "$1/ordinary-baseline.log"; fi
+          if [[ "${13}" != 1 ]]; then grep -qx PRODUCTBRAIN_ORDINARY_STABLE_HISTORICAL_VERSION_PASS "$1/ordinary-baseline.log"; fi
           grep -qx PRODUCTBRAIN_ORDINARY_UNSAVED_DRAFT_FILE_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_CASE_ALIAS_PASS "$1/ordinary-baseline.log"
           grep -qx PRODUCTBRAIN_ORDINARY_PRODUCT_BROWSE_FOCUS_PASS "$1/ordinary-baseline.log"
@@ -387,7 +408,7 @@ chmod 700 "$work/home" "$work/run"
           grep -qx PRODUCTBRAIN_ORDINARY_SAMPLE_ISOLATION_PASS "$1/ordinary-sample.log"
           grep -qx PRODUCTBRAIN_ORDINARY_AUTOSTART_ABSENT_PASS "$1/ordinary-sample.log"
         fi
-      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$mode"
+      ' -- "$work/tmp" "$driver" "$executable" "$baseline_engine" "$same_profile_codex" "${GITHUB_ACTIONS:-}" "$build_chain" "$capture_dir" "$packet_chain" "$parent_net" "$first_attach" "$mode" "${early_shard:-0}"
 )
 }
 
@@ -490,6 +511,13 @@ start_gui_lane() {
   local mode="$1" display_start="$2"
   ( time smoke_ordinary_gui "$mode" "$display_start" ) >"$root/gui-$mode.log" 2>&1 &
   gui_pids[$mode]=$!
+  # Begin passive fixed progress from the first actual lane, not only when
+  # the other lanes join later. Existing parent-death/reap guard retained.
+  if [[ "${PB_NATIVE_PROFILE:-0}" == 1 && -z "$gui_progress_pid" ]]; then
+    local progress_parent="$BASHPID"
+    /usr/bin/python3 -u scripts/smoke_linux_progress.py "$root" "$progress_parent" &
+    gui_progress_pid=$!
+  fi
 }
 
 join_gui_lanes() {
@@ -501,7 +529,7 @@ join_gui_lanes() {
     /usr/bin/python3 -u scripts/smoke_linux_progress.py "$root" "$progress_parent" &
     gui_progress_pid=$!
   fi
-  for mode in ordinary legacy discovery; do
+  for mode in ordinary legacy discovery early; do
     [[ -v 'gui_pids[$mode]' ]] || continue
     gui_results[$mode]=0
     wait "${gui_pids[$mode]}" || gui_results[$mode]=$?
@@ -523,6 +551,7 @@ join_gui_lanes() {
 approval_status=0
 ordinary_status=0
 parallel_gui=0
+early_shard=0
 if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then
   echo 'Native GUI lanes: sequential (not an eligible develop workflow).'
 elif [[ ! ( "${GITHUB_EVENT_NAME:-}" == push && "${GITHUB_REF:-}" == refs/heads/develop ) &&
@@ -556,6 +585,8 @@ elif [[ "$(nproc)" -lt 4 ]]; then
   echo 'Native GUI lanes: sequential (fewer than four available CPUs; all required checks still run).'
 else
   parallel_gui=1
+  # Private reviewed opt-in only; no nested namespace, no copy of authority.
+  if [[ "${PB_ORDINARY_EARLY_SHARD_REVIEWED:-0}" == 1 ]]; then early_shard=1; fi
 fi
 
 # Start the pinned rollback package while the current package is exercised.
@@ -575,7 +606,7 @@ baseline_pid=$!
 on_early_failure() {
   # Do not orphan a real Xvfb/timeout process or lose its qualification log.
   join_gui_lanes
-  for mode in ordinary legacy discovery; do
+  for mode in ordinary legacy discovery early; do
     if [[ -f "$root/gui-$mode.log" ]]; then
       printf '::group::Parallel installed GUI %s (exit %s)\n' "$mode" "${gui_results[$mode]:-not-started}"
       cat "$root/gui-$mode.log"
@@ -661,7 +692,18 @@ if [[ "$parallel_gui" == 1 ]]; then
   [[ -v 'gui_pids[ordinary]' ]]
   start_gui_lane legacy 199
   start_gui_lane discovery 299
+  if [[ "$early_shard" == 1 ]]; then start_gui_lane early 499; fi
   join_gui_lanes
+  if [[ "$early_shard" == 1 ]]; then
+    # Emit each original marker exactly once in the existing authoritative
+    # ordinary log. No separate duplicate upload/print of the shard log.
+    cat "$root/gui-early.log" >> "$root/gui-ordinary.log"
+    if [[ "${gui_results[early]}" != 0 ]]; then
+      # Distinguish a second failure from the sole known serializer policy.
+      printf 'FAIL: independent early GUI shard exit %s\n' "${gui_results[early]}" >> "$root/gui-ordinary.log"
+      gui_results[ordinary]=1
+    fi
+  fi
   printf 'Timing: parallel native GUI lanes joined at %s\n' "$(date -u +%FT%TZ)"
   for mode in ordinary legacy discovery; do
     printf '::group::Parallel installed GUI %s (exit %s)\n' "$mode" "${gui_results[$mode]}"
@@ -711,7 +753,7 @@ printf '::endgroup::\n'
 # The known isolated serializer AX observation failure is not a package
 # failure. Qualify only the already-built/installed exact package for a
 # separate disposable diagnostic; preserve the mandatory failure result.
-if [[ "$parallel_gui" == 1 && "$ordinary_status" == 1 && "$approval_status" == 0 && "$legacy_status" == 0 && "$discovery_status" == 0 &&
+if [[ "$parallel_gui" == 1 && ( "$early_shard" == 0 || "${gui_results[early]:-1}" == 0 ) && "$ordinary_status" == 1 && "$approval_status" == 0 && "$legacy_status" == 0 && "$discovery_status" == 0 &&
       "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop && "${GITHUB_HEAD_REF:-}" == feat/ordinary-product-understanding &&
       -n "${GITHUB_OUTPUT:-}" ]]; then
   if python scripts/b1_guest_suspend/optional_artifact_admission.py "$root" scripts/smoke_linux_marker_registry.json "$candidate_hash" "$generated_engine" "$generated_hash" "${candidates[0]}"; then
@@ -731,3 +773,20 @@ test "$approval_status" -eq 0
 test "$legacy_status" -eq 0
 # An opted-in native picker witness is required, never a skipped pass.
 test "$discovery_status" -eq 0
+
+# Export exact retained identities only after the original complete installed
+# and rollback gates. This is optional diagnostic admission, not a new
+# reason to reject or pass the mandatory gate.
+if [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_EVENT_NAME:-}" == pull_request &&
+      "${GITHUB_BASE_REF:-}" == develop && "${GITHUB_HEAD_REF:-}" == feat/ordinary-product-understanding &&
+      "$ordinary_status" == 0 && "$approval_status" == 0 && "$legacy_status" == 0 && "$discovery_status" == 0 &&
+      -n "${GITHUB_OUTPUT:-}" ]]; then
+  if [[ "$candidate_hash" =~ ^[0-9a-f]{64}$ && "$generated_hash" =~ ^[0-9a-f]{64}$ ]] &&
+     test "$(sha256sum "$root/candidate.deb" | cut -d' ' -f1)" = "$candidate_hash" &&
+     test "$(sha256sum "$generated_engine" | cut -d' ' -f1)" = "$generated_hash"; then
+    printf 'optional_package_sha=%s\noptional_engine_sha=%s\n' "$candidate_hash" "$generated_hash" >> "$GITHUB_OUTPUT" ||
+      echo '::warning::Optional exact retained artifact identity output unavailable.'
+  else
+    echo '::warning::Optional exact retained artifact identities held.'
+  fi
+fi

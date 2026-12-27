@@ -27,6 +27,7 @@ HELPER=INNER/"mcp_helper.py"
 WRAPPER=INNER/"preflight.py"
 ADMISSION=INNER/"admission.json"
 CONFIG=Path("/data/profile/config.toml")
+CONFIG_SOURCE=BASE/"config.toml"
 MAX_BINARY=256*1024**2
 SHA=re.compile(r"[a-f0-9]{64}")
 HEX=re.compile(r"[a-f0-9]{40}")
@@ -81,8 +82,7 @@ def fixed_launch_argv():
         "/usr/bin/systemd-run","--pipe","--wait","--unit="+UNIT,
         "--property=Type=exec","--property=User=65533","--property=Group=65533",
         "--property=RootDirectory="+str(ROOT),"--property=MountAPIVFS=yes",
-        "--property=BindReadOnlyPaths=/usr:/usr",
-        "--property=BindReadOnlyPaths="+str(BROKER)+":"+str(INNER_BROKER),
+        "--property=BindReadOnlyPaths=/usr:/usr "+str(BROKER)+":"+str(INNER_BROKER)+" "+str(CONFIG_SOURCE)+":"+str(CONFIG),
         "--property=BindPaths="+str(DATA)+":/data",
         "--property=ProtectSystem=strict","--property=ReadWritePaths=+/data",
         "--property=ProtectHome=yes","--property=PrivateTmp=yes",
@@ -163,7 +163,7 @@ def negative_unix(path):
 
 def child_preflight():
     """Internal future wrapper step. No launch, no real data, no model call."""
-    require(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==UID and not os.getgroups())
+    require(os.getuid()==os.geteuid()==os.getgid()==os.getegid()==UID and set(os.getgroups())<= {UID})
     info=ADMISSION.lstat()
     require(ADMISSION.resolve(strict=True)==ADMISSION and stat.S_ISREG(info.st_mode)
             and info.st_uid==0 and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o444 and 0<info.st_size<=4096)

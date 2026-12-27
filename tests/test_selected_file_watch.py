@@ -59,6 +59,46 @@ def watch_fixture(count=2,*,notifications=False,coalesce=.25):
 
 
 class FileWatchTest(unittest.TestCase):
+    def test_borrow_exact_foreground_metadata_authority_without_content(self):
+        from engine.python import local_metadata_boundary as boundary
+        with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
+            with (patch.object(boundary,"RetainedLocalMetadataRoot") as capture,
+                  patch.object(watch,"_read",side_effect=AssertionError("content read")),
+                  patch("engine.python.selected_file_watch.os.scandir",side_effect=AssertionError("enumerated"))):
+                borrowed=watch.borrow_metadata_root()
+                self.assertIs(borrowed._root,capture.return_value)
+                args=capture.call_args.args
+                self.assertEqual(args[1],str(folder))
+                self.assertEqual(args[2],watch._parents[targets[0].source_id])
+                self.assertIs(args[3],targets[0]);self.assertIs(args[4],current[0])
+                self.assertIs(args[5](),current[0]);self.assertEqual(args[6](),clock.now)
+                # Worker projection does not invoke the owner resolver.
+                with patch.object(watch,"_resolve",side_effect=AssertionError("worker touched owner resolver")):
+                    self.assertIs(args[5](),current[0])
+                with self.assertRaises(WatchUnavailable):watch.borrow_metadata_root()
+                self.assertEqual(watch.fetch_attempts,0);self.assertFalse(staged)
+                watch.disable()
+                self.assertIsNone(args[5]())
+                with self.assertRaises(WatchUnavailable):watch.borrow_metadata_root()
+                capture.assert_called_once()
+
+    def test_borrow_requires_active_single_notified_untouched_scope(self):
+        from engine.python import local_metadata_boundary as boundary
+        for count,notified in ((2,False),(1,False)):
+            with watch_fixture(count,notifications=notified) as (_,folder,watch,current,clock,store,targets,staged):
+                with patch.object(boundary,"RetainedLocalMetadataRoot") as capture:
+                    with self.assertRaises(WatchUnavailable):watch.borrow_metadata_root()
+                    capture.assert_not_called()
+        with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):
+            with patch.object(boundary,"RetainedLocalMetadataRoot") as capture:
+                watch.notify(targets[0].source_id)
+                with self.assertRaises(WatchUnavailable):watch.borrow_metadata_root()
+                capture.assert_not_called()
+            current[0]=replace(current[0],generation=current[0].generation+1)
+            with patch.object(boundary,"RetainedLocalMetadataRoot") as capture:
+                with self.assertRaises(WatchUnavailable):watch.borrow_metadata_root()
+                capture.assert_not_called()
+
     def test_metadata_status_reports_only_actual_check_and_current_eligible_grant(self):
         from datetime import datetime
         with watch_fixture(1,notifications=True) as (_,folder,watch,current,clock,store,targets,staged):

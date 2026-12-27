@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
-from threading import RLock, Timer
+from threading import Event, RLock, Timer
 from time import monotonic
 from weakref import finalize
 
@@ -141,6 +141,30 @@ def _validate_target(target):
         raise WatchUnavailable("The watch selection is unavailable.") from None
 
 
+class _BorrowedMetadataScope:
+    """Worker-facing immutable grant projection with owner-controlled fence.
+
+    The retained root never calls the underlying owner/SQLite resolver from
+    a worker thread. The owner validates actual authority before admission,
+    before dispatch and after terminal work; all owner revocation paths
+    synchronously fence this projection before mutating the authority.
+    """
+    def __init__(self, root, fenced):
+        self._root=root
+        self._fenced=fenced
+
+    def metadata(self):
+        return self._root.metadata()
+
+    def invalidate(self):
+        self._fenced.set()
+        self._root.invalidate()
+
+    def close(self):
+        self.invalidate()
+        self._root.close()
+
+
 class SelectedFileWatch:
     def __init__(self, root, targets, grant, resolve_grant, stage, *, clock=monotonic, coalesce=0.25, notifications=False, authority_clock=None):
         if (not isinstance(targets,tuple) or not 1<=len(targets)<=MAX_ENTRIES or not isinstance(grant,WatchGrant)
@@ -169,6 +193,8 @@ class SelectedFileWatch:
         self._targets = {target.source_id:target for target in targets}
         self._known = {target.source_id:(target.original_digest,target.original_ref) for target in targets}
         self._parents = {}
+        self._root_identity = None
+        self._metadata_borrow_fence = None
         # Holding only unique accepted directory descriptors prevents inode
         # identity reuse on delete/recreate. They are never used to skip
         # resolving the actual selected pathname on a future read.
@@ -194,7 +220,7 @@ class SelectedFileWatch:
             with owner_selected(self._root) as (fd,fingerprint):
                 if fingerprint!=grant.root_fingerprint:
                     raise WatchUnavailable("The selected folder is unavailable.")
-                self._pin(fd)
+                self._root_identity=self._pin(fd)
                 for target in targets:
                     if not self._allowed():
                         raise WatchUnavailable("The watch is not authorized.")
@@ -329,6 +355,64 @@ class SelectedFileWatch:
         with self._lock:
             return self._allowed()
 
+    def borrow_metadata_root(self):
+        """Internal explicit-foreground capture for future qualified monitoring.
+
+        No IPC operation calls this. The native owner must independently prove
+        the trusted lifecycle/inhibitor before enabling any polling. Borrow
+        only the already approved exact one-source watch; do not issue or
+        extend a grant, enumerate paths, read content, or schedule work.
+        """
+        if __package__:
+            from .local_metadata_boundary import RetainedLocalMetadataRoot
+        else:
+            from local_metadata_boundary import RetainedLocalMetadataRoot
+        with self._lock:
+            if (not self._allowed() or not self._notifications or len(self._targets)!=1
+                    or self._root_identity not in self._pinned_descriptors or self._queue
+                    or (self._metadata_borrow_fence is not None and not self._metadata_borrow_fence.is_set())):
+                raise WatchUnavailable("The selected metadata scope is unavailable.")
+            target=next(iter(self._targets.values()))
+            if self._known[target.source_id]!=(target.original_digest,target.original_ref):
+                raise WatchUnavailable("Select and review the baseline again.")
+            # Existing foreground selection is resolved once here, then only
+            # the retained O_PATH descriptor may be used by the metadata worker.
+            # Freeze only the exact immutable grant, never the owner
+            # resolver. Its owner-controlled Event fences any worker before
+            # the authority is withdrawn or foreground content is reviewed.
+            grant=self._grant
+            fenced=Event()
+            self._metadata_borrow_fence=fenced
+            def resolve():
+                return None if fenced.is_set() else grant
+            try:
+                with owner_selected(self._root) as (fd,fingerprint):
+                    if (fingerprint!=grant.root_fingerprint
+                            or _fingerprint_parent(os.fstat(fd))!=self._root_identity
+                            or not self._allowed()):
+                        raise WatchUnavailable("The selected metadata scope is unavailable.")
+                    root=RetainedLocalMetadataRoot(fd,str(self._root),self._parents[target.source_id],
+                        target,grant,resolve,self._authority_clock)
+                if not self._allowed():
+                    fenced.set();root.close()
+                    raise WatchUnavailable("The selected metadata scope is unavailable.")
+                return _BorrowedMetadataScope(root,fenced)
+            except (OSError,ValueError,TypeError,KeyError):
+                fenced.set()
+                raise WatchUnavailable("The selected metadata scope is unavailable.") from None
+
+    def metadata_borrow_current(self):
+        # Owner-loop scope query only; no filesystem operations or callback.
+        fence=self._metadata_borrow_fence
+        return fence is not None and not fence.is_set()
+
+    def invalidate_metadata_borrow(self):
+        # No lock acquisition, callback, worker join or descriptor close.
+        # Event.set is the immediate loss fence; the owner runtime owns the
+        # terminal worker acknowledgement and eventual retained-root close.
+        fence=self._metadata_borrow_fence
+        if fence is not None:fence.set()
+
     def pending_delay(self):
         with self._lock:
             if not self._allowed() or not self._queue:return 0
@@ -357,6 +441,7 @@ class SelectedFileWatch:
 
     def disable(self):
         with self._lock:
+            self.invalidate_metadata_borrow()
             self._stopped = True
             self._queue.clear()
             if self._expiry_timer is not None:
@@ -431,6 +516,9 @@ class SelectedFileWatch:
                         ready.append(source)
             if not ready:
                 return WatchResult("waiting")
+            # Explicit foreground content review supersedes the old borrowed
+            # baseline. Fence it before any new selected-source read.
+            self.invalidate_metadata_borrow()
             changes=[]
             checked=0
             unavailable=0

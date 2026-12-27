@@ -12,20 +12,13 @@ import stat
 
 KIND = "read_only_native_preflight_v1"
 CAP = 8 * 1024**2
-# Prior authenticated real signed source-guest S3 witness, not monitor proof.
-# Exact preview 377c729, source job161040498853, all strict S3 fields true.
-REVIEWED_SOURCE = {
-    "head": "f6a80711f131683bc2e27608c1985050a9fa52e7",
-    "preview": "377c72911686d9dfe3f046a9854869d4bf8f2e48",
-    "tree": "48be7cbbe66295be083ee1531d8b67659cfd86c8",
-    "job": 161040498853,
-}
 FIELDS = {"candidate", "tree", "source_sha256", "binary_sha256", "binary_size", "kind"}
 SOURCES = (
     "desktop/src-tauri/Cargo.lock",
     "desktop/src-tauri/Cargo.toml",
     "desktop/src-tauri/examples/b1_logind_preflight.rs",
     "desktop/src-tauri/src/trusted_logind.rs",
+    "desktop/src-tauri/src/trusted_logind_stage2.rs",
 )
 
 
@@ -140,15 +133,15 @@ def create_iso(root, checkout, candidate, tree):
     def run(args, timeout=15):
         return subprocess.run(args,cwd=checkout,capture_output=True,check=True,timeout=timeout).stdout
     require(run(["git","rev-parse","HEAD","HEAD^{tree}"]).decode("ascii").splitlines() == [candidate,tree])
-    # Reviewed source witness must be in the current actual draft ancestry;
-    # the preview/tree identity is independently recorded, never reinterpreted
-    # as a native monitoring result.
-    require(type(REVIEWED_SOURCE) is dict and type(REVIEWED_SOURCE["job"]) is int
-            and all(re.fullmatch(r"[0-9a-f]{40}",REVIEWED_SOURCE[k])
-                    for k in ("head","preview","tree")))
-    run(["git","merge-base","--is-ancestor",REVIEWED_SOURCE["head"],candidate])
-    require(run(["git","rev-parse",REVIEWED_SOURCE["head"]+"^{tree}"]).decode("ascii").strip()
-            == REVIEWED_SOURCE["tree"])
+    # Single reviewed source identity shared with ordinary packaged proof.
+    # Guest imports this module without importing host-only code.
+    if __package__:
+        from .packaged_transport import reviewed_source_identity
+    else:
+        from packaged_transport import reviewed_source_identity
+    reviewed,reviewed_tree=reviewed_source_identity()
+    run(["git","merge-base","--is-ancestor",reviewed,candidate])
+    require(run(["git","rev-parse",reviewed+"^{tree}"]).decode("ascii").strip()==reviewed_tree)
     source = source_digest(lambda path: run(["git","show",candidate+":"+path]))
     binary = checkout/"desktop/src-tauri/target/release/examples/b1_logind_preflight"
     info = binary.lstat()
@@ -157,6 +150,12 @@ def create_iso(root, checkout, candidate, tree):
     with binary.open("rb") as stream:
         sha = hashlib.file_digest(stream,"sha256").hexdigest()
     data = bind_binary(binary,sha,info.st_size,owner=os.geteuid())
+    # Actual same-job offline compiler receipt, never a source-only claim.
+    if __package__:
+        from .native_logind_compile import validate
+    else:
+        from native_logind_compile import validate
+    validate(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA"),candidate,tree,source,sha,len(data))
     row = {"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":sha,
            "binary_size":len(data),"kind":KIND}
     raw = canonical(row)

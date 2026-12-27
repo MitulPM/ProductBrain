@@ -24,7 +24,7 @@ TRACE_SYSCALLS=("socket,socketpair,connect,accept,accept4,sendmsg,recvmsg,sendmm
 CORRELATION_STAGES=frozenset(("fd_frame","fd_ascii","fd_line_bound","fd_resume","fd_terminal",
     "fd_role_inventory","fd_role_terminal","fd_lineage","fd_failed_rights","fd_return_shape",
     "fd_mmsg","fd_truncated","fd_control_count","fd_control_unknown","fd_stream_annotation",
-    "fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
+    "fd_zero_fields","fd_zero_shape","fd_zero_lengths","fd_zero_flags","fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
     "fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
 STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES|frozenset("control_"+stage for stage in CONTROL_STAGES)
 CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
@@ -45,29 +45,40 @@ EMPTY_CONTROL=re.compile(r'msg_control=(?:NULL|\[\]), msg_controllen=0(?:,|\})')
 # demonstrates the shape for both successful sendmsg and recvmsg.
 ZERO_IOV=r'\{iov_base="(?:[^"\\]|\\.)*"(?:\.\.\.)?, iov_len=[0-9]+\}'
 OMITTED_ZERO_CONTROL=re.compile(
-    r'^(?:sendmsg|recvmsg)\([^\n]*?, \{msg_name=(NULL|\{sa_family=AF_(?:UNIX|NETLINK|INET|INET6)(?:, [^{}]*?)?\}), '
+    r'^(sendmsg|recvmsg)\([^\n]*?, \{msg_name=(NULL|\{sa_family=AF_(?:UNIX|NETLINK|INET|INET6)(?:, [^{}]*?)?\}), '
     r'msg_namelen=([0-9]+(?:=>[0-9]+)?), msg_iov=(NULL|\[(?:'+ZERO_IOV+r'(?:, '+ZERO_IOV+r')*)?\]), '
-    r'msg_iovlen=([0-9]+), msg_controllen=0, msg_flags=0\}, ([A-Z0-9_|]+)\)\s+=\s+[0-9]+$')
+    r'msg_iovlen=([0-9]+), msg_controllen=0, msg_flags=(0|MSG_CMSG_CLOEXEC)\}, ([A-Z0-9_|]+)\)\s+=\s+[0-9]+$')
 ZERO_FIELDS=("msg_name","msg_namelen","msg_iov","msg_iovlen","msg_controllen","msg_flags")
 ZERO_OUTER_FLAGS=frozenset({"MSG_DONTWAIT","MSG_NOSIGNAL","MSG_CMSG_CLOEXEC"})
 
 
-def omitted_zero_control(line):
-    # No inference from absence: require a complete known decoded shape,
-    # a single explicit zero control length and recognized outer flags.
+def zero_control_stage(line):
+    # No inference from absence: require a complete decoded shape, explicit
+    # zero control length, exact vector count and known flags. Stock Linux
+    # v6.8 net/socket.c recvmsg preserves MSG_CMSG_CLOEXEC in returned
+    # msg_flags (lines 2632,2655); allow only that exact paired receive flag.
+    # Fixed enums, never raw payload, distinguish future parser holds.
     if ("SCM_RIGHTS" in line or "cmsg_type=" in line or "msg_control=" in line or
             "MSG_TRUNC" in line or "MSG_CTRUNC" in line or
             any(line.count(field+"=")!=1 for field in ZERO_FIELDS)):
-        return False
+        return "fd_zero_fields"
     match=OMITTED_ZERO_CONTROL.fullmatch(line)
-    if match is None:return False
-    name,name_length,iov,iov_length,outer=match.groups()
-    if name=="NULL" and any(int(n)!=0 for n in name_length.split("=>")):return False
+    if match is None:return "fd_zero_shape"
+    call,name,name_length,iov,iov_length,inner,outer=match.groups()
+    if name=="NULL" and any(int(n)!=0 for n in name_length.split("=>")):return "fd_zero_lengths"
     if iov=="NULL":
-        if int(iov_length)!=0:return False
-    elif len(re.findall(ZERO_IOV,iov))!=int(iov_length):return False
+        if int(iov_length)!=0:return "fd_zero_lengths"
+    elif len(re.findall(ZERO_IOV,iov))!=int(iov_length):return "fd_zero_lengths"
     flags=outer.split("|")
-    return flags==["0"] or (len(flags)==len(set(flags)) and set(flags)<=ZERO_OUTER_FLAGS)
+    if not (flags==["0"] or (len(flags)==len(set(flags)) and set(flags)<=ZERO_OUTER_FLAGS)):
+        return "fd_zero_flags"
+    if inner=="MSG_CMSG_CLOEXEC" and (call!="recvmsg" or inner not in flags):
+        return "fd_zero_flags"
+    return None
+
+
+def omitted_zero_control(line):
+    return zero_control_stage(line) is None
 
 TERMINAL=re.compile(r'^\+\+\+ (?:exited with [0-9]+|killed by SIG[A-Z0-9]+) \+\+\+$')
 
@@ -181,8 +192,12 @@ def correlate(traces,receipt):
                 correlate_require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line,"fd_truncated")
                 if "SCM_RIGHTS" not in line:
                     count=line.count("msg_control=")
-                    correlate_require(count==1 or (count==0 and omitted_zero_control(line)),"fd_control_count")
-                    correlate_require(EMPTY_CONTROL.search(line) is not None or omitted_zero_control(line),"fd_control_unknown")
+                    if count==0:
+                        stage=zero_control_stage(line)
+                        correlate_require(stage is None,stage)
+                    else:
+                        correlate_require(count==1,"fd_control_count")
+                        correlate_require(EMPTY_CONTROL.search(line) is not None,"fd_control_unknown")
                     continue
                 correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 operation=TRANSFER.match(line);rights=RIGHTS.search(line)

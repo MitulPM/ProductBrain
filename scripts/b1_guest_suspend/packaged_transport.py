@@ -15,13 +15,20 @@ MAX_PACKAGE = 128*1024**2
 MAX_TAR = 256*1024**2
 # Admission requires an independently reviewed source-guest pass; absent
 # this exact record, mode must fail closed before artifact or guest work.
-# Authenticated job 161040498853, run 52081925245: 70,114ms actual
+# Authenticated job 161056093911, run 52086824784: 69,940ms actual
 # same-cycle stock kernel/logind/QMP, all strict source fixture booleans.
 # Exact current PR105 proof after earlier squash cutover; finite FD diagnostic
 # held at fd_control_count, not part of this source S3 proof.
-REVIEWED_SOURCE_PROOF = {"source_head":"f6a80711f131683bc2e27608c1985050a9fa52e7",
-                         "preview":"377c72911686d9dfe3f046a9854869d4bf8f2e48",
-                         "tree":"48be7cbbe66295be083ee1531d8b67659cfd86c8","job":161040498853}
+REVIEWED_SOURCE_PROOF = {"source_head":"820915660c371baa8ef04244a579c8326a377579",
+                         "preview":"5298320e7d6254625255c7f2ee594ef321de41c4",
+                         "tree":"6458e99f01622fb1bc7166ab09f051088183d8df","job":161056093911}
+
+
+# Optional exact merged anchor is only set after an independently verified
+# actual integrated build has the same reviewed preview tree. This avoids
+# treating a historical source head discarded by cutover as an ancestor.
+# No synthetic anchor, no tree-only fallback and no inference from a PR label.
+REVIEWED_MERGED_SOURCE_ANCHOR = None
 
 
 def require(ok, message):
@@ -67,7 +74,17 @@ def reviewed_source_identity():
             and all(type(REVIEWED_SOURCE_PROOF[k]) is str and re.fullmatch(r"[0-9a-f]{40}",REVIEWED_SOURCE_PROOF[k]) for k in ("source_head","preview","tree"))
             and type(REVIEWED_SOURCE_PROOF["job"]) is int and REVIEWED_SOURCE_PROOF["job"]>0,
             "invalid reviewed source proof")
-    return REVIEWED_SOURCE_PROOF["source_head"],REVIEWED_SOURCE_PROOF["tree"]
+    anchor=REVIEWED_MERGED_SOURCE_ANCHOR
+    if anchor is None:
+        return REVIEWED_SOURCE_PROOF["source_head"],REVIEWED_SOURCE_PROOF["tree"]
+    require(type(anchor) is dict and set(anchor)=={"commit","tree","reviewed_preview","actual_job"}
+            and all(type(anchor[k]) is str and re.fullmatch(r"[0-9a-f]{40}",anchor[k])
+                    for k in ("commit","tree","reviewed_preview"))
+            and anchor["tree"]==REVIEWED_SOURCE_PROOF["tree"]
+            and anchor["reviewed_preview"]==REVIEWED_SOURCE_PROOF["preview"]
+            and type(anchor["actual_job"]) is int and anchor["actual_job"]>0,
+            "invalid actual merged reviewed source anchor")
+    return anchor["commit"],anchor["tree"]
 
 
 def create_transport(root, checkout, candidate, tree):

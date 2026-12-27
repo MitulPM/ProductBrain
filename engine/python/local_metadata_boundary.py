@@ -389,10 +389,15 @@ class RetainedLocalMetadataRoot:
                 self.close()
                 raise MetadataUnavailable() from None
 
+    def invalidate(self):
+        # Nonblocking admission fence. No worker-terminal or descriptor-close
+        # claim; the native owner must still observe actual completion.
+        self._closed.set()
+
     def close(self):
         # Invalidate admission before waiting for a current metadata check.
         # Native adapter still needs actual bounded worker terminal proof.
-        self._closed.set()
+        self.invalidate()
         with self._lock:
             try:
                 if self._notice is not None:
