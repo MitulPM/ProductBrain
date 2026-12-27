@@ -94,11 +94,22 @@ def gio_suffix(gio):
     return " gio "+" ".join((expected,row["candidate"],row["tree"],row["source_sha256"],row["binary_sha256"]))
 
 
-def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None):
+def startup_media_suffix(media):
+    if media is None:return ""
+    row,expected,_,lock_sha=media
+    if __package__:
+        from .protected_recipient_root import canonical,manifest
+    else:
+        from protected_recipient_root import canonical,manifest
+    require(manifest(canonical(row),expected)==row and re.fullmatch(r"[0-9a-f]{64}",lock_sha),"startup media manifest")
+    return " startup-media "+" ".join((expected,row["candidate"],row["tree"],row["run"],row["attempt"],lock_sha))
+
+
+def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None,media=None):
     require(re.fullmatch(r"[0-9a-f]{64}",source_hash) is not None,"invalid fixture manifest digest")
     require(packaged_hash is None or re.fullmatch(r"[0-9a-f]{64}",packaged_hash) is not None,"invalid packaged manifest digest")
     require(type(ordinary) is bool and (not ordinary or packaged_hash is not None),"ordinary proof requires exact package")
-    extra=("" if packaged_hash is None else " "+packaged_hash+(" ordinary" if ordinary else ""))+gio_suffix(gio)
+    extra=("" if packaged_hash is None else " "+packaged_hash+(" ordinary" if ordinary else ""))+gio_suffix(gio)+startup_media_suffix(media)
     # Bootcmd runs before write_files, so enqueue instead of waiting for an
     # ordered transient service. Cloud-config completes after init/write_files.
     # The guest identity and NIC checks precede all state change, and a private
@@ -121,7 +132,15 @@ def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None):
 
 DEFERRED_STAGES=frozenset({'prior_controls','timeout','launch','output','cleanup','unknown'})
 
+try:
+    from protected_stock_actuator import STAGES as STOCK_STAGES
+    from protected_startup_media_guest import STAGES as MEDIA_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.protected_stock_actuator import STAGES as STOCK_STAGES
+    from scripts.b1_guest_suspend.protected_startup_media_guest import STAGES as MEDIA_STAGES
+
 BOOT_MARKERS={
+    **{f"stock_stage_{stage}":f"PB_B1_BOOT STOCK_ACTUATOR_HELD_STAGE_{stage.upper()}".encode("ascii") for stage in STOCK_STAGES},
     "stock_actuator_pass":b"PB_B1_BOOT STOCK_ACTUATOR_PASS","stock_actuator_held":b"PB_B1_BOOT STOCK_ACTUATOR_HELD",
     **{f'deferred_stage_{stage}':f'PB_B1_BOOT DEFERRED_CONTROL_HELD_STAGE_{stage.upper()}'.encode('ascii') for stage in DEFERRED_STAGES},
     'deferred_pass':b'PB_B1_BOOT DEFERRED_CONTROL_PASS','deferred_held':b'PB_B1_BOOT DEFERRED_CONTROL_HELD',
@@ -271,7 +290,7 @@ def verify_image(root,*,expected=None,check_reserve=True):
     return expected,limit
 
 
-def seed(root,packaged_hash=None,ordinary=False,gio=None):
+def source_paths(packaged_hash=None,ordinary=False,gio=None,media=None):
     # Only exact tracked source from the candidate commit, never working
     # directory, environment, git credentials or arbitrary host material.
     paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
@@ -298,7 +317,17 @@ def seed(root,packaged_hash=None,ordinary=False,gio=None):
         paths.extend("scripts/b1_guest_suspend/"+name for name in (
             "protected_stock_actuator.py","protected_recipient_service.py","protected_recipient_root.py",
             "protected_recipient_isolation.py","protected_recipient_terminal.py"))
-    require(len(paths)<250,"guest source inventory over budget")
+    if media is not None:
+        require(packaged_hash is None and gio is None,"startup media source-only")
+        paths.extend("scripts/b1_guest_suspend/"+name for name in (
+            "protected_recipient_service.py","protected_recipient_root.py","protected_startup_media_guest.py"))
+        paths=list(dict.fromkeys(paths))
+    require(len(paths)<250 and len(paths)==len(set(paths)),"guest source inventory over budget or duplicate")
+    return paths
+
+
+def seed(root,packaged_hash=None,ordinary=False,gio=None,media=None):
+    paths=source_paths(packaged_hash,ordinary,gio,media)
     files=[];size=0;manifest=[]
     for path in paths:
         raw=git("show","HEAD:"+path);size+=len(raw)
@@ -316,7 +345,7 @@ def seed(root,packaged_hash=None,ordinary=False,gio=None):
                   "encoding":"b64","content":base64.b64encode(manifest_raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
             "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
-                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash,ordinary,gio)]],
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash,ordinary,gio,media)]],
             "write_files":files}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
@@ -401,6 +430,7 @@ class BootTrace:
         self.gio_counts={name:0 for name in markers if name.startswith("native_gio_")}
         self.deferred_counts={name:0 for name in markers if name.startswith("deferred_")}
         self.stock_counts={name:0 for name in markers if name.startswith("stock_actuator_")}
+        self.media_counts={name:0 for name in markers if name.startswith("startup_media_")}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         self.started=time.monotonic();self.source_first={};self.packaged_first={}
         def read():
@@ -408,7 +438,7 @@ class BootTrace:
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_","startup_media_","stock_stage_","media_stage_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -421,7 +451,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_","startup_media_","stock_stage_","media_stage_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -442,6 +472,7 @@ class BootTrace:
                                                 if name in self.gio_counts:self.gio_counts[name]+=1
                                                 if name in self.deferred_counts:self.deferred_counts[name]+=1
                                                 if name in self.stock_counts:self.stock_counts[name]+=1
+                                                if name in self.media_counts:self.media_counts[name]+=1
                                                 if name.startswith("source_fixture_") and name not in self.source_first:
                                                     self.source_first[name]=time.monotonic()
                                                 if name.startswith("packaged_fixture_") and name not in self.packaged_first:
@@ -456,6 +487,9 @@ class BootTrace:
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
                     "eof":self.eof,"read_error":self.read_error}
+    def media_snapshot(self):
+        with self.lock:return dict(self.media_counts),self.capped or self.read_error,self.eof
+
     def stock_snapshot(self):
         with self.lock:return dict(self.stock_counts),self.capped or self.read_error,self.eof
 
@@ -470,6 +504,21 @@ class BootTrace:
     def packaged_timing(self):
         with self.lock:
             return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.packaged_first.items()}
+    def recent_packaged_progress(self):
+        """Exact recent policy interval progression; never a proof receipt."""
+        with self.lock:
+            if self.capped or self.eof or self.read_error:return False
+            if not all(self.seen.get(name) for name in ("payload_verified","deep_selected","root_ok","no_nic_ok")):return False
+            if self.seen.get("fixture_unit_held") or self.seen.get("cloud_error") or any(
+                    value for name,value in self.seen.items() if name.startswith("packaged_control_")):return False
+            stages=("packaged_fixture_policy_interval_started","packaged_fixture_start",
+                    "packaged_fixture_initialized","packaged_fixture_policy_wait","packaged_fixture_policy_half")
+            if not all(name in self.packaged_first for name in stages):return False
+            stamps=[self.packaged_first[name] for name in stages]
+            if stamps!=sorted(stamps) or not 0<stamps[-1]-stamps[0]<=75:return False
+            # The exact half marker is the measured decisive recent
+            # evidence. A later arbitrary marker cannot renew the window.
+            return 0<=time.monotonic()-stamps[-1]<=30
     def recent_source_progress(self):
         """Diagnostic-only bounded extension; never establishes proof."""
         with self.lock:
@@ -532,7 +581,7 @@ class QMP:
         self.stream.close();self.socket.close()
 
 
-def qemu_args(root,packaged=False,gio=False):
+def qemu_args(root,packaged=False,gio=False,media=False):
     # Explicit os disk boot order; the read-only NoCloud seed is never a boot
     # candidate. Do not mix bootindex and the ambiguous -boot order=c.
     args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
@@ -552,6 +601,9 @@ def qemu_args(root,packaged=False,gio=False):
     if gio:
         args+=["-drive",f"file={root/'native-logind.iso'},format=raw,if=none,id=nativegio,readonly=on",
                "-device","virtio-blk-pci,drive=nativegio"]
+    if media:
+        args+=["-drive",f"file={root/'recipient.iso'},format=raw,if=none,id=startupmedia,readonly=on",
+               "-device","virtio-blk-pci,drive=startupmedia"]
     return args
 
 
@@ -589,7 +641,12 @@ def require_cycle(qmp,serial,seconds):
         raise
 
 
-def calibration_ready(qmp,serial,packaged,boot_trace):
+PACKAGED_READINESS_RESERVE=170
+PACKAGED_READINESS_MAX_EXTENSION=60
+PACKAGED_READINESS_MIN_EXTENSION=15
+
+
+def calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline=None):
     try:return serial.expect("calibration_ready",300)
     except queue.Empty:
         # Prior actual source success used nearly the full 300s. Allow one
@@ -600,11 +657,29 @@ def calibration_ready(qmp,serial,packaged,boot_trace):
             print(json.dumps({"source_readiness_extension_diagnostic_only":60},sort_keys=True),flush=True)
             try:return serial.expect("calibration_ready",60)
             except queue.Empty:pass
+        # Actual PR106 rev2 reached real policy half at 295.474s; an
+        # unchanged 60s interval cannot have finished before ~324.854s.
+        # Allow one bounded wait ONLY on that exact live progression, with
+        # the original overall host deadline and a separate post-ready
+        # reserve. All strict readiness/lease/S3/COM2 checks still follow.
+        if (packaged is not None and boot_trace is not None
+                and type(packaged_deadline) in (int,float)
+                and packaged_deadline-time.monotonic()>=PACKAGED_READINESS_RESERVE+PACKAGED_READINESS_MIN_EXTENSION
+                and boot_trace.recent_packaged_progress()
+                and qmp.execute("query-status").get("status")=="running"):
+            now=time.monotonic()
+            cutoff=min(now+PACKAGED_READINESS_MAX_EXTENSION,packaged_deadline-PACKAGED_READINESS_RESERVE)
+            extra=int(max(0,cutoff-now))
+            if extra>=PACKAGED_READINESS_MIN_EXTENSION and boot_trace.recent_packaged_progress():
+                print(json.dumps({"packaged_readiness_extension_diagnostic_only":extra,
+                                  "post_ready_reserve_seconds":PACKAGED_READINESS_RESERVE},sort_keys=True),flush=True)
+                try:return serial.expect("calibration_ready",extra)
+                except queue.Empty:pass
         raise RuntimeError("guest calibration record absent") from None
 
 
-def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None,ordinary=False):
-    ready=calibration_ready(qmp,serial,packaged,boot_trace)
+def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None,ordinary=False,packaged_deadline=None):
+    ready=calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline)
     fixture_ready=serial.expect("fixture_ready",150)
     require(fixture_ready==ready,"guest pre-cycle identity mismatch")
     if packaged is not None:
@@ -714,6 +789,13 @@ def gio_markers(gio):
             "native_gio_held":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_HELD "+expected}
 
 
+def startup_media_markers(markers,media):
+    if media is None:return markers
+    expected=media[1].encode("ascii")
+    return {**markers,**{f"media_stage_{stage}":b"PB_B1_BOOT STARTUP_MEDIA_HELD_STAGE_"+stage.upper().encode("ascii")+b" "+expected for stage in MEDIA_STAGES},"startup_media_pass":b"PB_B1_BOOT STARTUP_MEDIA_PASS "+expected,
+            "startup_media_held":b"PB_B1_BOOT STARTUP_MEDIA_HELD "+expected}
+
+
 def optional_gio_wait(trace,timeout=45):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
@@ -741,10 +823,10 @@ def deferred_result(trace,prior):
     return 'held',stage
 
 
-def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,gio=None,gio_deadline=None,source_deadline=None):
+def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,gio=None,gio_deadline=None,source_deadline=None,media=None,packaged_deadline=None):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
-    args=qemu_args(root,packaged=packaged is not None,gio=gio is not None)
+    args=qemu_args(root,packaged=packaged is not None,gio=gio is not None,media=media is not None)
     # No guest access to the QMP socket, no inherited credentials or host files.
     environment={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
     def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
@@ -756,7 +838,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         # concurrently, record successful handles even when one fails.
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures={name:pool.submit(connect_trace,root/(name+".sock"),proc,markers)
-                     for name,markers in (("boot",gio_markers(gio)),("firmware",FIRMWARE_MARKERS))}
+                     for name,markers in (("boot",startup_media_markers(gio_markers(gio),media)),("firmware",FIRMWARE_MARKERS))}
             errors=[]
             for name,future in futures.items():
                 try:traces[name]=future.result()
@@ -770,7 +852,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary)
+        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary,packaged_deadline)
         calibration,fixture=result[:2]
         if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
         else:print(json.dumps({"packaged_stage_timing_diagnostic_only":traces["boot"].packaged_timing()},sort_keys=True),flush=True)
@@ -827,20 +909,44 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
                 if flags["capped"] or flags["read_error"] or flags["eof"] or flags["stock_actuator_held"]:break
                 if flags["stock_actuator_pass"]:stock_state="stock_unit_preflight_observed";break
                 time.sleep(.05)
+        if media is not None and source_deadline is not None:
+            until=min(time.monotonic()+25,source_deadline)
+            while time.monotonic()<until:
+                counts,bad,eof=traces["boot"].media_snapshot()
+                if bad or eof or any(counts.values()):break
+                time.sleep(.05)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
-        if gio is not None or deferred_requested or stock_requested:traces["boot"].reader.join(2)
+        if gio is not None or deferred_requested or stock_requested or media is not None:traces["boot"].reader.join(2)
         if stock_requested:
             counts,bad,eof=traces["boot"].stock_snapshot()
             if bad or not eof or counts!={"stock_actuator_pass":1,"stock_actuator_held":0}:stock_state="held"
+            stock_stage=None
+            if stock_state=="held" and not bad and eof and counts=={"stock_actuator_pass":0,"stock_actuator_held":1}:
+                flags=traces["boot"].flags()
+                exact=[stage for stage in STOCK_STAGES if flags["stock_stage_"+stage]]
+                if len(exact)==1:stock_stage=exact[0]
         print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+        if media is not None:
+            counts,bad,eof=traces["boot"].media_snapshot()
+            observed=not bad and eof and counts=={"startup_media_pass":1,"startup_media_held":0}
+            media_stage=None
+            if not observed and not bad and eof and counts=={"startup_media_pass":0,"startup_media_held":1}:
+                flags=traces["boot"].flags()
+                exact=[stage for stage in MEDIA_STAGES if flags["media_stage_"+stage]]
+                if len(exact)==1:media_stage=exact[0]
+            print(json.dumps({"qualification":"guest_same_job_pinned_startup_media_readback_only","held_stage":media_stage,
+                "state":"observed" if observed else "held","candidate":media[0]["candidate"],
+                "tree":media[0]["tree"],"manifest_sha256":media[1],"startup_sha256":media[0]["startup_sha256"],
+                "binary_sha256":media[0]["files"]["codex"]["sha256"],"lock_sha256":media[3],"qualifies_recipient":False,
+                "qualifies_product":False},sort_keys=True),flush=True)
         if stock_requested:
-            print(json.dumps({"qualification":"guest_stock_unit_preflight_diagnostic_only","state":stock_state,
+            print(json.dumps({"qualification":"guest_stock_unit_preflight_diagnostic_only","state":stock_state,"held_stage":stock_stage,
                 "candidate":os.environ["GITHUB_SHA"],"source_manifest_sha256":source_hash,
                 "codex_startup_bound":False,"qualifies_recipient":False,"qualifies_product":False},sort_keys=True),flush=True)
         if packaged is not None:
@@ -1071,8 +1177,16 @@ def main():
                 gio=create_iso(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
             except Exception:
                 gio=None;print("B1_NATIVE_GIO_PREFLIGHT=held_admission",flush=True)
-        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary,gio)
-        launch(root,image,source,limit,packaged,ordinary,gio,host_started+540-20 if gio else None,host_started+19*60-25 if packaged is None else None)
+        media=None
+        if os.environ.get("PB_B1_STARTUP_MEDIA_PROBE")=="1" and packaged is None:
+            try:
+                from protected_recipient_root import create_read_only_probe_media,read_exact
+                path=Path(os.environ["RUNNER_TEMP"])/"pb-protected-startup/receipt.json"
+                media=create_read_only_probe_media(root,read_exact(path,2048,os.geteuid()),os.environ["PB_B1_STARTUP_SHA256"])
+            except Exception:
+                media=None;print("B1_STARTUP_MEDIA_PROBE=held_admission",flush=True)
+        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary,gio,media)
+        launch(root,image,source,limit,packaged,ordinary,gio,host_started+540-20 if gio else None,host_started+19*60-25 if packaged is None else None,media,host_started+540 if packaged is not None else None)
         # Optional producer after the exact guest completes and QEMU is gone.
         if packaged is not None and os.environ.get("PB_B1_SIGNED_IMAGE_REUSE_REVIEWED")=="1":
             try:

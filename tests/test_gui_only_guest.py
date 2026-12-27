@@ -61,7 +61,7 @@ class GUIOnlyTests(unittest.TestCase):
                 self.assertEqual(h.select_image(root),('a',1));fresh.assert_called_once();consume.assert_not_called()
                 fresh.reset_mock();(root/reuse.CACHE).mkdir();self.assertEqual(h.select_image(root),('b',2));consume.assert_called_once();fresh.assert_not_called()
                 consume.side_effect=reuse.Held('invalid');
-                with self.assertRaises(reuse.Held):h.select_image(root)
+                with self.assertRaises(o.StageHeld):h.select_image(root)
                 fresh.assert_not_called();(root/(reuse.CACHE+'.pending')).mkdir()
                 with self.assertRaises(o.Held):h.select_image(root)
                 fresh.assert_not_called()
@@ -72,3 +72,14 @@ class GUIOnlyTests(unittest.TestCase):
         with TemporaryDirectory() as d,patch.object(h,'admit',return_value=(10,20,800)),patch.dict(h.os.environ,{'RUNNER_TEMP':d,'PB_OPTIONAL_PACKAGE_SHA':'bad'},clear=True),patch.object(h,'select_image') as image:
             with self.assertRaises(o.Held):h.main()
             image.assert_not_called()
+
+    def test_fixed_stage_diagnostics_redact_private_exception_and_keep_nested_stage(self):
+        def fail():raise ValueError('private path /unpublished/customer')
+        with self.assertRaises(o.StageHeld) as error:o.at('bundle',lambda:o.at('bundle_solver',fail))
+        self.assertEqual(error.exception.stage,'bundle_solver')
+        row=o.held_projection(error.exception.stage);self.assertEqual(row,{'state':'held','stage':'bundle_solver','qualifies_product':False})
+        self.assertNotIn('private',str(row));self.assertEqual(o.held_projection('private path')['stage'],'unknown')
+        from unittest.mock import patch
+        with patch.object(h,'admit',side_effect=ValueError('private')):
+            with self.assertRaises(o.StageHeld) as e:h.main()
+            self.assertEqual(e.exception.stage,'admission')

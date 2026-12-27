@@ -91,7 +91,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","broker_deferred_control.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py","native_logind_guest.py","native_logind_transport.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","broker_deferred_control.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py","native_logind_guest.py","native_logind_transport.py","protected_stock_actuator.py","protected_recipient_service.py","protected_recipient_root.py","protected_recipient_isolation.py","protected_recipient_terminal.py","protected_startup_media_guest.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -785,9 +785,9 @@ def optional_stock_actuator():
     # Only present through the authenticated source seed, separate from S3.
     script=Path("/run/pb-suspend-preview/protected_stock_actuator.py")
     if not script.is_file():return
-    passed=False
+    passed=False;held_stage="unknown"
     try:
-        from protected_stock_actuator import RESULT
+        from protected_stock_actuator import RESULT,STAGES
         result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
                               env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C"},
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -797,7 +797,12 @@ def optional_stock_actuator():
         value=json.loads(raw)
         passed=(result.returncode==0 and type(value) is dict and value==RESULT and
                 all(type(value[k]) is type(v) for k,v in RESULT.items()))
+        if (type(value) is dict and set(value)=={"state","stage","qualifies_recipient","qualifies_product"}
+                and value["state"]=="held" and value["qualifies_recipient"] is False and value["qualifies_product"] is False
+                and type(value["stage"]) is str and value["stage"] in STAGES and result.returncode!=0):
+            held_stage=value["stage"]
     except Exception:pass
+    if not passed:diagnostic("STOCK_ACTUATOR_HELD_STAGE_"+held_stage.upper())
     diagnostic("STOCK_ACTUATOR_PASS" if passed else "STOCK_ACTUATOR_HELD")
 
 
@@ -807,7 +812,13 @@ def main():
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
     stage="preflight";packaged=None;ordinary=None;gio=None
     try:
-        args,gio=parse_guest_arguments(sys.argv[1:])
+        supplied=sys.argv[1:];media=None
+        if len(supplied)>=8 and supplied[-7]=="startup-media":
+            media=tuple(supplied[-6:]);supplied=supplied[:-7]
+            require(len(supplied)==1 and all(re.fullmatch(pattern,value) for pattern,value in zip(
+                (r"[0-9a-f]{64}",r"[0-9a-f]{40}",r"[0-9a-f]{40}",r"[1-9][0-9]{0,19}",r"[1-9][0-9]{0,19}",r"[0-9a-f]{64}"),media)),
+                "startup media identity")
+        args,gio=parse_guest_arguments(supplied)
         guest_guard(args[0])
         if len(args)>=2:
             from packaged_guest import PackagedGuest
@@ -837,6 +848,16 @@ def main():
         # Independent of finite FD result; only the two prior actual controls.
         optional_deferred_control(broker_ok is True and trace_ok is True)
     if len(args)==1:optional_stock_actuator()
+    if media is not None:
+        probe=None
+        try:
+            import protected_startup_media_guest as probe
+            probe.readback(*media)
+            diagnostic("STARTUP_MEDIA_PASS "+media[0])
+        except Exception:
+            held_stage=probe.STAGE if probe is not None and probe.STAGE in probe.STAGES else "unknown"
+            diagnostic("STARTUP_MEDIA_HELD_STAGE_"+held_stage.upper()+" "+media[0])
+            diagnostic("STARTUP_MEDIA_HELD "+media[0])
     optional_native_gio(gio)
 
 

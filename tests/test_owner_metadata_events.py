@@ -58,10 +58,29 @@ class ActualLocalScopeEventTests(unittest.TestCase):
     def test_existing_owner_selected_root_terminal_not_late_publish(self):
         from tempfile import TemporaryDirectory
         from pathlib import Path
+        import os
         from engine.python.discovery_api import Discovery,grant_clock
         from engine.python.draft_api import action
-        with TemporaryDirectory() as tmp:
-            root=Path(tmp);workspace=root/'work';workspace.mkdir();selected=root/'selected';selected.mkdir()
+        from engine.python import local_metadata_boundary as boundary
+        # Actual hosted /tmp is disk-backed, not the independently qualified
+        # tmpfs metadata boundary. Select a real already-mounted, visible
+        # writable tmpfs without mounting anything or weakening admission.
+        parent=None
+        for candidate in ('/dev/shm','/tmp'):
+            fd=None
+            try:
+                fd=os.open(candidate,os.O_PATH|os.O_DIRECTORY|os.O_CLOEXEC|os.O_NOFOLLOW)
+                if boundary._filesystem(fd)==boundary._TMPFS:
+                    boundary._current_mount(candidate,boundary._mount_id(fd),os.fstat(fd).st_dev,fd)
+                    if os.access(candidate,os.W_OK|os.X_OK):parent=candidate;break
+            except (OSError,boundary.MetadataUnavailable):pass
+            finally:
+                if fd is not None:os.close(fd)
+        if parent is None:
+            if os.environ.get('GITHUB_ACTIONS')=='true':self.fail('Actual hosted tmpfs metadata scope unavailable')
+            self.skipTest('No already mounted exact supported writable tmpfs')
+        with TemporaryDirectory() as tmp,TemporaryDirectory(prefix='pb-meta-',dir=parent) as chosen:
+            root=Path(tmp);workspace=root/'work';workspace.mkdir();selected=Path(chosen)
             source=selected/'report.md';source.write_bytes(b'Original retained evidence\n');action(workspace,'read_draft',None)
             info=workspace.stat();actual_workspace=f"{info.st_dev:x}:{info.st_ino:x}"
             discovery=Discovery(workspace,owner_binding=(actual_workspace,'c'*32));self.addCleanup(discovery.close_session)

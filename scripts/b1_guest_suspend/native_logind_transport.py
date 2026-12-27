@@ -120,7 +120,8 @@ def create_iso(root, checkout, candidate, tree):
         from .host import guard
     else:
         from host import guard
-    require(os.environ.get("PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED") == "1")
+    require(os.environ.get("PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED") == "1"
+            and os.environ.get("PB_OPTIONAL_MANDATORY_OUTCOME") == "success")
     guard()
     root, checkout = Path(root), Path(checkout)
     require(root.resolve(strict=True) == root
@@ -152,9 +153,10 @@ def create_iso(root, checkout, candidate, tree):
     data = bind_binary(binary,sha,info.st_size,owner=os.geteuid())
     # Actual same-job offline compiler receipt, never a source-only claim.
     if __package__:
-        from .native_logind_compile import validate
+        from .native_logind_compile import validate,exact_source
     else:
-        from native_logind_compile import validate
+        from native_logind_compile import validate,exact_source
+    require(exact_source(candidate)==source)
     validate(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA"),candidate,tree,source,sha,len(data))
     row = {"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":sha,
            "binary_size":len(data),"kind":KIND}

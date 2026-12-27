@@ -124,3 +124,17 @@ class OfflineBundleContract(TestCase):
         self.assertIn('ui.activate(first,window,keyboard,"Quit")',driver)
         self.assertIn("verify_empty(workspace,owner_live=True)",driver)
         self.assertNotIn("launch_installed_first_use(",src[src.index("def run(expected_bundle"):])
+
+    def test_parent_owned_driver_output_limit_exit_and_deadline(self):
+        import subprocess,sys,time
+        def run(code,timeout=.5,cap=64):
+            proc=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,umask=0o077)
+            try:return guest.read_driver_output(proc,time.monotonic()+timeout,cap)
+            finally:guest.stop_owned_driver(proc)
+        self.assertEqual(run("import os;os.write(1,b'exact')"),b'exact')
+        for code in ("import os;os.write(1,b'x'*65)","import os;os.write(1,b'exact');raise SystemExit(2)","import time;time.sleep(5)"):
+            with self.subTest(code=code),self.assertRaises((bundle.Held,subprocess.TimeoutExpired)):run(code)
+        src=(Path(guest.__file__).read_text())
+        self.assertNotIn('RLIMIT_FSIZE',src)
+        self.assertIn('stdout=subprocess.PIPE',src)
+        self.assertIn('umask=0o077',src)

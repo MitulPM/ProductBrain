@@ -168,36 +168,41 @@ def mandatory_artifact_identity():
 
 
 def select_image(root):
-    if os.environ.get('PB_B1_SIGNED_IMAGE_REUSE_REVIEWED')!='1':return host.authenticate_image(root)
+    fresh=lambda:o.at('image_fresh_authenticated',lambda:host.authenticate_image(root))
+    if os.environ.get('PB_B1_SIGNED_IMAGE_REUSE_REVIEWED')!='1':return fresh()
     if __package__:from . import signed_image_reuse as reuse
     else:import signed_image_reuse as reuse
-    o.require(reuse.requested())
-    runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
-    cache=runner/reuse.CACHE;pending=runner/(reuse.CACHE+'.pending')
-    o.require(not os.path.lexists(pending))
+    def contract():
+        o.require(reuse.requested())
+        runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+        cache=runner/reuse.CACHE;pending=runner/(reuse.CACHE+'.pending')
+        o.require(not os.path.lexists(pending))
+        return runner,cache
+    runner,cache=o.at('image_cache_contract',contract)
     # Fresh signed acquisition only when no previous handoff exists. A
     # malformed, foreign or partial cache is never treated as a cache miss.
-    if os.path.lexists(cache):return reuse.consume(root,runner,os.environ,host.verify_image)
-    return host.authenticate_image(root)
+    if os.path.lexists(cache):return o.at('image_cache_reverify',lambda:reuse.consume(root,runner,os.environ,host.verify_image))
+    return fresh()
 
 
 def main():
-    start,began,cap=admit();deadline=time.monotonic()+cap-10
-    package,engine=mandatory_artifact_identity()
-    with tempfile.TemporaryDirectory(prefix='pbg-',dir=os.environ['RUNNER_TEMP']) as tmp:
-        root=Path(tmp).resolve();o.require(stat.S_IMODE(root.stat().st_mode)==0o700)
-        image,limit=select_image(root)
-        base=host.image_hash((root/'SHA256SUMS').read_text(),host.IMAGE_MANIFEST)
-        o.require(mandatory_artifact_identity()==(package,engine))
-        _,prepared=o.prepare_host(root,host.ROOT,image_sha=image,base_sha=base,package_sha=package,engine_sha=engine,
-                                   job_start=start,now=began,outer_remaining=cap)
-        files,manifest=source_files(lambda path:host.git('show','HEAD:'+path))
+    start,began,cap=o.at('admission',admit);deadline=time.monotonic()+cap-10
+    package,engine=o.at('artifact',mandatory_artifact_identity)
+    with o.at('private_root',lambda:tempfile.TemporaryDirectory(prefix='pbg-',dir=os.environ['RUNNER_TEMP'])) as tmp:
+        root=Path(tmp).resolve();o.at('private_root',lambda:o.require(stat.S_IMODE(root.stat().st_mode)==0o700))
+        image,limit=o.at('image_selection',lambda:select_image(root))
+        base=o.at('image_source_binding',lambda:host.image_hash((root/'SHA256SUMS').read_text(),host.IMAGE_MANIFEST))
+        o.at('artifact_recheck',lambda:o.require(mandatory_artifact_identity()==(package,engine)))
+        _,prepared=o.at('bundle',lambda:o.prepare_host(root,host.ROOT,image_sha=image,base_sha=base,package_sha=package,engine_sha=engine,
+                                   job_start=start,now=began,outer_remaining=cap))
+        files,manifest=o.at('source_inventory',lambda:source_files(lambda path:host.git('show','HEAD:'+path)))
         remaining=min(cap-(now()-began),int(deadline-time.monotonic()))-30
-        raw,sha=o.seal_host(prepared,manifest,remaining=remaining)
-        seed(root,files,manifest,raw,sha)
-        record=o.parse_admission(raw,sha)
-        result=launch(root,record,sha,limit,min(deadline,time.monotonic()+record['guest_budget_seconds']))
+        raw,sha=o.at('budget_seal',lambda:o.seal_host(prepared,manifest,remaining=remaining))
+        o.at('seed',lambda:seed(root,files,manifest,raw,sha))
+        record=o.at('guest_launch',lambda:o.parse_admission(raw,sha))
+        result=o.at('guest_launch',lambda:launch(root,record,sha,limit,min(deadline,time.monotonic()+record['guest_budget_seconds'])))
         # Never publish the image, package, GUI data, raw serial or trace.
+        if result=={'state':'held','qualifies_product':False}:return o.held_projection('guest_reported_held')
         return result
 
 
@@ -207,6 +212,9 @@ if __name__=='__main__':
     try:
         o.require(len(os.sys.argv)==1)
         print(json.dumps(main(),sort_keys=True),flush=True)
+    except o.StageHeld as error:
+        print(json.dumps(o.held_projection(error.stage),sort_keys=True),flush=True)
+        raise SystemExit(1) from None
     except Exception:
-        print('{"state":"held","qualifies_product":false}',flush=True)
+        print(json.dumps(o.held_projection('unknown'),sort_keys=True),flush=True)
         raise SystemExit(1) from None

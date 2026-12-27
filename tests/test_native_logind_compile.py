@@ -53,8 +53,67 @@ class CompileReceiptTest(unittest.TestCase):
         from unittest.mock import patch
         def git(*args):
             if args==('rev-parse','HEAD'):return b'a'*40+b'\n'
-            if args[:2]==('diff','--name-only'):return b'changed.rs\n'
+            if args[:2]==('diff','--name-only'):return b'changed.rs\0'
+            if args[0]=='ls-tree':return b''
             raise AssertionError(args)
         with patch.object(c.host,'git',side_effect=git),patch.object(c,'generated_inventory') as inventory:
             with self.assertRaises(c.CompileHeld) as e:c.exact_source('a'*40)
             self.assertEqual(e.exception.stage,'working_source_tracked');inventory.assert_not_called()
+
+    def test_package_fence_requires_exact_same_member_and_inode(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();target=root/'desktop/src-tauri/target/release/bundle/deb';target.mkdir(parents=True)
+            engine=root/'desktop/src-tauri/generated/productbrain-engine';engine.parent.mkdir(parents=True);engine.write_bytes(b'engine')
+            package=target/'product.deb';package.write_bytes(b'pkg');before=c.artifact_fence(root)
+            self.assertEqual(before,c.artifact_fence(root))
+            engine.write_bytes(b'mutated');self.assertNotEqual(before,c.artifact_fence(root))
+            engine.unlink();engine.write_bytes(b'engine');self.assertNotEqual(before,c.artifact_fence(root))
+            other=target/'extra.deb';other.write_bytes(b'x')
+            with self.assertRaises(t.Held):c.artifact_fence(root)
+            other.unlink();package.unlink();package.symlink_to(engine)
+            with self.assertRaises(t.Held):c.artifact_fence(root)
+
+    def test_early_wrapper_preserves_artifact_fence_on_optional_success_and_failure(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        import subprocess
+        root=Path(__file__).resolve().parents[1];wrapper=root/'scripts/b1_guest_suspend/compile_native_logind_early.sh'
+        for script,expected,output in (
+            ('printf "state=compiled\\nreceipt_sha=%064d\\n" 0 >> "$GITHUB_OUTPUT"',0,'state=compiled'),
+            ('exit 7',0,'state=held'),
+            ('exit 124',1,''),
+            ('exit 137',1,''),
+            ('printf "changed" > artifact; exit 7',1,''),
+            ('printf "invalid\\n" >> "$GITHUB_OUTPUT"',1,''),
+        ):
+            with self.subTest(script=script),TemporaryDirectory() as tmp:
+                cwd=Path(tmp);folder=cwd/'scripts/b1_guest_suspend';folder.mkdir(parents=True);(cwd/'artifact').write_bytes(b'exact')
+                (folder/'native_logind_compile.py').write_text('import hashlib;print(hashlib.sha256(open("artifact","rb").read()).hexdigest())')
+                (folder/'compile_native_logind_preview.sh').write_text('#!/bin/bash\n'+script+'\n')
+                out=cwd/'output';out.write_text('')
+                result=subprocess.run(['bash',str(wrapper)],cwd=cwd,env={**os.environ,'RUNNER_TEMP':tmp,'GITHUB_OUTPUT':str(out)},capture_output=True,timeout=10)
+                self.assertEqual(result.returncode,expected)
+                self.assertEqual(out.read_text().splitlines()[0] if out.read_text() else '',output)
+        workflow=(root/'.github/workflows/desktop-linux.yml').read_text()
+        early=workflow.split('id: native_gio_compile',1)[1].split('      - name:',1)[0]
+        self.assertIn("steps.desktop_build.outcome == 'success'",early);self.assertNotIn('continue-on-error',early)
+        self.assertLess(workflow.index('id: desktop_build'),workflow.index('id: native_gio_compile'))
+        self.assertLess(workflow.index('id: native_gio_compile'),workflow.index('id: installed_verify'))
+        self.assertIn("steps.installed_verify.outcome == 'success' && steps.native_gio_compile.outcome == 'success'",workflow)
+
+    def test_tracked_category_projection_never_exposes_paths_or_accepts_dirt(self):
+        paths=b'desktop/src-tauri/Cargo.toml\0desktop/src-tauri/Cargo.lock\0desktop/package-lock.json\0desktop/src-tauri/gen/schemas/schema.json\0sensitive-name.rs\0'
+        report=c.tracked_projection(True,b'',paths)
+        self.assertEqual((report['cargo_manifest'],report['cargo_lock'],report['frontend_manifest'],report['generated_projection'],report['other'],report['changed_total']),(1,1,1,1,1,5))
+        self.assertNotIn('sensitive-name',str(report))
+        with self.assertRaises(t.Held):c.tracked_projection(True,b'',b'duplicate\0duplicate\0')
+
+    def test_tauri_cli_managed_dependencies_are_already_normalized(self):
+        import tomllib
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]
+        data=tomllib.loads((root/'desktop/src-tauri/Cargo.toml').read_text())
+        self.assertEqual(data['dependencies']['tauri'],{'version':'=2.13.1','features':[]})
+        self.assertEqual(data['build-dependencies']['tauri-build'],{'version':'=2.8.1','features':[]})

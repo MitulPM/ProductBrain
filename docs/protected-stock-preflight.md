@@ -69,3 +69,34 @@ Codex startup, grant, or model proof**. The previously hard-disabled recipient
 routes remain untouched. If actual stock systemd refuses any mount, namespace,
 FD or ownership proof, diagnostic stays held and the disposable guest is
 disposed; no host fallback. Source-only tests do not qualify stock behavior.
+
+## Same-job startup receipt to signed guest read-only media
+
+A separately bounded optional step in the exact draft source guest job uses
+the already reviewed pinned public Codex 0.172.0 package install, no install
+scripts, and existing offline startup characterization with an empty environment
+and isolated network namespace. It seals the actual startup receipt in the
+same job, never transports credentials, and only reports startup observation.
+The next strict source guest step retains its prior 19 minute cap; the job cap
+increases by three minutes for this optional two-minute preparation. Failure
+of preparation is held and does not change the original source fixture.
+
+A separate read-only media creator reuses the exact pinned receipt/lock/binary
+and tracked payload verification, while leaving the original protected root
+transport gate disabled. It adds the exact npm lock bytes, binds their hash
+and candidate/tree/run/attempt/manifest to the signed guest seed command, and
+verifies the complete ISO byte readback. The signed source guest attaches the
+ISO as read-only virtio block; its independent guest-only guard checks exact
+labeled read-only device and mounts ro,nodev,nosuid,noexec, validates manifest,
+startup receipt, lock identity and every artifact byte, then unmounts. No
+binary is copied or invoked. A separate exact terminal COM1 receipt is bound
+to the manifest and emitted only on a single pass after normal guest exit.
+No positive transfer proof is asserted until actual hosted guest execution.
+
+This closes the same-job transport preparation gap only. The stock actuator
+and these artifact bytes remain separate observations: even if both pass they
+are not a named recipient or actual MCP proof. Do not enable protected root,
+service, supervisor, helper, terminal or production grant guards from either
+diagnostic. The next live recipient step requires independently reviewed stock
+unit results and a joined exact manifest-bound owner/service/peer/terminal
+witness. No account, model, agent launch or inherited FD workaround is added.

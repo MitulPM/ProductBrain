@@ -83,9 +83,26 @@ jobs:
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml --test packaged_handshake -- --ignored
       - name: Build the development desktop installer
+        id: desktop_build
         working-directory: desktop
         run: |
           time npm run tauri -- build --bundles deb -- --locked
+      - name: Optional offline native logind example compile (not installed acceptance)
+        id: native_gio_compile
+        if: >-
+          !cancelled() && steps.desktop_build.outcome == 'success'
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        timeout-minutes: 2
+        env:
+          PB_B1_NATIVE_GIO_COMPILE_REVIEWED: '1'
+          PB_B1_NATIVE_GIO_COMPILE_PHASE: post_installer
+          PB_B1_NATIVE_INSTALLER_OUTCOME: ${{ steps.desktop_build.outcome }}
+        shell: bash
+        run: bash scripts/b1_guest_suspend/compile_native_logind_early.sh
       - name: Prepare pinned Codex for the synthetic host qualification
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')
@@ -226,22 +243,6 @@ jobs:
             fi
           fi
           bash scripts/verify_desktop_linux.sh
-      - name: Optional offline native logind example compile (not installed acceptance)
-        id: native_gio_compile
-        if: >-
-          !cancelled() && steps.installed_verify.outcome == 'success'
-          && github.event_name == 'pull_request' && github.base_ref == 'develop'
-          && github.head_ref == 'feat/ordinary-product-understanding'
-          && github.event.pull_request.head.repo.full_name == github.repository
-          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
-          && github.event.pull_request.draft == true
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          PB_B1_NATIVE_GIO_COMPILE_REVIEWED: '1'
-          PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
-        shell: bash
-        run: timeout --kill-after=3s 90s bash scripts/b1_guest_suspend/compile_native_logind_preview.sh
       # This is separate from the mandatory installed+rollback gate above.
       # It starts after the full gate, or a strictly admitted single AX failure,
       # and never changes its result. Missing budget or proof is explicitly held.
@@ -260,7 +261,7 @@ jobs:
           # Actual prior packaged fixture proof has been independently reviewed.
           # This explicit opt-in qualifies ordinary disposable recovery only.
           PB_B1_ORDINARY_SUSPEND_REVIEWED: '1'
-          PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED: ${{ steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled' && '1' || '0' }}
+          PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled' && '1' || '0' }}
           PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA: ${{ steps.native_gio_compile.outputs.receipt_sha }}
           PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && '1' || '0' }}
           PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}

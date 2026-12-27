@@ -19,7 +19,7 @@ jobs:
       && github.head_ref == 'feat/ordinary-product-understanding'
       && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +54,45 @@ jobs:
           done
           timeout --kill-after=5s 155s sudo apt-get "${options[@]}" install -y --no-install-recommends --no-remove --no-upgrade "${exact[@]}"
           dpkg-query -W "${packages[@]}"
+          # Startup-only optional stock tracer. Same signed isolated lists,
+          # exact candidate, no upgrade/removal; absence holds only that probe.
+          if ! test -x /usr/bin/strace; then
+            candidate=$(apt-cache "${options[@]}" policy strace | awk '$1=="Candidate:" {print $2}') || candidate=""
+            if [[ "$candidate" =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]] &&
+               timeout --kill-after=3s 15s sudo apt-get "${options[@]}" install -y --no-install-recommends --no-remove --no-upgrade "strace=$candidate"; then
+              echo 'B1_STARTUP_STOCK_TRACER=available'
+            else
+              echo 'B1_STARTUP_STOCK_TRACER=held_optional'
+            fi
+          fi
+      - name: Prepare exact same-job pinned Codex startup (read-only media diagnostic only)
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          command -v /usr/bin/strace
+          prefix="$RUNNER_TEMP/productbrain-codex-host"
+          test ! -e "$prefix"
+          timeout --kill-after=3s 65s npm install --prefix "$prefix" --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          test -x "$native"
+          export PB_CODEX_FIXTURE_EXE="$native"
+          digest=$(sha256sum "$native" | cut -d' ' -f1)
+          parent_net=$(readlink /proc/self/ns/net)
+          startup_private=$(mktemp -d "$RUNNER_TEMP/pb-startup-receipt-XXXXXX")
+          chmod 700 "$startup_private"
+          trap 'rm -f -- "$startup_private/startup.log"; rmdir "$startup_private"' EXIT
+          timeout --kill-after=3s 25s sudo unshare --net -- sudo -u "$USER" env -i \
+            PATH=/usr/bin:/bin LANG=C LC_ALL=C GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 \
+            GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=develop GITHUB_HEAD_REF=feat/ordinary-product-understanding \
+            PB_HOST_CAPABILITY_TRIAL=1 PB_CODEX_STARTUP_CHARACTERIZATION=1 \
+            PB_STARTUP_PARENT_NET="$parent_net" PB_CODEX_STARTUP_SHA256="$digest" RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py | tee "$startup_private/startup.log"
+          receipt="$(timeout --kill-after=2s 10s python3 scripts/b1_guest_suspend/seal_protected_startup_receipt.py "$startup_private/startup.log" "$digest")"
+          [[ "$receipt" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s\n' "PB_CODEX_FIXTURE_EXE=$native" "PB_B1_STARTUP_SHA256=$receipt" >> "$GITHUB_ENV"
       - name: Bounded real guest S3 source fixture (not installed acceptance)
         timeout-minutes: 19
         env:
@@ -67,4 +106,6 @@ jobs:
           PB_B1_DEFERRED_CONTROL: "1"
           # Private stock synthetic service only; no Codex/recipient acceptance.
           PB_B1_STOCK_ACTUATOR: "1"
+          # Separate same-job pinned binary/media readback, never executable.
+          PB_B1_STARTUP_MEDIA_PROBE: "1"
         run: python3 scripts/b1_guest_suspend/host.py

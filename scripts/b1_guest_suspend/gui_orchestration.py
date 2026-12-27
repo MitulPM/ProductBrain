@@ -40,6 +40,27 @@ ADMISSION_FIELDS=frozenset({'candidate','tree','image_sha256','base_sha256','pac
 class Held(ValueError):pass
 
 
+HOST_STAGES=frozenset({'admission','artifact','private_root','image_selection','image_cache_contract','image_cache_reverify',
+    'image_fresh_authenticated','image_source_binding','artifact_recheck','bundle','bundle_admission','bundle_signed_image_recheck',
+    'bundle_transfer','bundle_package_inventory','bundle_package_archive','bundle_apt_config','bundle_apt_update','bundle_indexes',
+    'bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
+class StageHeld(Held):
+    def __init__(self,stage):
+        self.stage=stage if stage in HOST_STAGES else 'unknown'
+        super().__init__('GUI qualification held')
+
+
+def at(stage,operation):
+    require(stage in HOST_STAGES)
+    try:return operation()
+    except StageHeld:raise
+    except Exception:raise StageHeld(stage) from None
+
+
+def held_projection(stage):
+    return {'state':'held','stage':stage if stage in HOST_STAGES else 'unknown','qualifies_product':False}
+
+
 def require(ok):
     if not ok:raise Held('GUI orchestration held')
 
@@ -107,7 +128,7 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
         import host
         import gui_offline_bundle as bundle
         import gui_offline_transport as transport
-    host.guard()
+    at("bundle_admission",host.guard)
     cap=budget_seconds(job_start,now,outer_remaining,reviewed=os.environ.get(REVIEW_FLAG)=='1')
     root=Path(root);checkout=Path(checkout);runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
     require(root.resolve()==root and root.parent==runner and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700)
@@ -117,14 +138,14 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
     keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg');info=keyring.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022)
     env={'PATH':'/usr/bin:/bin','HOME':str(root),'LANG':'C'}
-    checked=subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env)
+    checked=at("bundle_signed_image_recheck",lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
     valid=[line.split() for line in checked.stdout.decode('ascii').splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
     require(len(valid)==1 and valid[0][2]==host.SIGNER)
     signed=sums.read_text();require(host.image_hash(signed)==image_sha and host.image_hash(signed,host.IMAGE_MANIFEST)==base_sha and
                                   bundle.digest(manifest,65536)[0]==base_sha and bundle.digest(root/host.IMAGE_NAME,800*1024**2)[0]==image_sha)
     candidate=os.environ['GITHUB_SHA'];tree=host.git('rev-parse','HEAD^{tree}').decode().strip()
     driver=host.git('show','HEAD:scripts/smoke_linux_ordinary_gui.py');require(0<len(driver)<=128*1024**2)
-    iso,bundle_sha=transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha)
+    iso,bundle_sha=at("bundle_transfer",lambda:transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha))
     require(iso==root/'gui.iso' and iso.resolve()==iso and stat.S_IMODE(iso.stat().st_mode)==0o400)
     return iso,{'candidate':candidate,'tree':tree,'image_sha256':image_sha,'base_sha256':base_sha,'package_sha256':package_sha,
                 'engine_sha256':engine_sha,'bundle_sha256':bundle_sha,'driver_sha256':digest(driver),'driver_size':len(driver),'budget_seconds':cap}

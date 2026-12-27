@@ -27,7 +27,7 @@ BINARY="desktop/src-tauri/target/release/examples/b1_logind_preflight"
 
 class CompileHeld(t.Held):
     def __init__(self,stage):
-        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","binary_binding","receipt","command"} else "command"
+        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","artifact_fence","binary_binding","receipt","command"} else "command"
         super().__init__("native preflight compile held")
 
 
@@ -131,14 +131,38 @@ def generated_inventory(root,untracked,build):
             require(type(json.loads(stable_read(root,path,4*1024**2))) is dict)
 
 
+def tracked_projection(head_matches,permission_paths,changes):
+    # Deliberately fixed categories only. Never print actual untrusted path
+    # strings, file contents, or individual unknown filenames.
+    require(type(head_matches)is bool and type(permission_paths)is bytes and type(changes)is bytes
+            and (not changes or changes.endswith(b'\0')))
+    paths=changes.split(b'\0')[:-1] if changes else []
+    require(len(paths)==len(set(paths)) and all(paths))
+    row={'stage':'working_source_tracked','head_matches':head_matches,
+         'tracked_permission_count':len(permission_paths.splitlines()),'changed_total':len(paths),
+         'cargo_manifest':0,'cargo_lock':0,'frontend_manifest':0,'generated_projection':0,'other':0}
+    for path in paths:
+        if path==b'desktop/src-tauri/Cargo.toml':key='cargo_manifest'
+        elif path==b'desktop/src-tauri/Cargo.lock':key='cargo_lock'
+        elif path in {b'desktop/package.json',b'desktop/package-lock.json'}:key='frontend_manifest'
+        elif path.startswith((b'desktop/src-tauri/permissions/',b'desktop/src-tauri/gen/schemas/',b'desktop/src-tauri/generated/')):key='generated_projection'
+        else:key='other'
+        row[key]+=1
+    return row
+
+
 def exact_source(candidate):
     # Preserve exact tracked source before/after Cargo. The preceding native
     # build creates stock Tauri schema outputs and permission compiler inputs;
     # admit only exact generated semantics, never a wildcard source ignore.
     def tracked():
-        require(host.git('rev-parse','HEAD').decode().strip()==candidate
-                and not host.git('diff','--name-only','HEAD','--').strip()
-                and not host.git('ls-tree','-r','--name-only',candidate,'--',PERMISSION_ROOT).strip())
+        head_matches=host.git('rev-parse','HEAD').decode().strip()==candidate
+        changed=host.git('diff','--name-only','--no-renames','-z','HEAD','--')
+        permissions=host.git('ls-tree','-r','--name-only',candidate,'--',PERMISSION_ROOT)
+        report=tracked_projection(head_matches,permissions,changed)
+        if not head_matches or changed or permissions.strip():
+            print(json.dumps(report,sort_keys=True),file=sys.stderr,flush=True)
+            require(False)
     stage('working_source_tracked',tracked)
     build=host.git('show',candidate+':'+BUILD_FILE)
     stage('working_source_bytes',lambda:require(stable_read(host.ROOT,BUILD_FILE,4*1024**2)==build))
@@ -154,11 +178,41 @@ def exact_source(candidate):
                                   lambda path:stable_read(host.ROOT,path,4*1024**2)))
 
 
+def compile_scope():
+    # This is compile-only feedback after the exact installer is built. It
+    # cannot authorize the installed guest, which separately requires the
+    # actual mandatory installed outcome at receipt consumption.
+    require(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_REVIEWED")=="1"
+            and os.environ.get("PB_B1_NATIVE_GIO_COMPILE_PHASE")=="post_installer"
+            and os.environ.get("PB_B1_NATIVE_INSTALLER_OUTCOME")=="success")
+    host.guard()
+
+
+def artifact_pin(root,path,limit):
+    before=path.lstat();require(path.resolve()==path and stat.S_ISREG(before.st_mode) and before.st_uid==os.geteuid()
+            and before.st_nlink==1 and not before.st_mode&0o022 and 0<before.st_size<=limit)
+    signature=lambda i:(i.st_dev,i.st_ino,i.st_uid,i.st_mode,i.st_nlink,i.st_size,i.st_mtime_ns,i.st_ctime_ns)
+    with path.open('rb') as stream:
+        opened=os.fstat(stream.fileno());sha=hashlib.file_digest(stream,'sha256').hexdigest();after=os.fstat(stream.fileno())
+    require(signature(before)==signature(opened)==signature(after)==signature(path.lstat()))
+    return [str(path.relative_to(root)),list(signature(before)),sha]
+
+
+def artifact_fence(root):
+    # Match the later mandatory candidate selector. No second build or
+    # alternate artifact may silently enter the installed qualification.
+    if __package__:from .packaged_transport import MAX_PACKAGE,MAX_ENGINE
+    else:from packaged_transport import MAX_PACKAGE,MAX_ENGINE
+    packages=list((root/'desktop/src-tauri/target').glob('**/bundle/deb/*.deb'))
+    require(len(packages)==1)
+    engine=root/'desktop/src-tauri/generated/productbrain-engine'
+    values=[artifact_pin(root,packages[0],MAX_PACKAGE),artifact_pin(root,engine,MAX_ENGINE)]
+    return hashlib.sha256(json.dumps(values,separators=(',',':'),ensure_ascii=True).encode('ascii')).hexdigest()
+
+
 def guard():
     def scope():
-        require(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_REVIEWED")=="1"
-                and os.environ.get("PB_OPTIONAL_MANDATORY_OUTCOME")=="success")
-        host.guard()
+        compile_scope()
     stage("scope",scope)
     def check_budget():
         start=os.environ.get("PB_NATIVE_JOB_START_SECONDS","")
@@ -197,9 +251,7 @@ def exact_binding():
 def seal():
     # Budget admission was before compilation. Recheck exact hosted context;
     # the outer wrapper owns its actual 90-second deadline.
-    require(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_REVIEWED")=="1"
-            and os.environ.get("PB_OPTIONAL_MANDATORY_OUTCOME")=="success")
-    host.guard()
+    compile_scope()
     row=stage("binary_binding",exact_binding);data=canonical(row);root=path_root()
     root.mkdir(mode=0o700)
     require(root.resolve()==root and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700)
@@ -230,6 +282,9 @@ if __name__=="__main__":
     try:
         if sys.argv[1:]==["--admit"]:guard()
         elif sys.argv[1:]==["--seal"]:seal()
+        elif sys.argv[1:]==["--artifact-fence"]:
+            stage('scope',compile_scope)
+            print(stage('artifact_fence',lambda:artifact_fence(host.ROOT)))
         else:raise CompileHeld("command")
     except Exception as exc:
         reason=exc.stage if isinstance(exc,CompileHeld) else "receipt"

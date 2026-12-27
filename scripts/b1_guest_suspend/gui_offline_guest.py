@@ -9,7 +9,9 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
+import select
+import signal
+import time
 import shutil
 import stat
 import subprocess
@@ -168,6 +170,42 @@ def installed_identity(candidate):
     command(["/usr/bin/python3","-I","-c","import pyatspi"],timeout=8)
 
 
+MAX_DRIVER_OUTPUT=256*1024
+
+
+def read_driver_output(proc,deadline,cap=MAX_DRIVER_OUTPUT):
+    """Parent-owned bounded receipt stream; never change child file limits."""
+    raw=bytearray()
+    try:
+        while True:
+            remaining=deadline-time.monotonic();require(remaining>0)
+            require(bool(select.select([proc.stdout],[],[],remaining)[0]))
+            chunk=os.read(proc.stdout.fileno(),min(8192,cap+1-len(raw)))
+            if not chunk:break
+            raw.extend(chunk);require(len(raw)<cap)
+        remaining=deadline-time.monotonic();require(remaining>0)
+        require(proc.wait(timeout=remaining)==0 and 0<len(raw)<cap)
+        return bytes(raw)
+    finally:
+        proc.stdout.close()
+
+
+def stop_owned_driver(proc):
+    # Only signal the live leader of the exclusively created process group.
+    # If leader/identity is already gone, outer disposable QEMU teardown is
+    # the safe cleanup boundary; never adopt or signal an unknown group.
+    if proc.poll() is None:
+        try:
+            if os.getpgid(proc.pid)==proc.pid and os.getsid(proc.pid)==proc.pid:os.killpg(proc.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+        try:proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.getpgid(proc.pid)==proc.pid and os.getsid(proc.pid)==proc.pid:os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            proc.wait(timeout=5)
+
+
 def launch_installed_first_use(candidate,preview,tree,driver_sha,driver_size):
     """Future explicitly reviewed guest caller, only after verified install.
 
@@ -216,24 +254,17 @@ done
 /usr/bin/python3 /run/pb-suspend-preview/gui_first_launch_driver.py
 """
     argv=["/usr/bin/dbus-run-session","--","/usr/bin/xvfb-run","-a","-n","399","-e","/dev/null","-s","-screen 0 1280x900x24 -nolisten tcp","--","/bin/bash","-c",shell]
-    log=launch_root/"driver.log"
-    def cap():resource.setrlimit(resource.RLIMIT_FSIZE,(256*1024,256*1024));os.umask(0o077)
-    with log.open("xb") as output:
-        log.chmod(0o600)
-        proc=subprocess.Popen(argv,cwd=profile,env=env,user=65534,group=65534,extra_groups=[],stdin=subprocess.DEVNULL,
-                              stdout=output,stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=cap)
-        try:require(proc.wait(timeout=150)==0)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
-            raise Held("guest GUI timeout held") from None
+    proc=subprocess.Popen(argv,cwd=profile,env=env,user=65534,group=65534,extra_groups=[],stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,umask=0o077)
+    try:raw=read_driver_output(proc,time.monotonic()+150)
+    except BaseException:
+        stop_owned_driver(proc)
+        raise Held("guest GUI output or terminal held") from None
     try:os.killpg(proc.pid,0)
     except ProcessLookupError:pass
     else:raise Held("guest GUI process group still present")
-    require(0<log.stat().st_size<256*1024)
     rows=[]
-    for line in log.read_text(errors="strict").splitlines():
+    for line in raw.decode("utf-8","strict").splitlines():
         if line.startswith("{"):rows.append(json.loads(line))
     expected={"state":"ordinary_empty_storage_observed","candidate":preview,"tree":tree,
               "zero_imported_sample_records":True,"quit_writer_released":True,"ordinary_reopen_empty":True,

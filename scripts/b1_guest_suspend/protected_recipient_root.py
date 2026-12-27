@@ -150,6 +150,16 @@ def create_transport(root,startup_raw,startup_sha):
     # Exact existing pinned public artifact only; no npm invocation or
     # dependency acquisition. Hard refusal before any host/file action.
     require(REVIEWED_ROOT_PROVISION is True)
+    return _create_media(root,startup_raw,startup_sha)
+
+
+def create_read_only_probe_media(root,startup_raw,startup_sha):
+    """Separate optional source-guest readback only; never admit root or host."""
+    require(os.environ.get("PB_B1_STARTUP_MEDIA_PROBE")=="1")
+    return _create_media(root,startup_raw,startup_sha,include_lock=True)
+
+
+def _create_media(root,startup_raw,startup_sha,include_lock=False):
     if __package__:
         from . import host
     else:
@@ -167,14 +177,17 @@ def create_transport(root,startup_raw,startup_sha):
     prefix=runner/PREFIX
     path=prefix/BINARY
     require(os.environ.get("PB_CODEX_FIXTURE_EXE")==str(path))
-    lock_identity(read_exact(prefix/"package-lock.json",1024*1024,os.geteuid()))
+    lock=read_exact(prefix/"package-lock.json",1024*1024,os.geteuid())
+    lock_identity(lock)
     files={"codex":elf(read_exact(path,service.MAX_BINARY,os.geteuid()))}
     for name,source in PAYLOAD.items():
         files[name]=host.git("show",candidate+":"+source)
     row=payload_record(startup,files);raw=canonical(row);expected=digest(raw)
     require(manifest(raw,expected)==row)
     stage=root/"recipient-transfer";stage.mkdir(mode=0o700)
-    for name,value in {**files,"manifest.json":raw,"startup.json":startup_raw}.items():
+    payload={**files,"manifest.json":raw,"startup.json":startup_raw}
+    if include_lock:payload["package-lock.json"]=lock
+    for name,value in payload.items():
         with (stage/name).open("xb") as stream:stream.write(value)
         (stage/name).chmod(0o400)
     iso=root/"recipient.iso"
@@ -184,11 +197,11 @@ def create_transport(root,startup_raw,startup_sha):
             and meta.st_uid==os.geteuid() and 0<meta.st_size<=service.MAX_BINARY+2*1024**2)
     def read_iso(*args):
         return subprocess.run(["isoinfo","-R","-i",str(iso),*args],capture_output=True,check=True,timeout=30).stdout
-    require(sorted(read_iso("-f").splitlines())==sorted(("/"+name).encode() for name in FILES|{"manifest.json","startup.json"}))
-    for name,value in {**files,"manifest.json":raw,"startup.json":startup_raw}.items():
+    require(sorted(read_iso("-f").splitlines())==sorted(("/"+name).encode() for name in payload))
+    for name,value in payload.items():
         require(read_iso("-x","/"+name)==value)
     iso.chmod(0o400)
-    return row,expected,iso
+    return (row,expected,iso,digest(lock)) if include_lock else (row,expected,iso)
 
 
 def root_directory(path):

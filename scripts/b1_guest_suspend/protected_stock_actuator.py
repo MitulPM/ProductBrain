@@ -42,6 +42,13 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
+STAGES=frozenset({'guard','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGE='unknown'
+
+def stage(value):
+    global STAGE
+    require(value in STAGES);STAGE=value
+
 RESULT={'state':'stock_unit_preflight_observed','isolated_stock_unit':True,'private_sentinels_denied':True,
         'foreign_ipc_denied':True,'direct_ip_denied':True,'unexpected_fd_absent':True,
         'terminal_cleanup':True,'codex_startup_bound':False,'qualifies_recipient':False,'qualifies_product':False}
@@ -71,19 +78,25 @@ def absent(row):
 
 
 def child():
+    stage("child_identity")
     require(Path(__file__).resolve()==CHILD and os.getuid()==os.geteuid()==os.getgid()==os.getegid()==service.UID
             and set(os.getgroups())<={service.UID} and not sys.argv[1:])
+    stage('child_files')
     controller=Path('/opt/productbrain/controller.pid')
     pid=int(root.read_exact(controller,32,0))
     require(pid>1)
     for name in ('selected-db','excluded-db','owner-key'):
         service.negative_file(str(PRIVATE/name))
         service.negative_file('/proc/'+str(pid)+'/root'+str(PRIVATE/name))
+    stage('child_ipc')
     service.negative_unix(str(SOCKET/'foreign.sock'));service.negative_unix('/run/dbus/system_bus_socket')
+    stage("child_network")
     service.negative_ip(socket.AF_INET);service.negative_ip(socket.AF_INET6)
+    stage('child_fds')
     for name in os.listdir('/proc/self/fd'):
         require(name.isdigit())
         if int(name)>2:require(not os.path.lexists('/proc/self/fd/'+name))
+    stage("child_stdio")
     require(all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0,1)))
     print('PB_STOCK_CHILD_READY',flush=True)
     require(sys.stdin.buffer.readline(32)==b'PB_STOCK_FINISH\n')
@@ -94,17 +107,25 @@ def observe(pid,controller,expected):
     p=Path('/proc')/str(pid)
     # Independent stock UID/capabilities, process identity, exact cgroup and
     # actual mount namespace/root/object identities; no environment reads.
+    stage("observe_identity")
     identity=isolation.proc_identity(p)
     require(identity[1]==isolation.pin(Path("/usr/bin/python3").stat()))
+    stage('observe_status')
     isolation.status_projection(isolation.proc_text(p/'status'))
+    stage('observe_cgroup')
     require(isolation.proc_text(p/'cgroup')=='0::'+GROUP+'\n')
+    stage('observe_namespaces')
     require(all((p/'ns'/name).stat().st_ino!=(controller/'ns'/name).stat().st_ino for name in ('mnt','net')))
+    stage('observe_mounts')
     mounts=isolation.mountinfo(isolation.proc_text(p/'mountinfo'))
     for point in mounts:
         require(('rw' in mounts[point].flags)==(point in isolation.WRITABLE))
+    stage('observe_objects')
     for name,info in expected.items():
         require(isolation.pin((p/'root'/name.lstrip('/')).stat())==info)
+    stage('observe_fds')
     require(set(os.listdir(p/'fd'))=={'0','1','2'})
+    stage('observe_scratch')
     for name in ('/tmp','/var/tmp','/dev'):
         require(isolation.pin((p/'root'/name.lstrip('/')).stat())!=isolation.pin((controller/'root'/name.lstrip('/')).stat()))
     require(isolation.proc_identity(p)==identity)
@@ -119,16 +140,21 @@ def read_marker(stream,deadline,expected):
         require(part)
         raw.extend(part)
         if part==b'\n':break
+    if bytes(raw).startswith(b'PB_STOCK_CHILD_HELD '):
+        value=bytes(raw)[len(b'PB_STOCK_CHILD_HELD '):].strip().decode('ascii')
+        if value.startswith('child_') and value in STAGES:stage(value)
     require(bytes(raw)==expected+b'\n')
 
 
 def run():
     # Signed verified caller executes only inside disposable no-NIC guest.
+    stage("guard")
     service.stock_guest_guard()
     require(Path(__file__).resolve()==SOURCE/'protected_stock_actuator.py' and not os.path.lexists(BASE)
             and not os.path.lexists(SOCKET) and absent(unit()))
     for p in (Path('/opt'),Path('/run'),SOURCE):root.root_directory(p)
     require(not os.path.lexists(Path('/sys/fs/cgroup')/GROUP.lstrip('/')))
+    stage("provision")
     root.create_directory(BASE,mode=0o755);base_pin=isolation.pin(BASE.lstat())
     root.create_directory(SOCKET,mode=0o755);socket_pin=isolation.pin(SOCKET.lstat())
     root.create_directory(PRIVATE,mode=0o700)
@@ -157,22 +183,28 @@ def run():
         require(stat.S_ISSOCK((SOCKET/'foreign.sock').lstat().st_mode))
         expected={name:isolation.pin(path.lstat()) for name,path in {'/':ROOT,'/usr':Path('/usr'),'/data':DATA,
             str(service.INNER_BROKER):BROKER,str(service.CONFIG):CONFIG}.items()}
+        stage("launch")
         process=subprocess.Popen(argv(),env=ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
         # A timeout or any failure yields no positive receipt; outer guest
         # disposal is the only fallback, never unpinned unit kill/reuse.
         deadline=time.monotonic()+20
+        stage('child_ready')
         read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_READY')
+        stage("unit_identity")
         row=unit();require(row['ActiveState']=='active' and row['ControlGroup']==GROUP and row['LoadState']=='loaded')
         pid=int(row['MainPID']);require(pid>1 and len(row['InvocationID'])==32)
         fd=os.pidfd_open(pid)
         try:
             identity=observe(pid,Path('/proc/self'),expected)
             require(unit()==row and not select.select([fd],[],[],0)[0] and isolation.proc_identity(Path('/proc')/str(pid))==identity)
+            stage('finish')
             process.stdin.write(b'PB_STOCK_FINISH\n');process.stdin.flush();process.stdin.close()
             read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_DONE')
+            stage('terminal')
             require(process.wait(timeout=max(1,deadline-time.monotonic()))==0 and bool(select.select([fd],[],[],3)[0]))
             require(absent(unit()) and not os.path.lexists(Path('/sys/fs/cgroup')/GROUP.lstrip('/')))
         finally:os.close(fd);process.stdout.close()
+    stage("cleanup")
     require(all(terminal.no_mounts(isolation.proc_text(Path('/proc/self/mountinfo')),path) for path in (BASE,SOCKET)))
     for name in ('selected-db','excluded-db','owner-key'):
         require((PRIVATE/name).read_bytes()==b'fixed synthetic stock sentinel\n')
@@ -188,4 +220,10 @@ if __name__=='__main__':
     try:
         if Path(__file__).resolve()==CHILD:child()
         else:print(json.dumps(run(),sort_keys=True,separators=(',',':')),flush=True)
-    except Exception:raise SystemExit(3) from None
+    except Exception:
+        if Path(__file__).resolve()==CHILD:
+            if STAGE.startswith('child_') and STAGE in STAGES:print('PB_STOCK_CHILD_HELD '+STAGE,flush=True)
+        else:
+            print(json.dumps({'state':'held','stage':STAGE,'qualifies_recipient':False,'qualifies_product':False},
+                             sort_keys=True,separators=(',',':')),flush=True)
+        raise SystemExit(3) from None
