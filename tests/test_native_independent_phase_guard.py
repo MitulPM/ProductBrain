@@ -158,3 +158,22 @@ else:
         self.assertLess(main.index('run_independent("historical-import"'),main.index('with qualification_timing("baseline-and-build")'))
         self.assertIn('return independent.status() if args.baseline_engine else 0',main)
         self.assertNotIn('run_independent("baseline-and-build"',main)
+
+
+    def test_final_independent_phases_only_continue_after_exact_fence(self):
+        expected={"serializer-recovery":"pbs-","scoped-temporal-history":"pbt-",
+                  "fixed-case-matrix":"pbx-","feature-approved-retrieval":"pbv-"}
+        self.assertEqual(len(guard.PREFIXES),9)
+        for name,prefix in expected.items():self.assertEqual(guard.PREFIXES[name],(prefix,))
+        self.assertNotIn("project-skill-setup",guard.PREFIXES)
+        with TemporaryDirectory() as folder:
+            cwd,journal,env=self.setup_parent(folder)
+            with mock.patch.dict(os.environ,env),mock.patch.object(guard,"no_product_window"),mock.patch.object(guard,"own_child_tree",self.fence):
+                agg=guard.IndependentFailures((KnownFailure,),UnsupportedFailure)
+                ran=[]
+                def fail():raise KnownFailure("exact witness failed")
+                self.assertFalse(agg.run("serializer-recovery",lambda:guard.independent_fence(cwd,"serializer-recovery"),fail))
+                self.assertTrue(agg.run("fixed-case-matrix",lambda:guard.independent_fence(cwd,"fixed-case-matrix"),lambda:ran.append("matrix")))
+                self.assertEqual(ran,["matrix"]);self.assertEqual(agg.status(),1)
+                with self.assertRaisesRegex(guard.IsolationUnverified,"eligible"):
+                    with guard.independent_fence(cwd,"project-skill-setup"):pass

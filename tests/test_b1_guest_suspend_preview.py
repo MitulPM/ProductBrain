@@ -111,6 +111,45 @@ class GuestSourceGuardTests(unittest.TestCase):
                                                      host.BROKER_STAGES,host.BROKER_SERVICE_STAGES)
             self.assertEqual(detail,(reason,"none"))
 
+    def test_source_readiness_extension_is_one_bounded_attempt_only(self):
+        import queue
+        for packaged,recent,status,allowed in ((None,True,"running",True),(None,False,"running",False),
+                                                (None,True,"paused",False),({"package":True},True,"running",False)):
+            trace=Mock();trace.recent_source_progress.return_value=recent
+            qmp=Mock();qmp.execute.return_value={"status":status}
+            serial=Mock();serial.expect.side_effect=[queue.Empty(),{"cycle_id":"a"*64}]
+            if allowed:
+                self.assertEqual(host.calibration_ready(qmp,serial,packaged,trace),{"cycle_id":"a"*64})
+                self.assertEqual([x.args for x in serial.expect.call_args_list],[("calibration_ready",300),("calibration_ready",60)])
+            else:
+                with self.assertRaisesRegex(RuntimeError,"record absent"):
+                    host.calibration_ready(qmp,serial,packaged,trace)
+                serial.expect.assert_called_once_with("calibration_ready",300)
+        serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+        trace=Mock();trace.recent_source_progress.return_value=True
+        qmp=Mock();qmp.execute.return_value={"status":"running"}
+        with self.assertRaisesRegex(RuntimeError,"record absent"):host.calibration_ready(qmp,serial,None,trace)
+        self.assertEqual(serial.expect.call_count,2)
+        serial=Mock();serial.expect.side_effect=RuntimeError("guest held at fixture")
+        with self.assertRaisesRegex(RuntimeError,"guest held"):host.calibration_ready(qmp,serial,None,trace)
+        serial.expect.assert_called_once_with("calibration_ready",300)
+
+    def test_source_progress_projection_exact_and_recent_only(self):
+        import time
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT PAYLOAD_VERIFIED\nPB_B1_BOOT DEEP_SELECTED\n",
+                               b"PB_B1_BOOT SOURCE_FIXTURE_STAGE_POLICY_WAIT\r",b"\n",
+                               b"unknown PB_B1_BOOT SOURCE_FIXTURE_STAGE_POLICY_HALF\n",
+                               b"PB_B1_BOOT SOURCE_FIXTURE_STAGE_POLICY_READY_SUFFIX\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        self.assertEqual(set(trace.source_timing()),{"source_fixture_policy_wait"})
+        self.assertFalse(trace.recent_source_progress()) # EOF is never live
+        with trace.lock:trace.eof=False
+        self.assertTrue(trace.recent_source_progress())
+        with trace.lock:trace.source_first["source_fixture_policy_wait"]=time.monotonic()-76
+        self.assertFalse(trace.recent_source_progress())
+        trace.close()
+
     def test_boot_trace_is_bounded_receive_only_and_redacted(self):
         sock=Mock()
         sock.recv.side_effect=[b"private-canary PB_B1_",b"BOOT RUNCMD\n",

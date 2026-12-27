@@ -69,6 +69,8 @@ OFFLINE_BOOTCMD=(
     'printf "PB_B1_BOOT UNIT_%s_%s_%s\\n" "$stage" "$i" "$state" > /dev/ttyS0; i=$((i+1)); done; done) '
     '</dev/null >/dev/null 2>&1 &'
 )
+SOURCE_STAGES=("imports_done","policy_wait","policy_half","policy_ready","selected_source_begin",
+               "selected_source_ready","worker_spawn","worker_ready","sleep_cycle_enter")
 SLEEP_PHASES=("calibration","fixture","combined")
 SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
@@ -99,6 +101,8 @@ def fixture_bootcmd(source_hash,packaged_hash=None):
 
 
 BOOT_MARKERS={
+    **{f"source_fixture_{stage}":f"PB_B1_BOOT SOURCE_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
+       for stage in SOURCE_STAGES},
     **{f"packaged_control_{stage}":f"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
        for stage in PACKAGED_STAGES},
     **{f"packaged_wrapper_{stage}":f"PB_B1_BOOT PACKAGED_WRAPPER_STAGE_{stage.upper()}".encode("ascii")
@@ -330,12 +334,13 @@ class BootTrace:
         self.lock=threading.Lock()
         self.seen={name:False for name in markers}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
+        self.started=time.monotonic();self.source_first={}
         def read():
             tail=b""
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -348,7 +353,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -364,7 +369,10 @@ class BootTrace:
                                         if not overlong:
                                             line=partial[:-1] if partial.endswith(b"\r") else partial
                                             name=exact.get(line)
-                                            if name is not None:self.seen[name]=True
+                                            if name is not None:
+                                                self.seen[name]=True
+                                                if name.startswith("source_fixture_") and name not in self.source_first:
+                                                    self.source_first[name]=time.monotonic()
                                         partial=b"";overlong=False
                 with self.lock:self.eof=True
             except OSError:
@@ -375,6 +383,17 @@ class BootTrace:
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
                     "eof":self.eof,"read_error":self.read_error}
+    def source_timing(self):
+        with self.lock:
+            return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.source_first.items()}
+    def recent_source_progress(self):
+        """Diagnostic-only bounded extension; never establishes proof."""
+        with self.lock:
+            if self.capped or self.eof or self.read_error:return False
+            if not self.seen.get("payload_verified") or not self.seen.get("deep_selected"):return False
+            if "source_fixture_policy_wait" not in self.source_first:return False
+            latest=max(self.source_first.values())
+            return 0<=time.monotonic()-latest<=75
     def close(self):
         try:self.sock.shutdown(socket.SHUT_RD)
         except OSError:pass
@@ -483,9 +502,22 @@ def require_cycle(qmp,serial,seconds):
         raise
 
 
-def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None):
-    try:ready=serial.expect("calibration_ready",300)
-    except queue.Empty:raise RuntimeError("guest calibration record absent") from None
+def calibration_ready(qmp,serial,packaged,boot_trace):
+    try:return serial.expect("calibration_ready",300)
+    except queue.Empty:
+        # Prior actual source success used nearly the full 300s. Allow one
+        # bounded extra 60s ONLY for recent observed source setup progress.
+        # No packaged budget, S3, lease, strict COM2 or cleanup change.
+        if (packaged is None and boot_trace is not None and boot_trace.recent_source_progress()
+                and qmp.execute("query-status").get("status")=="running"):
+            print(json.dumps({"source_readiness_extension_diagnostic_only":60},sort_keys=True),flush=True)
+            try:return serial.expect("calibration_ready",60)
+            except queue.Empty:pass
+        raise RuntimeError("guest calibration record absent") from None
+
+
+def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None):
+    ready=calibration_ready(qmp,serial,packaged,boot_trace)
     fixture_ready=serial.expect("fixture_ready",150)
     require(fixture_ready==ready,"guest pre-cycle identity mismatch")
     if packaged is not None:
@@ -603,8 +635,9 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged)
+        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"])
         calibration,fixture=result[:2]
+        if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
         # COM2 strict proof is already complete. Optional control uses only
         # COM1 fixed diagnostics, never changes the strict schema or result.
@@ -648,6 +681,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
     except BaseException:
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)
+            if name=="boot" and packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":trace.source_timing()},sort_keys=True),flush=True)
         raise
     finally:
         if qmp:qmp.close()

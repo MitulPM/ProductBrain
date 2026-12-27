@@ -21,11 +21,18 @@ EFFECT = {"result":"Existing editors retain access"}
 BUS = "org.freedesktop.login1"
 OBJ = "/org/freedesktop/login1"
 IFACE = BUS+".Manager"
+SOURCE_STAGES=("imports_done","policy_wait","policy_half","policy_ready","selected_source_begin",
+               "selected_source_ready","worker_spawn","worker_ready","sleep_cycle_enter")
 SLEEP_PHASES=("calibration","fixture","combined")
 SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
               "signal_wake","after_ok","callback_failed","request_failed","timeout",
               "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
+
+
+def source_diagnostic(stage):
+    require(stage in SOURCE_STAGES,"unexpected source diagnostic")
+    diagnostic("SOURCE_FIXTURE_STAGE_"+stage.upper())
 
 
 def sleep_diagnostic(phase,stage):
@@ -333,6 +340,7 @@ def run_fixture(packaged=None):
     from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
     from unittest.mock import patch
     context=mp.get_context("spawn")
+    if packaged is None:source_diagnostic("imports_done")
     if packaged is not None:
         diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
@@ -344,15 +352,23 @@ def run_fixture(packaged=None):
     # Real policy interval; no injected clock or shortening.
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_WAIT")
     deadline=policy.status()["next"]
+    if packaged is None:source_diagnostic("policy_wait")
+    half=False;awake_limit=time.monotonic()+75
     while now()<deadline:
+        if packaged is None:require(time.monotonic()<awake_limit,"policy wait did not advance")
+        if packaged is None and not half and deadline-now()<=30_000:
+            source_diagnostic("policy_half");half=True
         time.sleep(max(0,min(1,(deadline-now())/1000)))
+    if packaged is None:source_diagnostic("policy_ready")
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
     grant["expires"]=now()+60_000
     check=policy.prepare(now(),resolve);require(check is not None,"pre-sleep local check missing")
     with tempfile.TemporaryDirectory(prefix="pb-guest-work-") as tmp:
         root=Path(tmp)
         db=str(root/"jobs.sqlite3")
+        if packaged is None:source_diagnostic("selected_source_begin")
         owner,key,workspace=selected_source(root)
+        if packaged is None:source_diagnostic("selected_source_ready")
         if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_SOURCE_READY")
         journal=lambda:{p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
         protected=journal()
@@ -362,9 +378,11 @@ def run_fixture(packaged=None):
             diagnostic("PACKAGED_FIXTURE_STAGE_PREPARE");packaged.prepare(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_PREPARED")
         old=context.Process(target=old_worker,args=(db,child,parent_ack))
         old.start();child.close();parent_ack.close()
+        if packaged is None:source_diagnostic("worker_spawn")
         fresh=None
         try:
             expires_a,expires_b,old_fence=read_pipe(parent)
+            if packaged is None:source_diagnostic("worker_ready")
             if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_WORKER_READY")
             worker=identity(old.pid)
             rows,results=snapshot(db)
@@ -376,6 +394,7 @@ def run_fixture(packaged=None):
                 policy.transition("sleep")
                 require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
             def after():policy.transition("wake")
+            if packaged is None:source_diagnostic("sleep_cycle_enter")
             proof=sleep_cycle("combined",60_000,before,after,packaged)
             # Same actual QMP/logind/kernel cycle, separate stock proof before
             # any fixture post-resume predicates. No second control is implied.

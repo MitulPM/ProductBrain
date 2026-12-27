@@ -35,6 +35,10 @@ TOOL="productbrain_context_read"
 SERVER="productbrain"
 MAX_FRAME=256*1024
 METHODS=frozenset(("initialize","initialized","thread/start","mcpServer/tool/call"))
+HELPER_REASONS=frozenset(("fd_dup","fd_socket","fd_peer","nonce_receive","nonce_shape",
+                          "nonce_send","reply_receive","reply_mismatch","peer_recheck","read_refused"))
+HELPER_PREFIX="ProductBrain synthetic FD control held: "
+GENERIC_ERROR={"isError":True,"content":[{"type":"text","text":"This exact passage is unavailable in the authorized workspace."}]}
 
 
 class Held(ValueError):
@@ -62,15 +66,17 @@ def identity(path):
     return info.st_dev,info.st_ino
 
 
-def helper_read(fd, expected_pid, expected_start, reference):
+def helper_read(fd, expected_pid, expected_start, reference, reason=lambda _:None):
     """One exact synthetic read over inherited FD, never open/connect a socket."""
     if reference!=REF:
+        reason("read_refused")
         return None
     # A reused FD may be unrelated. Do not close, read, or write it before
     # verifying that it is the expected existing private socketpair endpoint.
-    channel=None
+    channel=None;stage="fd_dup"
     try:
         duplicate=os.dup(fd)
+        stage="fd_socket"
         try:
             channel=socket.socket(fileno=duplicate)
         except BaseException:
@@ -78,20 +84,59 @@ def helper_read(fd, expected_pid, expected_start, reference):
             raise
         require(channel.family==socket.AF_UNIX and
                 channel.getsockopt(socket.SOL_SOCKET,socket.SO_TYPE)==socket.SOCK_SEQPACKET)
+        stage="fd_peer"
         pid,uid,gid=struct.unpack("3i",channel.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize("3i")))
         require((pid,uid,gid)==(expected_pid,os.getuid(),os.getgid()) and proc(pid)[1]==expected_start)
         channel.settimeout(2)
+        stage="nonce_receive"
         nonce=channel.recv(17)
+        stage="nonce_shape"
         require(len(nonce)==16)
+        stage="nonce_send"
         require(channel.send(nonce+b"R")==17)
+        stage="reply_receive"
         reply=channel.recv(len(PASSAGE)+1)
-        require(reply==PASSAGE and proc(pid)[1]==expected_start)
+        stage="reply_mismatch"
+        require(reply==PASSAGE)
+        stage="peer_recheck"
+        require(proc(pid)[1]==expected_start)
         return {"reference":REF,"quote":PASSAGE.decode("ascii")}
     except (Held,OSError,ValueError,IndexError):
+        reason(stage)
         return None
     finally:
         if channel is not None:
             channel.close()
+
+
+class DiagnosticSink:
+    """Project only the private synthetic helper's own fixed held result."""
+    def __init__(self,sink,reason):
+        self.sink=sink;self.reason=reason
+    def write(self,raw):
+        # The bounded shipped MCP server calls write once for a full internal
+        # generated response. Do not alter success or other protocol frames.
+        try:packet=json.loads(raw)
+        except (ValueError,RecursionError):return self.sink.write(raw)
+        stage=self.reason()
+        if (type(packet) is dict and set(packet)=={"jsonrpc","id","result"} and packet["jsonrpc"]=="2.0"
+                and packet["result"]==GENERIC_ERROR and type(stage) is str and stage in HELPER_REASONS):
+            packet["result"]={"isError":True,"content":[{"type":"text","text":HELPER_PREFIX+stage}]}
+            raw=json.dumps(packet,separators=(",",":"),ensure_ascii=True)+"\n"
+        return self.sink.write(raw)
+    def flush(self):return self.sink.flush()
+
+
+def classify_tool_result(result):
+    if type(result) is not dict:return "tool_result_mismatch"
+    if result.get("isError") is True:
+        for reason in HELPER_REASONS:
+            if result.get("content")==[{"type":"text","text":HELPER_PREFIX+reason}]:
+                return "helper_"+reason
+        return "tool_error"
+    if result.get("structuredContent")!={"reference":REF,"quote":PASSAGE.decode("ascii")}:
+        return "tool_result_mismatch"
+    return None
 
 
 def helper():
@@ -101,14 +146,17 @@ def helper():
     # Reuse the shipped fixed MCP stdio read protocol, no owner service.
     sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
     from engine.python.mcp_stdio import serve
-    used=False
+    used=False;single=threading.Lock();failure=threading.local()
+    def record(stage):
+        if stage in HELPER_REASONS:failure.stage=stage
     def read(ref):
         nonlocal used
-        if used or ref!=REF:
-            return None
-        used=True
-        return helper_read(fd,pid,start,ref)
-    serve(sys.stdin.buffer,sys.stdout,read)
+        record("read_refused")
+        with single:
+            if used or ref!=REF:return None
+            used=True
+        return helper_read(fd,pid,start,ref,record)
+    serve(sys.stdin.buffer,DiagnosticSink(sys.stdout,lambda:getattr(failure,"stage",None)),read)
 
 
 def allowed_notification(packet):
@@ -243,6 +291,10 @@ def run(binary,root):
             worker.start()
             result=exchange(process,"mcpServer/tool/call",{"threadId":thread,"server":SERVER,
                 "tool":TOOL,"arguments":{"reference":REF}},4,state,overall_deadline)
+            # Distinguish an actual MCP held/wrong result before waiting for
+            # the broker. No tool result alone can establish a successful read.
+            reason=classify_tool_result(result)
+            require(reason is None,reason)
             worker.join(3)
             require(not worker.is_alive(),"broker_pending")
             if report!=["observed"]:

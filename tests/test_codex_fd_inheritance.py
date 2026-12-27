@@ -45,3 +45,49 @@ class FDCharacterizationTest(unittest.TestCase):
         report=[]
         broker(endpoint,(1,2,3),(1,2),(3,4),b"x"*16,report,[])
         self.assertEqual(report,["nonce_receive"])
+
+
+    def test_fixed_helper_failure_and_genuine_local_socket_success(self):
+        import os,socket,threading
+        from scripts.smoke_codex_fd_inheritance import REF,PASSAGE,proc
+        phases=[]
+        self.assertIsNone(helper_read(-1,os.getpid(),proc(os.getpid())[1],REF,phases.append))
+        self.assertEqual(phases,["fd_dup"])
+        phases.clear()
+        parent,child=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
+        result=[]
+        with parent,child:
+            parent.settimeout(3)
+            thread=threading.Thread(target=lambda:result.append(helper_read(child.fileno(),os.getpid(),proc(os.getpid())[1],REF,phases.append)))
+            thread.start()
+            parent.sendall(b"x"*16)
+            self.assertEqual(parent.recv(18),b"x"*16+b"R")
+            parent.sendall(PASSAGE)
+            thread.join(3)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(phases,[])
+        self.assertEqual(result,[{"reference":REF,"quote":PASSAGE.decode("ascii")}])
+
+    def test_helper_projection_and_result_classifier_are_literal_and_exact(self):
+        import io,json
+        from scripts.smoke_codex_fd_inheritance import DiagnosticSink,classify_tool_result,GENERIC_ERROR,HELPER_PREFIX,REF,PASSAGE
+        packet={"jsonrpc":"2.0","id":9,"result":GENERIC_ERROR}
+        for stage,expected in (("fd_dup","helper_fd_dup"),("PRIVATE","tool_error"),(None,"tool_error")):
+            stream=io.StringIO();sink=DiagnosticSink(stream,lambda:stage)
+            sink.write(json.dumps(packet)+"\n");sink.flush()
+            row=json.loads(stream.getvalue())
+            self.assertEqual(row["id"],9)
+            self.assertIs(row["result"]["isError"],True)
+            self.assertEqual(classify_tool_result(row["result"]),expected)
+            self.assertNotIn("PRIVATE",stream.getvalue())
+        for result in ({"isError":True,"content":[{"type":"text","text":HELPER_PREFIX+"fd_dup PRIVATE"}]},
+                       {"isError":True,"content":[{"type":"text","text":HELPER_PREFIX+"fd_dup"}, {"type":"text","text":"extra"}]}):
+            self.assertEqual(classify_tool_result(result),"tool_error")
+        exact={"structuredContent":{"reference":REF,"quote":PASSAGE.decode("ascii")}}
+        self.assertIsNone(classify_tool_result(exact))
+        self.assertEqual(classify_tool_result({"structuredContent":{"reference":REF,"quote":"PRIVATE"}}),"tool_result_mismatch")
+        # A positive-looking result doesn't bypass strict broker observation.
+        from pathlib import Path
+        source=(Path(__file__).resolve().parents[1]/"scripts/smoke_codex_fd_inheritance.py").read_text()
+        self.assertLess(source.index("reason=classify_tool_result(result)"),source.index("worker.join(3)"))
+        self.assertLess(source.index("worker.join(3)"),source.index('if report!=["observed"]'))

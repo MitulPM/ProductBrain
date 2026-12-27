@@ -213,3 +213,66 @@ class LocalFindingStatusTests(TestCase):
             self.assertIsNone(ui.finding_control(mock.sentinel.window,"Run or resume finding"))
             tree[mock.sentinel.document]=[unrelated,region,region]
             self.assertIsNone(ui.finding_region(mock.sentinel.window))
+
+
+class ReplacedAccessibilityReadTests(TestCase):
+    message='Method "Get" with signature "ss" on interface "org.freedesktop.DBus.Properties" could not be processed as object /org/a11y/atspi/accessible/133 does not exist'
+
+    def test_fresh_observation_retries_only_precise_stale_read(self):
+        process=mock.Mock();process.poll.return_value=None
+        ui=driver.Desktop(mock.Mock(),RuntimeError,recheck_replaced_reads=True)
+        read=mock.Mock(side_effect=[RuntimeError(self.message),None])
+        with mock.patch.object(driver.time,"sleep"):
+            self.assertIsNone(ui.replaced_read(process,read,"known observation"))
+        self.assertEqual(read.call_count,2)
+        for error in (RuntimeError("unrelated D-Bus error"),driver.Failed("invalid observed state")):
+            read=mock.Mock(side_effect=error)
+            with self.assertRaises(type(error)):
+                ui.replaced_read(process,read,"known observation")
+            self.assertEqual(read.call_count,1)
+        read=mock.Mock(side_effect=RuntimeError(self.message))
+        with mock.patch.object(driver.time,"sleep"), self.assertRaisesRegex(driver.Failed,"remained unavailable"):
+            ui.replaced_read(process,read,"known observation")
+        self.assertEqual(read.call_count,4)
+
+    def test_stale_target_read_does_not_send_extra_key(self):
+        process=mock.Mock();process.poll.return_value=None
+        ui=driver.Desktop(mock.Mock(STATE_FOCUSED=3),RuntimeError,recheck_replaced_reads=True)
+        target=mock.Mock();target.getState.return_value.contains.return_value=True
+        locate=mock.Mock(side_effect=[RuntimeError(self.message),target])
+        keyboard=mock.Mock()
+        with mock.patch.object(ui,"wait"),mock.patch.object(driver.time,"sleep"):
+            self.assertIs(ui.tab_to(process,mock.sentinel.window,keyboard,locate,"exact",required=True),target)
+        keyboard.key.assert_not_called()
+        self.assertEqual(locate.call_count,2)
+
+    def test_serializer_refusal_requires_valid_complete_document_and_exact_status(self):
+        api=mock.Mock(STATE_VISIBLE=1,STATE_SENSITIVE=2)
+        ui=driver.Desktop(api,RuntimeError,recheck_replaced_reads=True)
+        expected="QA · CSV exceeds the file size limit for these reviewed checks. Choose another available format."
+        def node(name,role,enabled=False):
+            obj=mock.Mock();obj.name=name;obj.getRoleName.return_value=role
+            obj.getState.return_value.contains.side_effect=lambda state:state==1 or (state==2 and enabled)
+            obj.queryText.return_value.getText.return_value=name
+            return obj
+        button=node("Prepare checked contract","push button")
+        status=node(expected,"paragraph")
+        with mock.patch.object(ui,"document",return_value=None):
+            self.assertIsNone(ui.serializer_refusal(mock.sentinel.window,expected))
+        with mock.patch.object(ui,"document",return_value=mock.sentinel.document),mock.patch.object(ui,"nodes",return_value=[button,status]) as scan:
+            self.assertIs(ui.serializer_refusal(mock.sentinel.window,expected),True)
+            scan.assert_called_once_with(mock.sentinel.document,require_complete=True)
+        with mock.patch.object(ui,"document",return_value=mock.sentinel.document),mock.patch.object(ui,"nodes",return_value=[button,status,node("Save reviewed contract…","push button")]):
+            with self.assertRaisesRegex(driver.Failed,"exposed an output"):
+                ui.serializer_refusal(mock.sentinel.window,expected)
+        with mock.patch.object(ui,"document",return_value=mock.sentinel.document),mock.patch.object(ui,"nodes",return_value=[button]):
+            self.assertIsNone(ui.serializer_refusal(mock.sentinel.window,expected))
+
+
+    def test_complete_negative_observation_rejects_missing_child_or_truncated_tree(self):
+        root=mock.Mock();root.getChildCount.return_value=1;root.getChildAtIndex.return_value=None
+        with self.assertRaisesRegex(LookupError,"lost a child"):
+            list(driver.Desktop.nodes(root,require_complete=True))
+        root.getChildCount.return_value=181
+        with self.assertRaisesRegex(driver.Failed,"child bound"):
+            list(driver.Desktop.nodes(root,require_complete=True))
