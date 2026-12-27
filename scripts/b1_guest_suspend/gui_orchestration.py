@@ -46,7 +46,7 @@ HOST_STAGES=frozenset({'admission','artifact','private_root','image_selection','
     'bundle_import','bundle_signed_files','bundle_signer','bundle_image_rehash','bundle_source_binding','bundle_iso_binding',
     'bundle_sums_file','bundle_signature_file','bundle_manifest_file','bundle_keyring_pinned','bundle_archive_keyring_pinned',
     'bundle_transfer','bundle_package_inventory','bundle_package_archive','bundle_apt_config','bundle_apt_update','bundle_indexes',
-    'bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
+    'bundle_image_status','bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
 class StageHeld(Held):
     def __init__(self,stage):
         self.stage=stage if stage in HOST_STAGES else 'unknown'
@@ -171,7 +171,7 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
         driver=host.git('show','HEAD:scripts/smoke_linux_ordinary_gui.py');require(0<len(driver)<=128*1024**2)
         return candidate,tree,driver
     candidate,tree,driver=at('bundle_source_binding',source_binding)
-    iso,bundle_sha=at('bundle_transfer',lambda:transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha))
+    iso,bundle_sha=at('bundle_transfer',lambda:transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha,image_sha))
     at('bundle_iso_binding',lambda:require(iso==root/'gui.iso' and iso.resolve()==iso and stat.S_IMODE(iso.stat().st_mode)==0o400))
     return iso,{'candidate':candidate,'tree':tree,'image_sha256':image_sha,'base_sha256':base_sha,'package_sha256':package_sha,
                 'engine_sha256':engine_sha,'bundle_sha256':bundle_sha,'driver_sha256':digest(driver),'driver_size':len(driver),'budget_seconds':cap}
@@ -274,6 +274,6 @@ def run_guest(raw,expected_sha,verified_source_sha,*,reviewed=False):
     require(record['source_manifest_sha256']==verified_source_sha)
     verify_payload(ROOT,verified_source_sha)
     manifest=(ROOT/'manifest.json').read_bytes();payload_binding(manifest,record)
-    witness=gui.run(record['bundle_sha256'],record['base_sha256'],record['package_sha256'],record['engine_sha256'],observed={
+    witness=gui.run(record['bundle_sha256'],record['base_sha256'],record['package_sha256'],record['engine_sha256'],record['image_sha256'],observed={
         'preview':record['candidate'],'tree':record['tree'],'driver_sha':record['driver_sha256'],'driver_size':record['driver_size']})
     return validate_receipt(witness,record)

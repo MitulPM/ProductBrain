@@ -1,8 +1,8 @@
 """Private host-side stock dependency closure for a future GUI guest.
 
 Not wired into CI. No install, upload, external acquisition or launch by
-import. Actual APT/VM qualification is still required. A signed image
-manifest's status is a solver hint; actual guest dpkg status is decisive.
+import. Actual APT/VM qualification is still required. The status used by APT is read directly from the authenticated signed
+image; the actual guest independently checks exact bytes before changes.
 """
 import hashlib
 import json
@@ -89,12 +89,13 @@ def fresh_solver_plan(raw,baseline,metadata,candidate):
         match=re.fullmatch(r"Inst ([a-z0-9+.-]+)(?::(amd64|all))? \(([^ )]+)(?: [^)]*)?\)(?: \[[^]]*\])?",line)
         require(match is not None)
         name,arch,version=match.groups();require(name not in baseline and name not in out)
-        if name==candidate[0]:
+        if candidate is not None and name==candidate[0]:
             require(version==candidate[1] and arch in (None,candidate[2]));out[name]=candidate;continue
         choices=[k for k in metadata if k[:2]==(name,version) and (arch is None or k[2]==arch)]
         require(len(choices)==1);out[name]=choices[0]
-    require(out.get(candidate[0])==candidate and REQUIRED_TOOLS<=set(out)|set(baseline))
-    require(1<len(out)<=MAX_PACKAGES+1)
+    require(REQUIRED_TOOLS<=set(out)|set(baseline))
+    if candidate is None:require(0<len(out)<=MAX_PACKAGES)
+    else:require(out.get(candidate[0])==candidate and 1<len(out)<=MAX_PACKAGES+1)
     return out
 
 
@@ -145,7 +146,7 @@ def package_indexes(lists,bundle,temporary,env,now):
     return indexes,stock,metadata,sources
 
 
-def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_package_sha,expected_engine_sha):
+def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_package_sha,expected_engine_sha,expected_image_sha):
     if __package__:from . import gui_orchestration as o
     else:import gui_orchestration as o
     stage='bundle_admission'
@@ -153,9 +154,9 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
         # Future explicit draft caller only. Nothing acquires until all these
         # existing hosted and exact same-job candidate guards have passed.
         try:
-            from host import guard, git
+            from host import guard, git, IMAGE_NAME
         except ModuleNotFoundError:
-            from scripts.b1_guest_suspend.host import guard, git
+            from scripts.b1_guest_suspend.host import guard, git, IMAGE_NAME
         guard()
         require(os.environ.get("PB_B1_GUI_OFFLINE_PROVISION_REVIEWED")=="1")
         runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -182,7 +183,13 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
         shutil.copyfile(package,bundle/"candidate.deb");shutil.copyfile(signed_manifest,bundle/"base.manifest")
         lists=temporary/"lists";lists.mkdir();(lists/"partial").mkdir()
         archives=temporary/"archives";archives.mkdir();(archives/"partial").mkdir()
-        status=temporary/"status";status.touch()
+        stage="bundle_image_status"
+        if __package__:from . import signed_image_status
+        else:import signed_image_status
+        status_raw,status_sha=signed_image_status.extract(root/IMAGE_NAME,signed_manifest,expected_image_sha,base_sha,temporary)
+        require(hashlib.sha256(status_raw).hexdigest()==status_sha)
+        raw_status_identities(status_raw,baseline)
+        status=temporary/"status";status.write_bytes(status_raw);status.chmod(0o600)
         sources=temporary/"sources";sources.mkdir()
         stage="bundle_archive_keyring_pinned"
         with stock_keyring_snapshot(temporary,"archive") as keyring:
@@ -200,7 +207,7 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
             stage="bundle_indexes"
             indexes,stock,metadata,locations=package_indexes(lists,bundle,temporary,env,datetime.now(timezone.utc))
             stage="bundle_solver"
-            status.write_text(solver_hint(baseline,metadata))
+            require(digest(status,MAX_STATUS)[0]==status_sha)
             install=["--no-install-recommends","--no-remove","install",str(bundle/"candidate.deb"),*sorted(REQUIRED_TOOLS)]
             plan=fresh_solver_plan(command([*common,"-s",*install],env,timeout=30),baseline,metadata,key)
             exact_eligible_plan(plan,key,stock)
@@ -219,7 +226,7 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
         records=[found[n] for n in sorted(found)]
         require(candidate["installed_kib"]+sum(x["installed_kib"] for x in records)<=MAX_INSTALLED_KIB)
         stage="bundle_iso"
-        raw=json.dumps({"candidate":candidate,"stock":records,"indexes":indexes,"base_sha256":base_sha},sort_keys=True,separators=(",",":")).encode("ascii")
+        raw=json.dumps({"candidate":candidate,"stock":records,"indexes":indexes,"base_sha256":base_sha,"image_sha256":expected_image_sha,"status_sha256":status_sha},sort_keys=True,separators=(",",":")).encode("ascii")
         require(len(raw)<=65536)
         (bundle/"bundle.json").write_bytes(raw)
         require(sum(p.stat().st_size for p in bundle.iterdir())<=MAX_BUNDLE)

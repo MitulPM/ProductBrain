@@ -13,6 +13,13 @@ class StockActuator(unittest.TestCase):
         self.assertIn('--unit='+probe.UNIT,argv)
         self.assertIn('--property=PrivateNetwork=yes',argv)
         self.assertIn('--property=RestrictAddressFamilies=AF_UNIX',argv)
+        binding=next(x for x in argv if x.startswith("--property=BindReadOnlyPaths="))
+        self.assertIn(str(probe.RUN)+":/run:norbind",binding)
+        self.assertNotIn(" /run:/run",binding)
+        self.assertIn("--property=MountAPIVFS=yes",argv)
+        self.assertIn("--property=MountFlags=private",argv)
+        blocked=next(x for x in argv if x.startswith("--property=InaccessiblePaths="))
+        self.assertEqual(set(blocked.split("=",2)[2].split()),{"+"+x for x in probe._STOCK_BLOCKED})
         self.assertEqual(argv[-1],str(probe.CHILD))
         self.assertFalse(probe.RESULT['qualifies_recipient'])
         self.assertFalse(probe.RESULT['qualifies_product'])
@@ -34,6 +41,41 @@ class StockActuator(unittest.TestCase):
         self.assertEqual(probe.failure_stage(encode({**row,"ExecMainStatus":"3"})),"systemd_child_exit")
         with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"InvocationID":"0"*32}))
         with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"extra":"/private/path"}))
+
+    def test_namespace_failure_detail_is_fixed_exact_invocation_only(self):
+        import json
+        base={"_UID":"0","UNIT":probe.UNIT,"INVOCATION_ID":"a"*32,
+              "MESSAGE":"Failed to set up mount namespacing: /run/host/.os-release-stage: No such file or directory"}
+        encode=lambda row:json.dumps(row).encode()+b"\n"
+        self.assertEqual(probe.namespace_failure_detail(encode(base),"a"*32),"systemd_namespace_missing_run")
+        for path,category in (("/dev/shm","missing_shared"),("/sys/kernel/security","missing_kernel"),
+                              ("/unknown/private/path","missing_other")):
+            row={**base,"MESSAGE":f"Failed to set up mount namespacing: {path}: No such file or directory"}
+            self.assertEqual(probe.namespace_failure_detail(encode(row),"a"*32),"systemd_namespace_"+category)
+        permission={**base,"MESSAGE":"Failed to set up mount namespacing: /private/path: Permission denied"}
+        self.assertEqual(probe.namespace_failure_detail(encode(permission),"a"*32),"systemd_namespace_permission")
+        for row in ({**base,"_UID":"65533"},{**base,"UNIT":"other.service"},
+                    {**base,"INVOCATION_ID":"b"*32},{**base,"_SYSTEMD_INVOCATION_ID":"b"*32},
+                    {**base,"MESSAGE":"Failed to set up mount namespacing: /private/path: secret"}):
+            self.assertEqual(probe.namespace_failure_detail(encode(row),"a"*32),"systemd_namespace")
+        self.assertEqual(probe.namespace_failure_detail(encode(base)*2,"a"*32),"systemd_namespace")
+
+    def test_fresh_run_backing_only_exact_synthetic_destinations(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        with TemporaryDirectory() as temp:
+            path=Path(temp)/"run"
+            def make_dir(p,uid=0,mode=0o555):
+                self.assertEqual(uid,0);p.mkdir(mode=mode)
+            def make_file(p,raw,mode):
+                self.assertEqual(raw,b"");p.write_bytes(raw);p.chmod(mode)
+            with mock.patch.object(probe.root,"create_directory",side_effect=make_dir),mock.patch.object(probe.root,"create_file",side_effect=make_file),mock.patch.object(probe.root,"root_directory"):
+                self.assertEqual(probe.prepare_run_backing(path),probe.isolation.pin(path.lstat()))
+                self.assertTrue((path/"host/.os-release-stage").is_dir())
+                self.assertTrue((path/"systemd/incoming").is_dir())
+                self.assertEqual((path/"productbrain-context/broker.sock").read_bytes(),b"")
+                self.assertFalse((path/"dbus").exists())
+                with self.assertRaises(FileExistsError):probe.prepare_run_backing(path)
 
     def test_stock_identity_uses_only_exact_sysusers_and_locked_nss(self):
         from pathlib import Path
@@ -71,7 +113,7 @@ class StockActuator(unittest.TestCase):
 
     def test_stock_mount_projection_requires_inaccessible_shared_and_ro_api_mounts(self):
         def rows(changes=None,extra=None):
-            names=sorted(probe.isolation.REQUIRED|probe._STOCK_BLOCKED)
+            names=sorted(probe.isolation.REQUIRED|probe._STOCK_BLOCKED|{"/run"})
             values={p:("tmpfs","rw" if p in probe._STOCK_WRITABLE else "ro") for p in names}
             values["/proc"]=("proc","ro")
             values.update(changes or {});values.update(extra or {})
@@ -80,6 +122,8 @@ class StockActuator(unittest.TestCase):
         good=lambda _:True
         self.assertEqual(len(probe._STOCK_BLOCKED),13)
         self.assertIsNone(probe.mount_issue(rows(),known,good))
+        self.assertEqual(probe.mount_issue(rows({"/run":("tmpfs","rw")}),known,good),"mount_flags_other")
+        self.assertEqual(probe.mount_issue("\n".join(r for r in rows().splitlines() if r.split()[4]!="/run"),known,good),"mount_required")
         self.assertEqual(probe.mount_issue(rows({"/dev/shm":("tmpfs","rw")}),known,good),"mount_stock_shared")
         self.assertEqual(probe.mount_issue(rows(),known,lambda _:False),"mount_stock_shared")
         self.assertEqual(probe.mount_issue(rows({"/proc":("proc","rw")}),known,good),"mount_flags_proc")

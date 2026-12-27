@@ -33,6 +33,7 @@ else:
 
 BASE=Path('/opt/pb-stock-actuator')
 ROOT=BASE/'root'
+RUN=BASE/'run'
 DATA=BASE/'data'
 CONFIG=BASE/'config.toml'
 SOCKET=Path('/run/pb-stock-actuator')
@@ -44,7 +45,7 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
-STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_stock_propagation','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_namespace_missing_run','systemd_namespace_missing_shared','systemd_namespace_missing_kernel','systemd_namespace_missing_other','systemd_namespace_permission','systemd_namespace_invalid','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_stock_propagation','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
 MOUNT_DIAGNOSTIC=None
 MOUNT_DIAG_CAP=4096
@@ -65,6 +66,13 @@ def argv():
             for part in service.fixed_launch_argv()]
     require(result[-1]==str(service.WRAPPER))
     result[-1]=str(CHILD)
+    # v255 MountAPIVFS creates a fresh /run tmpfs (namespace.c mount_run).
+    # It hides precreated RootDirectory targets. A mandatory inaccessible
+    # entry beats systemd's automatic incoming/OS-release creating bind and
+    # cannot mkdir its target. Use a fresh *only synthetic* backing, not
+    # host /run; exact read-only bind beats the MOUNT_RUN fallback.
+    index=next(i for i,item in enumerate(result) if item.startswith("--property=BindReadOnlyPaths="))
+    result[index]+=" "+str(RUN)+":/run:norbind"
     # Stock systemd PrivateDevices binds these host-guest API filesystems
     # inside the private /dev. Do not expose those shared IPC objects.
     # v255 namespace.c orders exact child mounts after the parent and
@@ -92,7 +100,7 @@ def unit():
     return rows
 
 
-def failure_stage(raw):
+def _failure_row(raw):
     # Fixed systemd status projection only. No freeform Result, path,
     # stdout/stderr, journal or environment is returned to the host.
     require(type(raw) is bytes and 0<len(raw)<=1024)
@@ -103,6 +111,10 @@ def failure_stage(raw):
     require(rows["LoadState"]=="loaded" and rows["ActiveState"]=="failed"
             and len(rows["InvocationID"])==32 and all(c in "0123456789abcdef" for c in rows["InvocationID"])
             and rows["InvocationID"]!="0"*32)
+    return rows
+
+def failure_stage(raw):
+    rows=_failure_row(raw)
     if rows["Result"]=="timeout":return "systemd_timeout"
     if rows["Result"] in ("signal","core-dump"):return "systemd_signal"
     if rows["Result"]!="exit-code" or rows["ExecMainCode"]!="1":return "systemd_unknown"
@@ -112,12 +124,61 @@ def failure_stage(raw):
             3:"systemd_child_exit"}.get(status,"systemd_setup" if 200<=status<=255 else "systemd_unknown")
 
 
+def namespace_failure_detail(raw,invocation):
+    # Stock v255 exec-invoke.c emits one entry with the error path/errno.
+    # Keep it entirely guest-private. Only an exact invocation-bound,
+    # root-origin record and fixed categories can refine the held stage.
+    fallback="systemd_namespace"
+    if (type(raw) is not bytes or not 0<len(raw)<=32768
+            or not re.fullmatch(r"[0-9a-f]{32}",invocation) or invocation=="0"*32):
+        return fallback
+    matches=[]
+    try:
+        for line in raw.splitlines():
+            if len(line)>8192:return fallback
+            def unique(pairs):
+                row=dict(pairs)
+                if len(row)!=len(pairs):raise ValueError()
+                return row
+            row=json.loads(line,object_pairs_hook=unique)
+            if type(row)is not dict or row.get("_UID")!="0":continue
+            ids=[row[k] for k in ("INVOCATION_ID","_SYSTEMD_INVOCATION_ID") if k in row]
+            if not ids or any(v!=invocation for v in ids):continue
+            units=[row[k] for k in ("UNIT","_SYSTEMD_UNIT") if k in row]
+            if UNIT not in units:continue
+            message=row.get("MESSAGE")
+            if type(message)is not str:continue
+            if message.startswith(UNIT+": "):message=message[len(UNIT)+2:]
+            if not message.startswith("Failed to set up mount namespacing"):continue
+            match=re.fullmatch(r"Failed to set up mount namespacing(?:: (/[^:\r\n]*))?: (No such file or directory|Permission denied|Operation not permitted|Invalid argument)",message)
+            if not match:return fallback
+            path,error=match.groups()
+            if error=="No such file or directory":
+                detail=("missing_run" if path in _STOCK_BLOCKED_PROPAGATION else
+                        "missing_shared" if path in _STOCK_SHARED else
+                        "missing_kernel" if path in _STOCK_BLOCKED_KERNEL else "missing_other")
+            elif error in ("Operation not permitted","Permission denied"):detail="permission"
+            else:detail="invalid"
+            matches.append("systemd_namespace_"+detail)
+    except (ValueError,TypeError,KeyError,RecursionError):return fallback
+    return matches[0] if len(matches)==1 else fallback
+
+
 def observe_unit_failure():
     result=subprocess.run(["/usr/bin/systemctl","show",UNIT,
         "--property=LoadState,ActiveState,InvocationID,Result,ExecMainCode,ExecMainStatus"],env=ENV,
         stdin=subprocess.DEVNULL,capture_output=True,timeout=3)
     require(result.returncode==0)
-    return failure_stage(result.stdout)
+    value=failure_stage(result.stdout)
+    if value!="systemd_namespace":return value
+    invocation=_failure_row(result.stdout)["InvocationID"]
+    try:
+        journal=subprocess.run(["/usr/bin/journalctl","--boot","--unit="+UNIT,"--no-pager",
+            "--output=json","--lines=16","--output-fields=MESSAGE,_UID,UNIT,_SYSTEMD_UNIT,INVOCATION_ID,_SYSTEMD_INVOCATION_ID"],
+            env=ENV,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=2)
+        if journal.returncode==0:return namespace_failure_detail(journal.stdout,invocation)
+    except (OSError,subprocess.TimeoutExpired):pass
+    return value
 
 
 def absent(row):
@@ -250,7 +311,7 @@ def mount_issue(raw,device_identity,inaccessible_identity):
     if devices:return "mount_stock_devices"
     if unexpected&(_STOCK_KERNEL-_STOCK_BLOCKED):return "mount_stock_kernel"
     if unexpected&(_STOCK_HOME-_STOCK_BLOCKED):return "mount_stock_home"
-    if not isolation.REQUIRED<=set(points):return "mount_required"
+    if not isolation.REQUIRED|{"/run"}<=set(points):return "mount_required"
     for point,(fs,flags,propagation) in points.items():
         # A private namespace must not receive a later bind through any
         # surviving shared/slave/master mount; only unbindable is stronger.
@@ -260,7 +321,7 @@ def mount_issue(raw,device_identity,inaccessible_identity):
             if point=="/dev":return "mount_flags_dev"
             if point=="/sys":return "mount_flags_sys"
             return "mount_flags_other"
-    if (any(points[path][0] not in ("ext4","tmpfs") for path in ("/","/usr","/data",isolation.BROKER,isolation.CONFIG))
+    if (any(points[path][0] not in ("ext4","tmpfs") for path in ("/","/usr","/data","/run",isolation.BROKER,isolation.CONFIG))
             or points["/proc"][0]!="proc" or points["/dev"][0]!="tmpfs"):return "mount_fs_types"
     return None
 
@@ -298,6 +359,11 @@ def observe(pid,controller,expected):
         MOUNT_DIAGNOSTIC=mount_projection(raw)
         stage(issue);require(False)
     stage('observe_objects')
+    # The /run root must be exactly the root-owned prevalidated synthetic
+    # backing (not an API tmpfs or any shared guest runtime).
+    observed_run=(p/"root/run").lstat()
+    require(stat.S_ISDIR(observed_run.st_mode) and observed_run.st_uid==observed_run.st_gid==0
+            and stat.S_IMODE(observed_run.st_mode)==0o755)
     for name,info in expected.items():
         require(isolation.pin((p/'root'/name.lstrip('/')).stat())==info)
     stage('observe_fds')
@@ -385,6 +451,19 @@ def provision_stock_identity():
     no_stock_process()
 
 
+def prepare_run_backing(path):
+    """Fixed fresh guest-only backing; caller already passed stock guard."""
+    root.create_directory(path,mode=0o755)
+    for rel in ('systemd','systemd/incoming','host','host/.os-release-stage','productbrain-context'):
+        root.create_directory(path/rel,mode=0o755)
+    root.create_file(path/'productbrain-context/broker.sock',b'',0o444)
+    root.root_directory(path)
+    require(set(p.relative_to(path).as_posix() for p in path.rglob("*"))==
+            {"systemd","systemd/incoming","host","host/.os-release-stage",
+             "productbrain-context","productbrain-context/broker.sock"})
+    return isolation.pin(path.lstat())
+
+
 def run():
     # Signed verified caller executes only inside disposable no-NIC guest.
     stage("guard")
@@ -406,12 +485,9 @@ def run():
         root.create_directory(ROOT/name,mode=0o755)
     for name in ('bin','sbin','lib','lib64'):(ROOT/name).symlink_to('usr/'+name)
     root.create_directory(ROOT/'var/tmp',mode=0o755)
-    # Exact empty destinations for restrictive duplicate winner before stock
-    # propagation/OS-release bind. No real data is copied or exposed.
-    for rel in ('run/systemd','run/systemd/incoming','run/host','run/host/.os-release-stage'):
-        root.create_directory(ROOT/rel,mode=0o755)
-    root.create_directory(ROOT/'run/productbrain-context',mode=0o755)
-    root.create_file(ROOT/'run/productbrain-context/broker.sock',b'',0o444)
+    # MountAPIVFS would hide any precreated ROOT/run children. Instead
+    # provide these exact directories on our own separate RO backing bind.
+    run_pin=prepare_run_backing(RUN)
     root.create_directory(ROOT/'opt/productbrain',mode=0o755)
     root.create_directory(DATA)
     for name in ('profile','project','tmp','run'):root.create_directory(DATA/name,service.UID,0o700)
@@ -425,8 +501,9 @@ def run():
         broker.bind(str(BROKER));os.chown(BROKER,0,service.UID);BROKER.chmod(0o660);broker.listen(1)
         foreign.bind(str(SOCKET/'foreign.sock'));foreign.listen(1)
         require(stat.S_ISSOCK((SOCKET/'foreign.sock').lstat().st_mode))
-        expected={name:isolation.pin(path.lstat()) for name,path in {'/':ROOT,'/usr':Path('/usr'),'/data':DATA,
+        expected={name:isolation.pin(path.lstat()) for name,path in {'/':ROOT,'/usr':Path('/usr'),'/data':DATA,'/run':RUN,
             str(service.INNER_BROKER):BROKER,str(service.CONFIG):CONFIG}.items()}
+        require(expected["/run"]==run_pin)
         stage("launch")
         process=subprocess.Popen(argv(),env=ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
         # A timeout or any failure yields no positive receipt; outer guest

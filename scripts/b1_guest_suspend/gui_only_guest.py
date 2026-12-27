@@ -71,7 +71,7 @@ def run(encoded,expected,source):
     gui.guest_guard();record=o.parse_admission(raw,expected)
     require(record['source_manifest_sha256']==source)
     o.payload_binding(manifest,record)
-    witness=gui.run(record['bundle_sha256'],record['base_sha256'],record['package_sha256'],record['engine_sha256'],observed={
+    witness=gui.run(record['bundle_sha256'],record['base_sha256'],record['package_sha256'],record['engine_sha256'],record['image_sha256'],observed={
         'preview':record['candidate'],'tree':record['tree'],'driver_sha':record['driver_sha256'],'driver_size':record['driver_size']})
     return {**o.validate_receipt(witness,record),'admission_sha256':expected}
 

@@ -23,7 +23,7 @@ class SameRunGuestAdmissionTest(unittest.TestCase):
         from scripts.b1_guest_suspend import gui_offline_guest as guest
         with (patch.object(guest,"guest_guard"),patch.object(guest,"mounted") as mount):
             with self.assertRaises(guest.Held):
-                guest.run(*("a"*64,)*4,observed={"preview":"wrong"})
+                guest.run(*("a"*64,)*5,observed={"preview":"wrong"})
             mount.assert_not_called()
 
     def test_same_verified_candidate_reaches_observer_and_stays_held(self):
@@ -36,18 +36,18 @@ class SameRunGuestAdmissionTest(unittest.TestCase):
         witness={"state":"ordinary_storage_and_syscall_window_observed_routes_held","qualifies_product":False}
         with (patch.object(guest,"guest_guard"),patch.object(guest,"digest",return_value=("c"*64,100)),
               patch.object(guest,"mounted",return_value=nullcontext(Path("/synthetic"))),
-              patch.object(guest,"verified_bundle",return_value=({}, {}, candidate, {})),
+              patch.object(guest,"verified_bundle",return_value=({}, {}, candidate, {}, "a"*64)),
               patch.object(guest,"install_offline") as install,
               patch.object(guest,"installed_identity") as identity,
               patch.object(guest,"launch_installed_first_use_observed",return_value=witness) as launch):
-            out=guest.run(*("a"*64,)*4,observed=scope)
+            out=guest.run(*("a"*64,)*5,observed=scope)
             self.assertEqual(out,witness)
             install.assert_called_once()
             identity.assert_called_once_with(candidate)
             launch.assert_called_once_with(candidate,**scope)
             launch.return_value={**witness,"qualifies_product":True}
             with self.assertRaises(guest.Held):
-                guest.run(*("a"*64,)*4,observed=scope)
+                guest.run(*("a"*64,)*5,observed=scope)
 
 class DirectDomainTests(unittest.TestCase):
     binding={'driver_pid':50,'product_pids':[60,60]}

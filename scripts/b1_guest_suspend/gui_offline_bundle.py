@@ -21,6 +21,7 @@ ARCHS={"amd64","all"}
 NAME=re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}")
 VERSION=re.compile(r"[0-9A-Za-z][0-9A-Za-z.+:~_-]{0,159}")
 SHA=re.compile(r"[a-f0-9]{64}")
+MAX_STATUS=2*1024**2
 MAX_PACKAGE=128*1024**2
 MAX_INDEX=128*1024**2
 MAX_BUNDLE=512*1024**2
@@ -177,6 +178,18 @@ def exact_baseline(expected,actual):
     require(set(actual)==set(expected))
     require(all(actual[name][0]==version and (arch is None or actual[name][1]==arch)
                 for name,(version,arch) in expected.items()))
+
+
+def raw_status_identities(raw, expected):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_STATUS)
+    actual={}
+    for row in deb822(raw):
+        require(row.get("Status")=="install ok installed")
+        name,version,arch=identity(row)
+        require(name not in actual)
+        actual[name]=(version,arch)
+    exact_baseline(expected,actual)
+    return actual
 
 
 def exact_additions(base,stock,candidate):

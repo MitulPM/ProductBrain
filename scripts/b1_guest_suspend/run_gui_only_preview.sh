@@ -25,5 +25,29 @@ done
 for key in /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg /usr/share/keyrings/ubuntu-archive-keyring.gpg; do
   [[ -f "$key" && ! -L "$key" && "$(stat -c %u "$key")" == 0 ]] || { echo '{"state":"held_prerequisites","qualifies_product":false}'; exit 0; }
 done
+# Only the newly required read-only image readers may be missing. If they
+# already exist, do not acquire anything. The same-job GUI source still
+# receives its full minimum 720 seconds and cleanup reserve after supply.
+if ! { test -x /usr/sbin/sfdisk && test -x /usr/sbin/debugfs && test -x /usr/sbin/blkid; }; then
+  if (( cap < 835 )); then
+    echo '{"state":"held","stage":"tool_availability","qualifies_product":false}'
+    exit 0
+  fi
+  if ! timeout --kill-after=3s 108s bash scripts/b1_guest_suspend/supply_stock_image_readers.sh gui >/dev/null 2>&1; then
+    echo '{"state":"held","stage":"tool_availability","qualifies_product":false}'
+    exit 0
+  fi
+  now=$(cut -d. -f1 /proc/uptime)
+  if [[ ! "$now" =~ ^[0-9]+$ ]] || (( now < start )); then
+    echo '{"state":"held_budget","qualifies_product":false}'
+    exit 0
+  fi
+  cap=$((64*60-(now-start)-255))
+  if (( cap > 840 )); then cap=840; fi
+  if (( cap < 720 )); then
+    echo '{"state":"held_budget","qualifies_product":false}'
+    exit 0
+  fi
+fi
 # Preserve 250s plus five-second process-group kill grace. No new build.
 PB_GUI_ONLY_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" python3 scripts/b1_guest_suspend/gui_only_host.py

@@ -89,11 +89,13 @@ def package_metadata(path):
     return key,int(installed)
 
 
-def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,temporary,now):
-    require(all(type(x) is str and SHA.fullmatch(x) for x in (expected_bundle,expected_base,expected_candidate,expected_engine)))
+def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,temporary,now):
+    require(all(type(x) is str and SHA.fullmatch(x) for x in (expected_bundle,expected_base,expected_candidate,expected_engine,expected_image)))
     raw_path=root/"bundle.json";require(digest(raw_path,65536)[0]==expected_bundle)
     manifest=unique_json(raw_path.read_bytes())
-    require(type(manifest) is dict and set(manifest)=={"candidate","stock","indexes","base_sha256"} and manifest["base_sha256"]==expected_base)
+    require(type(manifest) is dict and set(manifest)=={"candidate","stock","indexes","base_sha256","image_sha256","status_sha256"}
+            and manifest["base_sha256"]==expected_base and manifest["image_sha256"]==expected_image
+            and type(manifest["status_sha256"])is str and SHA.fullmatch(manifest["status_sha256"]))
     candidate=candidate_record(manifest["candidate"])
     require(candidate["sha256"]==expected_candidate and candidate["engine_sha256"]==expected_engine)
     indexes=manifest["indexes"];require(type(indexes) is list and 0<len(indexes)<=6)
@@ -129,7 +131,7 @@ def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expect
         path=root/item["file"];require(digest(path,MAX_PACKAGE)==(item["sha256"],item["size"]))
         require(package_metadata(path)==((item["name"],item["version"],item["arch"]),item["installed_kib"]))
     require(candidate["installed_kib"]+sum(item["installed_kib"] for item in stock)<=MAX_INSTALLED_KIB)
-    return baseline,exact_additions(baseline,stock_keys,(candidate["name"],candidate["version"],candidate["arch"])),candidate,stock
+    return baseline,exact_additions(baseline,stock_keys,(candidate["name"],candidate["version"],candidate["arch"])),candidate,stock,manifest["status_sha256"]
 
 
 def query_status():
@@ -137,8 +139,19 @@ def query_status():
     return installed_status(raw)
 
 
-def install_offline(root,baseline,additions,candidate,stock,temporary):
-    before=query_status();exact_baseline(baseline,before)
+def verified_status(baseline,expected_status,path=Path("/var/lib/dpkg/status")):
+    require(type(expected_status)is str and SHA.fullmatch(expected_status))
+    info=digest(path,MAX_STATUS);require(info[0]==expected_status)
+    raw=path.read_bytes()
+    require((hashlib.sha256(raw).hexdigest(),len(raw))==info and digest(path,MAX_STATUS)==info)
+    # Exact installed identities *and* actual metadata bytes, not package
+    # names alone. Cloud-init changes are held, never silently accepted.
+    return raw_status_identities(raw,baseline)
+
+
+def install_offline(root,baseline,additions,candidate,stock,temporary,expected_status):
+    before=verified_status(baseline,expected_status)
+    require(query_status()==before)
     require(shutil.disk_usage("/").free >= (655360+sum(x["installed_kib"] for x in stock)+candidate["installed_kib"]+262144)*1024)
     lists=temporary/"lists";lists.mkdir()
     archives=temporary/"archives";archives.mkdir();(archives/"partial").mkdir()
@@ -148,7 +161,7 @@ def install_offline(root,baseline,additions,candidate,stock,temporary):
     common=["/usr/bin/apt-get","-o","Acquire::Retries=0","--no-download","--no-remove","--no-install-recommends"]
     paths=[str(root/"candidate.deb"),*(str(root/item["file"]) for item in stock)]
     simulated_plan(command([*common,"-s","install",*paths],timeout=60,env=env),additions)
-    require(query_status()==before)
+    require(query_status()==before and verified_status(baseline,expected_status)==before)
     command([*common,"-y","install",*paths],timeout=180,env=env)
     require(not command(["/usr/bin/dpkg","--audit"],timeout=20,env=env).strip())
     require(query_status()=={**before,**additions})
@@ -293,7 +306,7 @@ def launch_installed_first_use_observed(candidate,preview,tree,driver_sha,driver
     return observe(lambda:launch_installed_first_use(candidate,preview,tree,driver_sha,driver_size))
 
 
-def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,observed=None):
+def run(expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,*,observed=None):
     guest_guard()
     # A signed, explicitly reviewed outer controller can select the exact
     # same-run observed GUI launch. The provisioning-only CLI stays unchanged.
@@ -309,8 +322,8 @@ def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,obser
     with tempfile.TemporaryDirectory(prefix="pb-gui-verify-",dir="/tmp") as folder:
         temp=Path(folder)
         with mounted() as root:
-            baseline,additions,candidate,stock=verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,temp,datetime.now(timezone.utc))
-            install_offline(root,baseline,additions,candidate,stock,temp)
+            baseline,additions,candidate,stock,status_sha=verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,temp,datetime.now(timezone.utc))
+            install_offline(root,baseline,additions,candidate,stock,temp,status_sha)
             installed_identity(candidate)
     if observed is not None:
         witness=launch_installed_first_use_observed(candidate,**observed)
@@ -324,7 +337,7 @@ def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,obser
 
 if __name__=="__main__":
     try:
-        require(len(sys.argv)==5)
+        require(len(sys.argv)==6)
         print(json.dumps(run(*sys.argv[1:]),sort_keys=True),flush=True)
     except Exception:
         print('{"state":"held","qualifies_product":false,"launch_observed":false,"trace_observed":false}',flush=True)

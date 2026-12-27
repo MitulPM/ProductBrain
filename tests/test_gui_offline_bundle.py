@@ -62,11 +62,11 @@ class OfflineBundleContract(TestCase):
         with TemporaryDirectory() as directory:
             root=Path(directory);temp=root/"temp";temp.mkdir()
             before={"systemd":("1","amd64")}
-            with mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest,"command") as cmd:
-                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("2",None)},{},candidate,[],temp)
+            with mock.patch.object(guest,"verified_status",side_effect=bundle.Held("wrong baseline")),mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest,"command") as cmd:
+                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("2",None)},{},candidate,[],temp,"a"*64)
                 cmd.assert_not_called()
-            with mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest.shutil,"disk_usage",return_value=mock.Mock(free=10**12)),mock.patch.object(guest,"validate_apt_dump"),mock.patch.object(guest,"command",return_value=b"Remv systemd [1]\n") as cmd:
-                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("1",None)},{"product-brain":("0.0.3","amd64")},candidate,[],temp)
+            with mock.patch.object(guest,"verified_status",return_value=before),mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest.shutil,"disk_usage",return_value=mock.Mock(free=10**12)),mock.patch.object(guest,"validate_apt_dump"),mock.patch.object(guest,"command",return_value=b"Remv systemd [1]\n") as cmd:
+                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("1",None)},{"product-brain":("0.0.3","amd64")},candidate,[],temp,"a"*64)
                 self.assertEqual(cmd.call_count,2)
                 self.assertIn("-s",cmd.call_args.args[0])
                 self.assertNotIn("-y",cmd.call_args.args[0])

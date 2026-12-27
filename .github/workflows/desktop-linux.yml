@@ -575,3 +575,53 @@ jobs:
             success) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=passed_diagnostic_only' ;;
             *) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=held_not_verified' ;;
           esac
+  prb012-signed-image-stock-solver-preflight:
+    name: B1 signed image stock solver preflight (diagnostic only)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 11
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate exact private stock-only preflight contracts
+        run: |
+          python3 -B -m unittest discover -s tests -p test_package_indexes_preflight.py -q
+          python3 -B -m unittest discover -s tests -p test_signed_image_status.py -q
+      - name: Supply missing stock image readers in the disposable hosted runner
+        id: stock_readers
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          bash scripts/b1_guest_suspend/supply_stock_image_readers.sh stock-only-preflight
+      - name: Authenticate exact image and simulate stock-only package additions (no candidate)
+        id: stock_solver
+        if: steps.stock_readers.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 7
+        shell: bash
+        run: timeout --kill-after=5s 400s python3 -B -m scripts.b1_guest_suspend.package_indexes_preflight --stock-only
+      - name: Report stock-only diagnostic result
+        if: always()
+        env:
+          RESULT: ${{ steps.stock_solver.outcome }}
+          READERS: ${{ steps.stock_readers.outcome }}
+        shell: bash
+        run: |
+          if [[ "$READERS" == failure ]]; then
+            echo '{"stage":"tool_availability","state":"held","qualifies_product":false}'
+          fi
+          case "$RESULT" in
+            success) echo 'B1_SIGNED_IMAGE_STOCK_SOLVER_PREFLIGHT=passed_diagnostic_only' ;;
+            *) echo 'B1_SIGNED_IMAGE_STOCK_SOLVER_PREFLIGHT=held_not_verified' ;;
+          esac
