@@ -388,4 +388,18 @@ class GuestSourceGuardTests(unittest.TestCase):
             after=owner('run_local_connector',key)
             self.assertNotEqual(after.get('state'),'active');self.assertEqual(after.get('fetch_attempts'),0)
 
+
+
+class HostExecutableEntrypointTests(unittest.TestCase):
+    def test_cli_denies_invalid_command_and_unreviewed_preflight_before_guest_work(self):
+        import sys
+        from pathlib import Path
+        import subprocess
+        script=Path(__file__).resolve().parents[1]/"scripts/b1_guest_suspend/host.py"
+        for args,reason in (([],"not hosted runner"),(["not-a-supported-command"],"unexpected guest command"),(["--ordinary-admission-only"],"not hosted runner")):
+            result=subprocess.run([sys.executable,str(script),*args],env={"PATH":os.defpath,"LANG":"C"},capture_output=True,text=True,timeout=5)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn(reason,result.stderr)
+            self.assertNotIn("NameError",result.stderr)
+
 if __name__=='__main__':unittest.main()
