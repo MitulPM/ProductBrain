@@ -12,12 +12,14 @@ if __package__:
     from .check_review_owner import CheckReviewOwner
     from .evidence_api import _private_file
     from .local_approval_store import _hex, _require, _exact
+    from .ordinary_suspend_barrier import arm as suspend_barrier
     from .local_jobs import LocalJobs, JobUnavailable, _SCHEMA, _MAX_BYTES, _body, _transaction
 else:
     from build_report_owner import read_build_reports
     from check_review_owner import CheckReviewOwner
     from evidence_api import _private_file
     from local_approval_store import _hex, _require, _exact
+    from ordinary_suspend_barrier import arm as suspend_barrier
     from local_jobs import LocalJobs, JobUnavailable, _SCHEMA, _MAX_BYTES, _body, _transaction
 
 FILE="local-build-investigations-v1.sqlite3"
@@ -150,14 +152,17 @@ def action(owner,operation,raw):
             elif operation=="run_build_investigation":
                 existing=_state(jobs,ident,body,finding)
                 if existing.get("can_resume"):
+                    barrier=suspend_barrier(owner.approval,ident)
                     lease=jobs.claim(ident)
                     if lease:
+                        if barrier is not None:barrier.at("postclaim")
                         # Recheck the exact owner-bound source and receipt after
                         # acquiring the lease and before committing a finding.
                         if _select(owner,raw)!=(body,finding):
                             jobs.retry(lease)
                             return dict(_UNAVAILABLE)
                         jobs.complete(lease,finding)
+                        if barrier is not None:barrier.at("postcomplete")
             reply=_state(jobs,ident,body,finding)
             _require(_select(owner,raw)==(body,finding),"Recorded scope changed.")
             return reply

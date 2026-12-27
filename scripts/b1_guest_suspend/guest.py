@@ -85,7 +85,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -164,7 +164,7 @@ def kernel_pair():
             sum(line=="PM: suspend exit" for line in output.splitlines()))
 
 
-def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None,packaged=None):
+def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None,packaged=None,ordinary_requested=False,ordinary_ready=None,ordinary=None):
     # Stock guest logind signals; absence of dbus/GI is an explicit hold.
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -231,6 +231,10 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None,package
         if packaged is not None:
             require(packaged.ready is not None and time.time_ns()//1_000_000<packaged.ready["expires"],"packaged lease expired before S3")
             emit("packaged_ready",{"cycle_id":cycle_id,"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"]})
+            if ordinary_requested:
+                bound={"cycle_id":cycle_id,"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"]}
+                if ordinary_ready is None or ordinary is None or not ordinary.check_pre_sleep():emit("ordinary_ready_held",bound)
+                else:emit("ordinary_ready",{**bound,**ordinary_ready})
         try:
             manager.Suspend(dbus.Boolean(False),reply_handler=lambda:sleep_diagnostic(phase,"reply"),error_handler=error,timeout=25)
             sleep_diagnostic(phase,"request_sent")
@@ -335,7 +339,7 @@ def selected_source(root):
     return owner,key,workspace
 
 
-def run_fixture(packaged=None):
+def run_fixture(packaged=None,ordinary=None,ordinary_requested=False):
     from engine.python.local_jobs import LocalJobs
     from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
     from unittest.mock import patch
@@ -343,6 +347,10 @@ def run_fixture(packaged=None):
     if packaged is None:source_diagnostic("imports_done")
     if packaged is not None:
         diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
+    if ordinary is not None:
+        try:ordinary.start()
+        except Exception:
+            ordinary.close();ordinary=None
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
@@ -361,6 +369,10 @@ def run_fixture(packaged=None):
         time.sleep(max(0,min(1,(deadline-now())/1000)))
     if packaged is None:source_diagnostic("policy_ready")
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
+    if ordinary is not None:
+        try:ordinary.initialize()
+        except Exception:
+            ordinary.close();ordinary=None
     grant["expires"]=now()+60_000
     check=policy.prepare(now(),resolve);require(check is not None,"pre-sleep local check missing")
     with tempfile.TemporaryDirectory(prefix="pb-guest-work-") as tmp:
@@ -374,6 +386,7 @@ def run_fixture(packaged=None):
         protected=journal()
         parent,child=context.Pipe()
         ack,parent_ack=context.Pipe(duplex=False)
+        ordinary_ready=None
         if packaged is not None:
             diagnostic("PACKAGED_FIXTURE_STAGE_PREPARE");packaged.prepare(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_PREPARED")
         old=context.Process(target=old_worker,args=(db,child,parent_ack))
@@ -389,16 +402,30 @@ def run_fixture(packaged=None):
             require(len(rows)==2 and rows[0][:2]==(A,"done") and rows[1][:2]==(B,"leased"),
                     "commit/lease barrier")
             require(len(results)==1 and results[0][0]==A and receipt_valid(results[0]) and not ack.poll(),"commit before client ack")
+            # Only after base/source readiness, hold the ordinary A reply and
+            # B lease. No artificial lease extension or clock adjustment.
+            if ordinary is not None:
+                try:ordinary_ready=ordinary.prepare()
+                except Exception:
+                    ordinary.close();ordinary=None
             require(time.time_ns()//1_000_000<min(expires_a,expires_b),"lease expired before sleep")
             def before():
+                if ordinary_requested:
+                    require(time.time_ns()//1_000_000<min(expires_a,expires_b,packaged.ready["expires"]),
+                            "base lease expired before authenticated sleep")
+                if ordinary is not None:ordinary.check_pre_sleep(authenticated=True)
                 policy.transition("sleep")
                 require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
             def after():policy.transition("wake")
             if packaged is None:source_diagnostic("sleep_cycle_enter")
-            proof=sleep_cycle("combined",60_000,before,after,packaged)
+            proof=sleep_cycle("combined",60_000,before,after,packaged,ordinary_requested,ordinary_ready,ordinary)
             # Same actual QMP/logind/kernel cycle, separate stock proof before
             # any fixture post-resume predicates. No second control is implied.
             emit("calibration_pass",proof)
+            if ordinary is not None:
+                try:ordinary.release()
+                except Exception:
+                    ordinary.close();ordinary=None
             require(identity(old.pid)==worker and time.time_ns()//1_000_000>=max(expires_a,expires_b),"former worker or expiry not preserved")
             require(not ack.poll() and snapshot(db)==(rows,results),"effect/ack changed during suspend")
             require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append)
@@ -438,6 +465,15 @@ def run_fixture(packaged=None):
             if packaged is not None:
                 result=packaged.resume(diagnostic)
                 emit("packaged_pass",{"cycle_id":proof["cycle_id"],"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"],**result})
+                if ordinary_requested:
+                    bound={"cycle_id":proof["cycle_id"],"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"]}
+                    if ordinary is not None:
+                        try:observed=ordinary.collect()
+                        except Exception:observed=None
+                        ordinary.close();ordinary=None
+                    else:observed=None
+                    if observed is not None:emit("ordinary_pass",{**bound,**observed})
+                    else:emit("ordinary_held",bound)
         finally:
             for worker in (old,fresh):
                 if worker is not None and worker.is_alive():
@@ -643,14 +679,21 @@ def main():
     # Do not touch any host serial device or call sleep even on direct import.
     diagnostic("SCRIPT")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
-    stage="preflight";packaged=None
+    stage="preflight";packaged=None;ordinary=None
     try:
-        require(len(sys.argv) in (2,3),"expected exact source manifest digest")
+        require(len(sys.argv) in (2,3,4) and (len(sys.argv)!=4 or sys.argv[3]=="ordinary"),"expected exact source manifest digest")
         guest_guard(sys.argv[1])
-        if len(sys.argv)==3:
+        if len(sys.argv)>=3:
             from packaged_guest import PackagedGuest
             packaged=PackagedGuest(sys.argv[2])
-        stage="fixture";cycle_id=run_fixture(packaged)
+        ordinary_requested=len(sys.argv)==4
+        if ordinary_requested:
+            try:
+                from ordinary_packaged_guest import OrdinaryGuest
+                ordinary=OrdinaryGuest(sys.argv[2])
+            except Exception:ordinary=None
+        stage="fixture";cycle_id=run_fixture(packaged,ordinary,ordinary_requested)
+        if ordinary is not None:ordinary.close();ordinary=None
         if packaged is not None:packaged.close();packaged=None
         emit("fixture_complete",{"cleanup_complete":True,"cycle_id":cycle_id})
     except BaseException:
@@ -659,6 +702,7 @@ def main():
         except Exception:pass
         raise
     finally:
+        if ordinary is not None:ordinary.close()
         if packaged is not None:packaged.close()
     broker_ok=optional_broker_control()
     if len(sys.argv)==2:

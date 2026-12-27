@@ -100,3 +100,25 @@ class FiniteFDCausalityTests(TestCase):
             bad=self.fixture();bad[12]=bad[12].replace(b"+++ exited with 0 +++",syscall+b"\n+++ exited with 0 +++")
             with self.subTest(reason=reason),self.assertRaises(fd.CorrelationHeld) as caught:fd.correlate(bad,self.receipt)
             self.assertEqual(caught.exception.stage,reason)
+
+    def test_traced_control_hold_is_fixed_and_never_a_success_receipt(self):
+        import json
+        for stage in fd.CONTROL_STAGES:
+            row={"state":"held","stage":stage,"service_stage":"none"}
+            with self.assertRaises(fd.ControlHeld) as caught:
+                fd.traced_control_result(json.dumps(row).encode())
+            self.assertEqual(caught.exception.stage,"control_"+stage)
+            self.assertIn(caught.exception.stage,fd.STAGES)
+        for row in (
+            {"state":"held","stage":"private-value","service_stage":"none"},
+            {"state":"held","stage":"cleanup","service_stage":"private-value"},
+            {"state":"held","stage":"cleanup","service_stage":"none","raw":"private"},
+            {"state":"held","stage":[],"service_stage":"none"},
+        ):
+            with self.assertRaises(fd.Held) as caught:
+                fd.traced_control_result(json.dumps(row).encode())
+            self.assertNotIsInstance(caught.exception,fd.ControlHeld)
+        with self.assertRaises(fd.Held):
+            fd.traced_control_result(b'{"state":"held","stage":"cleanup","stage":"unknown","service_stage":"none"}')
+        exact={**fd.CONTROL,"private_trace_receipt":deepcopy(self.receipt)}
+        self.assertEqual(fd.traced_control_result(json.dumps(exact).encode()),self.receipt)

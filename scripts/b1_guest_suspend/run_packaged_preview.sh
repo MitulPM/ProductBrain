@@ -52,6 +52,23 @@ fi
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 git merge-base --is-ancestor "$reviewed" HEAD
 [[ "$(git rev-parse "$reviewed^{tree}")" == a4ec2b38410eba2e285e90e56cc5a266230b8283 ]]
+# Exact independently reviewed public base fixture proof. The previous PR
+# merge preview need not be in this checkout ancestry; fetch only its
+# fixed SHA if missing. No ref/checkout move, account or data transfer.
+if [[ "${PB_B1_ORDINARY_SUSPEND_REVIEWED:-}" == 1 ]]; then
+  ordinary_preview=ecb3dcf459094524aac3f98e28e95db323168522
+  ordinary_source=8c2cbd96ad76526233d84e3c76341a6dbdceb6d9
+  if ! git cat-file -e "$ordinary_preview^{commit}" 2>/dev/null; then
+    GIT_TERMINAL_PROMPT=0 timeout --kill-after=3s 20s git -c credential.helper= -c http.extraHeader= \
+      fetch --no-tags --depth=2 https://github.com/MitulPM/ProductBrain.git "$ordinary_preview"
+  fi
+  if ! git merge-base --is-ancestor "$ordinary_source" HEAD; then
+    GIT_TERMINAL_PROMPT=0 timeout --kill-after=3s 20s git -c credential.helper= -c http.extraHeader= \
+      fetch --no-tags --deepen=4 https://github.com/MitulPM/ProductBrain.git "$GITHUB_SHA"
+  fi
+  [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+  PB_B1_PACKAGED_SUSPEND_REVIEWED=1 python3 scripts/b1_guest_suspend/host.py --ordinary-admission-only
+fi
 # Stock Ubuntu-only prerequisite acquisition, same signed archive, isolated
 # APT lists and exact candidate versions as the passing source guest lane.
 key=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -100,5 +117,25 @@ assert s['fixture']['cycle_id']==p['proof']['cycle_id']
 assert p['manifest_sha256']==p['proof']['manifest_sha256'] and p['package']['engine_sha256']==p['proof']['engine_sha256']
 assert set(p['proof'])=={'cycle_id','manifest_sha256','engine_sha256','same_owner','before_ack','expired_worker_denied','fresh_fence','one_effect_per_job','cold_replay','ordinary_denied','cleanup_complete'}
 assert all(v is True for k,v in p['proof'].items() if k not in {'cycle_id','manifest_sha256','engine_sha256'})
+ordinary=[r for r in rows if r.get('qualification')=='real_guest_S3_ordinary_packaged_build_finding_challenge']
+if os.environ.get('PB_B1_ORDINARY_SUSPEND_REVIEWED')=='1':
+    assert len(ordinary)==1
+    row=ordinary[0]
+    assert set(row)=={'qualification','candidate','package','manifest_sha256','state','proof'}
+    assert row['candidate']==p['candidate'] and row['package']==p['package'] and row['manifest_sha256']==p['manifest_sha256']
+    ids={'cycle_id','manifest_sha256','engine_sha256'}
+    proof=row['proof']
+    assert type(proof) is dict and ids<=set(proof) and all(proof[k]==p['proof'][k] for k in ids)
+    if row['state']=='passed':
+        fields={'same_owners','a_commit_before_ack','a_ack_lost','a_same_receipt','b_expired_worker_denied','b_fence_advanced','one_effect_per_job','cold_replay','foreign_scope_denied','protected_journals_unchanged','cleanup_complete'}
+        assert set(proof)==ids|fields and all(proof[k] is True for k in fields)
+        state='passed'
+    else:
+        assert row['state']=='held' and set(proof)==ids
+        state='held'
+    with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:output.write('ordinary_state='+state+'\n')
+    print('B1_ORDINARY_GUEST_RESULT='+state)
+else:
+    assert not ordinary
 PY
 echo 'state=passed' >> "$GITHUB_OUTPUT"

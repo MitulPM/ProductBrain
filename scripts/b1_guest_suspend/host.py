@@ -82,10 +82,11 @@ SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
               "signal_wake","after_ok","callback_failed","request_failed","timeout",
               "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
-def fixture_bootcmd(source_hash,packaged_hash=None):
+def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False):
     require(re.fullmatch(r"[0-9a-f]{64}",source_hash) is not None,"invalid fixture manifest digest")
     require(packaged_hash is None or re.fullmatch(r"[0-9a-f]{64}",packaged_hash) is not None,"invalid packaged manifest digest")
-    extra="" if packaged_hash is None else " "+packaged_hash
+    require(type(ordinary) is bool and (not ordinary or packaged_hash is not None),"ordinary proof requires exact package")
+    extra="" if packaged_hash is None else " "+packaged_hash+(" ordinary" if ordinary else "")
     # Bootcmd runs before write_files, so enqueue instead of waiting for an
     # ordered transient service. Cloud-config completes after init/write_files.
     # The guest identity and NIC checks precede all state change, and a private
@@ -151,7 +152,14 @@ FIRMWARE_MARKERS={
     "no_bootable_device":b"No bootable device",
 }
 PACKAGED_PASS_FIELDS={"same_owner","before_ack","expired_worker_denied","fresh_fence","one_effect_per_job","cold_replay","ordinary_denied","cleanup_complete"}
+ORDINARY_READY_FIELDS={"a_commit_before_ack","a_ack_lost","b_leased_fence_one"}
+ORDINARY_PASS_FIELDS={"same_owners","a_commit_before_ack","a_ack_lost","a_same_receipt","b_expired_worker_denied","b_fence_advanced","one_effect_per_job","cold_replay","foreign_scope_denied","protected_journals_unchanged","cleanup_complete"}
+ORDINARY_ID={"cycle_id","manifest_sha256","engine_sha256"}
 PHASES={
+    "ordinary_ready":ORDINARY_ID|ORDINARY_READY_FIELDS,
+    "ordinary_ready_held":ORDINARY_ID,
+    "ordinary_pass":ORDINARY_ID|ORDINARY_PASS_FIELDS,
+    "ordinary_held":ORDINARY_ID,
     "packaged_ready":{"cycle_id","manifest_sha256","engine_sha256"},
     "packaged_pass":{"cycle_id","manifest_sha256","engine_sha256"}|PACKAGED_PASS_FIELDS,
     "calibration_ready":{"cycle_id","sleep_signal_subscribed","delay_inhibitor"},
@@ -236,13 +244,15 @@ def authenticate_image(root):
     return expected,limit
 
 
-def seed(root,packaged_hash=None):
+def seed(root,packaged_hash=None,ordinary=False):
     # Only exact tracked source from the candidate commit, never working
     # directory, environment, git credentials or arbitrary host material.
     paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
     paths=[path for path in paths if re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",path)]
     paths.append("scripts/b1_guest_suspend/guest.py")
     if packaged_hash is not None:paths.append("scripts/b1_guest_suspend/packaged_guest.py")
+    require(type(ordinary) is bool and (not ordinary or packaged_hash is not None),"ordinary proof requires exact package")
+    if ordinary:paths.extend(("scripts/b1_guest_suspend/ordinary_packaged_guest.py","tests/test_observed_guest_billing.py"))
     if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
         paths.append("scripts/b1_guest_suspend/broker_dispatch_control.py")
     if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
@@ -256,7 +266,7 @@ def seed(root,packaged_hash=None):
     for path in paths:
         raw=git("show","HEAD:"+path);size+=len(raw)
         require(size<=MAX_PAYLOAD,"guest source too large")
-        guest_path=path if path.startswith("engine/") else Path(path).name
+        guest_path=path if path.startswith(("engine/","tests/")) else Path(path).name
         manifest.append((guest_path,hashlib.sha256(raw).hexdigest()))
         files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
                       "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
@@ -269,7 +279,7 @@ def seed(root,packaged_hash=None):
                   "encoding":"b64","content":base64.b64encode(manifest_raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
             "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
-                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash)]],
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash,ordinary)]],
             "write_files":files}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
@@ -313,7 +323,7 @@ def parse_record(line):
 
 class Serial:
     def __init__(self,pipe):
-        self.items=queue.Queue(maxsize=8)
+        self.items=queue.Queue(maxsize=12)
         def read():
             total=0
             try:
@@ -329,11 +339,13 @@ class Serial:
                 self.items.put(("eof",{}),timeout=2)
             except BaseException:self.items.put(("invalid",{}),timeout=2)
         self.reader=threading.Thread(target=read,daemon=True);self.reader.start()
-    def expect(self,phase,timeout):
+    def expect_one(self,phases,timeout):
         row=self.items.get(timeout=timeout)
         if row is not None and row[0]=="failed":raise RuntimeError("guest held at "+row[1]["stage"])
-        require(row[0]==phase,"guest missing expected phase")
-        return row[1]
+        require(row[0] in phases,"guest missing expected phase")
+        return row
+    def expect(self,phase,timeout):
+        return self.expect_one((phase,),timeout)[1]
     def finish(self,timeout):
         # The host closes its own QEMU only after the fixed guest completion
         # record. Confirm actual EOF; a malformed, extra or delayed record is
@@ -532,7 +544,7 @@ def calibration_ready(qmp,serial,packaged,boot_trace):
         raise RuntimeError("guest calibration record absent") from None
 
 
-def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None):
+def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None,ordinary=False):
     ready=calibration_ready(qmp,serial,packaged,boot_trace)
     fixture_ready=serial.expect("fixture_ready",150)
     require(fixture_ready==ready,"guest pre-cycle identity mismatch")
@@ -540,6 +552,12 @@ def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=No
         manifest,manifest_hash=packaged
         packaged_ready=serial.expect("packaged_ready",15)
         require(packaged_ready=={"cycle_id":ready["cycle_id"],"manifest_sha256":manifest_hash,"engine_sha256":manifest["engine_sha256"]},"packaged pre-cycle identity mismatch")
+    require(not ordinary or packaged is not None,"ordinary proof requires exact package")
+    ordinary_ready=None
+    if ordinary:
+        kind,row=serial.expect_one(("ordinary_ready","ordinary_ready_held"),5)
+        require({key:row[key] for key in ORDINARY_ID}==packaged_ready,"ordinary pre-cycle identity mismatch")
+        ordinary_ready=kind=="ordinary_ready"
     # Exactly one real guest S3; both preconditions already received.
     require_cycle(qmp,serial,70)
     calibration=serial.expect("calibration_pass",35)
@@ -552,8 +570,15 @@ def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=No
     if packaged is not None:
         packaged_pass=serial.expect("packaged_pass",60)
         require({key:packaged_pass[key] for key in PHASES["packaged_ready"]}==packaged_ready,"packaged post-cycle identity mismatch")
+    ordinary_result=None
+    if ordinary:
+        kind,row=serial.expect_one(("ordinary_pass","ordinary_held"),60)
+        require({key:row[key] for key in ORDINARY_ID}==packaged_ready,"ordinary post-cycle identity mismatch")
+        require(kind!="ordinary_pass" or ordinary_ready,"ordinary held readiness cannot pass")
+        ordinary_result={"state":"passed" if kind=="ordinary_pass" else "held","proof":row}
     complete=serial.expect("fixture_complete",15)
     require(complete["cycle_id"]==ready["cycle_id"],"guest completion identity mismatch")
+    if ordinary:return calibration,fixture,packaged_pass,ordinary_result
     return (calibration,fixture) if packaged is None else (calibration,fixture,packaged_pass)
 
 
@@ -622,7 +647,7 @@ def tracefs_failure_detail(trace):
     return {"stage":"unknown"}
 
 
-def launch(root,hash_value,source_hash,file_limit,packaged=None):
+def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
     args=qemu_args(root,packaged=packaged is not None)
@@ -651,7 +676,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"])
+        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary)
         calibration,fixture=result[:2]
         if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
@@ -694,6 +719,9 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
         if packaged is not None:
             print(json.dumps({"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":os.environ["GITHUB_SHA"],
                               "package":packaged[0],"manifest_sha256":packaged[1],"proof":result[2]},sort_keys=True),flush=True)
+        if ordinary:
+            print(json.dumps({"qualification":"real_guest_S3_ordinary_packaged_build_finding_challenge","candidate":os.environ["GITHUB_SHA"],
+                              "package":packaged[0],"manifest_sha256":packaged[1],**result[3]},sort_keys=True),flush=True)
         if broker_control is not None:
             print(json.dumps({"qualification":"guest_private_broker_control_diagnostic_only",
                               "state":broker_control,"qualifies_product":False,
@@ -732,8 +760,135 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
         if proc.stdout:proc.stdout.close()
 
 
+# Actual independently reviewed base packaged S3 proof, job161014592571.
+# Prior fixture feasibility only, never ordinary acceptance. Ordinary remains
+# off unless this exact record, ancestry and explicit preview opt-in pass.
+REVIEWED_ORDINARY_BASE_PROOF={'base': '5908d19eab871c1b15394aa6ccc1edfce61e7460',
+ 'job_id': 161014592571,
+ 'mandatory_outcome': 'success',
+ 'optional_terminal': 'qualified_fixture_only',
+ 'packaged': {'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
+              'manifest_sha256': '594ab00ad4a0ba27a88abb7cb8f24d0bd38d9304a1760e899b67d62b123ee5fe',
+              'package': {'architecture': 'amd64',
+                          'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
+                          'engine_sha256': 'f4af960d6b9528fc065a09bc2f3ef5ba3ab5532e9f612504ac22bc92f71c6de0',
+                          'engine_size': 24408952,
+                          'package': 'product-brain',
+                          'package_sha256': '8dc2d2055a6009f199897a09ca0d362eec4953a6f8bfde802ccf406ebefeaa66',
+                          'tree': 'd4ecb16f343a55b7529bdc6242d3b65fa89d82c6',
+                          'version': '0.0.3'},
+              'proof': {'before_ack': True,
+                        'cleanup_complete': True,
+                        'cold_replay': True,
+                        'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
+                        'engine_sha256': 'f4af960d6b9528fc065a09bc2f3ef5ba3ab5532e9f612504ac22bc92f71c6de0',
+                        'expired_worker_denied': True,
+                        'fresh_fence': True,
+                        'manifest_sha256': '594ab00ad4a0ba27a88abb7cb8f24d0bd38d9304a1760e899b67d62b123ee5fe',
+                        'one_effect_per_job': True,
+                        'ordinary_denied': True,
+                        'same_owner': True},
+              'qualification': 'real_guest_S3_packaged_owner_fixture_only'},
+ 'preview': 'ecb3dcf459094524aac3f98e28e95db323168522',
+ 'run_id': 52073857223,
+ 'source': {'calibration': {'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
+                            'delay_released_before_sleep': True,
+                            'kernel_pm_pair': True,
+                            'kernel_success_delta': 1,
+                            'logind_signal_pair': True,
+                            'same_boot_process': True,
+                            'suspend_ms': 70149},
+            'candidate': 'ecb3dcf459094524aac3f98e28e95db323168522',
+            'fixture': {'commit_before_ack': True,
+                        'cycle_id': 'fe4e21af5159afc3860fbe99fdf10e605aa8d4e1858508220a6d6dc4d67a0b0d',
+                        'delay_released_before_sleep': True,
+                        'exact_cold_replay': True,
+                        'expired_selected_grant_no_fetch': True,
+                        'expired_worker_denied': True,
+                        'fresh_fence': True,
+                        'journals_unchanged': True,
+                        'kernel_pm_pair': True,
+                        'kernel_success_delta': 1,
+                        'logind_signal_pair': True,
+                        'old_worker_same': True,
+                        'one_effect_per_job': True,
+                        'one_fresh_local_check': True,
+                        'overdue_policy_rechecked': True,
+                        'same_boot_process': True,
+                        'sleep_policy_paused': True,
+                        'suspend_ms': 70149},
+            'image_sha256': 'ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2',
+            'qualification': 'real_guest_S3_combined_cycle_source_fixture_only',
+            'source_manifest_sha256': '809ed3389507f5beeb9943e378cd3ab36d51be663eb8ed42a0573923cf5e3614'},
+ 'source_head': '8c2cbd96ad76526233d84e3c76341a6dbdceb6d9',
+ 'tree': 'd4ecb16f343a55b7529bdc6242d3b65fa89d82c6'}
+
+
+def ordinary_base_admission(record):
+    """Admission from an independently reviewed exact actual packaged result.
+
+    The record is disabled until populated from authenticated hosted evidence.
+    It establishes prior feasibility only; this run must re-prove every
+    source, packaged and ordinary predicate on its own candidate and cycle.
+    """
+    require(type(record) is dict and set(record)=={"source_head","base","preview","tree","run_id","job_id",
+            "source","packaged","optional_terminal","mandatory_outcome"},"ordinary base packaged proof not reviewed")
+    for key in ("source_head","base","preview","tree"):
+        require(type(record[key]) is str and re.fullmatch(r"[a-f0-9]{40}",record[key]),"ordinary base commit identity")
+    require(all(type(record[key]) is int and record[key]>0 for key in ("run_id","job_id")) and
+            record["optional_terminal"]=="qualified_fixture_only" and record["mandatory_outcome"] in ("success","failure"),
+            "ordinary base terminal evidence")
+    source,packaged=record["source"],record["packaged"]
+    def hex64(value):return type(value) is str and re.fullmatch(r"[a-f0-9]{64}",value) is not None
+    require(type(source) is dict and set(source)=={"qualification","candidate","image_sha256","source_manifest_sha256","calibration","fixture"}
+            and source["qualification"]=="real_guest_S3_combined_cycle_source_fixture_only" and source["candidate"]==record["preview"]
+            and hex64(source["image_sha256"]) and hex64(source["source_manifest_sha256"]),"ordinary base source identity")
+    for phase in ("calibration","fixture"):
+        row=source[phase];expected=PHASES[phase+"_pass"]
+        require(type(row) is dict and set(row)==expected and hex64(row["cycle_id"]) and
+                type(row["suspend_ms"]) is int and 60000<=row["suspend_ms"]<=120000 and
+                type(row["kernel_success_delta"]) is int and row["kernel_success_delta"]==1 and
+                all(row[key] is True for key in expected-{"cycle_id","suspend_ms","kernel_success_delta"}),
+                "ordinary base source proof incomplete")
+    require({k:source["fixture"][k] for k in PHASES["calibration_pass"]}==source["calibration"],"ordinary base source cycle mismatch")
+    require(type(packaged) is dict and set(packaged)=={"qualification","candidate","package","manifest_sha256","proof"} and
+            packaged["qualification"]=="real_guest_S3_packaged_owner_fixture_only" and packaged["candidate"]==record["preview"] and
+            hex64(packaged["manifest_sha256"]),"ordinary base packaged identity")
+    package=packaged["package"]
+    require(type(package) is dict and set(package)=={"candidate","tree","package_sha256","engine_sha256","engine_size","package","version","architecture"} and
+            package["candidate"]==record["preview"] and package["tree"]==record["tree"] and
+            hex64(package["package_sha256"]) and hex64(package["engine_sha256"]) and
+            type(package["engine_size"]) is int and 0<package["engine_size"]<=64*1024**2 and
+            (package["package"],package["version"],package["architecture"])==("product-brain","0.0.3","amd64"),
+            "ordinary base manifest identity")
+    require(hashlib.sha256(json.dumps(package,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()==packaged["manifest_sha256"],
+            "ordinary base manifest digest")
+    proof=packaged["proof"]
+    require(type(proof) is dict and set(proof)==PHASES["packaged_pass"] and
+            proof["cycle_id"]==source["calibration"]["cycle_id"] and proof["manifest_sha256"]==packaged["manifest_sha256"] and
+            proof["engine_sha256"]==package["engine_sha256"] and all(proof[key] is True for key in PACKAGED_PASS_FIELDS),
+            "ordinary base packaged proof incomplete")
+    # Verify actual public objects in the current local checkout; missing
+    # objects hold, not a reason to fabricate or accept unrelated ancestry.
+    expected_tree_and_parents=" ".join((record["tree"],record["base"],record["source_head"]))
+    require(git("show","-s","--format=%T %P",record["preview"]).decode("ascii").strip()==expected_tree_and_parents,
+            "ordinary base preview tree or parents mismatch")
+    require(git("rev-parse",record["source_head"]+"^{tree}").decode("ascii").strip()==record["tree"],
+            "ordinary base source tree mismatch")
+    git("merge-base","--is-ancestor",record["source_head"],"HEAD")
+
+
+def ordinary_requested():
+    requested=os.environ.get("PB_B1_ORDINARY_SUSPEND_REVIEWED")=="1"
+    if requested:
+        require(os.environ.get("PB_B1_PACKAGED_SUSPEND_REVIEWED")=="1","ordinary proof requires exact package")
+        ordinary_base_admission(REVIEWED_ORDINARY_BASE_PROOF)
+    return requested
+
+
 def main():
     guard()
+    ordinary=ordinary_requested()
     with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         root=Path(tmp).resolve()
         require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
@@ -741,11 +896,18 @@ def main():
         if os.environ.get("PB_B1_PACKAGED_SUSPEND_REVIEWED")=="1":
             from packaged_transport import create_transport
             packaged=create_transport(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
-        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None)
-        launch(root,image,source,limit,packaged)
+        require(not ordinary or packaged is not None,"ordinary proof requires exact package")
+        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary)
+        launch(root,image,source,limit,packaged,ordinary)
 
 
 if __name__=="__main__":
     def interrupted(_signum,_frame):raise SystemExit("Guest preview interrupted")
     signal.signal(signal.SIGTERM,interrupted)
-    main()
+    if sys.argv[1:]==["--ordinary-admission-only"]:
+        guard()
+        require(ordinary_requested(),"ordinary proof not requested")
+        print("Ordinary reviewed base admission passed; no guest started.",flush=True)
+    else:
+        require(len(sys.argv)==1,"unexpected guest command")
+        main()
