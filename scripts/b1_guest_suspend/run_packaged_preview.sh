@@ -44,14 +44,15 @@ fi
 # Existing shallow native checkout remains unchanged for mandatory work. Only
 # deepen this exact public commit if the independently qualified source head
 # is missing. No credential store, token, extra header, checkout or ref move.
-reviewed=6a9d429ebf8699477213ab4d1796a44f2bc6bd7f
+read -r reviewed reviewed_tree extra < <(python3 -I scripts/b1_guest_suspend/packaged_transport.py --reviewed-source-identity)
+[[ "$reviewed" =~ ^[0-9a-f]{40}$ && "$reviewed_tree" =~ ^[0-9a-f]{40}$ && -z "$extra" ]]
 if ! git merge-base --is-ancestor "$reviewed" HEAD; then
   GIT_TERMINAL_PROMPT=0 timeout --kill-after=3s 35s git -c credential.helper= -c http.extraHeader= \
     fetch --no-tags --deepen=16 https://github.com/MitulPM/ProductBrain.git "$GITHUB_SHA"
 fi
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 git merge-base --is-ancestor "$reviewed" HEAD
-[[ "$(git rev-parse "$reviewed^{tree}")" == a4ec2b38410eba2e285e90e56cc5a266230b8283 ]]
+[[ "$(git rev-parse "$reviewed^{tree}")" == "$reviewed_tree" ]]
 # Exact independently reviewed public base fixture proof. The previous PR
 # merge preview need not be in this checkout ancestry; fetch only its
 # fixed SHA if missing. No ref/checkout move, account or data transfer.
@@ -69,6 +70,16 @@ if [[ "${PB_B1_ORDINARY_SUSPEND_REVIEWED:-}" == 1 ]]; then
   [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
   PB_B1_PACKAGED_SUSPEND_REVIEWED=1 python3 scripts/b1_guest_suspend/host.py --ordinary-admission-only
 fi
+# A subsequent fixed-preview fetch can change shallow ancestry visibility.
+# Revalidate both identities before any package acquisition; never weaken the
+# ancestry requirement or treat a squash-equivalent tree as an ancestor.
+if ! git merge-base --is-ancestor "$reviewed" HEAD; then
+  GIT_TERMINAL_PROMPT=0 timeout --kill-after=3s 35s git -c credential.helper= -c http.extraHeader= \
+    fetch --no-tags --deepen=16 https://github.com/MitulPM/ProductBrain.git "$GITHUB_SHA"
+fi
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+git merge-base --is-ancestor "$reviewed" HEAD
+[[ "$(git rev-parse "$reviewed^{tree}")" == "$reviewed_tree" ]]
 # Stock Ubuntu-only prerequisite acquisition, same signed archive, isolated
 # APT lists and exact candidate versions as the passing source guest lane.
 key=/usr/share/keyrings/ubuntu-archive-keyring.gpg

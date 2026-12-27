@@ -7,6 +7,7 @@ import re
 import resource
 import stat
 import subprocess
+import sys
 import tarfile
 
 MAX_ENGINE = 64*1024**2
@@ -14,12 +15,13 @@ MAX_PACKAGE = 128*1024**2
 MAX_TAR = 256*1024**2
 # Admission requires an independently reviewed source-guest pass; absent
 # this exact record, mode must fail closed before artifact or guest work.
-# Authenticated job 160896400928, run 52036912098: 69,469ms actual
-# same-cycle stock kernel/logind/QMP and all strict source fixture booleans;
-# optional private broker control remained held (not part of this proof).
-REVIEWED_SOURCE_PROOF = {"source_head":"6a9d429ebf8699477213ab4d1796a44f2bc6bd7f",
-                         "preview":"6ce8b2de54cf203513f0442954aeb35ec9caee99",
-                         "tree":"a4ec2b38410eba2e285e90e56cc5a266230b8283","job":160896400928}
+# Authenticated job 161040498853, run 52081925245: 70,114ms actual
+# same-cycle stock kernel/logind/QMP, all strict source fixture booleans.
+# Exact current PR105 proof after earlier squash cutover; finite FD diagnostic
+# held at fd_control_count, not part of this source S3 proof.
+REVIEWED_SOURCE_PROOF = {"source_head":"f6a80711f131683bc2e27608c1985050a9fa52e7",
+                         "preview":"377c72911686d9dfe3f046a9854869d4bf8f2e48",
+                         "tree":"48be7cbbe66295be083ee1531d8b67659cfd86c8","job":161040498853}
 
 
 def require(ok, message):
@@ -59,13 +61,18 @@ def extract_engine(tar_path, destination):
     return digest(destination),member.size
 
 
-def create_transport(root, checkout, candidate, tree):
+def reviewed_source_identity():
     require(REVIEWED_SOURCE_PROOF is not None,"packaged guest mode held pending reviewed real source S3")
-    require(os.environ.get("PB_B1_PACKAGED_SUSPEND_REVIEWED")=="1","packaged guest mode not enabled")
     require(type(REVIEWED_SOURCE_PROOF) is dict and set(REVIEWED_SOURCE_PROOF)=={"source_head","preview","tree","job"}
             and all(type(REVIEWED_SOURCE_PROOF[k]) is str and re.fullmatch(r"[0-9a-f]{40}",REVIEWED_SOURCE_PROOF[k]) for k in ("source_head","preview","tree"))
             and type(REVIEWED_SOURCE_PROOF["job"]) is int and REVIEWED_SOURCE_PROOF["job"]>0,
             "invalid reviewed source proof")
+    return REVIEWED_SOURCE_PROOF["source_head"],REVIEWED_SOURCE_PROOF["tree"]
+
+
+def create_transport(root, checkout, candidate, tree):
+    source_head,source_tree=reviewed_source_identity()
+    require(os.environ.get("PB_B1_PACKAGED_SUSPEND_REVIEWED")=="1","packaged guest mode not enabled")
     require(all(re.fullmatch(r"[0-9a-f]{40}",v) for v in (candidate,tree)),"invalid candidate identity")
     require(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.environ.get("GITHUB_EVENT_NAME")=="pull_request" and os.environ.get("GITHUB_SHA")==candidate,
@@ -74,10 +81,10 @@ def create_transport(root, checkout, candidate, tree):
             and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700,"packaged transport requires private runner root")
     actual=subprocess.run(["git","rev-parse","HEAD","HEAD^{tree}"],cwd=checkout,capture_output=True,check=True,timeout=5).stdout.decode("ascii").splitlines()
     require(actual==[candidate,tree],"packaged checkout identity mismatch")
-    require(subprocess.run(["git","merge-base","--is-ancestor",REVIEWED_SOURCE_PROOF["source_head"],candidate],
+    require(subprocess.run(["git","merge-base","--is-ancestor",source_head,candidate],
                            cwd=checkout,capture_output=True,timeout=5).returncode==0,"reviewed source not in candidate ancestry")
-    source_tree=subprocess.run(["git","rev-parse",REVIEWED_SOURCE_PROOF["source_head"]+"^{tree}"],cwd=checkout,capture_output=True,check=True,timeout=5).stdout.decode("ascii").strip()
-    require(source_tree==REVIEWED_SOURCE_PROOF["tree"],"reviewed source tree mismatch")
+    actual_source_tree=subprocess.run(["git","rev-parse",source_head+"^{tree}"],cwd=checkout,capture_output=True,check=True,timeout=5).stdout.decode("ascii").strip()
+    require(actual_source_tree==source_tree,"reviewed source tree mismatch")
     packages=list((checkout/"desktop/src-tauri/target").glob("**/bundle/deb/*.deb"))
     require(len(packages)==1,"same-build sole candidate package unavailable")
     package=packages[0];bounded_file(package,MAX_PACKAGE)
@@ -115,3 +122,9 @@ def create_transport(root, checkout, candidate, tree):
             "engine ISO exact content mismatch")
     iso.chmod(0o400)
     return manifest,hashlib.sha256(raw).hexdigest()
+
+
+if __name__=="__main__":
+    # Pure exact committed identity export, no artifact, network or guest work.
+    require(sys.argv[1:]==["--reviewed-source-identity"],"unexpected transport command")
+    print(*reviewed_source_identity())

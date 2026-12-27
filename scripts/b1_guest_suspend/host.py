@@ -83,11 +83,22 @@ SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","
               "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
               "signal_wake","after_ok","callback_failed","request_failed","timeout",
               "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
-def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False):
+def gio_suffix(gio):
+    if gio is None:return ""
+    if __package__:
+        from .native_logind_transport import canonical, manifest
+    else:
+        from native_logind_transport import canonical, manifest
+    row,expected=gio
+    require(manifest(canonical(row),expected)==row,"native GIO manifest")
+    return " gio "+" ".join((expected,row["candidate"],row["tree"],row["source_sha256"],row["binary_sha256"]))
+
+
+def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None):
     require(re.fullmatch(r"[0-9a-f]{64}",source_hash) is not None,"invalid fixture manifest digest")
     require(packaged_hash is None or re.fullmatch(r"[0-9a-f]{64}",packaged_hash) is not None,"invalid packaged manifest digest")
     require(type(ordinary) is bool and (not ordinary or packaged_hash is not None),"ordinary proof requires exact package")
-    extra="" if packaged_hash is None else " "+packaged_hash+(" ordinary" if ordinary else "")
+    extra=("" if packaged_hash is None else " "+packaged_hash+(" ordinary" if ordinary else ""))+gio_suffix(gio)
     # Bootcmd runs before write_files, so enqueue instead of waiting for an
     # ordered transient service. Cloud-config completes after init/write_files.
     # The guest identity and NIC checks precede all state change, and a private
@@ -245,7 +256,7 @@ def authenticate_image(root):
     return expected,limit
 
 
-def seed(root,packaged_hash=None,ordinary=False):
+def seed(root,packaged_hash=None,ordinary=False,gio=None):
     # Only exact tracked source from the candidate commit, never working
     # directory, environment, git credentials or arbitrary host material.
     paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
@@ -254,6 +265,9 @@ def seed(root,packaged_hash=None,ordinary=False):
     if packaged_hash is not None:paths.append("scripts/b1_guest_suspend/packaged_guest.py")
     require(type(ordinary) is bool and (not ordinary or packaged_hash is not None),"ordinary proof requires exact package")
     if ordinary:paths.extend(("scripts/b1_guest_suspend/ordinary_packaged_guest.py","tests/test_observed_guest_billing.py"))
+    if gio is not None:
+        gio_suffix(gio)
+        paths.extend(("scripts/b1_guest_suspend/native_logind_guest.py","scripts/b1_guest_suspend/native_logind_transport.py"))
     if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
         paths.append("scripts/b1_guest_suspend/broker_dispatch_control.py")
     if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
@@ -280,7 +294,7 @@ def seed(root,packaged_hash=None,ordinary=False):
                   "encoding":"b64","content":base64.b64encode(manifest_raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
             "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
-                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash,ordinary)]],
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash,ordinary,gio)]],
             "write_files":files}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
@@ -362,6 +376,7 @@ class BootTrace:
         self.sock=sock
         self.lock=threading.Lock()
         self.seen={name:False for name in markers}
+        self.gio_counts={name:0 for name in markers if name.startswith("native_gio_")}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         self.started=time.monotonic();self.source_first={}
         def read():
@@ -369,7 +384,7 @@ class BootTrace:
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -382,7 +397,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -400,6 +415,7 @@ class BootTrace:
                                             name=exact.get(line)
                                             if name is not None:
                                                 self.seen[name]=True
+                                                if name in self.gio_counts:self.gio_counts[name]+=1
                                                 if name.startswith("source_fixture_") and name not in self.source_first:
                                                     self.source_first[name]=time.monotonic()
                                         partial=b"";overlong=False
@@ -412,6 +428,9 @@ class BootTrace:
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
                     "eof":self.eof,"read_error":self.read_error}
+    def native_gio_snapshot(self):
+        with self.lock:
+            return dict(self.gio_counts),self.capped or self.read_error,self.eof
     def source_timing(self):
         with self.lock:
             return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.source_first.items()}
@@ -477,7 +496,7 @@ class QMP:
         self.stream.close();self.socket.close()
 
 
-def qemu_args(root,packaged=False):
+def qemu_args(root,packaged=False,gio=False):
     # Explicit os disk boot order; the read-only NoCloud seed is never a boot
     # candidate. Do not mix bootindex and the ambiguous -boot order=c.
     args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
@@ -494,6 +513,9 @@ def qemu_args(root,packaged=False):
     if packaged:
         args+=["-drive",f"file={root/'engine.iso'},format=raw,if=none,id=packaged,readonly=on",
                "-device","virtio-blk-pci,drive=packaged"]
+    if gio:
+        args+=["-drive",f"file={root/'native-logind.iso'},format=raw,if=none,id=nativegio,readonly=on",
+               "-device","virtio-blk-pci,drive=nativegio"]
     return args
 
 
@@ -648,10 +670,34 @@ def tracefs_failure_detail(trace):
     return {"stage":"unknown"}
 
 
-def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False):
+def gio_markers(gio):
+    if gio is None:return BOOT_MARKERS
+    gio_suffix(gio)
+    expected=gio[1].encode("ascii")
+    return {**BOOT_MARKERS,"native_gio_pass":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_PASS "+expected,
+            "native_gio_held":b"PB_B1_BOOT NATIVE_GIO_PREFLIGHT_HELD "+expected}
+
+
+def optional_gio_wait(trace,timeout=45):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        counts,bad,eof=trace.native_gio_snapshot()
+        if bad or eof or any(counts.values()):return
+        time.sleep(.05)
+
+
+def optional_gio_result(trace):
+    # Only one exact full terminal line, after owned QEMU shutdown and EOF.
+    # A missing/duplicate/conflicting/capped receipt cannot qualify.
+    counts,bad,eof=trace.native_gio_snapshot()
+    return ("read_only_native_preflight_closed" if eof and not bad
+            and counts=={"native_gio_pass":1,"native_gio_held":0} else "held")
+
+
+def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,gio=None):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
-    args=qemu_args(root,packaged=packaged is not None)
+    args=qemu_args(root,packaged=packaged is not None,gio=gio is not None)
     # No guest access to the QMP socket, no inherited credentials or host files.
     environment={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
     def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
@@ -663,7 +709,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False):
         # concurrently, record successful handles even when one fails.
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures={name:pool.submit(connect_trace,root/(name+".sock"),proc,markers)
-                     for name,markers in (("boot",BOOT_MARKERS),("firmware",FIRMWARE_MARKERS))}
+                     for name,markers in (("boot",gio_markers(gio)),("firmware",FIRMWARE_MARKERS))}
             errors=[]
             for name,future in futures.items():
                 try:traces[name]=future.result()
@@ -709,11 +755,13 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False):
                         fd_causality="finite_fd_causality_observed"
                     break
                 time.sleep(.05)
+        if gio is not None:optional_gio_wait(traces["boot"])
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
+        if gio is not None:traces["boot"].reader.join(2)
         print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
@@ -723,6 +771,14 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False):
         if ordinary:
             print(json.dumps({"qualification":"real_guest_S3_ordinary_packaged_build_finding_challenge","candidate":os.environ["GITHUB_SHA"],
                               "package":packaged[0],"manifest_sha256":packaged[1],**result[3]},sort_keys=True),flush=True)
+        if gio is not None:
+            state=optional_gio_result(traces["boot"])
+            print(json.dumps({"qualification":"guest_native_logind_read_only_diagnostic_only","state":state,
+                              "manifest_sha256":gio[1],"candidate":gio[0]["candidate"],"tree":gio[0]["tree"],
+                              "source_sha256":gio[0]["source_sha256"],"binary_sha256":gio[0]["binary_sha256"],
+                              "actual_read_only":state=="read_only_native_preflight_closed",
+                              "inhibitor_acquired":False,"monitoring_enabled":False,"qualifies_product":False},
+                             sort_keys=True),flush=True)
         if broker_control is not None:
             print(json.dumps({"qualification":"guest_private_broker_control_diagnostic_only",
                               "state":broker_control,"qualifies_product":False,
@@ -887,9 +943,22 @@ def ordinary_requested():
     return requested
 
 
+# No workflow or reviewed current same-job build/budget admission yet.
+# This staged orchestration is hard disabled even if an env flag is supplied.
+NATIVE_GIO_ORCHESTRATION_REVIEWED=False
+
+
+def native_gio_requested():
+    requested=os.environ.get("PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED")=="1"
+    if requested:
+        require(NATIVE_GIO_ORCHESTRATION_REVIEWED is True,"native GIO orchestration not reviewed")
+    return requested
+
+
 def main():
     guard()
     ordinary=ordinary_requested()
+    native_gio=native_gio_requested()
     with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         root=Path(tmp).resolve()
         require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
@@ -898,8 +967,15 @@ def main():
             from packaged_transport import create_transport
             packaged=create_transport(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
         require(not ordinary or packaged is not None,"ordinary proof requires exact package")
-        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary)
-        launch(root,image,source,limit,packaged,ordinary)
+        gio=None
+        if native_gio:
+            if __package__:
+                from .native_logind_transport import create_iso
+            else:
+                from native_logind_transport import create_iso
+            gio=create_iso(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
+        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None,ordinary,gio)
+        launch(root,image,source,limit,packaged,ordinary,gio)
 
 
 if __name__=="__main__":

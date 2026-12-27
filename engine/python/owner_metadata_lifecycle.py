@@ -72,6 +72,18 @@ class OwnerMetadataLifecycle:
         due=now+INTERVAL_SECONDS
         return due if self._grant is not None and due<self._grant.expires_at else None
 
+    def authority_deadline(self):
+        # Private owner-loop deadline, independent of the observation cadence.
+        # The adapter must arm this even while the exact worker is active.
+        return self._grant.expires_at if self.phase == "awake" else None
+
+    def authority_tick(self, now, lifecycle, resolve_grant, filesystem_current):
+        if self.phase != "awake":
+            return "unchanged"
+        if not self._current(now,self._grant,lifecycle,resolve_grant,filesystem_current):
+            return self.stop("authority_lost")
+        return "unchanged"
+
     def _fence(self):
         self.epoch += 1
         if self._active is not None:

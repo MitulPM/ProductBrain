@@ -122,3 +122,25 @@ class FiniteFDCausalityTests(TestCase):
             fd.traced_control_result(b'{"state":"held","stage":"cleanup","stage":"unknown","service_stage":"none"}')
         exact={**fd.CONTROL,"private_trace_receipt":deepcopy(self.receipt)}
         self.assertEqual(fd.traced_control_result(json.dumps(exact).encode()),self.receipt)
+
+    def test_strace_v68_explicit_omitted_zero_control_only(self):
+        # Decoder grammar from strace v6.8 src/msghdr.c and tests/recvmsg.c;
+        # synthetic parser assertion, not an actual observed trace line.
+        sample='sendmsg(5<UNIX:[201->202]>, {msg_name=NULL, msg_namelen=0, msg_iov=[{iov_base="s"..., iov_len=20}], msg_iovlen=1, msg_controllen=0, msg_flags=0}, 0) = 20'
+        self.assertTrue(fd.omitted_zero_control(sample))
+        self.assertTrue(fd.omitted_zero_control(sample.replace("sendmsg","recvmsg").replace("}, 0)","}, MSG_DONTWAIT)")))
+        good=self.fixture()
+        good[12]=good[12].replace(b"+++ exited with 0 +++",sample.encode()+b"\n+++ exited with 0 +++")
+        self.assertTrue(fd.correlate(good,self.receipt))
+        for bad in (sample.replace("msg_controllen=0","msg_controllen=24"),
+                    sample.replace(", msg_controllen=0",""),
+                    sample.replace("msg_iov=[{iov_base=\"s\"..., iov_len=20}]","msg_iov=0x123"),
+                    sample.replace("msg_flags=0","msg_flags=MSG_CTRUNC"),
+                    sample.replace("msg_flags=0","msg_flags=0, msg_flags=0"),
+                    sample.replace("}, 0)","}, MSG_PEEK)"),
+                    sample.replace("}, 0)","}, MSG_DONTWAIT|MSG_DONTWAIT)"),
+                    sample.replace("msg_controllen=0","msg_control=0x1234, msg_controllen=0")):
+            with self.subTest(bad=bad):
+                self.assertFalse(fd.omitted_zero_control(bad))
+                trace=self.fixture();trace[12]=trace[12].replace(b"+++ exited with 0 +++",bad.encode()+b"\n+++ exited with 0 +++")
+                with self.assertRaises(fd.Held):fd.correlate(trace,self.receipt)

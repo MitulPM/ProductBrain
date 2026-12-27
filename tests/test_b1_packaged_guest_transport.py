@@ -43,11 +43,22 @@ class PackagedGuestTransport(unittest.TestCase):
                     self.assertFalse(dest.exists())
 
     def test_unreviewed_source_gate_never_touches_package_or_host(self):
-        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"6a9d429ebf8699477213ab4d1796a44f2bc6bd7f","preview":"6ce8b2de54cf203513f0442954aeb35ec9caee99","tree":"a4ec2b38410eba2e285e90e56cc5a266230b8283","job":160896400928})
+        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"f6a80711f131683bc2e27608c1985050a9fa52e7","preview":"377c72911686d9dfe3f046a9854869d4bf8f2e48","tree":"48be7cbbe66295be083ee1531d8b67659cfd86c8","job":161040498853})
         with patch.object(transport,"REVIEWED_SOURCE_PROOF",None),patch.object(transport.subprocess,'run') as run:
             with self.assertRaisesRegex(RuntimeError,'pending reviewed real source S3'):
                 transport.create_transport(Path('/not-real'),Path('/not-real'),'a'*40,'b'*40)
             run.assert_not_called()
+
+    def test_single_reviewed_source_identity_and_post_fetch_recheck(self):
+        script=ROOT/"scripts/b1_guest_suspend/packaged_transport.py"
+        output=subprocess.run([sys.executable,"-I",str(script),"--reviewed-source-identity"],capture_output=True,check=True).stdout.decode().split()
+        self.assertEqual(output,list(transport.reviewed_source_identity()))
+        wrapper=(script.parent/"run_packaged_preview.sh").read_text()
+        self.assertIn("--reviewed-source-identity",wrapper)
+        self.assertNotIn("6a9d429ebf8699477213ab4d1796a44f2bc6bd7f",wrapper)
+        recheck=wrapper.rindex('git merge-base --is-ancestor "$reviewed" HEAD')
+        self.assertGreater(recheck,wrapper.index("--ordinary-admission-only"))
+        self.assertLess(recheck,wrapper.index("# Stock Ubuntu-only prerequisite acquisition"))
 
     def test_manifest_is_exact_and_default_no_iso(self):
         data={'candidate':'a'*40,'tree':'b'*40,'package_sha256':'c'*64,'engine_sha256':'d'*64,

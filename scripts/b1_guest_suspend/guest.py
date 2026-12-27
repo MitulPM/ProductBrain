@@ -14,6 +14,11 @@ import tempfile
 import time
 from contextlib import closing
 
+# The verified payload inventory must remain exact across later optional probes.
+# Set only on the isolated guest entry, not when importing source tests.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 SERIAL = "ProductBrain-B1-Suspend-Guest ds=nocloud"
 A, B = "guest-commit-a", "guest-expire-b"
 INPUT = {"case":"Guest comments","evidence":"fixture#text"}
@@ -85,7 +90,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py","native_logind_guest.py","native_logind_transport.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -675,22 +680,56 @@ def optional_fd_causality(prerequisites):
         diagnostic("FD_CAUSALITY_HELD")
 
 
+def parse_guest_arguments(args):
+    # Preserve exact old argument forms; one optional fixed GIO suffix.
+    args=list(args);gio=None
+    if len(args)>=7 and args[-6]=="gio":
+        gio=tuple(args[-5:]);args=args[:-6]
+        require(all(re.fullmatch(r"[0-9a-f]{64}" if i in (0,3,4) else r"[0-9a-f]{40}",value)
+                    for i,value in enumerate(gio)),"native GIO identity")
+    require(len(args) in (1,2,3) and (len(args)!=3 or args[2]=="ordinary")
+            and all(re.fullmatch(r"[0-9a-f]{64}",value) for value in args[:2]),"expected exact source manifest digest")
+    return args,gio
+
+
+def optional_native_gio(gio):
+    if gio is None:return
+    expected,candidate,tree,source,binary=gio
+    try:
+        if __package__:
+            from .native_logind_guest import run
+        else:
+            from native_logind_guest import run
+        value=run(expected,candidate,tree,source)
+        expected_value={"state":"read_only_native_preflight_closed","actual_read_only":True,
+                        "inhibitor_acquired":False,"monitoring_enabled":False,"qualifies_product":False,
+                        "candidate":candidate,"tree":tree,"manifest_sha256":expected,
+                        "binary_sha256":binary,"source_sha256":source}
+        require(type(value) is dict and value==expected_value and
+                all(type(value[key]) is type(item) for key,item in expected_value.items()),
+                "native GIO exact receipt")
+        diagnostic("NATIVE_GIO_PREFLIGHT_PASS "+expected)
+    except Exception:
+        # Fixed exact manifest token only, no raw error, source/data or bus.
+        diagnostic("NATIVE_GIO_PREFLIGHT_HELD "+expected)
+
+
 def main():
     # Do not touch any host serial device or call sleep even on direct import.
     diagnostic("SCRIPT")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
-    stage="preflight";packaged=None;ordinary=None
+    stage="preflight";packaged=None;ordinary=None;gio=None
     try:
-        require(len(sys.argv) in (2,3,4) and (len(sys.argv)!=4 or sys.argv[3]=="ordinary"),"expected exact source manifest digest")
-        guest_guard(sys.argv[1])
-        if len(sys.argv)>=3:
+        args,gio=parse_guest_arguments(sys.argv[1:])
+        guest_guard(args[0])
+        if len(args)>=2:
             from packaged_guest import PackagedGuest
-            packaged=PackagedGuest(sys.argv[2])
-        ordinary_requested=len(sys.argv)==4
+            packaged=PackagedGuest(args[1])
+        ordinary_requested=len(args)==3
         if ordinary_requested:
             try:
                 from ordinary_packaged_guest import OrdinaryGuest
-                ordinary=OrdinaryGuest(sys.argv[2])
+                ordinary=OrdinaryGuest(args[1])
             except Exception:ordinary=None
         stage="fixture";cycle_id=run_fixture(packaged,ordinary,ordinary_requested)
         if ordinary is not None:ordinary.close();ordinary=None
@@ -705,9 +744,10 @@ def main():
         if ordinary is not None:ordinary.close()
         if packaged is not None:packaged.close()
     broker_ok=optional_broker_control()
-    if len(sys.argv)==2:
+    if len(args)==1:
         trace_ok=optional_tracefs_control()
         optional_fd_causality(broker_ok is True and trace_ok is True)
+    optional_native_gio(gio)
 
 
 if __name__=="__main__":

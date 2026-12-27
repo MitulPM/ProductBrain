@@ -39,6 +39,36 @@ FORK=re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s+=\s+([1-9][0-9]*)$')
 RETURN=re.compile(r'\)\s+=\s+([0-9]+)$')
 FAILED_SYSCALL=re.compile(r'\)\s+=\s+-1 [A-Z][A-Z0-9_]+(?: \(.*\))?$')
 EMPTY_CONTROL=re.compile(r'msg_control=(?:NULL|\[\]), msg_controllen=0(?:,|\})')
+# Exact v6.8 src/msghdr.c: decode_msg_control returns before printing
+# msg_control if original control length is zero. print_struct_msghdr
+# still emits explicit msg_controllen and msg_flags; tests/recvmsg.c
+# demonstrates the shape for both successful sendmsg and recvmsg.
+ZERO_IOV=r'\{iov_base="(?:[^"\\]|\\.)*"(?:\.\.\.)?, iov_len=[0-9]+\}'
+OMITTED_ZERO_CONTROL=re.compile(
+    r'^(?:sendmsg|recvmsg)\([^\n]*?, \{msg_name=(NULL|\{sa_family=AF_(?:UNIX|NETLINK|INET|INET6)(?:, [^{}]*?)?\}), '
+    r'msg_namelen=([0-9]+(?:=>[0-9]+)?), msg_iov=(NULL|\[(?:'+ZERO_IOV+r'(?:, '+ZERO_IOV+r')*)?\]), '
+    r'msg_iovlen=([0-9]+), msg_controllen=0, msg_flags=0\}, ([A-Z0-9_|]+)\)\s+=\s+[0-9]+$')
+ZERO_FIELDS=("msg_name","msg_namelen","msg_iov","msg_iovlen","msg_controllen","msg_flags")
+ZERO_OUTER_FLAGS=frozenset({"MSG_DONTWAIT","MSG_NOSIGNAL","MSG_CMSG_CLOEXEC"})
+
+
+def omitted_zero_control(line):
+    # No inference from absence: require a complete known decoded shape,
+    # a single explicit zero control length and recognized outer flags.
+    if ("SCM_RIGHTS" in line or "cmsg_type=" in line or "msg_control=" in line or
+            "MSG_TRUNC" in line or "MSG_CTRUNC" in line or
+            any(line.count(field+"=")!=1 for field in ZERO_FIELDS)):
+        return False
+    match=OMITTED_ZERO_CONTROL.fullmatch(line)
+    if match is None:return False
+    name,name_length,iov,iov_length,outer=match.groups()
+    if name=="NULL" and any(int(n)!=0 for n in name_length.split("=>")):return False
+    if iov=="NULL":
+        if int(iov_length)!=0:return False
+    elif len(re.findall(ZERO_IOV,iov))!=int(iov_length):return False
+    flags=outer.split("|")
+    return flags==["0"] or (len(flags)==len(set(flags)) and set(flags)<=ZERO_OUTER_FLAGS)
+
 TERMINAL=re.compile(r'^\+\+\+ (?:exited with [0-9]+|killed by SIG[A-Z0-9]+) \+\+\+$')
 
 
@@ -149,10 +179,12 @@ def correlate(traces,receipt):
                 # Do not infer zero unexplained transfers from an undecoded
                 # ancillary pointer, array, truncated message or ioctl.
                 correlate_require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line,"fd_truncated")
-                correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 if "SCM_RIGHTS" not in line:
-                    correlate_require(EMPTY_CONTROL.search(line) is not None,"fd_control_unknown")
+                    count=line.count("msg_control=")
+                    correlate_require(count==1 or (count==0 and omitted_zero_control(line)),"fd_control_count")
+                    correlate_require(EMPTY_CONTROL.search(line) is not None or omitted_zero_control(line),"fd_control_unknown")
                     continue
+                correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 operation=TRANSFER.match(line);rights=RIGHTS.search(line)
                 correlate_require(operation is not None,"fd_stream_annotation")
                 correlate_require(rights is not None and line.count("SCM_RIGHTS")==1 and line.count("cmsg_type=")==1,"fd_rights_shape")
