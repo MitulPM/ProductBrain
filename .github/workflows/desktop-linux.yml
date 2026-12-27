@@ -140,6 +140,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends pandoc
           fi
       - name: Verify the installed app and rehearse pinned rollback
+        id: installed_verify
         env:
           # Phase 0 observational trial: only the same-repository integration
           # preview. The actual merged check still runs the full default gate.
@@ -201,18 +202,23 @@ jobs:
           fi
           bash scripts/verify_desktop_linux.sh
       # This is separate from the mandatory installed+rollback gate above.
-      # It cannot start unless that gate passed, never contends its resources,
+      # It starts after the full gate, or a strictly admitted single AX failure,
       # and never changes its result. Missing budget or proof is explicitly held.
       - name: Optional real guest packaged owner (not installed acceptance)
         id: optional_packaged_guest
         if: >-
-          success() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          !cancelled() && (steps.installed_verify.outcome == 'success' || (steps.installed_verify.outcome == 'failure' && steps.installed_verify.outputs.optional_artifact_ready == '1'))
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
           && github.head_ref == 'feat/ordinary-product-understanding'
           && github.event.pull_request.head.repo.full_name == github.repository
           && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
           && github.event.pull_request.draft == true
         continue-on-error: true
         timeout-minutes: 15
+        env:
+          PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
+          PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
+          PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
         shell: bash
         run: |
           # Keep four full minutes plus the kill grace outside the optional

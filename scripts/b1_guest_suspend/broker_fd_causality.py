@@ -17,7 +17,12 @@ MAX_FILES=16
 TOTAL=2*1024*1024
 TRACE_SYSCALLS=("socket,socketpair,connect,accept,accept4,sendmsg,recvmsg,sendmmsg,recvmmsg,"
                 "dup,dup2,dup3,fcntl,close,write,execve,execveat,clone,clone3,fork,vfork,exit,exit_group")
-STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))
+CORRELATION_STAGES=frozenset(("fd_frame","fd_ascii","fd_line_bound","fd_resume","fd_terminal",
+    "fd_role_inventory","fd_role_terminal","fd_lineage","fd_failed_rights","fd_return_shape",
+    "fd_mmsg","fd_truncated","fd_control_count","fd_control_unknown","fd_stream_annotation",
+    "fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
+    "fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
+STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES
 CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
          "service_pidfd_terminal":True,"omission_refused":True,"incarnation_mismatch_refused":True,
          "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,"qualifies_product":False}
@@ -36,29 +41,42 @@ TERMINAL=re.compile(r'^\+\+\+ (?:exited with [0-9]+|killed by SIG[A-Z0-9]+) \+\+
 class Held(ValueError):pass
 
 
+class CorrelationHeld(Held):
+    def __init__(self,stage):
+        # Only a fixed enum may cross the guest diagnostic boundary.
+        self.stage=stage if stage in CORRELATION_STAGES else "fd_correlation"
+        super().__init__(self.stage)
+
+
+def correlate_require(ok,stage):
+    if not ok:raise CorrelationHeld(stage)
+
+
 def require(ok):
     if not ok:raise Held()
 
 
 def joined_lines(raw):
-    require(type(raw) is bytes and 0<len(raw)<CAP and raw.endswith(b"\n"))
+    correlate_require(type(raw) is bytes and 0<len(raw)<CAP and raw.endswith(b"\n"),"fd_frame")
     output=[];pending=None
-    for line in raw.decode("ascii","strict").splitlines():
-        require(len(line)<=8192)
+    try:decoded=raw.decode("ascii","strict")
+    except UnicodeDecodeError:raise CorrelationHeld("fd_ascii") from None
+    for line in decoded.splitlines():
+        correlate_require(len(line)<=8192,"fd_line_bound")
         if line.endswith("<unfinished ...>"):
-            require(pending is None)
+            correlate_require(pending is None,"fd_resume")
             name=re.match(r'^([a-z0-9_]+)\(',line)
-            require(name is not None)
+            correlate_require(name is not None,"fd_resume")
             pending=(name.group(1),line.removesuffix("<unfinished ...>").rstrip())
         elif line.startswith("<... "):
             match=re.match(r'^<\.\.\. ([a-z0-9_]+) resumed>(.*)$',line)
-            require(pending is not None and match is not None and match.group(1)==pending[0])
+            correlate_require(pending is not None and match is not None and match.group(1)==pending[0],"fd_resume")
             output.append(pending[1]+match.group(2));pending=None
         else:
-            require(pending is None or line.startswith("--- "))
+            correlate_require(pending is None or line.startswith("--- "),"fd_resume")
             output.append(line)
-    require(pending is None and 0<len(output)<10000 and bool(TERMINAL.fullmatch(output[-1]))
-            and sum(bool(TERMINAL.fullmatch(line)) for line in output)==1)
+    correlate_require(pending is None and 0<len(output)<10000 and bool(TERMINAL.fullmatch(output[-1]))
+            and sum(bool(TERMINAL.fullmatch(line)) for line in output)==1,"fd_terminal")
     return output
 
 
@@ -78,10 +96,10 @@ def private_receipt(value):
 def correlate(traces,receipt):
     controller,daemon,client,service=(receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid"))
     objects={tuple(pair) for pair in receipt["objects"]}
-    require({controller,daemon,client,service}<=set(traces) and len(traces)<=MAX_FILES)
+    correlate_require({controller,daemon,client,service}<=set(traces) and len(traces)<=MAX_FILES,"fd_role_inventory")
     rows={pid:joined_lines(raw) for pid,raw in traces.items()}
-    for pid in (controller,client,service):require(rows[pid][-1]=="+++ exited with 0 +++")
-    require(rows[daemon][-1] in ("+++ exited with 0 +++","+++ killed by SIGTERM +++"))
+    for pid in (controller,client,service):correlate_require(rows[pid][-1]=="+++ exited with 0 +++","fd_role_terminal")
+    correlate_require(rows[daemon][-1] in ("+++ exited with 0 +++","+++ killed by SIGTERM +++"),"fd_role_terminal")
     lineage={pid:{int(m.group(1)) for line in lines if (m:=FORK.fullmatch(line))} for pid,lines in rows.items()}
     def descendants(pid):
         seen=set();todo=[pid]
@@ -90,39 +108,44 @@ def correlate(traces,receipt):
             if current in seen:continue
             seen.add(current);todo.extend(lineage.get(current,()))
         return seen
-    require(set(rows)==descendants(controller) and service in descendants(daemon) and {client,daemon}<=lineage[controller])
+    correlate_require(set(rows)==descendants(controller) and service in descendants(daemon) and {client,daemon}<=lineage[controller],"fd_lineage")
     observed={pair:[] for pair in objects};writes={pair:0 for pair in objects}
     for pid,lines in rows.items():
         for line in lines:
             message=re.match(r'^(sendmsg|recvmsg|sendmmsg|recvmmsg)\(',line)
             if message is not None:
                 if FAILED_SYSCALL.search(line):
-                    require("SCM_RIGHTS" not in line)
+                    correlate_require("SCM_RIGHTS" not in line,"fd_failed_rights")
                     continue
                 result=RETURN.search(line)
-                require(result is not None and message.group(1) in ("sendmsg","recvmsg"))
+                correlate_require(result is not None,"fd_return_shape")
+                correlate_require(message.group(1) in ("sendmsg","recvmsg"),"fd_mmsg")
                 # Do not infer zero unexplained transfers from an undecoded
                 # ancillary pointer, array, truncated message or ioctl.
-                require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line and line.count("msg_control=")==1)
+                correlate_require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line,"fd_truncated")
+                correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 if "SCM_RIGHTS" not in line:
-                    require(EMPTY_CONTROL.search(line) is not None)
+                    correlate_require(EMPTY_CONTROL.search(line) is not None,"fd_control_unknown")
                     continue
                 operation=TRANSFER.match(line);rights=RIGHTS.search(line)
-                require(operation is not None and rights is not None and int(result.group(1))>0
-                        and line.count("SCM_RIGHTS")==1 and line.count("cmsg_type=")==1)
+                correlate_require(operation is not None,"fd_stream_annotation")
+                correlate_require(rights is not None and line.count("SCM_RIGHTS")==1 and line.count("cmsg_type=")==1,"fd_rights_shape")
+                correlate_require(int(result.group(1))>0,"fd_nonpositive")
                 pair=(int(rights.group(2)),int(rights.group(3)))
-                require(pair in observed)
+                correlate_require(pair in observed,"fd_unexpected_object")
+                correlate_require(not (pid==controller and operation.group(1)=="recvmsg"),"fd_monitor_copy")
                 observed[pair].append((pid,operation.group(1),int(operation.group(2)),int(operation.group(3))))
-            elif "SCM_RIGHTS" in line:raise Held()
+            elif "SCM_RIGHTS" in line:raise CorrelationHeld("fd_unexpected_rights")
             elif pid==service and (match:=WRITE.fullmatch(line)):
                 pair=(int(match.group(2)),int(match.group(3)))
                 if pair in writes:writes[pair]+=1
     for pair,legs in observed.items():
-        require(len(legs)==4 and writes[pair]==1)
+        correlate_require(len(legs)==4,"fd_leg_count")
+        correlate_require(writes[pair]==1,"fd_service_write_count")
         indexed={(pid,operation):(first,second) for pid,operation,first,second in legs}
-        require(len(indexed)==4 and set(indexed)=={(client,"sendmsg"),(daemon,"recvmsg"),(daemon,"sendmsg"),(service,"recvmsg")})
-        require(indexed[(client,"sendmsg")]==indexed[(daemon,"recvmsg")][::-1] and
-                indexed[(daemon,"sendmsg")]==indexed[(service,"recvmsg")][::-1])
+        correlate_require(len(indexed)==4 and set(indexed)=={(client,"sendmsg"),(daemon,"recvmsg"),(daemon,"sendmsg"),(service,"recvmsg")},"fd_leg_roles")
+        correlate_require(indexed[(client,"sendmsg")]==indexed[(daemon,"recvmsg")][::-1] and
+                indexed[(daemon,"sendmsg")]==indexed[(service,"recvmsg")][::-1],"fd_reciprocal")
     return True
 
 
@@ -171,6 +194,8 @@ def run():
         return {"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
                 "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                 "qualifies_product":False}
+    except CorrelationHeld as error:
+        return {"state":"held","stage":error.stage,"qualifies_product":False}
     except Exception:
         return {"state":"held","stage":stage if stage in STAGES else "unknown","qualifies_product":False}
 

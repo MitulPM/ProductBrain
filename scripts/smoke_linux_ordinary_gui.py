@@ -6974,17 +6974,24 @@ class DiscoveryPicker(ManagedWindow):
                 and self.directory_identity(self.root.parent)==self.parent_identity
                 and self.directory_identity()==self.root_identity)
 
-    def click_verified(self, locate, guard, bounds):
+    def click_verified(self, locate, guard, bounds, *, observe=None):
         """A bounded single pointer action; exact controller/selection proof is repeated."""
-        self.check()
-        target=locate()
-        if target is None or not guard():
-            raise Failed("Verified chooser target unavailable; no click sent.")
+        read=observe if observe is not None else lambda operation:operation()
+        # Only AX observation is retryable; no pointer action or Save is
+        # inside the callback. The same exact target must survive both reads.
+        def observe_target():
+            self.check()
+            target=locate()
+            if target is None or not guard():
+                raise Failed("Verified chooser target unavailable; no click sent.")
+            return target
+        target=read(observe_target)
         def point():
             self.check()
-            if locate()!=target or not guard():
+            current=locate()
+            if current!=target or not guard():
                 raise Failed("Verified chooser target changed; no click sent.")
-            x,y,w,h=bounds(target)
+            x,y,w,h=bounds(current)
             geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
             try:
                 gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
@@ -6994,11 +7001,11 @@ class DiscoveryPicker(ManagedWindow):
                     or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
                 raise Failed("Verified chooser target outside window; no click sent.")
             return (x+w//2,y+h//2)
-        px,py=point()
+        px,py=read(point)
         self.check()
         x11("mousemove",str(px),str(py))
         pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
-        if point()!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+        if read(point)!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
             raise Failed("Verified chooser target or pointer moved; no click sent.")
         self.check()
         x11("click","1")
@@ -7080,6 +7087,10 @@ def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,
                     or x11("getwindowname",active)!=title or dialog() is None):return None
             return DiscoveryPicker(process,active,folder,title=title)
         except Unsupported:return None
+    def note(stage):
+        if ui.recheck_replaced_reads:print("Native serializer chooser stage: "+stage,flush=True)
+    observe=(lambda read:ui.replaced_read(process,read,"Exact document chooser observation")) if ui.recheck_replaced_reads else None
+    note("dialog")
     ui.activate(process,window,keyboard,trigger)
     picker=ui.wait(process,picker_instance,"No verified native local document folder chooser.",unsupported=True)
     if cancel:
@@ -7098,18 +7109,23 @@ def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,
         def bounds(node):
             return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
         ui.wait(process,row,"No exact private document folder row.",unsupported=True)
-        picker.click_verified(row,parent_verified,bounds)
+        note("row-preclick")
+        picker.click_verified(row,parent_verified,bounds,observe=observe)
+        note("row-clicked")
         ui.wait(process,lambda:row(True),"Exact private document folder was not selected.")
         def accept():
             picker.check()
             return gtk_discovery_accept_button(ui,dialog(),label="Save private copy")
         ui.wait(process,accept,"No exact native Save private copy action.",unsupported=True)
-        picker.click_verified(accept,lambda:parent_verified() and row(True) is not None,bounds)
+        note("accept-preclick")
+        picker.click_verified(accept,lambda:parent_verified() and row(True) is not None,bounds,observe=observe)
+        note("accept-clicked")
     def returned():
         try:return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
         except Unsupported:return None
     ui.wait(process,returned,"Local document chooser did not return to ProductBrain.")
     keyboard.check()
+    note("returned")
 
 
 def kernel_stat_device(device):

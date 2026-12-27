@@ -191,7 +191,7 @@ class PackagedGuestTransport(unittest.TestCase):
         report=workflow.index('name: Report optional packaged guest outcome separately')
         self.assertLess(mandatory,optional);self.assertLess(optional,report)
         block=workflow[optional:report]
-        for gate in ('success()','github.event.pull_request.draft == true','github.event.pull_request.head.repo.full_name == github.repository','timeout-minutes: 15'):
+        for gate in ('!cancelled()',"steps.installed_verify.outcome == 'success'","steps.installed_verify.outputs.optional_artifact_ready == '1'",'github.event.pull_request.draft == true','github.event.pull_request.head.repo.full_name == github.repository','timeout-minutes: 15'):
             self.assertIn(gate,block)
         self.assertIn('timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh',block)
         self.assertIn('cap=$((64*60-(now-start)-255))',block)

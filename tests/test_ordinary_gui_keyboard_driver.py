@@ -276,3 +276,29 @@ class ReplacedAccessibilityReadTests(TestCase):
         root.getChildCount.return_value=181
         with self.assertRaisesRegex(driver.Failed,"child bound"):
             list(driver.Desktop.nodes(root,require_complete=True))
+
+    def test_serializer_chooser_rechecks_stale_read_without_replaying_pointer(self):
+        process=mock.Mock(pid=412);process.poll.return_value=None
+        ui=driver.Desktop(mock.Mock(),RuntimeError,recheck_replaced_reads=True)
+        picker=object.__new__(driver.DiscoveryPicker);picker.process=process;picker.id="123"
+        target=mock.sentinel.target
+        observe=lambda read:ui.replaced_read(process,read,"Exact document chooser observation")
+        geometry="WINDOW=123\nX=0\nY=0\nWIDTH=500\nHEIGHT=500"
+        def x11(*args):
+            if args[0]=="getwindowgeometry":return geometry
+            if args[0]=="getmouselocation":return "X=20\nY=20"
+            return ""
+        # First fresh locate and second post-movement observation can each
+        # encounter the exact disappearing accessible. Nothing gets replayed.
+        locate=mock.Mock(side_effect=[RuntimeError(self.message),target,target,RuntimeError(self.message),target])
+        with mock.patch.object(picker,"check"),mock.patch.object(driver.time,"sleep"),mock.patch.object(driver,"x11",side_effect=x11) as calls:
+            picker.click_verified(locate,lambda:True,lambda node:(10,10,20,20),observe=observe)
+            self.assertEqual(calls.call_args_list.count(mock.call("mousemove","20","20")),1)
+            self.assertEqual(calls.call_args_list.count(mock.call("click","1")),1)
+        for bad in (mock.Mock(side_effect=[target,target,mock.sentinel.other]),
+                    mock.Mock(side_effect=[target,target,RuntimeError("other bus error")]),
+                    mock.Mock(side_effect=[target,target]+[RuntimeError(self.message)]*4)):
+            with mock.patch.object(picker,"check"),mock.patch.object(driver.time,"sleep"),mock.patch.object(driver,"x11",side_effect=x11) as calls:
+                with self.assertRaises((driver.Failed,RuntimeError)):
+                    picker.click_verified(bad,lambda:True,lambda node:(10,10,20,20),observe=observe)
+                self.assertNotIn(mock.call("click","1"),calls.call_args_list)

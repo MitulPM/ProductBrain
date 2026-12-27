@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Optional, same-native-job, after mandatory installed and rollback success.
+# Optional, same-native-job, after completed installed and rollback checks.
 # Never called on merged develop, a fork, or a physical owner computer.
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
@@ -33,6 +33,14 @@ printf 'Optional packaged guest admitted with %s seconds; 245-second job reserve
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 test -s "$RUNNER_TEMP/prb013-install/candidate.deb"
 test -s desktop/src-tauri/generated/productbrain-engine
+# On the sole admitted known mandatory serializer observation failure, verify
+# the exact retained package and engine hashes again before acquisition.
+if [[ "${PB_OPTIONAL_MANDATORY_OUTCOME:-}" == failure ]]; then
+  [[ "${PB_OPTIONAL_PACKAGE_SHA:-}" =~ ^[0-9a-f]{64}$ && "${PB_OPTIONAL_ENGINE_SHA:-}" =~ ^[0-9a-f]{64}$ ]]
+  [[ "$(sha256sum "$RUNNER_TEMP/prb013-install/candidate.deb" | cut -d' ' -f1)" == "$PB_OPTIONAL_PACKAGE_SHA" ]]
+  [[ "$(sha256sum desktop/src-tauri/generated/productbrain-engine | cut -d' ' -f1)" == "$PB_OPTIONAL_ENGINE_SHA" ]]
+  echo 'Optional packaged diagnostic only: mandatory_gate_failed=true'
+fi
 # Existing shallow native checkout remains unchanged for mandatory work. Only
 # deepen this exact public commit if the independently qualified source head
 # is missing. No credential store, token, extra header, checkout or ref move.

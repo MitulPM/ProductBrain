@@ -61,3 +61,42 @@ class FiniteFDCausalityTests(TestCase):
         good=self.fixture()
         good[12]=good[12].replace(b"+++ exited with 0 +++",b"recvmsg(5, {msg_control=NULL, msg_controllen=0, msg_flags=0}, 0) = 8\n+++ exited with 0 +++")
         self.assertTrue(fd.correlate(good,self.receipt))
+
+    def test_fixed_correlation_failure_reasons_preserve_strict_gate(self):
+        cases=(
+            (13,b"+++ exited with 0 +++",b"+++ killed by SIGKILL +++","fd_role_terminal"),
+            (10,b"+++ exited",b"clone(flags=SIGCHLD) = 99\n+++ exited","fd_lineage"),
+            (12,b"msg_flags=0",b"msg_flags=MSG_CTRUNC","fd_truncated"),
+            (11,b"cmsg_len=20",b"cmsg_len=24","fd_rights_shape"),
+            (13,b"100->101",b"100->105","fd_unexpected_object"),
+            (13,b"= 20",b"= 19","fd_service_write_count"),
+            (11,b"202->201",b"202->999","fd_reciprocal"),
+            (12,b"5<UNIX-STREAM:[201->202]>",b"5<UNIX:[201]>","fd_stream_annotation"),
+        )
+        for pid,old,new,reason in cases:
+            bad=self.fixture();self.assertIn(old,bad[pid]);bad[pid]=bad[pid].replace(old,new,1)
+            with self.subTest(reason=reason),self.assertRaises(fd.CorrelationHeld) as caught:
+                fd.correlate(bad,self.receipt)
+            self.assertEqual(caught.exception.stage,reason);self.assertIn(reason,fd.STAGES)
+        bad=self.fixture()
+        extra=next(x for x in bad[11].splitlines() if x.startswith(b"recvmsg"))
+        bad[10]=bad[10].replace(b"+++ exited with 0 +++",extra+b"\n+++ exited with 0 +++")
+        with self.assertRaises(fd.CorrelationHeld) as caught:fd.correlate(bad,self.receipt)
+        self.assertEqual(caught.exception.stage,"fd_monitor_copy")
+        self.assertEqual(fd.CorrelationHeld("private-value").stage,"fd_correlation")
+
+    def test_fixed_frame_and_ancillary_reasons(self):
+        for raw,reason in ((b"no newline","fd_frame"),(b"\xff\n","fd_ascii"),
+                           (b"<... recvmsg resumed>{}, 0) = 1\n","fd_resume"),
+                           (b"write(3,1,1) = 1\n","fd_terminal")):
+            with self.subTest(reason=reason),self.assertRaises(fd.CorrelationHeld) as caught:fd.joined_lines(raw)
+            self.assertEqual(caught.exception.stage,reason)
+        for syscall,reason in (
+            (b"sendmsg(5, {msg_control=..., msg_controllen=24}, 0) = 8","fd_control_unknown"),
+            (b"sendmmsg(5, [], 1, 0) = 1","fd_mmsg"),
+            (b"sendmsg(5, {}, 0) = ?","fd_return_shape"),
+            (b"sendmsg(5, {}, 0) = 1","fd_control_count"),
+        ):
+            bad=self.fixture();bad[12]=bad[12].replace(b"+++ exited with 0 +++",syscall+b"\n+++ exited with 0 +++")
+            with self.subTest(reason=reason),self.assertRaises(fd.CorrelationHeld) as caught:fd.correlate(bad,self.receipt)
+            self.assertEqual(caught.exception.stage,reason)
