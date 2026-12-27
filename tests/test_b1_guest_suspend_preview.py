@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import queue
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -86,6 +87,39 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertIn('systemctl --no-block stop systemd-networkd-wait-online.service',script)
         self.assertNotIn('mask cloud-final',script)
         self.assertIn('unit_120_6_activating',host.BOOT_MARKERS)
+
+    def test_cycle_diagnostics_are_phase_specific_bounded_and_redacted(self):
+        self.assertEqual(host.SLEEP_PHASES,guest.SLEEP_PHASES)
+        self.assertEqual(host.SLEEP_STAGES,guest.SLEEP_STAGES)
+        sock=Mock()
+        sock.recv.side_effect=[b"private-canary PB_B1_BOOT CYCLE_CALIBRATION_SIGNAL_",b"SLEEP\nPB_B1_BOOT CYCLE_FIXTURE_ERROR_IN_PROGRESS\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        flags=trace.flags()
+        self.assertTrue(flags['cycle_calibration_signal_sleep'])
+        self.assertFalse(flags['cycle_fixture_signal_sleep'])
+        self.assertTrue(flags['cycle_fixture_error_in_progress'])
+        self.assertNotIn('private-canary',str(flags))
+        trace.close()
+        error=Mock();error.get_dbus_name.return_value='private-canary'
+        self.assertEqual(guest.sleep_error(error),'error_other')
+        error.get_dbus_name.return_value='org.freedesktop.login1.OperationInProgress'
+        self.assertEqual(guest.sleep_error(error),'error_in_progress')
+        with self.assertRaises(RuntimeError):guest.sleep_diagnostic('arbitrary','reply')
+        with self.assertRaises(RuntimeError):guest.sleep_diagnostic('fixture','private-canary')
+
+    def test_qmp_failure_stays_failed_even_with_pending_serial_record(self):
+        qmp=Mock();qmp.cycle.side_effect=TimeoutError('original failure')
+        serial=Mock();serial.items=queue.Queue()
+        serial.items.put(('failed',{'stage':'fixture'}))
+        with patch('builtins.print') as output:
+            with self.assertRaisesRegex(TimeoutError,'original failure'):
+                host.require_cycle(qmp,serial,70)
+            flags=json.loads(output.call_args.args[0])['qmp_cycle_failure_diagnostic_only']
+        self.assertTrue(flags['fixture_failed']);self.assertFalse(flags['calibration_failed'])
+        self.assertEqual(host.serial_failure_flags(serial),{'record_pending':False})
+        serial.items.put(('fixture_pass',{'untrusted':'private-canary'}))
+        self.assertNotIn('private-canary',str(host.serial_failure_flags(serial)))
+        qmp.cycle.assert_called_once_with(70)
 
     def test_fixed_qmp_allowlist_denies_before_any_socket(self):
         client=object.__new__(host.QMP)

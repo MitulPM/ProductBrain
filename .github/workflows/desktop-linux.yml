@@ -93,6 +93,33 @@ jobs:
             sudo apt-get install -y --no-install-recommends bubblewrap
           fi
           echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
+      - name: Characterize pinned offline Codex startup (diagnostic only)
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.event.pull_request.draft == true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          native="$RUNNER_TEMP/productbrain-codex-host/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          if [[ "${PB_CODEX_FIXTURE_EXE:-}" != "$native" ]] || ! test -x "$native" || ! test -x /usr/bin/strace; then
+            printf '%s\n' 'Codex startup characterization held: pinned binary or stock tracer unavailable.'
+            exit 0
+          fi
+          digest=$(sha256sum "$native" | cut -d' ' -f1)
+          parent_net=$(readlink /proc/self/ns/net)
+          # Same existing private offline runner boundary as native verification.
+          # Never forward GitHub or provider credentials to the synthetic process.
+          if ! timeout --kill-after=3s 25s sudo unshare --net -- sudo -u "$USER" env -i \
+            PATH=/usr/bin:/bin LANG=C LC_ALL=C GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 \
+            GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=develop GITHUB_HEAD_REF=feat/ordinary-product-understanding \
+            PB_HOST_CAPABILITY_TRIAL=1 PB_CODEX_STARTUP_CHARACTERIZATION=1 \
+            PB_STARTUP_PARENT_NET="$parent_net" PB_CODEX_STARTUP_SHA256="$digest" RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py; then
+            printf '%s\n' 'Codex startup characterization held; mandatory product gate unchanged.'
+          fi
       - name: Prepare the installed keyboard qualification
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')

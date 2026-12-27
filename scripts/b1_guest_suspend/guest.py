@@ -19,6 +19,26 @@ EFFECT = {"result":"Existing editors retain access"}
 BUS = "org.freedesktop.login1"
 OBJ = "/org/freedesktop/login1"
 IFACE = BUS+".Manager"
+SLEEP_PHASES=("calibration","fixture")
+SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
+              "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
+              "signal_wake","after_ok","callback_failed","request_failed","timeout",
+              "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
+
+
+def sleep_diagnostic(phase,stage):
+    require(phase in SLEEP_PHASES and stage in SLEEP_STAGES,"unexpected cycle diagnostic")
+    diagnostic("CYCLE_"+phase.upper()+"_"+stage.upper())
+
+
+def sleep_error(error):
+    try:name=error.get_dbus_name()
+    except Exception:return "error_other"
+    return {"org.freedesktop.DBus.Error.NoReply":"error_no_reply",
+            "org.freedesktop.DBus.Error.AccessDenied":"error_access_denied",
+            "org.freedesktop.login1.OperationInProgress":"error_in_progress",
+            "org.freedesktop.login1.SleepVerbNotSupported":"error_not_supported",
+            "org.freedesktop.DBus.Error.NotSupported":"error_not_supported"}.get(name,"error_other")
 
 
 def require(ok, why):
@@ -102,9 +122,20 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
     bus=dbus.SystemBus()
     peer=str(bus.get_name_owner(BUS))
     diagnostic("LOGIND_OK")
-    manager=dbus.Interface(bus.get_object(peer,OBJ,introspect=False),IFACE)
+    obj=bus.get_object(peer,OBJ,introspect=False)
+    manager=dbus.Interface(obj,IFACE)
+    # Observations only; unavailable does not invent a state or change proof.
+    try:
+        value=dbus.Interface(obj,"org.freedesktop.DBus.Properties").Get(IFACE,"PreparingForSleep",timeout=5)
+        sleep_diagnostic(phase,"preparing_true" if value is True or type(value) is dbus.Boolean and bool(value) else
+                         "preparing_false" if value is False or type(value) is dbus.Boolean else "preparing_unknown")
+    except Exception:sleep_diagnostic(phase,"preparing_unknown")
+    try:
+        value=str(manager.CanSuspend(timeout=5))
+        sleep_diagnostic(phase,"can_"+value if value in ("yes","no","challenge","na") else "can_unknown")
+    except Exception:sleep_diagnostic(phase,"can_unknown")
     lock=manager.Inhibit("sleep","ProductBrain guest fixture","Commit and policy boundary","delay").take()
-    diagnostic("INHIBITOR_OK")
+    diagnostic("INHIBITOR_OK");sleep_diagnostic(phase,"inhibitor")
     phases=[]; failures=[]; loop=GLib.MainLoop()
     boot=text("/proc/sys/kernel/random/boot_id"); instance=identity(os.getpid())
     successes=int(text("/sys/power/suspend_stats/success"));entries,exits=kernel_pair()
@@ -120,24 +151,33 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
             require(phases==([] if state else [True]),"unexpected sleep signal order")
             phases.append(state)
             if state:
-                before()
-                close_lock()
+                sleep_diagnostic(phase,"signal_sleep")
+                before();sleep_diagnostic(phase,"before_ok")
+                close_lock();sleep_diagnostic(phase,"inhibitor_closed")
             else:
-                after()
+                sleep_diagnostic(phase,"signal_wake")
+                after();sleep_diagnostic(phase,"after_ok")
                 loop.quit()
         except Exception:
+            sleep_diagnostic(phase,"callback_failed")
             failures.append(True);close_lock();loop.quit()
     match=bus.add_signal_receiver(signal,signal_name="PrepareForSleep",dbus_interface=IFACE,
         bus_name=peer,path=OBJ,sender_keyword="sender")
-    diagnostic("SUBSCRIBED")
-    def error(_):
+    diagnostic("SUBSCRIBED");sleep_diagnostic(phase,"subscribed")
+    def error(exc):
+        sleep_diagnostic(phase,sleep_error(exc))
         failures.append(True);loop.quit()
     def timed_out():
+        sleep_diagnostic(phase,"timeout")
         failures.append(True);loop.quit();return False
     timeout=GLib.timeout_add_seconds(35,timed_out)
     try:
         emit(phase+"_ready",{"sleep_signal_subscribed":True,"delay_inhibitor":True})
-        manager.Suspend(dbus.Boolean(False),reply_handler=lambda:None,error_handler=error,timeout=25)
+        try:
+            manager.Suspend(dbus.Boolean(False),reply_handler=lambda:sleep_diagnostic(phase,"reply"),error_handler=error,timeout=25)
+            sleep_diagnostic(phase,"request_sent")
+        except Exception:
+            sleep_diagnostic(phase,"request_failed");raise
         loop.run()
         require(not failures and phases==[True,False],"missing authenticated sleep/wake signals")
         require(str(bus.get_name_owner(BUS))==peer,"logind incarnation changed")

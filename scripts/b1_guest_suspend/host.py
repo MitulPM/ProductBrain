@@ -49,7 +49,14 @@ OFFLINE_BOOTCMD=(
     'printf "PB_B1_BOOT UNIT_%s_%s_%s\\n" "$stage" "$i" "$state" > /dev/ttyS0; i=$((i+1)); done; done) '
     '</dev/null >/dev/null 2>&1 &'
 )
+SLEEP_PHASES=("calibration","fixture")
+SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
+              "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
+              "signal_wake","after_ok","callback_failed","request_failed","timeout",
+              "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
 BOOT_MARKERS={
+    **{f"cycle_{phase}_{stage}":f"PB_B1_BOOT CYCLE_{phase.upper()}_{stage.upper()}".encode("ascii")
+       for phase in SLEEP_PHASES for stage in SLEEP_STAGES},
     "kernel":b"Linux version ", "cloud_init":b"Cloud-init v.",
     "nocloud":b"DataSourceNoCloud", "cloud_final":b"modules:final",
     "init_local":b"init-local", "init_stage":b"running 'init'",
@@ -362,6 +369,24 @@ def connect_trace(path,proc,markers):
     except BaseException:sock.close();raise
 
 
+def serial_failure_flags(serial):
+    # On an already failed QMP cycle only: classify a pending strict record
+    # without printing its payload or treating a guest record as QMP proof.
+    try:kind,body=serial.items.get_nowait()
+    except queue.Empty:return {"record_pending":False}
+    return {"record_pending":True,"calibration_failed":kind=="failed" and body=={"stage":"calibration"},
+            "fixture_failed":kind=="failed" and body=={"stage":"fixture"},
+            "preflight_failed":kind=="failed" and body=={"stage":"preflight"},
+            "invalid":kind=="invalid","eof":kind=="eof"}
+
+
+def require_cycle(qmp,serial,seconds):
+    try:qmp.cycle(seconds)
+    except BaseException:
+        print(json.dumps({"qmp_cycle_failure_diagnostic_only":serial_failure_flags(serial)},sort_keys=True),flush=True)
+        raise
+
+
 def launch(root,hash_value,source_hash,file_limit):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
@@ -393,9 +418,11 @@ def launch(root,hash_value,source_hash,file_limit):
         serial=Serial(proc.stdout)
         try:serial.expect("calibration_ready",300)
         except queue.Empty:raise RuntimeError("guest calibration record absent") from None
-        qmp.cycle(6)
+        require_cycle(qmp,serial,6)
         calibration=serial.expect("calibration_pass",35)
-        serial.expect("fixture_ready",150);qmp.cycle(70)
+        print(json.dumps({"qualification":"real_guest_S3_calibration_only","candidate":os.environ["GITHUB_SHA"],
+                          "image_sha256":hash_value,"source_manifest_sha256":source_hash,"calibration":calibration},sort_keys=True),flush=True)
+        serial.expect("fixture_ready",150);require_cycle(qmp,serial,70)
         fixture=serial.expect("fixture_pass",60)
         serial.expect("fixture_complete",15)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
