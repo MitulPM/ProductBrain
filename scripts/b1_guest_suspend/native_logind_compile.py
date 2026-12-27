@@ -27,7 +27,7 @@ BINARY="desktop/src-tauri/target/release/examples/b1_logind_preflight"
 
 class CompileHeld(t.Held):
     def __init__(self,stage):
-        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","artifact_fence","resource_copy","binary_binding","receipt","command"} else "command"
+        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","artifact_fence","resource_copy","binary_binding","binary_path","binary_size","binary_mode","binary_alias","binary_elf","receipt","command"} else "command"
         super().__init__("native preflight compile held")
 
 
@@ -264,28 +264,66 @@ def path_root():
     return root/ROOT_NAME
 
 
+def cargo_example_bytes(root):
+    """Only the exact Cargo convenience hardlink and its hashed sibling.
+
+    Cargo's link_or_copy publishes an executable alias in examples/. A
+    foreign hardlink or unexplained link count is NOT admitted. The original
+    remains a compiler output; only a separate single-link copy is sealed.
+    """
+    file=root/BINARY
+    before=stage("binary_path",file.lstat)
+    stage("binary_path",lambda:require(file.resolve(strict=True)==file and stat.S_ISREG(before.st_mode)
+            and before.st_uid==os.geteuid()))
+    stage("binary_size",lambda:require(0<before.st_size<=t.CAP))
+    stage("binary_mode",lambda:require(before.st_mode&0o022==0 and before.st_mode&0o100!=0))
+    signature=lambda i:(i.st_dev,i.st_ino,i.st_uid,i.st_mode,i.st_nlink,i.st_size,i.st_mtime_ns,i.st_ctime_ns)
+    def aliases():
+        require(before.st_nlink in (1,2))
+        entries=list(file.parent.glob(file.name+"-*"));require(len(entries)<=256)
+        matching=[]
+        for sibling in entries:
+            info=sibling.lstat()
+            if (info.st_dev,info.st_ino)==(before.st_dev,before.st_ino):
+                require(re.fullmatch(re.escape(file.name)+r"-[a-f0-9]{16}",sibling.name)
+                        and sibling.resolve(strict=True)==sibling and signature(info)==signature(before))
+                matching.append(sibling)
+        require(len(matching)==before.st_nlink-1)
+        return tuple(matching)
+    matched=stage("binary_alias",aliases)
+    fd=os.open(file,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+    try:
+        require(signature(os.fstat(fd))==signature(before))
+        with os.fdopen(os.dup(fd),"rb") as stream:data=stream.read(t.CAP+1)
+        require(len(data)==before.st_size and signature(os.fstat(fd))==signature(file.lstat())==signature(before))
+        require(stage("binary_alias",aliases)==matched)
+    finally:os.close(fd)
+    stage("binary_elf",lambda:require(len(data)>=64 and data[:6]==b"\x7fELF\x02\x01"
+            and int.from_bytes(data[18:20],"little")==62))
+    return data
+
+
 def exact_binding():
     candidate=os.environ["GITHUB_SHA"]
     tree=host.git("rev-parse","HEAD^{tree}").decode().strip()
     require(host.git("rev-parse","HEAD").decode().strip()==candidate)
     source=stage("working_source",lambda:exact_source(candidate))
-    file=host.ROOT/BINARY
-    info=file.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
-            and 0<info.st_size<=t.CAP and info.st_mode&0o022==0)
-    with file.open("rb") as stream:digest=hashlib.file_digest(stream,"sha256").hexdigest()
-    t.bind_binary(file,digest,info.st_size,owner=os.geteuid())
-    return {"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":digest,
-            "binary_size":info.st_size,"run":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],"kind":KIND}
+    data=cargo_example_bytes(host.ROOT)
+    return ({"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":hashlib.sha256(data).hexdigest(),
+            "binary_size":len(data),"run":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],"kind":KIND},data)
 
 
 def seal():
     # Budget admission was before compilation. Recheck exact hosted context;
     # the outer wrapper owns its actual 90-second deadline.
     compile_scope()
-    row=stage("binary_binding",exact_binding);data=canonical(row);root=path_root()
+    row,binary=stage("binary_binding",exact_binding);data=canonical(row);root=path_root()
     root.mkdir(mode=0o700)
     require(root.resolve()==root and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700)
+    sealed=root/"native-preflight"
+    with sealed.open("xb") as stream:stream.write(binary)
+    sealed.chmod(0o400)
+    require(t.bind_binary(sealed,row["binary_sha256"],row["binary_size"],owner=os.geteuid())==binary)
     receipt=root/"receipt.json"
     with receipt.open("xb") as stream:stream.write(data)
     receipt.chmod(0o400)

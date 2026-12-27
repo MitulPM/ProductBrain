@@ -43,6 +43,7 @@ class Held(ValueError):pass
 HOST_STAGES=frozenset({'admission','artifact','private_root','image_selection','image_cache_contract','image_cache_reverify',
     'image_fresh_authenticated','image_source_binding','artifact_recheck','bundle','bundle_admission','bundle_signed_image_recheck',
     'bundle_import','bundle_signed_files','bundle_signer','bundle_image_rehash','bundle_source_binding','bundle_iso_binding',
+    'bundle_sums_file','bundle_signature_file','bundle_manifest_file','bundle_keyring_identity','bundle_keyring_permissions',
     'bundle_transfer','bundle_package_inventory','bundle_package_archive','bundle_apt_config','bundle_apt_update','bundle_indexes',
     'bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
 class StageHeld(Held):
@@ -143,11 +144,17 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
     cap=at('bundle_admission',admit_bundle)
     sums=root/'SHA256SUMS';signature=root/'SHA256SUMS.gpg';manifest=root/host.IMAGE_MANIFEST
     keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg')
-    def signed_files():
-        for path in (sums,signature,manifest):bundle.digest(path,65536)
+    # Preserve the exact independent file checks; reveal only the fixed
+    # boundary, never the actual path, mode, bytes or filesystem error.
+    at('bundle_sums_file',lambda:bundle.digest(sums,65536))
+    at('bundle_signature_file',lambda:bundle.digest(signature,65536))
+    at('bundle_manifest_file',lambda:bundle.digest(manifest,65536))
+    def keyring_identity():
         info=keyring.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022)
-    at('bundle_signed_files',signed_files)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==0)
+        return info
+    info=at('bundle_keyring_identity',keyring_identity)
+    at('bundle_keyring_permissions',lambda:require(not info.st_mode&0o022))
     env={'PATH':'/usr/bin:/bin','HOME':str(root),'LANG':'C'}
     checked=at('bundle_signed_image_recheck',lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
     def signer():

@@ -55,11 +55,11 @@ class StartupReceiptTest(unittest.TestCase):
             packages={"node_modules/@openai/codex":{"version":root.PACKAGE,"resolved":base+root.PACKAGE+".tgz",
                        "integrity":root.WRAPPER_INTEGRITY,"optionalDependencies":{"@openai/codex-linux-x64":"npm:@openai/codex@"+root.PLATFORM_VERSION}},
                       root.PLATFORM:{"name":"@openai/codex","version":root.PLATFORM_VERSION,"resolved":base+root.PLATFORM_VERSION+".tgz",
-                       "integrity":"sha512-"+base64.b64encode(b"x"*64).decode()}}
+                       "integrity":root.PLATFORM_INTEGRITY}}
             lock.write_bytes(root.canonical({"lockfileVersion":3,"packages":packages}))
             out=runner/receipt.RECEIPT_DIR/"receipt.json"
             env={"RUNNER_TEMP":str(runner),"PB_CODEX_FIXTURE_EXE":str(binary),"GITHUB_SHA":"a"*40,"GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1"}
-            with patch.dict(os.environ,env,clear=True),patch.object(receipt.host,"guard") as guard,patch.object(receipt.host,"git",return_value=b"b"*40+b"\n"):
+            with patch.object(service,"PINNED_BINARY_SIZE",len(image)),patch.object(service,"PINNED_BINARY_SHA256",expected),patch.dict(os.environ,env,clear=True),patch.object(receipt.host,"guard") as guard,patch.object(receipt.host,"git",return_value=b"b"*40+b"\n"):
                 with self.assertRaises(service.Held):receipt.seal(log,"c"*64)
                 self.assertEqual(receipt.STAGE,"binary_digest")
                 self.assertFalse(out.parent.exists())
@@ -77,3 +77,22 @@ class StartupReceiptTest(unittest.TestCase):
                 with self.assertRaises(FileExistsError):receipt.seal(log,expected)
                 self.assertEqual(out.read_bytes(),original)
                 self.assertEqual(guard.call_count,4)
+
+    def test_binary_identity_links_size_stability_stages_no_relaxation(self):
+        root=receipt.root
+        with tempfile.TemporaryDirectory() as tmp:
+            binary=Path(tmp)/"binary";binary.write_bytes(b"0123456789")
+            stages=[]; sizes=[]
+            def read(maximum):
+                return root.read_exact(binary,maximum,os.geteuid(),stage_observer=stages.append,size_observer=sizes.append)
+            self.assertEqual(read(10),b"0123456789")
+            self.assertEqual(stages,["file_identity","file_links","file_size","file_descriptor","file_stability"])
+            self.assertEqual(sizes,[10])
+            stages.clear();sizes.clear()
+            with self.assertRaises(service.Held):read(9)
+            self.assertEqual(stages[-1],"file_size");self.assertEqual(sizes,[10])
+            os.link(binary,Path(tmp)/"hardlink")
+            stages.clear();sizes.clear()
+            with self.assertRaises(service.Held):read(10)
+            self.assertEqual(stages[-1],"file_links");self.assertEqual(sizes,[])
+            self.assertEqual(root.service.MAX_BINARY,321244472)

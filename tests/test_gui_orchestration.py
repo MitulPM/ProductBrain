@@ -70,8 +70,9 @@ class OrchestrationTests(unittest.TestCase):
             signature=root/'SHA256SUMS.gpg';signature.write_bytes(b'synthetic signer receipt')
             iso=root/'gui.iso';iso.write_bytes(b'fixture iso');iso.chmod(0o400)
             keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg');original_lstat=Path.lstat
+            keyring_info=SimpleNamespace(st_mode=stat.S_IFREG|0o644,st_uid=0)
             def stat_path(path):
-                if path==keyring:return SimpleNamespace(st_mode=stat.S_IFREG|0o644,st_uid=0)
+                if path==keyring:return keyring_info
                 return original_lstat(path)
             signer=SimpleNamespace(stdout=f'[GNUPG:] VALIDSIG {host.SIGNER}\n'.encode())
             env={'RUNNER_TEMP':str(runner),o.REVIEW_FLAG:'1','GITHUB_SHA':'a'*40}
@@ -88,7 +89,16 @@ class OrchestrationTests(unittest.TestCase):
                  patch.object(transport,'create_gui_bundle',return_value=(iso,'e'*64)):
                 self.assertEqual(call()[0],iso)
                 held('bundle_admission',outer_remaining=1)
-                signature.unlink();held('bundle_signed_files');signature.write_bytes(b'synthetic signer receipt')
+                for file,stage in ((sums,'bundle_sums_file'),(signature,'bundle_signature_file'),(manifest,'bundle_manifest_file')):
+                    raw=file.read_bytes();file.unlink();held(stage);file.write_bytes(raw)
+                # Actual file identity checks are not relaxed for a copied
+                # or linked signed cache member.
+                signature_link=root/'second-signature';os.link(signature,signature_link)
+                held('bundle_signature_file');signature_link.unlink()
+                keyring_info.st_mode=stat.S_IFLNK|0o777;held('bundle_keyring_identity')
+                keyring_info.st_mode=stat.S_IFREG|0o644;keyring_info.st_uid=1000;held('bundle_keyring_identity')
+                keyring_info.st_uid=0;keyring_info.st_mode=stat.S_IFREG|0o664;held('bundle_keyring_permissions')
+                keyring_info.st_mode=stat.S_IFREG|0o644
                 with patch.object(o.subprocess,'run',side_effect=RuntimeError('private')):held('bundle_signed_image_recheck')
                 with patch.object(o.subprocess,'run',return_value=SimpleNamespace(stdout=b'invalid signer')):held('bundle_signer')
                 image.write_bytes(b'wrong image');held('bundle_image_rehash');image.write_bytes(b'fixture image')

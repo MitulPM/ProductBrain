@@ -34,3 +34,37 @@ class StockActuator(unittest.TestCase):
         self.assertEqual(probe.failure_stage(encode({**row,"ExecMainStatus":"3"})),"systemd_child_exit")
         with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"InvocationID":"0"*32}))
         with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"extra":"/private/path"}))
+
+    def test_stock_identity_uses_only_exact_sysusers_and_locked_nss(self):
+        from pathlib import Path
+        from types import SimpleNamespace
+        from contextlib import ExitStack
+        import pwd,grp,spwd
+        name=probe.STOCK_IDENTITY;uid=service.UID
+        user=SimpleNamespace(pw_uid=uid,pw_gid=uid,pw_name=name,pw_dir=probe.STOCK_HOME,pw_shell=probe.STOCK_SHELL)
+        group=SimpleNamespace(gr_gid=uid,gr_name=name,gr_mem=[])
+        shadow=SimpleNamespace(sp_namp=name,sp_pwdp="!*")
+        with ExitStack() as stack:
+            stack.enter_context(mock.patch.object(service,'stock_guest_guard'))
+            stack.enter_context(mock.patch.object(probe,'SOURCE',Path(probe.__file__).resolve().parent))
+            stack.enter_context(mock.patch.object(probe,'unit',return_value={'MainPID':'0','ActiveState':'inactive','ControlGroup':'','InvocationID':'','LoadState':'not-found'}))
+            stack.enter_context(mock.patch.object(probe.os.path,'lexists',return_value=False))
+            processes=stack.enter_context(mock.patch.object(probe,'no_stock_process'))
+            run=stack.enter_context(mock.patch.object(probe.subprocess,'run',return_value=SimpleNamespace(returncode=0)))
+            for module,key,record in ((pwd,'getpwnam',user),(pwd,'getpwuid',user),(grp,'getgrnam',group),(grp,'getgrgid',group),(spwd,'getspnam',shadow)):
+                stack.enter_context(mock.patch.object(module,key,side_effect=[KeyError(),record]))
+            stack.enter_context(mock.patch.object(probe.os,'getgrouplist',return_value=[uid]))
+            probe.provision_stock_identity()
+            self.assertEqual(processes.call_count,2)
+            args,kwargs=run.call_args
+            self.assertEqual(args[0],['/usr/bin/systemd-sysusers','--inline',f'g {name} {uid}',f'u {name} {uid}:{uid} "Disposable stock probe" /nonexistent /usr/sbin/nologin'])
+            self.assertEqual(kwargs['env'],probe.ENV)
+            self.assertEqual(kwargs['timeout'],5)
+            self.assertEqual(probe.STAGE,'identity_verified')
+
+    def test_identity_preflight_refuses_existing_name_before_process_launch(self):
+        from pathlib import Path
+        import pwd
+        with mock.patch.object(service,'stock_guest_guard'),mock.patch.object(probe,'SOURCE',Path(probe.__file__).resolve().parent),mock.patch.object(probe,'absent',return_value=True),mock.patch.object(probe,'unit'),mock.patch.object(probe.os.path,'lexists',return_value=False),mock.patch.object(pwd,'getpwnam',return_value=object()),mock.patch.object(probe.subprocess,'run',side_effect=AssertionError):
+            with self.assertRaises(service.Held):probe.provision_stock_identity()
+            self.assertEqual(probe.STAGE,'identity_absent')

@@ -1,6 +1,6 @@
 """Stock-only signed guest diagnostic, independent of Codex startup.
 
-No Codex, MCP, account, grant, or recipient proof. The source controller must
+No Codex, MCP, real account, grant, or recipient proof. The source controller must
 have already verified the signed NIC-less guest payload. Failure is held and
 the outer disposable guest is disposed; never fall back to host services.
 """
@@ -42,7 +42,7 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
-STAGES=frozenset({'guard','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
 
 def stage(value):
@@ -174,6 +174,68 @@ def read_marker(stream,deadline,expected):
     require(bytes(raw)==expected+b'\n')
 
 
+
+STOCK_IDENTITY="_pb_stock_probe"
+STOCK_HOME="/nonexistent"
+STOCK_SHELL="/usr/sbin/nologin"
+
+def no_stock_process():
+    # Called only in the authenticated disposable guest, never host-wide.
+    # No process identity is logged. An inaccessible live row holds.
+    rows=[p for p in Path("/proc").iterdir() if p.name.isascii() and p.name.isdigit()]
+    require(len(rows)<=4096)
+    for p in rows:
+        try:
+            info=isolation.proc_text(p/"status")
+        except FileNotFoundError:
+            continue
+        fields={}
+        for line in info.splitlines():
+            key,_,value=line.partition(":")
+            if key in {"Uid","Gid","Groups"}:
+                require(key not in fields);fields[key]=value.split()
+        require(set(fields)=={"Uid","Gid","Groups"} and len(fields["Uid"])==len(fields["Gid"])==4
+                and all(v.isascii() and v.isdigit() for vals in fields.values() for v in vals))
+        require(all(int(v)!=service.UID for vals in fields.values() for v in vals))
+
+def provision_stock_identity():
+    # Stock systemd resolves User= via NSS before entering RootDirectory.
+    # Explicit absent numeric IDs cannot supply gid/home/shell in v255.
+    # One locked, no-login system identity exists only in the discarded
+    # signed guest overlay; no host account, credentials or recipient proof.
+    # https://www.freedesktop.org/software/systemd/man/255/sysusers.d.html
+    import pwd,grp,spwd
+    stage("identity_absent")
+    service.stock_guest_guard()
+    require(Path(__file__).resolve()==SOURCE/"protected_stock_actuator.py"
+            and not os.path.lexists(BASE) and not os.path.lexists(SOCKET)
+            and absent(unit()) and not os.path.lexists(STOCK_HOME))
+    for get,key in ((pwd.getpwnam,STOCK_IDENTITY),(pwd.getpwuid,service.UID),
+                    (grp.getgrnam,STOCK_IDENTITY),(grp.getgrgid,service.UID),
+                    (spwd.getspnam,STOCK_IDENTITY)):
+        try:get(key)
+        except KeyError:pass
+        else:require(False)
+    no_stock_process()
+    stage("identity_provision")
+    result=subprocess.run(["/usr/bin/systemd-sysusers","--inline",
+        f"g {STOCK_IDENTITY} {service.UID}",
+        f'u {STOCK_IDENTITY} {service.UID}:{service.UID} "Disposable stock probe" {STOCK_HOME} {STOCK_SHELL}'],
+        env=ENV,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5,check=False)
+    require(result.returncode==0)
+    stage("identity_verified")
+    user=pwd.getpwnam(STOCK_IDENTITY);group=grp.getgrnam(STOCK_IDENTITY)
+    require(user==pwd.getpwuid(service.UID) and group==grp.getgrgid(service.UID)
+            and user.pw_uid==user.pw_gid==group.gr_gid==service.UID and user.pw_name==group.gr_name==STOCK_IDENTITY
+            and user.pw_dir==STOCK_HOME and user.pw_shell==STOCK_SHELL and not group.gr_mem
+            and set(os.getgrouplist(STOCK_IDENTITY,service.UID))=={service.UID}
+            and not os.path.lexists(STOCK_HOME))
+    # The password field must be locked, not empty or a usable hash. Never emit it.
+    locked=spwd.getspnam(STOCK_IDENTITY)
+    require(locked.sp_namp==STOCK_IDENTITY and locked.sp_pwdp.startswith(("!","*")))
+    no_stock_process()
+
+
 def run():
     # Signed verified caller executes only inside disposable no-NIC guest.
     stage("guard")
@@ -182,6 +244,7 @@ def run():
             and not os.path.lexists(SOCKET) and absent(unit()))
     for p in (Path('/opt'),Path('/run'),SOURCE):root.root_directory(p)
     require(not os.path.lexists(Path('/sys/fs/cgroup')/GROUP.lstrip('/')))
+    provision_stock_identity()
     stage("provision")
     root.create_directory(BASE,mode=0o755);base_pin=isolation.pin(BASE.lstat())
     root.create_directory(SOCKET,mode=0o755);socket_pin=isolation.pin(SOCKET.lstat())
@@ -246,6 +309,7 @@ def run():
         try:terminal.remove_tree(parent,path.name,pin,pin.dev,[0])
         finally:os.close(parent)
         require(not os.path.lexists(path))
+    no_stock_process()
     return dict(RESULT)
 
 

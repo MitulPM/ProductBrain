@@ -16,8 +16,9 @@ else:
     import protected_recipient_root as root
 
 RECEIPT_DIR="pb-protected-startup"
-STAGES=frozenset({"guard","log_directory","log_file","projection","binary_path","lock_file","lock_shape","lock_wrapper","lock_wrapper_resolved","lock_wrapper_integrity","lock_wrapper_alias","lock_platform","lock_platform_resolved","lock_platform_integrity","binary_file","binary_digest","receipt_identity","receipt_write","unknown"})
+STAGES=frozenset({"guard","log_directory","log_file","projection","binary_path","lock_file","lock_shape","lock_wrapper","lock_wrapper_resolved","lock_wrapper_integrity","lock_wrapper_alias","lock_platform","lock_platform_resolved","lock_platform_integrity","binary_file","binary_file_identity","binary_file_links","binary_file_size","binary_file_descriptor","binary_file_stability","binary_elf","binary_digest","receipt_identity","receipt_write","unknown"})
 STAGE="unknown"
+BINARY_SIZE=None
 
 
 def stage(value):
@@ -42,7 +43,14 @@ def projection(raw):
     return row
 
 
+def binary_size(value):
+    global BINARY_SIZE
+    root.require(type(value) is int and value>=0);BINARY_SIZE=value
+
+
 def seal(log,expected_binary_sha):
+    global BINARY_SIZE
+    BINARY_SIZE=None
     stage("guard")
     host.guard()
     require=root.require
@@ -65,9 +73,13 @@ def seal(log,expected_binary_sha):
     stage("lock_file")
     root.lock_identity(root.read_exact(prefix/"package-lock.json",1024*1024,os.geteuid()),stage_observer=stage)
     stage("binary_file")
-    image=root.elf(root.read_exact(binary,root.service.MAX_BINARY,os.geteuid()))
+    image=root.read_exact(binary,root.service.MAX_BINARY,os.geteuid(),
+                          stage_observer=lambda value:stage("binary_"+value),
+                          size_observer=binary_size)
+    stage("binary_elf")
+    root.elf(image)
     stage("binary_digest")
-    require(root.digest(image)==expected_binary_sha)
+    require(root.digest(image)==expected_binary_sha and root.pinned_binary(image,expected_binary_sha)==image)
     stage("receipt_identity")
     row={"candidate":os.environ["GITHUB_SHA"],"tree":host.git("rev-parse","HEAD^{tree}").decode().strip(),
          "run":os.environ["GITHUB_RUN_ID"],"attempt":os.environ["GITHUB_RUN_ATTEMPT"],
@@ -87,4 +99,8 @@ if __name__=="__main__":
         print(seal(sys.argv[1],sys.argv[2]))
     except Exception:
         print("B1_PROTECTED_STARTUP_SEAL_HELD_STAGE="+STAGE,file=sys.stderr)
+        # Exact public pinned package size is non-sensitive; only emit after
+        # canonical owned regular single-link file identity passed and cap held.
+        if STAGE=="binary_file_size" and BINARY_SIZE is not None:
+            print("B1_PROTECTED_STARTUP_BINARY_SIZE_BYTES="+str(BINARY_SIZE),file=sys.stderr)
         raise SystemExit(1) from None

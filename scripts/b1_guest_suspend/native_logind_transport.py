@@ -144,20 +144,19 @@ def create_iso(root, checkout, candidate, tree):
     run(["git","merge-base","--is-ancestor",reviewed,candidate])
     require(run(["git","rev-parse",reviewed+"^{tree}"]).decode("ascii").strip()==reviewed_tree)
     source = source_digest(lambda path: run(["git","show",candidate+":"+path]))
-    binary = checkout/"desktop/src-tauri/target/release/examples/b1_logind_preflight"
-    info = binary.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
-            and 0 < info.st_size <= CAP and info.st_mode & 0o022 == 0)
-    with binary.open("rb") as stream:
-        sha = hashlib.file_digest(stream,"sha256").hexdigest()
-    data = bind_binary(binary,sha,info.st_size,owner=os.geteuid())
-    # Actual same-job offline compiler receipt, never a source-only claim.
+    # Actual same-job offline compiler receipt and single-link sealed copy,
+    # never trust arbitrary Cargo convenience hardlinks as transport inputs.
     if __package__:
-        from .native_logind_compile import validate,exact_source
+        from .native_logind_compile import validate,exact_source,cargo_example_bytes,path_root
     else:
-        from native_logind_compile import validate,exact_source
+        from native_logind_compile import validate,exact_source,cargo_example_bytes,path_root
     require(exact_source(candidate)==source)
-    validate(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA"),candidate,tree,source,sha,len(data))
+    compiled=cargo_example_bytes(checkout);sha=digest(compiled)
+    validate(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA"),candidate,tree,source,sha,len(compiled))
+    binary=path_root()/"native-preflight"
+    require(stat.S_IMODE(binary.lstat().st_mode)==0o400)
+    data=bind_binary(binary,sha,len(compiled),owner=os.geteuid())
+    require(data==compiled)
     row = {"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":sha,
            "binary_size":len(data),"kind":KIND}
     raw = canonical(row)

@@ -80,6 +80,14 @@ jobs:
           test -x "$native"
           export PB_CODEX_FIXTURE_EXE="$native"
           digest=$(sha256sum "$native" | cut -d' ' -f1)
+          # Exact official SRI-verified public member, not merely a self-derived
+          # digest: require the fixed native pin before any startup.
+          python3 - "$digest" "$(stat -c %s "$native")" "$prefix/package-lock.json" <<'PYCODE'
+          import os,sys
+          from scripts.b1_guest_suspend import protected_recipient_root as root,protected_recipient_service as service
+          root.require(sys.argv[1]==service.PINNED_BINARY_SHA256 and int(sys.argv[2])==service.PINNED_BINARY_SIZE)
+          root.lock_identity(root.read_exact(sys.argv[3],1024*1024,os.geteuid()))
+          PYCODE
           parent_net=$(readlink /proc/self/ns/net)
           startup_private=$(mktemp -d "$RUNNER_TEMP/pb-startup-receipt-XXXXXX")
           chmod 700 "$startup_private"

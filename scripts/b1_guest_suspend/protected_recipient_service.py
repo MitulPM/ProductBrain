@@ -28,7 +28,11 @@ WRAPPER=INNER/"preflight.py"
 ADMISSION=INNER/"admission.json"
 CONFIG=Path("/data/profile/config.toml")
 CONFIG_SOURCE=BASE/"config.toml"
-MAX_BINARY=256*1024**2
+# Exact official @openai/codex 0.172.0-linux-x64 ELF member from
+# SRI-verified tarball. This is an exact bound, not a generic increased cap.
+PINNED_BINARY_SIZE=321244472
+PINNED_BINARY_SHA256="ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d"
+MAX_BINARY=PINNED_BINARY_SIZE
 SHA=re.compile(r"[a-f0-9]{64}")
 HEX=re.compile(r"[a-f0-9]{40}")
 REVIEWED_HOST_PROOF=None
@@ -168,6 +172,7 @@ def child_preflight():
     require(ADMISSION.resolve(strict=True)==ADMISSION and stat.S_ISREG(info.st_mode)
             and info.st_uid==0 and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o444 and 0<info.st_size<=4096)
     record=admission(ADMISSION.read_bytes())
+    require(record["binary_size"]==PINNED_BINARY_SIZE and record["binary_sha256"]==PINNED_BINARY_SHA256)
     exact_file(BINARY,record["binary_sha256"],record["binary_size"],MAX_BINARY,mode=0o555)
     exact_file(HELPER,record["helper_sha256"],record["helper_size"],65536,mode=0o444)
     expected=config_bytes()

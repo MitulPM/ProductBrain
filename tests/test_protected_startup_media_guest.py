@@ -27,7 +27,7 @@ class MediaTests(unittest.TestCase):
             for name,value in payload.items():(media/name).write_bytes(value)
             # Unit test only: fake expected uid; production reader pins root.
             read=lambda path,maximum,uid:(path.read_bytes() if path.read_bytes() else b"")
-            with patch.object(root,"read_exact",side_effect=read):
+            with patch.object(service,"PINNED_BINARY_SIZE",len(files["codex"])),patch.object(service,"PINNED_BINARY_SHA256",startup["binary_sha256"]),patch.object(root,"read_exact",side_effect=read):
                 args=(media,expected,startup["candidate"],startup["tree"],"1","2",root.digest(lock))
                 self.assertTrue(guest.validate(*args))
                 with self.assertRaises(service.Held):guest.validate(*args[:-1],"0"*64)

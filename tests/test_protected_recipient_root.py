@@ -40,7 +40,7 @@ class RootContract(unittest.TestCase):
         self.assertIn("/usr:/usr",binds[0])
 
     def test_exact_public_lock_only(self):
-        integrity="sha512-"+base64.b64encode(b"x"*64).decode()
+        integrity=root.PLATFORM_INTEGRITY
         base="https://registry.npmjs.org/@openai/codex/-/codex-"
         packages={"node_modules/@openai/codex":{"version":root.PACKAGE,"resolved":base+root.PACKAGE+".tgz",
                     "integrity":root.WRAPPER_INTEGRITY,"optionalDependencies":{"@openai/codex-linux-x64":"npm:@openai/codex@"+root.PLATFORM_VERSION}},
@@ -48,6 +48,9 @@ class RootContract(unittest.TestCase):
                     "resolved":base+root.PLATFORM_VERSION+".tgz","integrity":integrity}}
         value={"lockfileVersion":3,"packages":packages}
         self.assertTrue(root.lock_identity(root.canonical(value)))
+        packages[root.PLATFORM]["integrity"]="sha512-"+base64.b64encode(b"x"*64).decode()
+        with self.assertRaises(svc.Held):root.lock_identity(root.canonical(value))
+        packages[root.PLATFORM]["integrity"]=root.PLATFORM_INTEGRITY
         packages[root.PLATFORM]["version"]=root.PACKAGE
         with self.assertRaises(svc.Held):root.lock_identity(root.canonical(value))
         packages[root.PLATFORM]["version"]=root.PLATFORM_VERSION
@@ -59,3 +62,10 @@ class RootContract(unittest.TestCase):
             with self.assertRaises(svc.Held):root.prepare_root("a"*64,"b"*40,"c"*40,"d"*32,123)
             with self.assertRaises(svc.Held):root.create_transport(None,b"",None)
             guard.assert_not_called();read.assert_not_called()
+
+    def test_actual_pinned_bound_does_not_admit_synthetic_elf(self):
+        start,files=fixture()
+        self.assertEqual(svc.MAX_BINARY,321244472)
+        self.assertEqual(svc.PINNED_BINARY_SHA256,"ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d")
+        with self.assertRaises(svc.Held):root.pinned_binary(files["codex"],start["binary_sha256"])
+        with self.assertRaises(svc.Held):root.pinned_binary(files["codex"],svc.PINNED_BINARY_SHA256)

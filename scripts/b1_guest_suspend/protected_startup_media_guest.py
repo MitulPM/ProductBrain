@@ -37,7 +37,7 @@ def validate(media,expected,candidate,tree,run,attempt,lock_sha):
     require(root.digest(lock)==lock_sha and root.lock_identity(lock))
     stage("files")
     files={name:root.read_exact(media/name,service.MAX_BINARY if name=="codex" else root.MAX_SOURCE,0) for name in root.FILES}
-    require(root.payload_record(startup,files)==row and root.elf(files["codex"])==files["codex"])
+    require(root.payload_record(startup,files)==row and root.pinned_binary(files["codex"],startup["binary_sha256"])==files["codex"])
     return True
 
 

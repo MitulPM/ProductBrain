@@ -151,3 +151,32 @@ class CompileReceiptTest(unittest.TestCase):
             wrapper=(Path(__file__).resolve().parents[1]/'scripts/b1_guest_suspend/compile_native_logind_preview.sh').read_text()
             self.assertEqual(wrapper.count('--prepare-resource-copy'),2)
             self.assertEqual(wrapper.count('--features tauri/custom-protocol'),2)
+
+    def test_exact_cargo_hardlink_alias_only_and_separate_seal(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();file=root/c.BINARY;file.parent.mkdir(parents=True)
+            raw=bytearray(64);raw[:6]=b'\x7fELF\x02\x01';raw[18:20]=(62).to_bytes(2,'little')
+            file.write_bytes(raw);file.chmod(0o700)
+            self.assertEqual(c.cargo_example_bytes(root),bytes(raw))
+            alias=file.with_name(file.name+'-'+'a'*16)
+            os.link(file,alias)
+            self.assertEqual(c.cargo_example_bytes(root),bytes(raw))
+            unexpected=root/'unexpected';os.link(file,unexpected)
+            with self.assertRaises(c.CompileHeld) as caught:c.cargo_example_bytes(root)
+            self.assertEqual(caught.exception.stage,'binary_alias')
+            unexpected.unlink();alias.unlink();os.link(file,unexpected)
+            with self.assertRaises(c.CompileHeld) as caught:c.cargo_example_bytes(root)
+            self.assertEqual(caught.exception.stage,'binary_alias')
+            unexpected.unlink();os.link(file,alias)
+            receipt_dir=root/'receipt'
+            row={"candidate":"a"*40,"tree":"b"*40,"source_sha256":"c"*64,"binary_sha256":hashlib.sha256(raw).hexdigest(),
+                 "binary_size":len(raw),"run":"42","attempt":"1","kind":c.KIND}
+            with patch.object(c,'compile_scope'),patch.object(c,'path_root',return_value=receipt_dir),patch.object(c,'exact_binding',return_value=(row,c.cargo_example_bytes(root))):
+                c.seal()
+            sealed=receipt_dir/'native-preflight'
+            self.assertEqual(sealed.stat().st_nlink,1);self.assertEqual(sealed.stat().st_mode&0o777,0o400)
+            self.assertNotEqual(file.stat().st_ino,sealed.stat().st_ino)
+            self.assertEqual(t.bind_binary(sealed,row['binary_sha256'],len(raw),owner=os.geteuid()),raw)
+            self.assertEqual(file.stat().st_nlink,2)

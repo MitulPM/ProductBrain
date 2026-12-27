@@ -27,6 +27,7 @@ PLATFORM="node_modules/@openai/codex-linux-x64"
 # declares the linux-x64 optional dependency as an npm alias, not a distinct
 # package publication. Never accept an unrelated platform tarball.
 WRAPPER_INTEGRITY="sha512-yHf/6wbw4Zvha2M2ylDhDrU9FgfKLYgV6xSzSjlz3gxQNsiVLkXo+fPGwBqvP0A5geLtZs9wAbq+1v7+ZVWJ0g=="
+PLATFORM_INTEGRITY="sha512-YJq6Wz3PFXV5LZ0OQc3/o+gpM3pLmQ/8n8uM2zF/m0O/8zED+uSPT8Ln1KGRrqR8Q6eon9YdWlhueAunVTZ+eg=="
 BINARY=PLATFORM+"/vendor/x86_64-unknown-linux-musl/bin/codex"
 MEDIA=Path("/run/pb-protected-recipient-media")
 PAYLOAD={
@@ -98,7 +99,7 @@ def lock_identity(raw,*,stage_observer=lambda _:None):
         stage_observer("lock_platform_resolved")
         require(platform["resolved"]=="https://registry.npmjs.org/@openai/codex/-/codex-"+PLATFORM_VERSION+".tgz")
         stage_observer("lock_platform_integrity")
-        require(type(platform["integrity"]) is str and re.fullmatch(r"sha512-[A-Za-z0-9+/]+={0,2}",platform["integrity"])
+        require(platform["integrity"]==PLATFORM_INTEGRITY and type(platform["integrity"]) is str and re.fullmatch(r"sha512-[A-Za-z0-9+/]+={0,2}",platform["integrity"])
                 and len(base64.b64decode(platform["integrity"][7:],validate=True))==64)
     except (KeyError,TypeError,ValueError):raise service.Held("Pinned package identity held.") from None
     return True
@@ -124,14 +125,22 @@ def manifest(raw,expected):
     return row
 
 
-def read_exact(path,maximum,uid):
-    path=Path(path);info=path.lstat()
+def read_exact(path,maximum,uid,*,stage_observer=lambda _:None,size_observer=lambda _:None):
+    path=Path(path)
+    stage_observer("file_identity")
+    info=path.lstat()
     require(path.resolve(strict=True)==path and stat.S_ISREG(info.st_mode)
-            and info.st_uid==uid and info.st_nlink==1 and info.st_mode&0o022==0
-            and 0<info.st_size<=maximum)
+            and info.st_uid==uid and info.st_mode&0o022==0)
+    stage_observer("file_links")
+    require(info.st_nlink==1)
+    stage_observer("file_size")
+    size_observer(info.st_size)
+    require(0<info.st_size<=maximum)
+    stage_observer("file_descriptor")
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
     with os.fdopen(fd,"rb") as stream:
         opened=os.fstat(stream.fileno());raw=stream.read(maximum+1);after=os.fstat(stream.fileno())
+    stage_observer("file_stability")
     sig=lambda s:(s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
     require(sig(info)==sig(opened)==sig(after)==sig(path.lstat()) and len(raw)==info.st_size)
     return raw
@@ -139,6 +148,13 @@ def read_exact(path,maximum,uid):
 
 def elf(raw):
     require(len(raw)>=64 and raw[:6]==b"\x7fELF\x02\x01" and int.from_bytes(raw[18:20],"little")==62)
+    return raw
+
+
+def pinned_binary(raw,expected):
+    """Actual public pinned ELF only. Synthetic shape helpers do not admit it."""
+    require(expected==service.PINNED_BINARY_SHA256 and len(raw)==service.PINNED_BINARY_SIZE)
+    require(elf(raw)==raw and digest(raw)==expected)
     return raw
 
 
@@ -185,7 +201,7 @@ def _create_media(root,startup_raw,startup_sha,include_lock=False):
     require(os.environ.get("PB_CODEX_FIXTURE_EXE")==str(path))
     lock=read_exact(prefix/"package-lock.json",1024*1024,os.geteuid())
     lock_identity(lock)
-    files={"codex":elf(read_exact(path,service.MAX_BINARY,os.geteuid()))}
+    files={"codex":pinned_binary(read_exact(path,service.MAX_BINARY,os.geteuid()),startup["binary_sha256"])}
     for name,source in PAYLOAD.items():
         files[name]=host.git("show",candidate+":"+source)
     row=payload_record(startup,files);raw=canonical(row);expected=digest(raw)
@@ -271,7 +287,7 @@ def prepare_root(expected,candidate,tree,session_id,controller_pid):
     require((startup["candidate"],startup["tree"],startup["run"],startup["attempt"])
             ==(candidate,tree,row["run"],row["attempt"]))
     files={name:read_exact(MEDIA/name,service.MAX_BINARY if name=="codex" else MAX_SOURCE,0) for name in FILES}
-    require(payload_record(startup,files)==row and elf(files["codex"])==files["codex"])
+    require(payload_record(startup,files)==row and pinned_binary(files["codex"],startup["binary_sha256"])==files["codex"])
     require(not os.path.lexists(service.BASE))
     # Root-owned parents prevent profile directory replacement after the
     # immutable config file is mounted. Only selected scratch dirs writable.

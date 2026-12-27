@@ -99,4 +99,40 @@ are not a named recipient or actual MCP proof. Do not enable protected root,
 service, supervisor, helper, terminal or production grant guards from either
 diagnostic. The next live recipient step requires independently reviewed stock
 unit results and a joined exact manifest-bound owner/service/peer/terminal
-witness. No account, model, agent launch or inherited FD workaround is added.
+witness. No real account, model, agent launch or inherited FD workaround is added.
+
+### Exact native binary bound correction
+
+The official registry metadata for @openai/codex 0.172.0-linux-x64 and
+SRI-verified official tarball identify the unique regular native ELF member
+`package/vendor/x86_64-unknown-linux-musl/bin/codex`: **321,244,472 bytes**,
+mode0755, SHA256
+`ad83b94c093f0cdd8176a6bc8005a461bdf23a759863e157d40f562b8a9d664d`.
+The compressed package archive is 174,429,086 bytes and unpacked package
+449,349,826 bytes; neither is the member size. The original 256MiB **native**
+member cap excluded this exact binary. The new cap is the exact member size,
+not a broad arbitrary upper bound; exact binary size, digest, ELF architecture,
+canonical file/path/descriptor/identity and exact platform SRI are required
+before receipt/transport/readback. Shape-only tests use isolated synthetic
+fixture pins and never qualify a real artifact. B1 startup checks the fixed
+native size/digest and lock before launching the existing offline probe.
+
+The ISO bound remains exact native bytes +2MiB for the existing bounded lock,
+helper and manifest payload; unrelated packaged/GUI tar limits are unchanged.
+Only one native byte object is retained in guest readback, alongside bounded
+small payloads; source guest's existing 3GiB memory is unchanged. Actual
+hosted transfer and terminal evidence still required; no Codex execution
+inside the stock diagnostic or any named-recipient qualification is inferred.
+
+### Stock numeric identity admission
+
+The prior signed disposable stock service reached systemd's `EXIT_USER` (217)
+without reaching child readiness. The pinned systemd v255 fixed-user path
+requires NSS credentials for its numeric UID. The stock-only next diagnostic
+preflights an absent fixed UID/GID, provisions one locked non-login identity
+using the stock sysusers interface inside the authenticated NIC-less guest,
+then verifies exact NSS, group, shadow-lock, and process absence before launch.
+The disposable overlay is destroyed when the owned guest terminates. This is
+not a real host account or ordinary recipient grant; no credential, model,
+or product acceptance is inferred. Actual signed-guest qualification remains
+required, including all prior isolation and terminal checks.
