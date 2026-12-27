@@ -12,9 +12,9 @@ import stat
 import subprocess
 
 if __package__:
-    from .native_logind_transport import bind_binary, digest, manifest, require, result
+    from .native_logind_transport import bind_binary, digest, manifest, require, result, delay_result
 else:
-    from native_logind_transport import bind_binary, digest, manifest, require, result
+    from native_logind_transport import bind_binary, digest, manifest, require, result, delay_result
 
 SERIAL = "ProductBrain-B1-Suspend-Guest ds=nocloud"
 ROOT = Path("/run/pb-b1-gio-preflight")
@@ -88,10 +88,25 @@ def private_write(path, data, mode):
     path.chmod(mode)
 
 
-def run(expected, candidate, tree, exact_source):
+# Independent future opt-in. Existing actual read-only receipt is unchanged.
+REVIEWED_NO_WORK_DELAY=True
+DELAY_ATTESTATION=(SERIAL+"\nno_work_delay_native_probe\n").encode("ascii")
+
+
+def run(expected, candidate, tree, exact_source, *, delay=False, prior=None, reviewed=False):
     # Guard must execute before any creation, mount or system call directed
     # at the guest's actual bus. Root marker is a guest-only internal receipt.
     require_guest()
+    require(type(delay) is bool)
+    if delay:
+        require(REVIEWED_NO_WORK_DELAY and reviewed is True and type(prior) is dict)
+        previous={"state":"read_only_native_preflight_closed","actual_read_only":True,
+            "inhibitor_acquired":False,"monitoring_enabled":False,"qualifies_product":False,
+            "candidate":candidate,"tree":tree,"manifest_sha256":expected,
+            "binary_sha256":prior.get("binary_sha256"),"source_sha256":exact_source}
+        require(prior==previous and all(type(prior[key]) is type(value) for key,value in previous.items())
+                and type(prior["binary_sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",prior["binary_sha256"]))
+    else:require(prior is None and reviewed is False)
     require(all(isinstance(value, str) and re.fullmatch(pattern, value) for value, pattern in (
         (expected, r"[0-9a-f]{64}"), (candidate, r"[0-9a-f]{40}"),
         (tree, r"[0-9a-f]{40}"), (exact_source, r"[0-9a-f]{64}"))))
@@ -129,7 +144,8 @@ def run(expected, candidate, tree, exact_source):
         media.rmdir()
         require(not any(len(line.split()) > 4 and line.split()[4] == str(media)
                         for line in Path("/proc/self/mountinfo").read_text().splitlines()))
-        private_write(marker, ATTESTATION, 0o444)
+        if delay:require(row["binary_sha256"]==prior["binary_sha256"])
+        private_write(marker, DELAY_ATTESTATION if delay else ATTESTATION, 0o444)
         # Cap both outputs. No raw bus data leaves the disposable controller.
         def cap():
             resource.setrlimit(resource.RLIMIT_FSIZE, (4096,4096))
@@ -169,6 +185,6 @@ def run(expected, candidate, tree, exact_source):
                 EXEC.rmdir()
             ROOT.rmdir()
             cleanup = True
-    return {**result(returncode,stdout,stderr,group_terminal=group_terminal,cleanup_complete=cleanup),
+    return {**(delay_result if delay else result)(returncode,stdout,stderr,group_terminal=group_terminal,cleanup_complete=cleanup),
             "candidate": candidate, "tree": tree, "manifest_sha256": expected,
             "binary_sha256": row["binary_sha256"], "source_sha256": exact_source}

@@ -33,8 +33,13 @@ class SuspendElapsedAuthority(TestCase):
             try:
                 now=[1000.0]
                 real=time.clock_gettime
+                # Preserve a plausible paired clock baseline: suspend moves
+                # BOOTTIME only; MONOTONIC remains fixed in this challenge.
+                mono=now[0]-10.0
                 def elapsed(clock):
-                    return now[0] if clock==time.CLOCK_BOOTTIME else real(clock)
+                    if clock==time.CLOCK_BOOTTIME:return now[0]
+                    if clock==time.CLOCK_MONOTONIC:return mono
+                    return real(clock)
                 with mock.patch("time.clock_gettime",side_effect=elapsed):
                     active=owner("authorize_local_connector",{**key,"choice":"watch_one_local_source","duration_seconds":60})
                     self.assertEqual(active["state"],"active")
@@ -85,8 +90,13 @@ class SuspendElapsedAuthority(TestCase):
             try:
                 now=[2000.0]
                 real=time.clock_gettime
+                # Preserve a plausible paired clock baseline: suspend moves
+                # BOOTTIME only; MONOTONIC remains fixed in this challenge.
+                mono=now[0]-10.0
                 def elapsed(clock):
-                    return now[0] if clock==time.CLOCK_BOOTTIME else real(clock)
+                    if clock==time.CLOCK_BOOTTIME:return now[0]
+                    if clock==time.CLOCK_MONOTONIC:return mono
+                    return real(clock)
                 with mock.patch("time.clock_gettime",side_effect=elapsed):
                     self.assertEqual(owner("authorize_local_connector",{**key,"choice":"authorize_one_local_source","duration_seconds":60})["state"],"active")
                     self.assertEqual(owner("queue_local_connector",key)["state"],"queued")

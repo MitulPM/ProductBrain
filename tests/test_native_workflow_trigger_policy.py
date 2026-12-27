@@ -60,7 +60,8 @@ class NativeWorkflowTriggerPolicy(TestCase):
 
         shell=(ROOT/"scripts/verify_desktop_linux.sh").read_text()
         start=shell.index('if [[ "${PB_PARALLEL_GUI_REQUESTED:-0}" != 1 ]]; then')
-        end=shell.index('\nelse\n  parallel_gui=1\nfi',start)+len('\nelse\n  parallel_gui=1\nfi')
+        end=shell.index('\n\n# Start the pinned rollback package',start)
+        self.assertTrue(shell[start:end].rstrip().endswith('fi'))
         gate=shell[start:end]
         workflow_branches=set(re.findall(r"github.head_ref == '([^']+)'",blocks["PB_PARALLEL_GUI_REQUESTED"]))
         shell_branches=set(re.findall(r'"\$\{GITHUB_HEAD_REF:-\}" == ([^ )]+)',gate))
@@ -81,7 +82,7 @@ class NativeWorkflowTriggerPolicy(TestCase):
             base={**os.environ,**{name:"1" for name in required},"PB_PARALLEL_GUI_REQUESTED":"1",
                   "GITHUB_EVENT_NAME":"pull_request","GITHUB_BASE_REF":"develop","GITHUB_REF":"refs/pull/79/merge",
                   "GITHUB_HEAD_REF":"feat/ordinary-retained-pagination","MOCK_CPU":"4"}
-            script='approval_status=0; parallel_gui=0; nproc(){ printf "%s\\n" "$MOCK_CPU"; };\n'+gate+'\nprintf "RESULT:%s:%s\\n" "$parallel_gui" "$approval_status"'
+            script='approval_status=0; parallel_gui=0; early_shard=0; nproc(){ printf "%s\\n" "$MOCK_CPU"; };\n'+gate+'\nprintf "RESULT:%s:%s\\n" "$parallel_gui" "$approval_status"'
             for edits,expected in (({},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-product-understanding"},"1:0"),
                  ({"GITHUB_HEAD_REF":"test/relationship-on-actual87"},"1:0"),({"GITHUB_HEAD_REF":"test/purpose-goal-history-after69"},"1:0"),({"GITHUB_HEAD_REF":"test/product-diff-repaired63"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-linked-local-watch"},"1:0"),({"GITHUB_HEAD_REF":"feat/ordinary-measurement-watch"},"1:0"),({"GITHUB_HEAD_REF":"test/correction-routing-full72"},"1:0"),({"GITHUB_HEAD_REF":"test/product-impact-full75"},"1:0"),({"GITHUB_HEAD_REF":"feat/unregistered"},"0:0"),
                  ({"GITHUB_BASE_REF":"main"},"0:0"),({"PB_PARALLEL_GUI_REQUESTED":"0"},"0:0"),
@@ -117,7 +118,10 @@ class NativeWorkflowTriggerPolicy(TestCase):
         self.assertIn("xvfb-run -a -n 399 -e /dev/stderr",shell)
         self.assertIn("start_gui_lane legacy 199",shell)
         self.assertIn("start_gui_lane discovery 299",shell)
-        self.assertLess(shell.index('join_gui_lanes\n  printf',shell.index('legacy_status=0')),shell.index("time rehearse",shell.index('legacy_status=0')))
+        joined=shell[shell.index('join_gui_lanes\n',shell.index('legacy_status=0')):shell.index('Timing: parallel native GUI lanes joined',shell.index('legacy_status=0'))]
+        self.assertIn('cat "$root/gui-early.log" >> "$root/gui-ordinary.log"',joined)
+        self.assertIn('gui_results[ordinary]=1',joined)
+        self.assertLess(shell.index('join_gui_lanes\n',shell.index('legacy_status=0')),shell.index("time rehearse",shell.index('legacy_status=0')))
 
     def test_early_ordinary_receives_exact_installed_engine_before_start(self):
         import subprocess

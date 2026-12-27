@@ -9,7 +9,9 @@ import json
 import os
 from pathlib import Path
 import re
-import resource
+import select
+import signal
+import time
 import shutil
 import stat
 import subprocess
@@ -87,11 +89,13 @@ def package_metadata(path):
     return key,int(installed)
 
 
-def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,temporary,now):
-    require(all(type(x) is str and SHA.fullmatch(x) for x in (expected_bundle,expected_base,expected_candidate,expected_engine)))
+def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,temporary,now):
+    require(all(type(x) is str and SHA.fullmatch(x) for x in (expected_bundle,expected_base,expected_candidate,expected_engine,expected_image)))
     raw_path=root/"bundle.json";require(digest(raw_path,65536)[0]==expected_bundle)
     manifest=unique_json(raw_path.read_bytes())
-    require(type(manifest) is dict and set(manifest)=={"candidate","stock","indexes","base_sha256"} and manifest["base_sha256"]==expected_base)
+    require(type(manifest) is dict and set(manifest)=={"candidate","stock","indexes","base_sha256","image_sha256","status_sha256"}
+            and manifest["base_sha256"]==expected_base and manifest["image_sha256"]==expected_image
+            and type(manifest["status_sha256"])is str and SHA.fullmatch(manifest["status_sha256"]))
     candidate=candidate_record(manifest["candidate"])
     require(candidate["sha256"]==expected_candidate and candidate["engine_sha256"]==expected_engine)
     indexes=manifest["indexes"];require(type(indexes) is list and 0<len(indexes)<=6)
@@ -127,7 +131,7 @@ def verified_bundle(root,expected_bundle,expected_base,expected_candidate,expect
         path=root/item["file"];require(digest(path,MAX_PACKAGE)==(item["sha256"],item["size"]))
         require(package_metadata(path)==((item["name"],item["version"],item["arch"]),item["installed_kib"]))
     require(candidate["installed_kib"]+sum(item["installed_kib"] for item in stock)<=MAX_INSTALLED_KIB)
-    return baseline,exact_additions(baseline,stock_keys,(candidate["name"],candidate["version"],candidate["arch"])),candidate,stock
+    return baseline,exact_additions(baseline,stock_keys,(candidate["name"],candidate["version"],candidate["arch"])),candidate,stock,manifest["status_sha256"]
 
 
 def query_status():
@@ -135,8 +139,19 @@ def query_status():
     return installed_status(raw)
 
 
-def install_offline(root,baseline,additions,candidate,stock,temporary):
-    before=query_status();exact_baseline(baseline,before)
+def verified_status(baseline,expected_status,path=Path("/var/lib/dpkg/status")):
+    require(type(expected_status)is str and SHA.fullmatch(expected_status))
+    info=digest(path,MAX_STATUS);require(info[0]==expected_status)
+    raw=path.read_bytes()
+    require((hashlib.sha256(raw).hexdigest(),len(raw))==info and digest(path,MAX_STATUS)==info)
+    # Exact installed identities *and* actual metadata bytes, not package
+    # names alone. Cloud-init changes are held, never silently accepted.
+    return raw_status_identities(raw,baseline)
+
+
+def install_offline(root,baseline,additions,candidate,stock,temporary,expected_status):
+    before=verified_status(baseline,expected_status)
+    require(query_status()==before)
     require(shutil.disk_usage("/").free >= (655360+sum(x["installed_kib"] for x in stock)+candidate["installed_kib"]+262144)*1024)
     lists=temporary/"lists";lists.mkdir()
     archives=temporary/"archives";archives.mkdir();(archives/"partial").mkdir()
@@ -146,7 +161,7 @@ def install_offline(root,baseline,additions,candidate,stock,temporary):
     common=["/usr/bin/apt-get","-o","Acquire::Retries=0","--no-download","--no-remove","--no-install-recommends"]
     paths=[str(root/"candidate.deb"),*(str(root/item["file"]) for item in stock)]
     simulated_plan(command([*common,"-s","install",*paths],timeout=60,env=env),additions)
-    require(query_status()==before)
+    require(query_status()==before and verified_status(baseline,expected_status)==before)
     command([*common,"-y","install",*paths],timeout=180,env=env)
     require(not command(["/usr/bin/dpkg","--audit"],timeout=20,env=env).strip())
     require(query_status()=={**before,**additions})
@@ -166,6 +181,42 @@ def installed_identity(candidate):
     for path in ("/usr/bin/Xvfb","/usr/bin/xauth","/usr/bin/xdotool","/usr/bin/openbox","/usr/bin/xwininfo"):
         require(Path(path).is_file() and os.access(path,os.X_OK))
     command(["/usr/bin/python3","-I","-c","import pyatspi"],timeout=8)
+
+
+MAX_DRIVER_OUTPUT=256*1024
+
+
+def read_driver_output(proc,deadline,cap=MAX_DRIVER_OUTPUT):
+    """Parent-owned bounded receipt stream; never change child file limits."""
+    raw=bytearray()
+    try:
+        while True:
+            remaining=deadline-time.monotonic();require(remaining>0)
+            require(bool(select.select([proc.stdout],[],[],remaining)[0]))
+            chunk=os.read(proc.stdout.fileno(),min(8192,cap+1-len(raw)))
+            if not chunk:break
+            raw.extend(chunk);require(len(raw)<cap)
+        remaining=deadline-time.monotonic();require(remaining>0)
+        require(proc.wait(timeout=remaining)==0 and 0<len(raw)<cap)
+        return bytes(raw)
+    finally:
+        proc.stdout.close()
+
+
+def stop_owned_driver(proc):
+    # Only signal the live leader of the exclusively created process group.
+    # If leader/identity is already gone, outer disposable QEMU teardown is
+    # the safe cleanup boundary; never adopt or signal an unknown group.
+    if proc.poll() is None:
+        try:
+            if os.getpgid(proc.pid)==proc.pid and os.getsid(proc.pid)==proc.pid:os.killpg(proc.pid,signal.SIGTERM)
+        except ProcessLookupError:pass
+        try:proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.getpgid(proc.pid)==proc.pid and os.getsid(proc.pid)==proc.pid:os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            proc.wait(timeout=5)
 
 
 def launch_installed_first_use(candidate,preview,tree,driver_sha,driver_size):
@@ -216,32 +267,29 @@ done
 /usr/bin/python3 /run/pb-suspend-preview/gui_first_launch_driver.py
 """
     argv=["/usr/bin/dbus-run-session","--","/usr/bin/xvfb-run","-a","-n","399","-e","/dev/null","-s","-screen 0 1280x900x24 -nolisten tcp","--","/bin/bash","-c",shell]
-    log=launch_root/"driver.log"
-    def cap():resource.setrlimit(resource.RLIMIT_FSIZE,(256*1024,256*1024));os.umask(0o077)
-    with log.open("xb") as output:
-        log.chmod(0o600)
-        proc=subprocess.Popen(argv,cwd=profile,env=env,user=65534,group=65534,extra_groups=[],stdin=subprocess.DEVNULL,
-                              stdout=output,stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=cap)
-        try:require(proc.wait(timeout=150)==0)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5)
-            raise Held("guest GUI timeout held") from None
+    proc=subprocess.Popen(argv,cwd=profile,env=env,user=65534,group=65534,extra_groups=[],stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,umask=0o077)
+    try:raw=read_driver_output(proc,time.monotonic()+150)
+    except BaseException:
+        stop_owned_driver(proc)
+        raise Held("guest GUI output or terminal held") from None
     try:os.killpg(proc.pid,0)
     except ProcessLookupError:pass
     else:raise Held("guest GUI process group still present")
-    require(0<log.stat().st_size<256*1024)
     rows=[]
-    for line in log.read_text(errors="strict").splitlines():
+    for line in raw.decode("utf-8","strict").splitlines():
         if line.startswith("{"):rows.append(json.loads(line))
     expected={"state":"ordinary_empty_storage_observed","candidate":preview,"tree":tree,
               "zero_imported_sample_records":True,"quit_writer_released":True,"ordinary_reopen_empty":True,
               "provider_trace_observed":False,"owned_worker_trace_observed":False,"qualifies_product":False}
+    require(len(rows)==1 and type(rows[0])is dict and set(rows[0])==set(expected)|{'private_trace_binding'})
+    binding=rows[0].pop('private_trace_binding')
     require(rows==[expected] and all(type(rows[0][k])is type(v) for k,v in expected.items()))
+    require(type(binding)is dict and set(binding)=={'driver_pid','product_pids'} and type(binding['driver_pid'])is int and binding['driver_pid']>1 and
+            type(binding['product_pids'])is list and len(binding['product_pids'])==2 and all(type(pid)is int and pid>1 and pid!=binding['driver_pid'] for pid in binding['product_pids']))
     # Root leaves all private trees for outer guest teardown even on success;
     # the observer is not yet qualified to attest all child service processes.
-    return expected
+    return {**expected,"private_trace_binding":binding}
 
 
 def launch_installed_first_use_observed(candidate,preview,tree,driver_sha,driver_size):
@@ -258,7 +306,7 @@ def launch_installed_first_use_observed(candidate,preview,tree,driver_sha,driver
     return observe(lambda:launch_installed_first_use(candidate,preview,tree,driver_sha,driver_size))
 
 
-def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,observed=None):
+def run(expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,*,observed=None):
     guest_guard()
     # A signed, explicitly reviewed outer controller can select the exact
     # same-run observed GUI launch. The provisioning-only CLI stays unchanged.
@@ -274,8 +322,8 @@ def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,obser
     with tempfile.TemporaryDirectory(prefix="pb-gui-verify-",dir="/tmp") as folder:
         temp=Path(folder)
         with mounted() as root:
-            baseline,additions,candidate,stock=verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,temp,datetime.now(timezone.utc))
-            install_offline(root,baseline,additions,candidate,stock,temp)
+            baseline,additions,candidate,stock,status_sha=verified_bundle(root,expected_bundle,expected_base,expected_candidate,expected_engine,expected_image,temp,datetime.now(timezone.utc))
+            install_offline(root,baseline,additions,candidate,stock,temp,status_sha)
             installed_identity(candidate)
     if observed is not None:
         witness=launch_installed_first_use_observed(candidate,**observed)
@@ -289,7 +337,7 @@ def run(expected_bundle,expected_base,expected_candidate,expected_engine,*,obser
 
 if __name__=="__main__":
     try:
-        require(len(sys.argv)==5)
+        require(len(sys.argv)==6)
         print(json.dumps(run(*sys.argv[1:]),sort_keys=True),flush=True)
     except Exception:
         print('{"state":"held","qualifies_product":false,"launch_observed":false,"trace_observed":false}',flush=True)

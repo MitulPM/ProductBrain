@@ -39,6 +39,8 @@ class OwnerMetadataLifecycle:
         self._stopping = None
         self.last = self.next = None
         self._quit = False
+        self._termination = None
+        self._local_link = "unknown"
 
     def _current(self, now, grant, lifecycle, resolve_grant, filesystem_current):
         try:
@@ -52,7 +54,7 @@ class OwnerMetadataLifecycle:
         # Internal owner-only call only after an explicit Settings choice,
         # qualified native pre-sleep+delay-inhibitor and local FS proof.
         # Existing Discovery grant is borrowed, never copied or re-issued.
-        if (self._quit or self.phase != "off" or self.window != "visible"
+        if (self._termination is not None or self._quit or self.phase != "off" or self.window != "visible"
                 or self._stopping is not None or self._inhibitor is not None or not isinstance(grant,WatchGrant)
                 or lifecycle is None):
             return False
@@ -102,12 +104,15 @@ class OwnerMetadataLifecycle:
         self.phase = "off"
         if reason in ("close","quit"):
             self.window = "closed"
+            if self._termination!="quit":self._termination=reason
         if reason == "quit":
             self._quit = True
         return action
 
     def set_window(self, event):
-        if self._quit:
+        if self._termination is not None:
+            if event=="quit" and self._termination!="quit":
+                return self.stop("quit")
             return "quiescent"
         if event in ("show","hide"):
             self.window = "visible" if event == "show" else "hidden"
@@ -117,6 +122,12 @@ class OwnerMetadataLifecycle:
             # explicit close-to-resident option requires a reachable Quit.
             return self.stop(event)
         return self.stop("unknown_window")
+
+    def observe_local_link(self, status):
+        # Trusted native local kernel metadata, never an Internet probe.
+        # Local metadata polling has no external path, so a missing link
+        # doesn't grant, revoke or schedule any external action.
+        self._local_link=status if status in ("local_link","no_active_link","unknown") else "unknown"
 
     def prepare(self, now, lifecycle, resolve_grant, filesystem_current):
         if self.phase != "awake" or self._active or self._stopping:
@@ -163,6 +174,11 @@ class OwnerMetadataLifecycle:
         self._stopping = None
         return True
 
+    def native_lifecycle_bound(self,lifecycle):
+        # Internal channel constructor only, never a renderer claim.
+        return (lifecycle is not None and lifecycle is self._lifecycle and lifecycle is self._inhibitor
+                and self.phase=='awake' and self._termination is None)
+
     def inhibitor_releasable(self, lifecycle):
         # Adapter releases the delay inhibitor ONLY after admission fenced and
         # worker terminal proof; timeout/loss destroys authority, not proof.
@@ -189,7 +205,7 @@ class OwnerMetadataLifecycle:
         return True
 
     def review_again(self):
-        if self.phase != "resume_review_required" or self._quit:
+        if self.phase != "resume_review_required" or self._termination is not None or self._quit:
             return False
         self.phase = "off"
         return True
@@ -197,5 +213,7 @@ class OwnerMetadataLifecycle:
     def status(self):
         # No raw grant ID, path, scope identity or content leaves the reducer.
         return {"phase":self.phase,"window":self.window,"last":self.last,"next":self.next,
+                "termination":self._termination,"local_link":self._local_link,
+                "scope":"selected_local_source" if self._grant is not None else "none",
                 "worker_stop_pending":self._stopping is not None,
                 "inhibitor_release_pending":self.phase in ("preparing","off") and self._inhibitor is not None}

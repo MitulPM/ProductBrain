@@ -71,6 +71,22 @@ class GuestSourceGuardTests(unittest.TestCase):
             self.assertEqual(host.broker_failure_detail(trace),{"stage":"unknown","service_stage":"none"})
         self.assertIn(b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER",host.BOOT_MARKERS.values())
 
+    def test_stock_and_media_stage_markers_cannot_qualify(self):
+        expected="a"*64
+        markers=host.startup_media_markers(host.BOOT_MARKERS,(None,expected,None,None))
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT STOCK_ACTUATOR_HELD_STAGE_OBSERVE_MOUNTS\r",b"\n",
+            b"private PB_B1_BOOT STOCK_ACTUATOR_PASS\n",
+            b"PB_B1_BOOT STOCK_ACTUATOR_HELD\n",
+            b"PB_B1_BOOT STARTUP_MEDIA_HELD_STAGE_LOCK "+expected.encode()+b"\n",
+            b"PB_B1_BOOT STARTUP_MEDIA_PASS "+b"b"*64+b"\n",
+            b"PB_B1_BOOT STARTUP_MEDIA_HELD "+expected.encode()+b"\n",b""]
+        trace=host.BootTrace(sock,markers);trace.reader.join(2)
+        self.assertTrue(trace.flags()["stock_stage_observe_mounts"])
+        self.assertTrue(trace.flags()["media_stage_lock"])
+        self.assertEqual(trace.stock_snapshot(),({"stock_actuator_pass":0,"stock_actuator_held":1},False,True))
+        self.assertEqual(trace.media_snapshot(),({"startup_media_pass":0,"startup_media_held":1},False,True))
+
     def test_broker_exact_line_prefix_split_and_terminal_wait(self):
         sock=Mock()
         sock.recv.side_effect=[b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER\r",
@@ -110,6 +126,78 @@ class GuestSourceGuardTests(unittest.TestCase):
             detail=guest.broker_result_projection(SimpleNamespace(stdout=raw,returncode=rc),
                                                      host.BROKER_STAGES,host.BROKER_SERVICE_STAGES)
             self.assertEqual(detail,(reason,"none"))
+
+    def test_packaged_policy_interval_overlaps_only_independent_startup(self):
+        import inspect
+        source=inspect.getsource(guest.run_fixture)
+        # Structural source regression, not actual clock or guest proof.
+        ordered=('grant={"token":"initial","expires":0}',"policy.opt_in(scope,now())",
+                 'deadline=policy.status()["next"]',"packaged.start(diagnostic)","ordinary.start()",
+                 "while now()<deadline:",'grant["expires"]=now()+60_000',
+                 "policy.prepare(now(),resolve)","selected_source(root)","packaged.prepare(diagnostic)",
+                 "old.start()","ordinary.prepare()",'sleep_cycle("combined"')
+        offsets=[source.index(value) for value in ordered]
+        self.assertEqual(offsets,sorted(offsets))
+        self.assertIn("CLOCK_BOOTTIME",source)
+        self.assertIn('not policy.dispatch(check,now(),resolve,reads.append)',source)
+        self.assertIn('policy.prepare(now(),resolve) is None and not reads',source)
+
+    def test_packaged_timing_exact_fixed_markers_no_timeout_change(self):
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_INTERVAL_STARTED\n",
+                              b"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_HALF\r",b"\n",
+                              b"unknown PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_READY\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        self.assertEqual(set(trace.packaged_timing()),{"packaged_fixture_policy_interval_started","packaged_fixture_policy_half"})
+        self.assertFalse(trace.flags()["packaged_fixture_policy_ready"])
+        trace.close()
+
+    def test_packaged_readiness_extension_exact_recent_and_outer_reserve(self):
+        import time
+        for recent,status,remaining,expected in ((True,"running",240,60),(True,"running",215,45),
+                (True,"running",184,None),(False,"running",240,None),(True,"paused",240,None)):
+            trace=Mock();trace.recent_packaged_progress.return_value=recent
+            qmp=Mock();qmp.execute.return_value={"status":status}
+            serial=Mock();serial.expect.side_effect=[queue.Empty(),{"cycle_id":"a"*64}]
+            # Synthetic host budget test only, no guest clock or S3.
+            with patch.object(host.time,"monotonic",return_value=100):
+                if expected is not None:
+                    self.assertEqual(host.calibration_ready(qmp,serial,{},trace,100+remaining),{"cycle_id":"a"*64})
+                    self.assertEqual([x.args for x in serial.expect.call_args_list],
+                                     [("calibration_ready",300),("calibration_ready",expected)])
+                else:
+                    with self.assertRaisesRegex(RuntimeError,"record absent"):
+                        host.calibration_ready(qmp,serial,{},trace,100+remaining)
+                    serial.expect.assert_called_once_with("calibration_ready",300)
+        trace=Mock();trace.recent_packaged_progress.return_value=True
+        qmp=Mock();qmp.execute.return_value={"status":"running"}
+        serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+        with patch.object(host.time,"monotonic",return_value=100):
+            with self.assertRaisesRegex(RuntimeError,"record absent"):
+                host.calibration_ready(qmp,serial,{},trace,340)
+        self.assertEqual(serial.expect.call_count,2)
+
+    def test_packaged_progress_requires_exact_order_half_and_no_hold(self):
+        sock=Mock();sock.recv.side_effect=[b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        stages=("packaged_fixture_policy_interval_started","packaged_fixture_start",
+                "packaged_fixture_initialized","packaged_fixture_policy_wait","packaged_fixture_policy_half")
+        with trace.lock:
+            trace.eof=False
+            for name in ("payload_verified","deep_selected","root_ok","no_nic_ok"):trace.seen[name]=True
+            trace.packaged_first=dict(zip(stages,(264.854,264.9,286.428,286.462,295.474)))
+        with patch.object(host.time,"monotonic",return_value=300):
+            self.assertTrue(trace.recent_packaged_progress())
+            with trace.lock:trace.packaged_first.pop(stages[-1])
+            self.assertFalse(trace.recent_packaged_progress())
+            with trace.lock:trace.packaged_first[stages[-1]]=295.474;trace.seen["fixture_unit_held"]=True
+            self.assertFalse(trace.recent_packaged_progress())
+            with trace.lock:trace.seen["fixture_unit_held"]=False;trace.packaged_first[stages[-1]]=230
+            self.assertFalse(trace.recent_packaged_progress())
+        with trace.lock:trace.packaged_first[stages[-1]]=295.474
+        with patch.object(host.time,"monotonic",return_value=326):
+            self.assertFalse(trace.recent_packaged_progress())
+        trace.close()
 
     def test_source_readiness_extension_is_one_bounded_attempt_only(self):
         import queue
@@ -265,6 +353,22 @@ class GuestSourceGuardTests(unittest.TestCase):
             (root/"guest.py").write_bytes(b"changed")
             with self.assertRaises(RuntimeError):guest.verify_payload(root,digest)
 
+    def test_full_stock_source_and_media_payload_agree_with_actual_guest_admission(self):
+        flags={name:'1' for name in ('PB_B1_BROKER_CONTROL','PB_B1_TRACEFS_CONTROL','PB_B1_FD_CAUSALITY_CONTROL','PB_B1_DEFERRED_CONTROL','PB_B1_STOCK_ACTUATOR')}
+        with patch.dict(os.environ,flags,clear=True),TemporaryDirectory() as name:
+            root=Path(name);rows=[]
+            paths=host.source_paths(media={'diagnostic_only':True})
+            for source in paths:
+                relative=source if source.startswith(('engine/','tests/')) else Path(source).name
+                raw=host.git('show','HEAD:'+source);file=root/relative;file.parent.mkdir(parents=True,exist_ok=True);file.write_bytes(raw);file.chmod(0o644)
+                rows.append([relative,hashlib.sha256(raw).hexdigest()])
+            self.assertTrue({'protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py','protected_startup_media_guest.py'}<=set(row[0] for row in rows))
+            def seal():
+                raw=json.dumps(rows,separators=(',',':')).encode('ascii');file=root/'manifest.json';file.write_bytes(raw);file.chmod(0o644);return hashlib.sha256(raw).hexdigest()
+            guest.verify_payload(root,seal())
+            unknown=root/'protected_unreviewed.py';unknown.write_bytes(b'x');unknown.chmod(0o644);rows.append([unknown.name,hashlib.sha256(b'x').hexdigest()])
+            with self.assertRaises(RuntimeError):guest.verify_payload(root,seal())
+
     def test_combined_cycle_two_strict_records_one_suspend_and_identity(self):
         identity="a"*64
         ready={"cycle_id":identity,"sleep_signal_subscribed":True,"delay_inhibitor":True}
@@ -312,7 +416,7 @@ class GuestSourceGuardTests(unittest.TestCase):
                 emit.assert_not_called();cycle.assert_not_called()
     def test_preview_job_branch_and_bounds(self):
         s=(ROOT/'.github/workflows/b1-guest-suspend-preview.yml').read_text()
-        for token in ("github.event.pull_request.draft == true", "github.event.pull_request.head.repo.full_name == github.repository", "github.base_ref == 'develop'", "github.head_ref == 'feat/ordinary-product-understanding'",'timeout-minutes: 25','persist-credentials: false'):
+        for token in ("github.event.pull_request.draft == true", "github.event.pull_request.head.repo.full_name == github.repository", "github.base_ref == 'develop'", "github.head_ref == 'feat/ordinary-product-understanding'",'timeout-minutes: 28','timeout-minutes: 2','timeout-minutes: 19','persist-credentials: false'):
             self.assertIn(token,s)
         self.assertNotIn('push:',s)
         self.assertEqual(host.HEAD_BRANCH,'feat/ordinary-product-understanding')
@@ -401,5 +505,89 @@ class HostExecutableEntrypointTests(unittest.TestCase):
             self.assertNotEqual(result.returncode,0)
             self.assertIn(reason,result.stderr)
             self.assertNotIn("NameError",result.stderr)
+
+
+    def test_fixed_boot_phase_timing_no_raw_content_or_progress_authority(self):
+        import json,time
+        sock=Mock()
+        sock.recv.side_effect=[b"private-path /private/canary PB_B1_BOOT SEED_APPLIED\n",
+            b"PB_B1_BOOT OFFLINE_WAIT_MASKED\nPB_B1_BOOT UNIT_30_0_inactive\n",
+            b"".join(f"PB_B1_BOOT UNIT_30_{i}_inactive\n".encode() for i in range(1,len(host.GUEST_UNITS))),
+            b"PB_B1_BOOT SEED_APPLIED\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        row=trace.boot_timing()
+        self.assertEqual(set(row),{"seed_applied","offline_wait_masked","unit_30_started","unit_30_complete"})
+        self.assertLessEqual(row["seed_applied"],row["unit_30_complete"])
+        self.assertLessEqual(row["unit_30_started"],row["unit_30_complete"])
+        self.assertNotIn("private",json.dumps(row))
+        self.assertTrue(all(type(v)is float and 0<=v<=600 for v in row.values()))
+        self.assertFalse(trace.recent_packaged_progress())
+        self.assertFalse(trace.recent_source_progress())
+        with trace.lock:
+            original=trace.boot_first["seed_applied"]
+            trace.boot_first["unapproved_raw_path"]=time.monotonic()
+            trace._observe_boot_timing()
+            self.assertEqual(trace.boot_first["seed_applied"],original)
+        self.assertNotIn("unapproved_raw_path",trace.boot_timing())
+        trace.close()
+
+
+    def test_stock_mount_projection_strict_single_terminal_diagnostic(self):
+        import json
+        row=[["a"*64,"run","tmpfs","ro","unknown"]]
+        line=host.MOUNT_DIAG_PREFIX+json.dumps(row,separators=(',',':')).encode()+b"\n"
+        for chunks,expected in (([line[:30],line[30:]],row),([line,line],None),
+                                ([host.MOUNT_DIAG_PREFIX+b'["raw-private"]\n'],None),
+                                ([b"prefix"+line],None)):
+            sock=Mock();sock.recv.side_effect=[*chunks,b""]
+            trace=host.BootTrace(sock);trace.reader.join(2)
+            self.assertEqual(trace.stock_mount_snapshot(),expected)
+            trace.close()
+
+
+    def test_source_boot_extension_requires_exact_rev7_milestones(self):
+        sock=Mock();sock.recv.side_effect=[b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        actual={"kernel":6.394,"init_local":64.944,"seed_applied":181.748,
+                "offline_wait_masked":185.817,"fixture_unit_queued":186.302,
+                "unit_30_started":216.084,"unit_30_complete":217.749,"init_stage":237.923}
+        with trace.lock:trace.eof=False;trace.boot_first=dict(actual)
+        with patch.object(host.time,"monotonic",return_value=300):
+            self.assertTrue(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first.pop("init_stage")
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first={**actual,"init_stage":170}
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first=dict(actual);trace.seen["cloud_error"]=True
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.seen["cloud_error"]=False
+        with patch.object(host.time,"monotonic",return_value=314):
+            self.assertFalse(trace.recent_source_boot_progress())
+        trace.close()
+
+    def test_source_boot_allowance_is_bounded_and_never_packaged_or_repeated(self):
+        import queue
+        for remaining,status,recent,packaged,wanted in ((820,"running",True,None,120),
+                (800,"running",True,None,100),(714,"running",True,None,None),
+                (900,"paused",True,None,None),(900,"running",False,None,None),
+                (900,"running",True,{},None)):
+            trace=Mock();trace.recent_source_progress.return_value=False
+            trace.recent_source_boot_progress.return_value=recent
+            qmp=Mock();qmp.execute.return_value={"status":status}
+            serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+            with patch.object(host.time,"monotonic",return_value=300):
+                with self.assertRaisesRegex(RuntimeError,"record absent"):
+                    host.calibration_ready(qmp,serial,packaged,trace,source_deadline=remaining)
+            calls=[x.args for x in serial.expect.call_args_list]
+            self.assertEqual(calls,[("calibration_ready",300)]+([] if wanted is None else [("calibration_ready",wanted)]))
+        # Existing policy-progress allowance wins and cannot chain a new
+        # boot-progress extension after its own timeout.
+        trace=Mock();trace.recent_source_progress.return_value=True
+        trace.recent_source_boot_progress.return_value=True
+        qmp=Mock();qmp.execute.return_value={"status":"running"}
+        serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+        with patch.object(host.time,"monotonic",return_value=300):
+            with self.assertRaises(RuntimeError):host.calibration_ready(qmp,serial,None,trace,source_deadline=900)
+        self.assertEqual([x.args for x in serial.expect.call_args_list],[("calibration_ready",300),("calibration_ready",60)])
 
 if __name__=='__main__':unittest.main()

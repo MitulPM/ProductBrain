@@ -62,11 +62,11 @@ class OfflineBundleContract(TestCase):
         with TemporaryDirectory() as directory:
             root=Path(directory);temp=root/"temp";temp.mkdir()
             before={"systemd":("1","amd64")}
-            with mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest,"command") as cmd:
-                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("2",None)},{},candidate,[],temp)
+            with mock.patch.object(guest,"verified_status",side_effect=bundle.Held("wrong baseline")),mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest,"command") as cmd:
+                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("2",None)},{},candidate,[],temp,"a"*64)
                 cmd.assert_not_called()
-            with mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest.shutil,"disk_usage",return_value=mock.Mock(free=10**12)),mock.patch.object(guest,"validate_apt_dump"),mock.patch.object(guest,"command",return_value=b"Remv systemd [1]\n") as cmd:
-                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("1",None)},{"product-brain":("0.0.3","amd64")},candidate,[],temp)
+            with mock.patch.object(guest,"verified_status",return_value=before),mock.patch.object(guest,"query_status",return_value=before),mock.patch.object(guest.shutil,"disk_usage",return_value=mock.Mock(free=10**12)),mock.patch.object(guest,"validate_apt_dump"),mock.patch.object(guest,"command",return_value=b"Remv systemd [1]\n") as cmd:
+                with self.assertRaises(bundle.Held):guest.install_offline(root,{"systemd":("1",None)},{"product-brain":("0.0.3","amd64")},candidate,[],temp,"a"*64)
                 self.assertEqual(cmd.call_count,2)
                 self.assertIn("-s",cmd.call_args.args[0])
                 self.assertNotIn("-y",cmd.call_args.args[0])
@@ -124,3 +124,48 @@ class OfflineBundleContract(TestCase):
         self.assertIn('ui.activate(first,window,keyboard,"Quit")',driver)
         self.assertIn("verify_empty(workspace,owner_live=True)",driver)
         self.assertNotIn("launch_installed_first_use(",src[src.index("def run(expected_bundle"):])
+
+    def test_parent_owned_driver_output_limit_exit_and_deadline(self):
+        import subprocess,sys,time
+        def run(code,timeout=.5,cap=64):
+            proc=subprocess.Popen([sys.executable,'-c',code],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,umask=0o077)
+            try:return guest.read_driver_output(proc,time.monotonic()+timeout,cap)
+            finally:guest.stop_owned_driver(proc)
+        self.assertEqual(run("import os;os.write(1,b'exact')"),b'exact')
+        for code in ("import os;os.write(1,b'x'*65)","import os;os.write(1,b'exact');raise SystemExit(2)","import time;time.sleep(5)"):
+            with self.subTest(code=code),self.assertRaises((bundle.Held,subprocess.TimeoutExpired)):run(code)
+        src=(Path(guest.__file__).read_text())
+        self.assertNotIn('RLIMIT_FSIZE',src)
+        self.assertIn('stdout=subprocess.PIPE',src)
+        self.assertIn('umask=0o077',src)
+
+    def test_actual_signed_index_optional_installed_size_not_defaulted(self):
+        from scripts.b1_guest_suspend import gui_offline_transport as transport
+        # Official Noble main row 1871 omits optional Installed-Size:
+        # libc6-arm64-cross 2.39-0ubuntu8cross1 all. Synthetic digest here;
+        # actual signature/hash verified package fixture separately.
+        row={"Package":"libc6-arm64-cross","Version":"2.39-0ubuntu8cross1","Architecture":"all",
+             "SHA256":"a"*64,"Size":"1197434","Provides":"libc6-arm64"}
+        key=("libc6-arm64-cross","2.39-0ubuntu8cross1","all")
+        stock={};metadata={};sources={}
+        transport.retain_index_row(row,"noble-main",stock,metadata,sources)
+        self.assertEqual(stock[key],("a"*64,1197434,None))
+        self.assertEqual(metadata[key],row)
+        candidate=("product-brain","0.0.3","amd64")
+        plan={"product-brain":candidate,"libc6-arm64-cross":key}
+        with self.assertRaises(bundle.Held):transport.exact_eligible_plan(plan,candidate,stock)
+        # The same authenticated archive may acquire known size only from
+        # another exact signed entry, never an estimate or guessed zero.
+        known={**row,"Installed-Size":"200"}
+        transport.retain_index_row(known,"noble-updates-main",stock,metadata,sources)
+        self.assertEqual(stock[key],("a"*64,1197434,200))
+        self.assertEqual(sources[key],"noble-updates-main")
+        transport.exact_eligible_plan(plan,candidate,stock)
+        transport.retain_index_row(row,"noble-security-main",stock,metadata,sources)
+        self.assertEqual(sources[key],"noble-updates-main")
+        for bad in ({**known,"SHA256":"b"*64},{**known,"Size":"1"},{**known,"Installed-Size":"201"},
+                    {**known,"Installed-Size":"unknown"}):
+            with self.assertRaises(bundle.Held):transport.retain_index_row(bad,"noble-main",stock,metadata,sources)
+        # Guest selected validation is unchanged and rejects omitted size.
+        raw="".join(f"{k}: {v}\n" for k,v in row.items()).encode()
+        with self.assertRaises((KeyError,bundle.Held)):bundle.stock_index(raw,{key})

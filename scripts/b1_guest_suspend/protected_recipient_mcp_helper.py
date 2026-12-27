@@ -55,10 +55,23 @@ def response(raw, reference):
         return None
 
 
-def read_from_connected(peer,reference):
+def bound_request(binding,reference):
+    try:
+        if __package__:
+            from engine.python.protected_mcp_wire import request as encode_request
+        else:
+            from protected_mcp_wire import request as encode_request
+        return encode_request(binding,reference)
+    except ValueError:return None
+
+
+def read_from_connected(peer,reference,*,binding=None):
     # Called by a future fixed, authenticated helper inside the confined
     # service. The broker performs authoritative scope/revoke checks.
-    raw=request(reference)
+    if binding is None:
+        raw=request(reference)  # source-only synthetic fixture, never connect_fixed
+    else:
+        raw=bound_request(binding,reference)
     if raw is None:
         return None
     try:
@@ -74,10 +87,10 @@ def read_from_connected(peer,reference):
         return None
 
 
-def connect_fixed(reference):
+def connect_fixed(reference,binding):
     # A future independently reviewed root marker and service guard must
     # precede this function; it is not reachable via a CLI or normal owner.
-    if request(reference) is None:
+    if bound_request(binding,reference) is None:
         return None
     try:
         if (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(65533,)*4:
@@ -87,12 +100,36 @@ def connect_fixed(reference):
         with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as peer:
             peer.settimeout(3)
             peer.connect(str(BROKER))
-            return read_from_connected(peer,reference)
+            return read_from_connected(peer,reference,binding=binding)
     except (OSError,ValueError):
         return None
 
 
-def serve_fixed(source,sink,server):
+def serve_fixed(source,sink,server,binding):
     # Explicit test seam; pass exact existing mcp_stdio.serve from verified
     # root image in future. No caller-selected executable or arbitrary path.
-    return server(source,sink,connect_fixed)
+    return server(source,sink,lambda reference:connect_fixed(reference,binding))
+
+
+# No service or ordinary route is enabled. Future exact supervised guest
+# preflight must qualify the immutable source root and peer namespace first.
+MCP_HELPER_REVIEWED=False
+
+
+def main():
+    import sys
+    if (not MCP_HELPER_REVIEWED or Path(__file__).resolve()!=Path("/opt/productbrain/mcp_helper.py")
+            or (os.getuid(),os.geteuid(),os.getgid(),os.getegid())!=(65533,)*4):
+        return 3
+    # Only the immutable verified root may supply these two protocol modules.
+    sys.path.insert(0,"/opt/productbrain")
+    from protected_recipient_service import read_binding
+    from mcp_stdio import serve
+    try:binding=read_binding()
+    except (OSError,ValueError):return 3
+    serve_fixed(sys.stdin.buffer,sys.stdout,serve,binding)
+    return 0
+
+
+if __name__=="__main__":
+    raise SystemExit(main())

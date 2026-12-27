@@ -5,6 +5,7 @@ import multiprocessing as mp
 import os
 from pathlib import Path
 import re
+import resource
 import sqlite3
 import signal
 import stat
@@ -90,7 +91,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py","native_logind_guest.py","native_logind_transport.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py","broker_deferred_control.py","ordinary_packaged_guest.py","tests/test_observed_guest_billing.py","native_logind_guest.py","native_logind_transport.py","protected_stock_actuator.py","protected_recipient_service.py","protected_recipient_root.py","protected_recipient_isolation.py","protected_recipient_terminal.py","protected_startup_media_guest.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -350,27 +351,34 @@ def run_fixture(packaged=None,ordinary=None,ordinary_requested=False):
     from unittest.mock import patch
     context=mp.get_context("spawn")
     if packaged is None:source_diagnostic("imports_done")
-    if packaged is not None:
-        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
-    if ordinary is not None:
-        try:ordinary.start()
-        except Exception:
-            ordinary.close();ordinary=None
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
     def resolve(s):
         return grant["token"] if s==scope and now()<grant["expires"] else None
     policy.opt_in(scope,now())
+    # Begin the actual BOOTTIME interval before independent controller
+    # startup. Initial grant still expires at zero: no check, content read,
+    # lease or agent work can run during this overlap. The original full
+    # interval remains the sole gate before fresh grant/check preparation.
+    deadline=policy.status()["next"]
+    if packaged is not None:
+        diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_INTERVAL_STARTED")
+        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
+    if ordinary is not None:
+        try:ordinary.start()
+        except Exception:
+            ordinary.close();ordinary=None
     # Real policy interval; no injected clock or shortening.
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_WAIT")
-    deadline=policy.status()["next"]
     if packaged is None:source_diagnostic("policy_wait")
     half=False;awake_limit=time.monotonic()+75
     while now()<deadline:
         if packaged is None:require(time.monotonic()<awake_limit,"policy wait did not advance")
-        if packaged is None and not half and deadline-now()<=30_000:
-            source_diagnostic("policy_half");half=True
+        if not half and deadline-now()<=30_000:
+            if packaged is None:source_diagnostic("policy_half")
+            else:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_HALF")
+            half=True
         time.sleep(max(0,min(1,(deadline-now())/1000)))
     if packaged is None:source_diagnostic("policy_ready")
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
@@ -659,7 +667,7 @@ def optional_fd_causality(prerequisites):
                     value[key]=item
                 return value
             row=json.loads(raw,object_pairs_hook=unique)
-            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":6,"monitor_copies":2,"monitor_closed":True,"service_writes":2,
                 "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                 "qualifies_product":False}
             passed=(process.returncode==0 and type(row) is dict and row==expected and
@@ -680,13 +688,75 @@ def optional_fd_causality(prerequisites):
         diagnostic("FD_CAUSALITY_HELD")
 
 
+
+DEFERRED_STAGES=frozenset({'prior_controls','timeout','launch','output','cleanup','unknown'})
+DEFERRED_EXPECTED={'state':'private_deferred_stock_control_observed','one_request':True,'caller_terminal_before_effect':True,
+                   'fd_identity_and_canary':True,'service_terminal':True,'finite_queue_effect_once':True,
+                   'system_bus_qualified':False,'whole_broker_loss_accounted':False,'qualifies_product':False}
+
+
+def deferred_projection(raw,status):
+    if type(raw)is not bytes or not 0<len(raw)<=1024 or status!=0:return False
+    def unique(pairs):
+        row={}
+        for key,value in pairs:
+            if key in row:raise ValueError('duplicate deferred receipt')
+            row[key]=value
+        return row
+    try:
+        value=json.loads(raw,object_pairs_hook=unique)
+        return type(value)is dict and value==DEFERRED_EXPECTED and all(type(value[k])is type(v) for k,v in DEFERRED_EXPECTED.items())
+    except (ValueError,UnicodeError,RecursionError):return False
+
+
+def optional_deferred_control(prerequisites):
+    script=Path('/run/pb-suspend-preview/broker_deferred_control.py')
+    if not script.is_file():return
+    if not prerequisites:
+        diagnostic('DEFERRED_CONTROL_HELD_STAGE_PRIOR_CONTROLS');diagnostic('DEFERRED_CONTROL_HELD');return
+    process=None;passed=False;stage='launch'
+    with tempfile.TemporaryFile() as output:
+        try:
+            def output_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(2048,2048))
+            process=subprocess.Popen(['/usr/bin/python3',str(script)],cwd='/run/pb-suspend-preview',
+                env={'PATH':'/usr/bin:/bin','HOME':'/tmp','LANG':'C','PYTHONDONTWRITEBYTECODE':'1'},stdin=subprocess.DEVNULL,
+                stdout=output,stderr=subprocess.DEVNULL,start_new_session=True,preexec_fn=output_cap)
+            try:status=process.wait(timeout=25)
+            except subprocess.TimeoutExpired:
+                stage='timeout';raise RuntimeError('deferred control timeout') from None
+            output.seek(0);raw=output.read(1025)
+            stage='output';passed=deferred_projection(raw,status)
+            # A result is not sufficient if the owned process group still exists.
+            try:os.killpg(process.pid,0)
+            except ProcessLookupError:pass
+            else:passed=False;stage='cleanup'
+        except Exception:passed=False
+        finally:
+            if process is not None and process.poll() is None:
+                try:os.killpg(process.pid,signal.SIGTERM)
+                except ProcessLookupError:pass
+                try:process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    try:os.killpg(process.pid,signal.SIGKILL)
+                    except ProcessLookupError:pass
+                    try:process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:stage='cleanup'
+                passed=False
+    if passed:diagnostic('DEFERRED_CONTROL_PASS')
+    else:
+        diagnostic('DEFERRED_CONTROL_HELD_STAGE_'+stage.upper());diagnostic('DEFERRED_CONTROL_HELD')
+    return passed
+
 def parse_guest_arguments(args):
     # Preserve exact old argument forms; one optional fixed GIO suffix.
     args=list(args);gio=None
-    if len(args)>=7 and args[-6]=="gio":
-        gio=tuple(args[-5:]);args=args[:-6]
+    if len(args)>=7 and args[-6] in ("gio","gio-delay"):
+        mode=args[-6];gio=tuple(args[-5:]);args=args[:-6]
         require(all(re.fullmatch(r"[0-9a-f]{64}" if i in (0,3,4) else r"[0-9a-f]{40}",value)
                     for i,value in enumerate(gio)),"native GIO identity")
+        if mode=="gio-delay":
+            require(len(args)==3 and args[2]=="ordinary","native delay requires ordinary packaged guest")
+            gio=(*gio,True)
     require(len(args) in (1,2,3) and (len(args)!=3 or args[2]=="ordinary")
             and all(re.fullmatch(r"[0-9a-f]{64}",value) for value in args[:2]),"expected exact source manifest digest")
     return args,gio
@@ -694,7 +764,8 @@ def parse_guest_arguments(args):
 
 def optional_native_gio(gio):
     if gio is None:return
-    expected,candidate,tree,source,binary=gio
+    expected,candidate,tree,source,binary=gio[:5]
+    delay=len(gio)==6 and gio[5] is True
     try:
         if __package__:
             from .native_logind_guest import run
@@ -712,6 +783,46 @@ def optional_native_gio(gio):
     except Exception:
         # Fixed exact manifest token only, no raw error, source/data or bus.
         diagnostic("NATIVE_GIO_PREFLIGHT_HELD "+expected)
+        return
+    if delay:
+        try:
+            observed=run(expected,candidate,tree,source,delay=True,prior=value,reviewed=True)
+            expected_delay={**expected_value,"state":"no_work_native_delay_lease_closed","inhibitor_acquired":True,
+                "inhibitor_released":True,"owner_worker_exercised":False,"sleep_exercised":False}
+            require(type(observed) is dict and observed==expected_delay and
+                    all(type(observed[k]) is type(v) for k,v in expected_delay.items()),"native delay exact receipt")
+            diagnostic("NATIVE_GIO_DELAY_PASS "+expected)
+        except Exception:
+            diagnostic("NATIVE_GIO_DELAY_HELD "+expected)
+
+
+def optional_stock_actuator():
+    # Only present through the authenticated source seed, separate from S3.
+    script=Path("/run/pb-suspend-preview/protected_stock_actuator.py")
+    if not script.is_file():return
+    passed=False;held_stage="unknown";mount_rows=None
+    try:
+        from protected_stock_actuator import RESULT,STAGES,MOUNT_DIAG_CAP,validate_mount_projection
+        result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+                              env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C"},
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              timeout=25,check=False)
+        raw=result.stdout
+        require(0<len(raw)<=MOUNT_DIAG_CAP,"stock actuator result unavailable")
+        value=json.loads(raw)
+        passed=(result.returncode==0 and type(value) is dict and value==RESULT and
+                all(type(value[k]) is type(v) for k,v in RESULT.items()))
+        if (type(value) is dict and set(value) in ({"state","stage","qualifies_recipient","qualifies_product"},{"state","stage","qualifies_recipient","qualifies_product","mount_projection"})
+                and value["state"]=="held" and value["qualifies_recipient"] is False and value["qualifies_product"] is False
+                and type(value["stage"]) is str and value["stage"] in STAGES and result.returncode!=0):
+            held_stage=value["stage"]
+            if held_stage.startswith('mount_') and "mount_projection" in value:
+                mount_rows=validate_mount_projection(value["mount_projection"])
+    except Exception:pass
+    if not passed and mount_rows is not None:
+        diagnostic("STOCK_MOUNT_DIAGNOSTIC "+json.dumps(mount_rows,separators=(',',':'),ensure_ascii=True))
+    if not passed:diagnostic("STOCK_ACTUATOR_HELD_STAGE_"+held_stage.upper())
+    diagnostic("STOCK_ACTUATOR_PASS" if passed else "STOCK_ACTUATOR_HELD")
 
 
 def main():
@@ -720,7 +831,13 @@ def main():
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
     stage="preflight";packaged=None;ordinary=None;gio=None
     try:
-        args,gio=parse_guest_arguments(sys.argv[1:])
+        supplied=sys.argv[1:];media=None
+        if len(supplied)>=8 and supplied[-7]=="startup-media":
+            media=tuple(supplied[-6:]);supplied=supplied[:-7]
+            require(len(supplied)==1 and all(re.fullmatch(pattern,value) for pattern,value in zip(
+                (r"[0-9a-f]{64}",r"[0-9a-f]{40}",r"[0-9a-f]{40}",r"[1-9][0-9]{0,19}",r"[1-9][0-9]{0,19}",r"[0-9a-f]{64}"),media)),
+                "startup media identity")
+        args,gio=parse_guest_arguments(supplied)
         guest_guard(args[0])
         if len(args)>=2:
             from packaged_guest import PackagedGuest
@@ -747,6 +864,19 @@ def main():
     if len(args)==1:
         trace_ok=optional_tracefs_control()
         optional_fd_causality(broker_ok is True and trace_ok is True)
+        # Independent of finite FD result; only the two prior actual controls.
+        optional_deferred_control(broker_ok is True and trace_ok is True)
+    if len(args)==1:optional_stock_actuator()
+    if media is not None:
+        probe=None
+        try:
+            import protected_startup_media_guest as probe
+            probe.readback(*media)
+            diagnostic("STARTUP_MEDIA_PASS "+media[0])
+        except Exception:
+            held_stage=probe.STAGE if probe is not None and probe.STAGE in probe.STAGES else "unknown"
+            diagnostic("STARTUP_MEDIA_HELD_STAGE_"+held_stage.upper()+" "+media[0])
+            diagnostic("STARTUP_MEDIA_HELD "+media[0])
     optional_native_gio(gio)
 
 

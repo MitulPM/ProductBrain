@@ -150,6 +150,16 @@ def service(root):
     obj=Control(name,OBJ);GLib.timeout_add_seconds(8,lambda:(loop.quit(),False)[1]);loop.run();require(completed==[True]);bus.flush();bus.close()
 
 
+def stop_child(process):
+    # All children stay in the supervisor's dedicated session/group. Only
+    # these direct owned Popen handles are signalled here; the outer guest
+    # wrapper can bound the whole group even if cleanup itself fails.
+    if process is None or process.poll() is not None:return
+    process.terminate()
+    try:process.wait(timeout=2)
+    except subprocess.TimeoutExpired:process.kill();process.wait(timeout=2);raise stock.Held('cleanup held') from None
+
+
 def control():
     guard();import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -160,11 +170,11 @@ def control():
         (services/(BUS+'.service')).write_text('[D-BUS Service]\nName='+BUS+'\nExec='+str(python)+' '+str(SOURCE)+' --service '+directory+'\n')
         address='unix:path='+directory+'/bus';config=root/'bus.conf'
         config.write_text('<busconfig><type>session</type><listen>'+address+'</listen><auth>EXTERNAL</auth><servicedir>'+str(services)+'</servicedir><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>')
-        env={'PATH':'/usr/bin:/bin','HOME':directory,'TMPDIR':directory,'LANG':'C'}
+        env={'PATH':'/usr/bin:/bin','HOME':directory,'TMPDIR':directory,'LANG':'C','PYTHONDONTWRITEBYTECODE':'1'}
         broker=child=monitor=None;service_pidfd=None
         a,b=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
         try:
-            broker=subprocess.Popen([str(daemon),'--nofork','--config-file='+str(config)],cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+            broker=subprocess.Popen([str(daemon),'--nofork','--config-file='+str(config)],cwd=root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=False)
             deadline=time.monotonic()+3
             while not(root/'bus').exists():require(broker.poll() is None and time.monotonic()<deadline);time.sleep(.01)
             # Dedicated private monitor, fixed headers only. No whole-bus claim.
@@ -181,7 +191,7 @@ def control():
                     if not context.pending():break
                     context.iteration(False)
                 require(not overflow)
-            identity=os.fstat(a.fileno());child=subprocess.Popen([str(python),str(SOURCE),'--client',directory,str(a.fileno())],cwd=root,env=env,pass_fds=(a.fileno(),),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True);a.close()
+            identity=os.fstat(a.fileno());child=subprocess.Popen([str(python),str(SOURCE),'--client',directory,str(a.fileno())],cwd=root,env=env,pass_fds=(a.fileno(),),stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=False);a.close()
             request=request_shape(await_record(root,'request',tick=tick));require(request['client']==child.pid and (request['device'],request['inode'])==(identity.st_dev,identity.st_ino))
             ready=ready_shape(await_record(root,'ready',tick=tick),request);service_pidfd=os.pidfd_open(ready['service'])
             require(child.poll() is None and not select.select([service_pidfd],[],[],0)[0] and ready['service'] not in (broker.pid,os.getpid()))
@@ -209,9 +219,9 @@ def control():
                 if monitor is not None:monitor.close()
             finally:
                 try:
-                    if child is not None and child.poll() is None:stock.terminate(child)
+                    stop_child(child)
                 finally:
-                    if broker is not None and broker.poll() is None:stock.terminate(broker,graceful=True)
+                    stop_child(broker)
     return {'state':'private_deferred_stock_control_observed','one_request':True,'caller_terminal_before_effect':True,
             'fd_identity_and_canary':True,'service_terminal':True,'finite_queue_effect_once':True,
             'system_bus_qualified':False,'whole_broker_loss_accounted':False,'qualifies_product':False}

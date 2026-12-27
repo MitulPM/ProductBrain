@@ -43,7 +43,7 @@ class PackagedGuestTransport(unittest.TestCase):
                     self.assertFalse(dest.exists())
 
     def test_unreviewed_source_gate_never_touches_package_or_host(self):
-        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"f6a80711f131683bc2e27608c1985050a9fa52e7","preview":"377c72911686d9dfe3f046a9854869d4bf8f2e48","tree":"48be7cbbe66295be083ee1531d8b67659cfd86c8","job":161040498853})
+        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"820915660c371baa8ef04244a579c8326a377579","preview":"5298320e7d6254625255c7f2ee594ef321de41c4","tree":"6458e99f01622fb1bc7166ab09f051088183d8df","job":161056093911})
         with patch.object(transport,"REVIEWED_SOURCE_PROOF",None),patch.object(transport.subprocess,'run') as run:
             with self.assertRaisesRegex(RuntimeError,'pending reviewed real source S3'):
                 transport.create_transport(Path('/not-real'),Path('/not-real'),'a'*40,'b'*40)
@@ -59,6 +59,17 @@ class PackagedGuestTransport(unittest.TestCase):
         recheck=wrapper.rindex('git merge-base --is-ancestor "$reviewed" HEAD')
         self.assertGreater(recheck,wrapper.index("--ordinary-admission-only"))
         self.assertLess(recheck,wrapper.index("# Stock Ubuntu-only prerequisite acquisition"))
+
+    def test_merged_anchor_requires_exact_independently_recorded_preview_tree(self):
+        proof=transport.REVIEWED_SOURCE_PROOF
+        row={"commit":"a"*40,"tree":proof["tree"],"reviewed_preview":proof["preview"],"actual_job":123}
+        with patch.object(transport,"REVIEWED_MERGED_SOURCE_ANCHOR",row):
+            self.assertEqual(transport.reviewed_source_identity(),(row["commit"],row["tree"]))
+        for changes in ({"tree":"b"*40},{"reviewed_preview":"c"*40},{"actual_job":True},{"extra":1}):
+            with patch.object(transport,"REVIEWED_MERGED_SOURCE_ANCHOR",{**row,**changes}):
+                with self.assertRaises(RuntimeError):transport.reviewed_source_identity()
+        # Even a well-formed anchor still uses the unchanged actual ancestry
+        # and tree checks in create_transport and the pre-acquisition wrapper.
 
     def test_manifest_is_exact_and_default_no_iso(self):
         data={'candidate':'a'*40,'tree':'b'*40,'package_sha256':'c'*64,'engine_sha256':'d'*64,
@@ -206,9 +217,9 @@ class PackagedGuestTransport(unittest.TestCase):
         for gate in ('!cancelled()',"steps.installed_verify.outcome == 'success'","steps.installed_verify.outputs.optional_artifact_ready == '1'",'github.event.pull_request.draft == true','github.event.pull_request.head.repo.full_name == github.repository','timeout-minutes: 15'):
             self.assertIn(gate,block)
         self.assertIn('timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh',block)
-        self.assertIn('cap=$((64*60-(now-start)-255))',block)
-        self.assertIn('if (( cap > 840 )); then cap=840; fi',block)
-        self.assertIn('if (( cap < 600 )); then cap=600; fi',block)
+        self.assertIn('optional_guest_budget.py',block)
+        self.assertIn('prerequisites) prep=1',block)
+        self.assertIn('held) echo',block)
         self.assertIn('timeout-minutes: 64',workflow)
         self.assertIn('B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled',workflow[report:])
         script=ROOT/'scripts/b1_guest_suspend/run_packaged_preview.sh'
@@ -217,7 +228,7 @@ class PackagedGuestTransport(unittest.TestCase):
             event.write_text(json.dumps({'repository':{'private':False,'full_name':'MitulPM/ProductBrain'},
                 'pull_request':{'draft':True,'base':{'ref':'develop'},'head':{'ref':'feat/ordinary-product-understanding','repo':{'full_name':'MitulPM/ProductBrain'}}}}))
             env={**os.environ,'GITHUB_ACTIONS':'true','RUNNER_ENVIRONMENT':'github-hosted','GITHUB_EVENT_NAME':'pull_request','GITHUB_REPOSITORY':'MitulPM/ProductBrain',
-                 'GITHUB_SHA':'a'*40,'GITHUB_EVENT_PATH':str(event),'GITHUB_OUTPUT':str(output),'PB_NATIVE_JOB_START_SECONDS':'invalid'}
+                 'GITHUB_SHA':'a'*40,'GITHUB_EVENT_PATH':str(event),'GITHUB_OUTPUT':str(output),'PB_NATIVE_JOB_START_SECONDS':'invalid','PB_OPTIONAL_MANDATORY_OUTCOME':'failure'}
             # Exact budget-held path returns before Git/package/APT/QEMU. The
             # synthetic event has no usable package or runner artifact location.
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
@@ -244,6 +255,19 @@ class PackagedGuestTransport(unittest.TestCase):
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
             self.assertIn(b'admitted with 740 seconds',result.stdout)
+            # Success at 42 minutes cannot spend a 600s packaged cap; it
+            # reserves the independent GUI and may only prepare stock tools.
+            env.update(PB_OPTIONAL_MANDATORY_OUTCOME='success',PB_NATIVE_JOB_START_SECONDS=str(now-42*60),
+                       PB_PACKAGED_GUEST_CAP_SECONDS='600',PB_PACKAGED_PREREQUISITES_ONLY='0')
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(output.read_text(),'state=held_budget\n')
+            output.unlink();env.update(PB_PACKAGED_GUEST_CAP_SECONDS='180',PB_PACKAGED_PREREQUISITES_ONLY='1')
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
+            self.assertIn(b'admitted with 180 seconds',result.stdout)
+            env['PB_OPTIONAL_MANDATORY_OUTCOME']='failure'
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
             env['GITHUB_REPOSITORY']='foreign/repository'
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
@@ -303,7 +327,7 @@ class PackagedGuestTransport(unittest.TestCase):
             with self.assertRaises(RuntimeError):host.combined_cycle(Mock(),stream(rows),'image','source')
 
     def test_ordinary_activation_refuses_missing_reviewed_packaged_proof(self):
-        self.assertEqual(host.REVIEWED_ORDINARY_BASE_PROOF["job_id"],161014592571)
+        self.assertEqual(host.REVIEWED_ORDINARY_BASE_PROOF["job_id"],161056094434)
         with patch.object(host,"REVIEWED_ORDINARY_BASE_PROOF",None),patch.dict(os.environ,{"PB_B1_ORDINARY_SUSPEND_REVIEWED":"1","PB_B1_PACKAGED_SUSPEND_REVIEWED":"1"}),patch.object(host,"guard"),patch.object(host.tempfile,"TemporaryDirectory") as temp:
             with self.assertRaisesRegex(RuntimeError,"ordinary base packaged proof not reviewed"):host.main()
             temp.assert_not_called()
@@ -383,9 +407,9 @@ class PackagedGuestTransport(unittest.TestCase):
 
     def test_actual_review_record_guard_keeps_ordinary_explicitly_scoped(self):
         proof=host.REVIEWED_ORDINARY_BASE_PROOF
-        self.assertEqual(proof["preview"],"ecb3dcf459094524aac3f98e28e95db323168522")
-        self.assertEqual(proof["source_head"],"8c2cbd96ad76526233d84e3c76341a6dbdceb6d9")
-        self.assertEqual(proof["source"]["calibration"]["suspend_ms"],70149)
+        self.assertEqual(proof["preview"],"5298320e7d6254625255c7f2ee594ef321de41c4")
+        self.assertEqual(proof["source_head"],"820915660c371baa8ef04244a579c8326a377579")
+        self.assertEqual(proof["source"]["calibration"]["suspend_ms"],69984)
         self.assertEqual(proof["optional_terminal"],"qualified_fixture_only")
         results=[f'{proof["tree"]} {proof["base"]} {proof["source_head"]}\n'.encode(),(proof["tree"]+"\n").encode(),b""]
         with patch.object(host,"git",side_effect=results):

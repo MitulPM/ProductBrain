@@ -83,9 +83,34 @@ jobs:
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml
           cargo test --locked --manifest-path desktop/engine-guard/Cargo.toml --test packaged_handshake -- --ignored
       - name: Build the development desktop installer
+        id: desktop_build
         working-directory: desktop
         run: |
           time npm run tauri -- build --bundles deb -- --locked
+      - name: Optional offline native logind example compile (not installed acceptance)
+        id: native_gio_compile
+        if: >-
+          !cancelled() && steps.desktop_build.outcome == 'success'
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        timeout-minutes: 2
+        env:
+          PB_B1_NATIVE_GIO_COMPILE_REVIEWED: '1'
+          PB_B1_NATIVE_GIO_COMPILE_PHASE: post_installer
+          PB_B1_NATIVE_INSTALLER_OUTCOME: ${{ steps.desktop_build.outcome }}
+        shell: bash
+        run: bash scripts/b1_guest_suspend/compile_native_logind_early.sh
+      # Status-only distinction visible while the long mandatory GUI runs.
+      # An optional wrapper exit is never an installed or monitoring claim.
+      - name: Report early native compile passed (diagnostic only)
+        if: steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled'
+        run: echo 'B1_NATIVE_GIO_EARLY_STATUS=compiled_not_installed_acceptance'
+      - name: Report early native compile held (diagnostic only)
+        if: steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'held'
+        run: echo 'B1_NATIVE_GIO_EARLY_STATUS=held_not_installed_acceptance'
       - name: Prepare pinned Codex for the synthetic host qualification
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')
@@ -104,6 +129,7 @@ jobs:
           fi
           echo "PB_CODEX_FIXTURE_EXE=$native" >> "$GITHUB_ENV"
       - name: Characterize pinned offline Codex startup (diagnostic only)
+        id: protected_startup
         if: >-
           github.event_name == 'pull_request' && github.base_ref == 'develop'
           && github.head_ref == 'feat/ordinary-product-understanding'
@@ -120,6 +146,12 @@ jobs:
           fi
           digest=$(sha256sum "$native" | cut -d' ' -f1)
           parent_net=$(readlink /proc/self/ns/net)
+          if ! startup_private=$(mktemp -d "$RUNNER_TEMP/pb-startup-receipt-XXXXXX") ||
+             ! chmod 700 "$startup_private"; then
+            echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
+            exit 0
+          fi
+          trap 'rm -f -- "$startup_private/startup.log" || true; rmdir "$startup_private" || true' EXIT
           # Same existing private offline runner boundary as native verification.
           # Never forward GitHub or provider credentials to the synthetic process.
           if ! timeout --kill-after=3s 25s sudo unshare --net -- sudo -u "$USER" env -i \
@@ -127,8 +159,17 @@ jobs:
             GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=develop GITHUB_HEAD_REF=feat/ordinary-product-understanding \
             PB_HOST_CAPABILITY_TRIAL=1 PB_CODEX_STARTUP_CHARACTERIZATION=1 \
             PB_STARTUP_PARENT_NET="$parent_net" PB_CODEX_STARTUP_SHA256="$digest" RUNNER_TEMP="$RUNNER_TEMP" \
-            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py; then
+            /usr/bin/python3 scripts/smoke_codex_startup_characterization.py | tee "$startup_private/startup.log"; then
             printf '%s\n' 'Codex startup characterization held; mandatory product gate unchanged.'
+          elif receipt="$(timeout --kill-after=2s 10s python3 scripts/b1_guest_suspend/seal_protected_startup_receipt.py "$startup_private/startup.log" "$digest")" &&
+               [[ "$receipt" =~ ^[0-9a-f]{64}$ ]]; then
+            if printf 'state=observed\nreceipt_sha=%s\n' "$receipt" >> "$GITHUB_OUTPUT"; then
+              echo 'B1_PROTECTED_STARTUP_RECEIPT=observed_not_confinement'
+            else
+              echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
+            fi
+          else
+            echo 'B1_PROTECTED_STARTUP_RECEIPT=held'
           fi
       - name: Prepare the installed keyboard qualification
         if: >-
@@ -144,6 +185,15 @@ jobs:
         env:
           # Phase 0 observational trial: only the same-repository integration
           # preview. The actual merged check still runs the full default gate.
+          # Measure one separately isolated early shard only in the exact
+          # reviewed same-repository draft. Original mandatory markers and
+          # serial develop default remain authoritative.
+          PB_ORDINARY_EARLY_SHARD_REVIEWED: >-
+            ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
+            && github.head_ref == 'feat/ordinary-product-understanding'
+            && github.event.pull_request.head.repo.full_name == github.repository
+            && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+            && github.event.pull_request.draft == true) && '1' || '0' }}
           PB_NATIVE_PROFILE: >-
             ${{ (github.event_name == 'pull_request' && github.base_ref == 'develop'
             && github.head_ref == 'feat/ordinary-product-understanding'
@@ -219,23 +269,30 @@ jobs:
           # Actual prior packaged fixture proof has been independently reviewed.
           # This explicit opt-in qualifies ordinary disposable recovery only.
           PB_B1_ORDINARY_SUSPEND_REVIEWED: '1'
+          PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled' && '1' || '0' }}
+          PB_B1_NATIVE_GIO_DELAY_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled' && '1' || '0' }}
+          PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA: ${{ steps.native_gio_compile.outputs.receipt_sha }}
+          PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: ${{ steps.installed_verify.outcome == 'success' && '1' || '0' }}
           PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
           PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
           PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
         shell: bash
         run: |
-          # Keep four full minutes plus the kill grace outside the optional
-          # process. A late required result can use a shorter diagnostic window;
-          # no timeout, proof, or mandatory-result check is relaxed.
+          # After mandatory success, preserve a full independent 12-minute
+          # GUI window. If both minima cannot fit, install only the same
+          # signed stock prerequisites and explicitly hold the packaged VM.
+          # On the admitted sole-AX failure GUI is ineligible, unchanged.
           start=${PB_NATIVE_JOB_START_SECONDS:-}
           now=$(cut -d. -f1 /proc/uptime)
-          cap=600
-          if [[ "$start" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && (( now >= start )); then
-            cap=$((64*60-(now-start)-255))
-            if (( cap > 840 )); then cap=840; fi
-            if (( cap < 600 )); then cap=600; fi
-          fi
-          PB_PACKAGED_GUEST_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh
+          read -r mode cap extra < <(python3 -I scripts/b1_guest_suspend/optional_guest_budget.py "$start" "$now" "$PB_OPTIONAL_MANDATORY_OUTCOME")
+          [[ -z "$extra" && "$cap" =~ ^[0-9]+$ ]]
+          case "$mode" in
+            held) echo 'state=held_budget' >> "$GITHUB_OUTPUT"; exit 0 ;;
+            prerequisites) prep=1 ;;
+            packaged) prep=0 ;;
+            *) exit 1 ;;
+          esac
+          PB_PACKAGED_PREREQUISITES_ONLY="$prep" PB_PACKAGED_GUEST_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh
       - name: Report optional packaged guest outcome separately
         if: >-
           always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
@@ -256,6 +313,10 @@ jobs:
               held) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held' ;;
               *) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held_missing' ;;
             esac
+          elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_gui_priority ]]; then
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_gui_priority'
+            echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held_gui_priority'
+            echo 'B1_NATIVE_GIO_RUNTIME_OPTIONAL_RESULT=held_gui_priority'
           elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_budget ]]; then
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_budget'
           elif [[ "$OPTIONAL_OUTCOME" == skipped ]]; then
@@ -264,6 +325,41 @@ jobs:
             echo '::warning::Optional packaged guest proof held, not an installed acceptance result.'
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled'
           fi
+      - name: Optional installed GUI first-launch storage and trace (privacy held)
+        id: optional_gui_guest
+        if: >-
+          !cancelled() && steps.installed_verify.outcome == 'success'
+          && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          PB_B1_GUI_OFFLINE_PROVISION_REVIEWED: '1'
+          PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: '1'
+          PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
+          PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
+          PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
+        shell: bash
+        run: bash scripts/b1_guest_suspend/run_gui_only_preview.sh
+      - name: Discard unused same-job signed image handoff
+        if: >-
+          always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 1
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          from scripts.b1_guest_suspend.signed_image_reuse import discard
+          discard(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True),os.environ)
+          PYTHON
   prb012-host-capability:
     name: B1 hosted capability observation (not product acceptance)
     if: >-
@@ -443,3 +539,89 @@ jobs:
             printf '{"stage":"prb011-offline-launch","status":"held","reason":"offline_child_failed","exit":%s}\n' "$status"
             exit "$status"
           fi
+  prb012-signed-package-index-preflight:
+    name: B1 signed APT indexes preflight (diagnostic only)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate optional preflight contract without acquisition
+        run: python3 -B -m unittest discover -s tests -p test_package_indexes_preflight.py -q
+      - name: Verify the same signed Ubuntu APT indexes independently
+        id: index_preflight
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: timeout --kill-after=5s 285s python3 -B -m scripts.b1_guest_suspend.package_indexes_preflight
+      - name: Report diagnostic-only result
+        if: always()
+        env:
+          RESULT: ${{ steps.index_preflight.outcome }}
+        shell: bash
+        run: |
+          case "$RESULT" in
+            success) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=passed_diagnostic_only' ;;
+            *) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=held_not_verified' ;;
+          esac
+  prb012-signed-image-stock-solver-preflight:
+    name: B1 signed image stock solver preflight (diagnostic only)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 11
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate exact private stock-only preflight contracts
+        run: |
+          python3 -B -m unittest discover -s tests -p test_package_indexes_preflight.py -q
+          python3 -B -m unittest discover -s tests -p test_signed_image_status.py -q
+      - name: Supply missing stock image readers in the disposable hosted runner
+        id: stock_readers
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          bash scripts/b1_guest_suspend/supply_stock_image_readers.sh stock-only-preflight
+      - name: Authenticate exact image and simulate stock-only package additions (no candidate)
+        id: stock_solver
+        if: steps.stock_readers.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 7
+        shell: bash
+        run: timeout --kill-after=5s 400s python3 -B -m scripts.b1_guest_suspend.package_indexes_preflight --stock-only
+      - name: Report stock-only diagnostic result
+        if: always()
+        env:
+          RESULT: ${{ steps.stock_solver.outcome }}
+          READERS: ${{ steps.stock_readers.outcome }}
+        shell: bash
+        run: |
+          if [[ "$READERS" == failure ]]; then
+            echo '{"stage":"tool_availability","state":"held","qualifies_product":false}'
+          fi
+          case "$RESULT" in
+            success) echo 'B1_SIGNED_IMAGE_STOCK_SOLVER_PREFLIGHT=passed_diagnostic_only' ;;
+            *) echo 'B1_SIGNED_IMAGE_STOCK_SOLVER_PREFLIGHT=held_not_verified' ;;
+          esac

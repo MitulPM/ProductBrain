@@ -21,12 +21,16 @@ ARCHS={"amd64","all"}
 NAME=re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}")
 VERSION=re.compile(r"[0-9A-Za-z][0-9A-Za-z.+:~_-]{0,159}")
 SHA=re.compile(r"[a-f0-9]{64}")
+MAX_STATUS=2*1024**2
 MAX_PACKAGE=128*1024**2
 MAX_INDEX=128*1024**2
 MAX_BUNDLE=512*1024**2
 MAX_PACKAGES=200
 MAX_INSTALLED_KIB=2*1024**2
-STOCK_KEY=Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+if __package__:
+    from .pinned_ubuntu_keyring import snapshot as stock_keyring_snapshot
+else:
+    from pinned_ubuntu_keyring import snapshot as stock_keyring_snapshot
 REQUIRED_TOOLS={"xvfb","xauth","xdotool","openbox","x11-utils","python3-pyatspi","at-spi2-core","libatk-adaptor"}
 
 
@@ -99,16 +103,15 @@ def release_hashes(raw,suite,now):
 
 def authenticated_index(inrelease,index,suite,component,now,temporary):
     require(component in COMPONENTS and suite in SUITES)
-    key=STOCK_KEY.lstat()
-    require(stat.S_ISREG(key.st_mode) and key.st_uid==0 and not key.st_mode&0o022 and STOCK_KEY.resolve()==STOCK_KEY)
     digest(inrelease,1024**2);actual=digest(index,MAX_INDEX)
     # APT cache compression is not an authenticity source. Require signed
     # uncompressed Packages hash, independently checked against actual bytes.
     output=temporary/(suite+"-"+component+".release")
     require(not output.exists())
     env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C","HOME":str(temporary)}
-    subprocess.run(["/usr/bin/gpgv","--keyring",str(STOCK_KEY),"--output",str(output),str(inrelease)],
-                   capture_output=True,check=True,timeout=20,env=env)
+    with stock_keyring_snapshot(temporary,"archive") as keyring:
+        subprocess.run(["/usr/bin/gpgv","--keyring",str(keyring),"--output",str(output),str(inrelease)],
+                       capture_output=True,check=True,timeout=20,env=env)
     require(output.stat().st_size<=1024**2)
     hashes=release_hashes(output.read_bytes(),suite,now)
     require(hashes.get(component+"/binary-amd64/Packages")==actual)
@@ -175,6 +178,18 @@ def exact_baseline(expected,actual):
     require(set(actual)==set(expected))
     require(all(actual[name][0]==version and (arch is None or actual[name][1]==arch)
                 for name,(version,arch) in expected.items()))
+
+
+def raw_status_identities(raw, expected):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_STATUS)
+    actual={}
+    for row in deb822(raw):
+        require(row.get("Status")=="install ok installed")
+        name,version,arch=identity(row)
+        require(name not in actual)
+        actual[name]=(version,arch)
+    exact_baseline(expected,actual)
+    return actual
 
 
 def exact_additions(base,stock,candidate):

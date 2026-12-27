@@ -114,10 +114,12 @@ def run():
         ui.activate(second,window,keyboard,"Quit")
         require(second.wait(timeout=9)==0)
     owner_stopped(workspace);require(verify_empty(workspace,owner_live=False)==identity);verify_startup()
-    # This states only the exact UI/storage and writer exit observations.
+    # Private root-owned driver log only; observer strips before projection.
+    # These bind the actual two authenticated window process identities.
     return {"state":"ordinary_empty_storage_observed","candidate":record["candidate"],"tree":record["tree"],
             "zero_imported_sample_records":True,"quit_writer_released":True,"ordinary_reopen_empty":True,
-            "provider_trace_observed":False,"owned_worker_trace_observed":False,"qualifies_product":False}
+            "provider_trace_observed":False,"owned_worker_trace_observed":False,"qualifies_product":False,
+            "private_trace_binding":{"driver_pid":os.getpid(),"product_pids":[first.pid,second.pid]}}
 
 
 if __name__=="__main__":

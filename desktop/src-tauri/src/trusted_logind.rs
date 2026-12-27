@@ -229,3 +229,15 @@ mod tests {
         assert_eq!(bad.child_value(0).as_variant().and_then(|v|v.get::<bool>()),None);
     }
 }
+
+
+// This module remains exclusive to the private example, never the app.
+// The delay-only diagnostic has a separate guest admission marker. The
+// ordinary lifecycle worker path remains hard-disabled.
+#[path = "trusted_logind_stage2.rs"]
+mod stage2;
+
+// Only the separate signed-guest marker may call the inactive-work diagnostic.
+pub(crate) fn delay_probe(context:&MainContext,outer:&Cancellable)->Result<()>{
+    stage2::delay_probe(context,outer)
+}

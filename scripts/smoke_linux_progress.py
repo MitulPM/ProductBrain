@@ -12,10 +12,17 @@ import time
 LANES = ("ordinary", "legacy", "discovery")
 MARKER = re.compile(rb"PRODUCTBRAIN_[A-Z0-9_]+_PASS\n")
 MAX_LOG_BYTES = 8 * 1024 * 1024
+PHASES=frozenset({"ordinary-draft","early-shard-parent-setup","stable-case-edit","exact-reader-error-return",
+    "managed-workspace-profiles","historical-import","local-lifecycle","baseline-and-build","native-attachment",
+    "rename-recovery","product-understanding","claim-conflict","measurement-watch","literal-billing-relationships",
+    "pending-investigation-recovery","local-backup-recovery","serializer-recovery","scoped-temporal-history",
+    "fixed-case-matrix","feature-approved-retrieval","project-skill-setup","legacy-picker","discovery-picker","missed-local-watch"})
+START=re.compile(rb"Native phase start: ([a-z-]+)\n")
+ELAPSED=re.compile(rb"Native phase elapsed: ([a-z-]+) [0-9]+\.[0-9]+s\n")
 
 
-def terminal_count(path):
-    """Count only unique, complete marker lines, never return their contents."""
+def bounded_log(path):
+    """Read a bounded private lane log once. Never emit raw contents."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
@@ -23,13 +30,31 @@ def terminal_count(path):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                     or info.st_size > MAX_LOG_BYTES):
                 return None
-            raw = stream.read(min(info.st_size, MAX_LOG_BYTES))
-            return len({line for line in raw.splitlines(keepends=True)
-                        if len(line) <= 256 and MARKER.fullmatch(line)})
+            return stream.read(min(info.st_size, MAX_LOG_BYTES))
     except FileNotFoundError:
-        return 0
+        return b""
     except OSError:
         return None
+
+
+def log_snapshot(path):
+    raw=bounded_log(path)
+    if raw is None:return None,None
+    count=set();active=None
+    for line in raw.splitlines(keepends=True):
+        if len(line)>256:continue
+        if MARKER.fullmatch(line):count.add(line)
+        match=START.fullmatch(line)
+        if match:
+            phase=match.group(1).decode("ascii")
+            active=phase if phase in PHASES else None
+        match=ELAPSED.fullmatch(line)
+        if match and active==match.group(1).decode("ascii"):active=None
+    return len(count),active
+
+
+def terminal_count(path):
+    return log_snapshot(path)[0]
 
 
 def runner_sample(proc=Path("/proc")):
@@ -67,12 +92,13 @@ def busy_percent(previous, current):
 
 def progress_line(root, elapsed_ms, previous, sample):
     cpu, available = sample
-    return "Native CI progress: " + json.dumps({
-        "elapsed_ms": elapsed_ms,
-        "terminal_counts": {lane: terminal_count(root / ("gui-" + lane + ".log")) for lane in LANES},
-        "runner_cpu_busy_pct": busy_percent(previous, cpu),
-        "runner_mem_available_mib": available,
-    }, sort_keys=True, separators=(",", ":"))
+    lanes=LANES+(("early",) if (root/"gui-early.log").exists() else ())
+    snapshots={lane:log_snapshot(root/("gui-"+lane+".log")) for lane in lanes}
+    row={"elapsed_ms":elapsed_ms,"terminal_counts":{lane:value[0] for lane,value in snapshots.items()},
+         "runner_cpu_busy_pct":busy_percent(previous,cpu),"runner_mem_available_mib":available}
+    active={lane:value[1] for lane,value in snapshots.items() if value[1] is not None}
+    if active:row["active_phases"]=active
+    return "Native CI progress: " + json.dumps(row,sort_keys=True,separators=(",",":"))
 
 
 def arm_parent_death(expected_parent):

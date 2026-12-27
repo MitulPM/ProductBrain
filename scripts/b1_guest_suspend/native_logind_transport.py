@@ -12,20 +12,13 @@ import stat
 
 KIND = "read_only_native_preflight_v1"
 CAP = 8 * 1024**2
-# Prior authenticated real signed source-guest S3 witness, not monitor proof.
-# Exact preview 377c729, source job161040498853, all strict S3 fields true.
-REVIEWED_SOURCE = {
-    "head": "f6a80711f131683bc2e27608c1985050a9fa52e7",
-    "preview": "377c72911686d9dfe3f046a9854869d4bf8f2e48",
-    "tree": "48be7cbbe66295be083ee1531d8b67659cfd86c8",
-    "job": 161040498853,
-}
 FIELDS = {"candidate", "tree", "source_sha256", "binary_sha256", "binary_size", "kind"}
 SOURCES = (
     "desktop/src-tauri/Cargo.lock",
     "desktop/src-tauri/Cargo.toml",
     "desktop/src-tauri/examples/b1_logind_preflight.rs",
     "desktop/src-tauri/src/trusted_logind.rs",
+    "desktop/src-tauri/src/trusted_logind_stage2.rs",
 )
 
 
@@ -115,6 +108,15 @@ def result(returncode, stdout, stderr, *, group_terminal, cleanup_complete):
             "inhibitor_acquired": False, "monitoring_enabled": False, "qualifies_product": False}
 
 
+def delay_result(returncode, stdout, stderr, *, group_terminal, cleanup_complete):
+    require(type(returncode) is int and returncode == 0
+            and stdout == b"PB_GIO_DELAY=no_work_lease_closed\n" and stderr == b""
+            and group_terminal is True and cleanup_complete is True)
+    return {"state":"no_work_native_delay_lease_closed", "actual_read_only":True,
+            "inhibitor_acquired":True,"inhibitor_released":True,"monitoring_enabled":False,
+            "owner_worker_exercised":False,"sleep_exercised":False,"qualifies_product":False}
+
+
 def create_iso(root, checkout, candidate, tree):
     """Prepare only an exact already-built native example; no VM or network.
 
@@ -127,7 +129,8 @@ def create_iso(root, checkout, candidate, tree):
         from .host import guard
     else:
         from host import guard
-    require(os.environ.get("PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED") == "1")
+    require(os.environ.get("PB_B1_NATIVE_GIO_PREFLIGHT_REVIEWED") == "1"
+            and os.environ.get("PB_OPTIONAL_MANDATORY_OUTCOME") == "success")
     guard()
     root, checkout = Path(root), Path(checkout)
     require(root.resolve(strict=True) == root
@@ -140,23 +143,29 @@ def create_iso(root, checkout, candidate, tree):
     def run(args, timeout=15):
         return subprocess.run(args,cwd=checkout,capture_output=True,check=True,timeout=timeout).stdout
     require(run(["git","rev-parse","HEAD","HEAD^{tree}"]).decode("ascii").splitlines() == [candidate,tree])
-    # Reviewed source witness must be in the current actual draft ancestry;
-    # the preview/tree identity is independently recorded, never reinterpreted
-    # as a native monitoring result.
-    require(type(REVIEWED_SOURCE) is dict and type(REVIEWED_SOURCE["job"]) is int
-            and all(re.fullmatch(r"[0-9a-f]{40}",REVIEWED_SOURCE[k])
-                    for k in ("head","preview","tree")))
-    run(["git","merge-base","--is-ancestor",REVIEWED_SOURCE["head"],candidate])
-    require(run(["git","rev-parse",REVIEWED_SOURCE["head"]+"^{tree}"]).decode("ascii").strip()
-            == REVIEWED_SOURCE["tree"])
+    # Single reviewed source identity shared with ordinary packaged proof.
+    # Guest imports this module without importing host-only code.
+    if __package__:
+        from .packaged_transport import reviewed_source_identity
+    else:
+        from packaged_transport import reviewed_source_identity
+    reviewed,reviewed_tree=reviewed_source_identity()
+    run(["git","merge-base","--is-ancestor",reviewed,candidate])
+    require(run(["git","rev-parse",reviewed+"^{tree}"]).decode("ascii").strip()==reviewed_tree)
     source = source_digest(lambda path: run(["git","show",candidate+":"+path]))
-    binary = checkout/"desktop/src-tauri/target/release/examples/b1_logind_preflight"
-    info = binary.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and info.st_nlink == 1
-            and 0 < info.st_size <= CAP and info.st_mode & 0o022 == 0)
-    with binary.open("rb") as stream:
-        sha = hashlib.file_digest(stream,"sha256").hexdigest()
-    data = bind_binary(binary,sha,info.st_size,owner=os.geteuid())
+    # Actual same-job offline compiler receipt and single-link sealed copy,
+    # never trust arbitrary Cargo convenience hardlinks as transport inputs.
+    if __package__:
+        from .native_logind_compile import validate,exact_source,cargo_example_bytes,path_root
+    else:
+        from native_logind_compile import validate,exact_source,cargo_example_bytes,path_root
+    require(exact_source(candidate)==source)
+    compiled=cargo_example_bytes(checkout);sha=digest(compiled)
+    validate(os.environ.get("PB_B1_NATIVE_GIO_COMPILE_RECEIPT_SHA"),candidate,tree,source,sha,len(compiled))
+    binary=path_root()/"native-preflight"
+    require(stat.S_IMODE(binary.lstat().st_mode)==0o400)
+    data=bind_binary(binary,sha,len(compiled),owner=os.geteuid())
+    require(data==compiled)
     row = {"candidate":candidate,"tree":tree,"source_sha256":source,"binary_sha256":sha,
            "binary_size":len(data),"kind":KIND}
     raw = canonical(row)

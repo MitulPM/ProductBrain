@@ -9,6 +9,7 @@ const messages:Record<string,string>={
   queued:'One local refresh is queued. It has not read the file yet. You can revoke access before running it.',
   revoked:'Local access revoked. Queued work was cancelled. To refresh again, discover and keep the source again, then grant access here.',
   expired:'Permission expired. Queued work was cancelled. Select and keep the source again before granting another local read.',
+  resume_review_required:'ProductBrain detected a resume. Queued refreshes were cancelled. Review and keep the source again before authorizing access.',
   unavailable:'Local source access unavailable. Review and keep the source again; earlier evidence is unchanged.',
   ingestion_paused:'New evidence is paused. Resume in Settings → Sources, then select and grant access to the source again.',
   stale_source:'This kept revision has a linked correction. Select and review the current source before granting access.',
