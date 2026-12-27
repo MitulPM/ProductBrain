@@ -98,6 +98,31 @@ def fresh_solver_plan(raw,baseline,metadata,candidate):
     return out
 
 
+def retain_index_row(row,key,stock,metadata,sources):
+    """Keep authenticated identity and archive hashes even when optional
+    Installed-Size is absent. Such rows are not install-eligible unless an
+    exact matching signed index supplies the known size.
+    """
+    ident=identity(row);sha=row["SHA256"];size=row["Size"];installed=row.get("Installed-Size")
+    require(SHA.fullmatch(sha) and size.isdigit() and (installed is None or installed.isdigit()))
+    value=(sha,int(size),None if installed is None else int(installed))
+    if ident in stock:
+        previous=stock[ident]
+        require(previous[:2]==value[:2] and (previous[2] is None or value[2] is None or previous[2]==value[2]))
+        if previous[2] is not None or value[2] is None:return
+    # Keep the exact matching index that actually supplies Installed-Size;
+    # guest independently rechecks selected archive hash/size/installed size.
+    stock[ident]=value;metadata[ident]=row;sources[ident]=key
+
+
+def exact_eligible_plan(plan,candidate,stock):
+    # No download for an addition with unknown signed installed-size. Never
+    # infer zero, estimate from compressed bytes, or skip a selected package.
+    for ident in plan.values():
+        if ident==candidate:continue
+        require(ident in stock and type(stock[ident][2]) is int and stock[ident][2]>=0)
+
+
 def package_indexes(lists,bundle,temporary,env,now):
     """Validate actual APT cached uncompressed bytes against signed releases."""
     indexes=[];stock={};metadata={};sources={}
@@ -115,11 +140,7 @@ def package_indexes(lists,bundle,temporary,env,now):
             bounded_output(["/usr/lib/apt/apt-helper","cat-file",str(existing[0])],index,env,MAX_INDEX,25)
             raw=authenticated_index(release,index,suite,component,now,temporary)
             for row in deb822(raw):
-                ident=identity(row);sha=row["SHA256"];size=row["Size"];installed=row["Installed-Size"]
-                require(SHA.fullmatch(sha) and size.isdigit() and installed.isdigit())
-                value=(sha,int(size),int(installed))
-                if ident in stock:require(stock[ident]==value)
-                else:stock[ident]=value;metadata[ident]=row;sources[ident]=key
+                retain_index_row(row,key,stock,metadata,sources)
             indexes.append({"suite":suite,"component":component})
     return indexes,stock,metadata,sources
 
@@ -182,6 +203,7 @@ def create_gui_bundle(root,checkout,signed_manifest,expected_base_sha,expected_p
             status.write_text(solver_hint(baseline,metadata))
             install=["--no-install-recommends","--no-remove","install",str(bundle/"candidate.deb"),*sorted(REQUIRED_TOOLS)]
             plan=fresh_solver_plan(command([*common,"-s",*install],env,timeout=30),baseline,metadata,key)
+            exact_eligible_plan(plan,key,stock)
             stage="bundle_download"
             command([*common,"--download-only","-y",*install],env,timeout=120)
         found={}

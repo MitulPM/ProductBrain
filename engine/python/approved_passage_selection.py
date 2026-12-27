@@ -1,8 +1,9 @@
 """Owner-private exact approved citation projection, NOT a grant issuer.
 
 This closes the data-scope prerequisite independently of host qualification.
-No ordinary CLI/MCP/renderer operation calls it. Existing whole-file GrantStore
-adapter contracts are unchanged. A returned selection or candidate projection
+Only the authenticated desktop owner review may project this selection without
+recipient authority. No ordinary CLI/MCP operation calls it. Existing whole-file
+GrantStore adapter contracts are unchanged. A returned selection or candidate projection
 is never permission to deliver: a future trusted recipient grant must bind it
 to exact process/incarnation/purpose, serialize revoke and final transport write.
 """

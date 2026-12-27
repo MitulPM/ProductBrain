@@ -425,6 +425,14 @@ def run(stream=None, report=None):
                         return {"state": "unavailable"}
                     if name == "job_fixture":
                         return _job_fixture_action(workspace_root, payload, suspend_jobs)
+                    if name == "review_protected_passage":
+                        # An authenticated desktop owner may inspect the exact candidate.
+                        # No verified adapter exists here. No grant/confirm/revoke operation.
+                        if __package__:
+                            from .protected_recipient_owner import review_without_recipient
+                        else:
+                            from protected_recipient_owner import review_without_recipient
+                        return review_without_recipient(approvals,payload)
                     if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
                         # Only the existing disposable workspace marker permits a
                         # shorter test lease. The public CLI/MCP cannot issue any lease.

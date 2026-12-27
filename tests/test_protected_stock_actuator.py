@@ -71,13 +71,14 @@ class StockActuator(unittest.TestCase):
 
     def test_stock_mount_projection_requires_inaccessible_shared_and_ro_api_mounts(self):
         def rows(changes=None,extra=None):
-            names=sorted(probe.isolation.REQUIRED|probe._STOCK_SHARED)
+            names=sorted(probe.isolation.REQUIRED|probe._STOCK_BLOCKED)
             values={p:("tmpfs","rw" if p in probe._STOCK_WRITABLE else "ro") for p in names}
             values["/proc"]=("proc","ro")
             values.update(changes or {});values.update(extra or {})
             return "\n".join(f"{i+1} 1 0:1 / {p} {flags} - {fs} none {flags}" for i,(p,(fs,flags)) in enumerate(values.items()))
         known=lambda path:probe._STOCK_DEVICES[path]
         good=lambda _:True
+        self.assertEqual(len(probe._STOCK_BLOCKED),13)
         self.assertIsNone(probe.mount_issue(rows(),known,good))
         self.assertEqual(probe.mount_issue(rows({"/dev/shm":("tmpfs","rw")}),known,good),"mount_stock_shared")
         self.assertEqual(probe.mount_issue(rows(),known,lambda _:False),"mount_stock_shared")
@@ -86,10 +87,18 @@ class StockActuator(unittest.TestCase):
         self.assertEqual(probe.mount_issue(rows(extra={"/unreviewed":("tmpfs","ro")}),known,good),"mount_unknown")
         self.assertEqual(probe.mount_issue(rows(extra={"/dev/null":("devtmpfs","ro")}),known,good),"mount_stock_devices")
         self.assertEqual(probe.mount_issue(rows(extra={"/dev/null":("devtmpfs","ro")}),lambda _:(8,0),good),"mount_device_identity")
+        self.assertEqual(probe.mount_issue(rows({"/run/systemd/incoming":("tmpfs","rw")}),known,good),"mount_stock_propagation")
+        self.assertEqual(probe.mount_issue(rows(),known,lambda p:p!="/run/systemd/incoming"),"mount_stock_propagation")
+        propagated=rows().replace("/run/systemd/incoming ro -", "/run/systemd/incoming ro master:9 -")
+        self.assertEqual(probe.mount_issue(propagated,known,good),"mount_stock_propagation")
+        self.assertEqual(probe.mount_issue(rows().replace("/usr ro -","/usr ro shared:9 -"),known,good),"mount_stock_propagation")
+        self.assertEqual(probe.mount_issue(rows().replace("/usr ro -","/usr ro master:9 -"),known,good),"mount_stock_propagation")
+        self.assertEqual(probe.mount_issue(rows(),known,lambda p:p!="/sys/kernel/security"),"mount_stock_kernel")
         args=probe.argv()
         self.assertIn("--property=PrivateIPC=yes",args)
-        self.assertIn("--property=ReadOnlyPaths=/proc /sys",args)
-        self.assertIn("--property=InaccessiblePaths=/dev/shm /dev/mqueue /dev/hugepages",args)
+        self.assertIn("--property=ReadOnlyPaths=+/proc +/sys",args)
+        self.assertIn("--property=MountFlags=private",args)
+        self.assertIn("--property=InaccessiblePaths="+" ".join("+"+p for p in sorted(probe._STOCK_BLOCKED)),args)
 
     def test_mount_diagnostic_all_unknown_hashed_no_raw(self):
         import hashlib,json

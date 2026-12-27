@@ -968,6 +968,7 @@ enum DraftOperation {
     PrepareBuildInvestigation, ReadBuildInvestigation, RunBuildInvestigation, CancelBuildInvestigation,
     StagePastedProposal, ReviewPastedProposal, AdoptPastedProposal,
     PrepareBaseline, ApproveBaseline, ReadBaseline, ReadLocalProductDiff, ReadProductImpact, ReadOtherSavedCases, ReadCaseAliases, ReviewCaseAlias, RecordCaseAlias, ReviewCaseAliasWithdrawal, WithdrawCaseAlias, PreviewDiffSourceCorrection, ReadCorrectionRoute, RecoverBaselineReceipt, ReadBaselineHistory, ReadHistoricalDecision,
+    ReviewProtectedPassage,
     #[serde(skip_deserializing)]
     IssueEvidenceGrant,
     #[serde(skip_deserializing)]
@@ -1221,6 +1222,7 @@ fn draft_request_bound(app:&AppHandle,binding:&BoundWorkspace,operation:DraftOpe
         DraftOperation::PrivateAlternativesFixture => "private_alternatives_fixture",
         DraftOperation::LocalWhatIf => "local_what_if",
         DraftOperation::ExplorerFixture => "explorer_fixture",
+        DraftOperation::ReviewProtectedPassage => "review_protected_passage",
         DraftOperation::IssueEvidenceGrant => "issue_evidence_grant",
         DraftOperation::RevokeEvidenceGrant => "revoke_evidence_grant",
         DraftOperation::FixtureGrantedRead => "granted_read",

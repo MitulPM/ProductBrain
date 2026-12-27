@@ -539,3 +539,39 @@ jobs:
             printf '{"stage":"prb011-offline-launch","status":"held","reason":"offline_child_failed","exit":%s}\n' "$status"
             exit "$status"
           fi
+  prb012-signed-package-index-preflight:
+    name: B1 signed APT indexes preflight (diagnostic only)
+    if: >-
+      github.event_name == 'pull_request' && github.base_ref == 'develop'
+      && github.head_ref == 'feat/ordinary-product-understanding'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+      && github.event.pull_request.draft == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Validate optional preflight contract without acquisition
+        run: python3 -B -m unittest discover -s tests -p test_package_indexes_preflight.py -q
+      - name: Verify the same signed Ubuntu APT indexes independently
+        id: index_preflight
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        run: timeout --kill-after=5s 285s python3 -B -m scripts.b1_guest_suspend.package_indexes_preflight
+      - name: Report diagnostic-only result
+        if: always()
+        env:
+          RESULT: ${{ steps.index_preflight.outcome }}
+        shell: bash
+        run: |
+          case "$RESULT" in
+            success) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=passed_diagnostic_only' ;;
+            *) echo 'B1_SIGNED_PACKAGE_INDEX_PREFLIGHT=held_not_verified' ;;
+          esac

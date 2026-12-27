@@ -544,4 +544,50 @@ class HostExecutableEntrypointTests(unittest.TestCase):
             self.assertEqual(trace.stock_mount_snapshot(),expected)
             trace.close()
 
+
+    def test_source_boot_extension_requires_exact_rev7_milestones(self):
+        sock=Mock();sock.recv.side_effect=[b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        actual={"kernel":6.394,"init_local":64.944,"seed_applied":181.748,
+                "offline_wait_masked":185.817,"fixture_unit_queued":186.302,
+                "unit_30_started":216.084,"unit_30_complete":217.749,"init_stage":237.923}
+        with trace.lock:trace.eof=False;trace.boot_first=dict(actual)
+        with patch.object(host.time,"monotonic",return_value=300):
+            self.assertTrue(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first.pop("init_stage")
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first={**actual,"init_stage":170}
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.boot_first=dict(actual);trace.seen["cloud_error"]=True
+            self.assertFalse(trace.recent_source_boot_progress())
+            with trace.lock:trace.seen["cloud_error"]=False
+        with patch.object(host.time,"monotonic",return_value=314):
+            self.assertFalse(trace.recent_source_boot_progress())
+        trace.close()
+
+    def test_source_boot_allowance_is_bounded_and_never_packaged_or_repeated(self):
+        import queue
+        for remaining,status,recent,packaged,wanted in ((820,"running",True,None,120),
+                (800,"running",True,None,100),(714,"running",True,None,None),
+                (900,"paused",True,None,None),(900,"running",False,None,None),
+                (900,"running",True,{},None)):
+            trace=Mock();trace.recent_source_progress.return_value=False
+            trace.recent_source_boot_progress.return_value=recent
+            qmp=Mock();qmp.execute.return_value={"status":status}
+            serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+            with patch.object(host.time,"monotonic",return_value=300):
+                with self.assertRaisesRegex(RuntimeError,"record absent"):
+                    host.calibration_ready(qmp,serial,packaged,trace,source_deadline=remaining)
+            calls=[x.args for x in serial.expect.call_args_list]
+            self.assertEqual(calls,[("calibration_ready",300)]+([] if wanted is None else [("calibration_ready",wanted)]))
+        # Existing policy-progress allowance wins and cannot chain a new
+        # boot-progress extension after its own timeout.
+        trace=Mock();trace.recent_source_progress.return_value=True
+        trace.recent_source_boot_progress.return_value=True
+        qmp=Mock();qmp.execute.return_value={"status":"running"}
+        serial=Mock();serial.expect.side_effect=[queue.Empty(),queue.Empty()]
+        with patch.object(host.time,"monotonic",return_value=300):
+            with self.assertRaises(RuntimeError):host.calibration_ready(qmp,serial,None,trace,source_deadline=900)
+        self.assertEqual([x.args for x in serial.expect.call_args_list],[("calibration_ready",300),("calibration_ready",60)])
+
 if __name__=='__main__':unittest.main()

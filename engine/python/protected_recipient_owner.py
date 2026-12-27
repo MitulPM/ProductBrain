@@ -1,30 +1,81 @@
-"""Owner-process integration contract; no ordinary IPC or native activation.
+"""Owner-process integration contract; ordinary preflight only, no activation.
 
 The serialized ordinary ApprovalOwner supplies exact approved evidence.
 Only a separately verified recipient adapter can supply a live session and
 nonblocking atomic transport release. No new authority or persistence layer.
-No resolver is supplied by workspace_service today; do not add a renderer
+Only review_without_recipient is supplied by workspace_service today; do not add a renderer
 or environment-controlled session factory to make this available.
 """
 import sqlite3
 from threading import get_ident
+from typing import Literal, TypedDict
 
 if __package__:
     from .approval_owner import ApprovalOwner
-    from .approved_passage_selection import PassageSelection,select_current_passage
+    from .approved_passage_selection import PassageSelection,select_current_passage,read_candidate
     from . import protected_mcp_wire as wire
-    from .protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds
+    from .protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds, PURPOSES, MAX_TTL, READ_FIELDS
     from .grant_store import Denied
 else:
     from approval_owner import ApprovalOwner
-    from approved_passage_selection import PassageSelection,select_current_passage
+    from approved_passage_selection import PassageSelection,select_current_passage,read_candidate
     import protected_mcp_wire as wire
-    from protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds
+    from protected_recipient_consent import ProtectedRecipientConsent, ProtectedSession, boot_seconds, PURPOSES, MAX_TTL, READ_FIELDS
     from grant_store import Denied
 
 OWNER_ACTIONS=frozenset({"review_protected_passage","confirm_protected_passage","revoke_protected_passage"})
 REVIEW_FIELDS=frozenset({"product","case_id","receipt","version","reference","start_line","end_line","purpose","ttl_seconds"})
 UNAVAILABLE={"state":"unavailable"}
+
+
+def _review_scope(owner,payload):
+    """Same exact ordinary approval selection for blocked and live review."""
+    if (not isinstance(owner,ApprovalOwner) or type(payload) is not dict
+            or set(payload)!=REVIEW_FIELDS or type(payload["purpose"]) is not str
+            or payload["purpose"] not in PURPOSES or type(payload["ttl_seconds"]) is not int
+            or not 1<=payload["ttl_seconds"]<=MAX_TTL):
+        return None
+    return select_current_passage(owner,payload["product"],payload["case_id"],
+        payload["receipt"],payload["version"],payload["reference"],
+        payload["start_line"],payload["end_line"])
+
+
+class RecipientUnavailableReview(TypedDict):
+    state:Literal["recipient_unavailable"]
+    recipient:None
+    product:str
+    case_id:str
+    receipt:str
+    version:int
+    reference:str
+    start_line:int
+    end_line:int
+    digest:str
+    fields:list[str]
+    purpose:str
+    ttl_seconds:int
+
+
+class UnavailableReview(TypedDict):
+    state:Literal["unavailable"]
+
+
+def review_without_recipient(owner,payload)->RecipientUnavailableReview|UnavailableReview:
+    """Owner-only preflight; it can NEVER be confirmed or used as a grant.
+
+    Invoke only on the existing authenticated serialized desktop owner route.
+    Check exact currently approved bytes without returning them. No session,
+    secret, review ID, grant ID or persistence. A live adapter must initiate its
+    own separate review, not promote or replay this projection.
+    """
+    scope=_review_scope(owner,payload)
+    if scope is None or read_candidate(owner,scope) is None:return {"state":"unavailable"}
+    return {"state":"recipient_unavailable","recipient":None,
+            "product":scope.product,"case_id":scope.case_id,"receipt":scope.receipt,
+            "version":scope.version,"reference":scope.reference,
+            "start_line":scope.start_line,"end_line":scope.end_line,
+            "digest":scope.digest,"fields":list(READ_FIELDS),
+            "purpose":payload["purpose"],"ttl_seconds":payload["ttl_seconds"]}
 
 
 def prepare_mcp_boundary(owner,scope,session,send_verified_session):
@@ -86,9 +137,7 @@ class ProtectedRecipientOwner:
                 try:session=self._resolve()
                 except Exception:return dict(UNAVAILABLE)
                 if type(session) is not ProtectedSession:return dict(UNAVAILABLE)
-                scope=select_current_passage(self._owner,payload["product"],payload["case_id"],
-                    payload["receipt"],payload["version"],payload["reference"],
-                    payload["start_line"],payload["end_line"])
+                scope=_review_scope(self._owner,payload)
                 if scope is None:return dict(UNAVAILABLE)
                 return self._consent.prepare(self._key,scope,session,payload["purpose"],payload["ttl_seconds"])
             if name=="confirm_protected_passage" and set(payload)=={"review_id","choice"}:

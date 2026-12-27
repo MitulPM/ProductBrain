@@ -138,3 +138,34 @@ class OfflineBundleContract(TestCase):
         self.assertNotIn('RLIMIT_FSIZE',src)
         self.assertIn('stdout=subprocess.PIPE',src)
         self.assertIn('umask=0o077',src)
+
+    def test_actual_signed_index_optional_installed_size_not_defaulted(self):
+        from scripts.b1_guest_suspend import gui_offline_transport as transport
+        # Official Noble main row 1871 omits optional Installed-Size:
+        # libc6-arm64-cross 2.39-0ubuntu8cross1 all. Synthetic digest here;
+        # actual signature/hash verified package fixture separately.
+        row={"Package":"libc6-arm64-cross","Version":"2.39-0ubuntu8cross1","Architecture":"all",
+             "SHA256":"a"*64,"Size":"1197434","Provides":"libc6-arm64"}
+        key=("libc6-arm64-cross","2.39-0ubuntu8cross1","all")
+        stock={};metadata={};sources={}
+        transport.retain_index_row(row,"noble-main",stock,metadata,sources)
+        self.assertEqual(stock[key],("a"*64,1197434,None))
+        self.assertEqual(metadata[key],row)
+        candidate=("product-brain","0.0.3","amd64")
+        plan={"product-brain":candidate,"libc6-arm64-cross":key}
+        with self.assertRaises(bundle.Held):transport.exact_eligible_plan(plan,candidate,stock)
+        # The same authenticated archive may acquire known size only from
+        # another exact signed entry, never an estimate or guessed zero.
+        known={**row,"Installed-Size":"200"}
+        transport.retain_index_row(known,"noble-updates-main",stock,metadata,sources)
+        self.assertEqual(stock[key],("a"*64,1197434,200))
+        self.assertEqual(sources[key],"noble-updates-main")
+        transport.exact_eligible_plan(plan,candidate,stock)
+        transport.retain_index_row(row,"noble-security-main",stock,metadata,sources)
+        self.assertEqual(sources[key],"noble-updates-main")
+        for bad in ({**known,"SHA256":"b"*64},{**known,"Size":"1"},{**known,"Installed-Size":"201"},
+                    {**known,"Installed-Size":"unknown"}):
+            with self.assertRaises(bundle.Held):transport.retain_index_row(bad,"noble-main",stock,metadata,sources)
+        # Guest selected validation is unchanged and rejects omitted size.
+        raw="".join(f"{k}: {v}\n" for k,v in row.items()).encode()
+        with self.assertRaises((KeyError,bundle.Held)):bundle.stock_index(raw,{key})

@@ -570,6 +570,21 @@ class BootTrace:
             # The exact half marker is the measured decisive recent
             # evidence. A later arbitrary marker cannot renew the window.
             return 0<=time.monotonic()-stamps[-1]<=30
+    def recent_source_boot_progress(self):
+        """Exact observed boot milestone sequence, timing admission only."""
+        with self.lock:
+            if self.capped or self.eof or self.read_error:return False
+            if any(self.seen.get(name) for name in ("fixture_unit_held","cloud_error","offline_wait_held","datasource_none")):
+                return False
+            # Actual rev7 recorded every one of these in this order; the
+            # init stage arrived ~62s before the readiness deadline. No
+            # repeated marker or arbitrary console traffic renews this.
+            names=("kernel","init_local","seed_applied","offline_wait_masked",
+                   "fixture_unit_queued","unit_30_started","unit_30_complete","init_stage")
+            if not all(name in self.boot_first for name in names):return False
+            stamps=[self.boot_first[name] for name in names]
+            if stamps!=sorted(stamps) or stamps[-1]<=stamps[0]:return False
+            return 0<=time.monotonic()-stamps[-1]<=75
     def recent_source_progress(self):
         """Diagnostic-only bounded extension; never establishes proof."""
         with self.lock:
@@ -692,12 +707,18 @@ def require_cycle(qmp,serial,seconds):
         raise
 
 
+# Source strict remaining waits: fixture_ready 150, cycle 70, calibration 35,
+# fixture 60, complete 15 =330s, plus QMP overhead and teardown margin.
+# Source deadline already excludes its original final cleanup reserve.
+SOURCE_BOOT_READINESS_RESERVE=400
+SOURCE_BOOT_READINESS_MAX_EXTENSION=120
+SOURCE_BOOT_READINESS_MIN_EXTENSION=15
 PACKAGED_READINESS_RESERVE=170
 PACKAGED_READINESS_MAX_EXTENSION=60
 PACKAGED_READINESS_MIN_EXTENSION=15
 
 
-def calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline=None):
+def calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline=None,source_deadline=None):
     try:return serial.expect("calibration_ready",300)
     except queue.Empty:
         # Prior actual source success used nearly the full 300s. Allow one
@@ -708,6 +729,20 @@ def calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline=None):
             print(json.dumps({"source_readiness_extension_diagnostic_only":60},sort_keys=True),flush=True)
             try:return serial.expect("calibration_ready",60)
             except queue.Empty:pass
+        # Separate mutually exclusive source-only allowance for the actual
+        # ordered rev7 boot progress. No extension for opaque/no-progress,
+        # no second allowance after policy-progress wait, no packaged change.
+        elif (packaged is None and boot_trace is not None and type(source_deadline) in (int,float)
+                and source_deadline-time.monotonic()>=SOURCE_BOOT_READINESS_RESERVE+SOURCE_BOOT_READINESS_MIN_EXTENSION
+                and boot_trace.recent_source_boot_progress()
+                and qmp.execute("query-status").get("status")=="running"):
+            now=time.monotonic()
+            extra=int(max(0,min(SOURCE_BOOT_READINESS_MAX_EXTENSION,source_deadline-now-SOURCE_BOOT_READINESS_RESERVE)))
+            if extra>=SOURCE_BOOT_READINESS_MIN_EXTENSION and boot_trace.recent_source_boot_progress():
+                print(json.dumps({"source_boot_readiness_extension_diagnostic_only":extra,
+                                  "post_ready_reserve_seconds":SOURCE_BOOT_READINESS_RESERVE},sort_keys=True),flush=True)
+                try:return serial.expect("calibration_ready",extra)
+                except queue.Empty:pass
         # Actual PR106 rev2 reached real policy half at 295.474s; an
         # unchanged 60s interval cannot have finished before ~324.854s.
         # Allow one bounded wait ONLY on that exact live progression, with
@@ -729,8 +764,8 @@ def calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline=None):
         raise RuntimeError("guest calibration record absent") from None
 
 
-def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None,ordinary=False,packaged_deadline=None):
-    ready=calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline)
+def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None,ordinary=False,packaged_deadline=None,source_deadline=None):
+    ready=calibration_ready(qmp,serial,packaged,boot_trace,packaged_deadline,source_deadline)
     fixture_ready=serial.expect("fixture_ready",150)
     require(fixture_ready==ready,"guest pre-cycle identity mismatch")
     if packaged is not None:
@@ -914,7 +949,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary,packaged_deadline)
+        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary,packaged_deadline,source_deadline)
         calibration,fixture=result[:2]
         if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
         else:print(json.dumps({"packaged_stage_timing_diagnostic_only":traces["boot"].packaged_timing()},sort_keys=True),flush=True)

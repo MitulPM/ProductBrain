@@ -151,7 +151,7 @@ def serve_hello(listener, identity, desktop_key=None, draft_action=None, read_gr
                 "prepare_build_investigation", "read_build_investigation", "run_build_investigation", "cancel_build_investigation",
                 "stage_pasted_proposal", "review_pasted_proposal", "adopt_pasted_proposal",
                 "attention_observations", "read_attention", "read_current_correction_deferral", "defer_current_correction", "attention_fixture", "private_alternatives_fixture", "local_what_if",
-                "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
+                "review_protected_passage", "issue_evidence_grant", "revoke_evidence_grant", "job_fixture", "background_fixture", "read_overview", "discovery_fixture",
                 "discover_preview", "discover_step", "discover_discard", "explorer_fixture", "behavior_fixture", "history_fixture", "relations_fixture", "provenance_fixture", "retrieval_fixture", "coverage_fixture", "continuity_fixture", "operation_fixture", "context_packet_fixture", "prepare_investigation", "review_investigation_drain", "confirm_investigation_drain", "investigation_fixture", "material_review_fixture", "agent_reply_fixture", "paired_entrances_fixture",
             }
             and isinstance(desktop_key, str)

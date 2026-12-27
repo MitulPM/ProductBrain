@@ -44,7 +44,7 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
-STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGES=frozenset({'guard','identity_absent','identity_provision','identity_verified','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','mount_shape','mount_escaped','mount_duplicate','mount_stock_devices','mount_device_identity','mount_stock_shared','mount_stock_kernel','mount_stock_home','mount_stock_propagation','mount_unknown','mount_required','mount_flags_proc','mount_flags_dev','mount_flags_sys','mount_flags_other','mount_fs_types','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
 MOUNT_DIAGNOSTIC=None
 MOUNT_DIAG_CAP=4096
@@ -69,8 +69,15 @@ def argv():
     # inside the private /dev. Do not expose those shared IPC objects.
     # v255 namespace.c orders exact child mounts after the parent and
     # MOUNT_INACCESSIBLE recursively unmounts/shadows the target.
-    result[3:3]=["--property=PrivateIPC=yes","--property=ReadOnlyPaths=/proc /sys",
-                 "--property=InaccessiblePaths=/dev/shm /dev/mqueue /dev/hugepages"]
+    # v255 systemd.exec: '+' binds access directives to RootDirectory.
+    # https://www.freedesktop.org/software/systemd/man/255/systemd.exec.html
+    # https://raw.githubusercontent.com/systemd/systemd/v255/src/core/namespace.c
+    # Unprefixed paths targeted the parent root; actual rev7 observed the
+    # shared API mounts still rw. Inaccessible has highest duplicate
+    # precedence in namespace.c; private propagation is explicit.
+    result[3:3]=["--property=PrivateIPC=yes","--property=MountFlags=private",
+                 "--property=ReadOnlyPaths=+/proc +/sys",
+                 "--property=InaccessiblePaths="+" ".join("+"+path for path in sorted(_STOCK_BLOCKED))]
     return result
 
 
@@ -151,7 +158,14 @@ def child():
 _STOCK_DEVICES={"/dev/null":(1,3),"/dev/zero":(1,5),"/dev/full":(1,7),
                 "/dev/random":(1,8),"/dev/urandom":(1,9),"/dev/tty":(5,0),"/dev/ptmx":(5,2)}
 _STOCK_SHARED={"/dev/shm","/dev/mqueue","/dev/hugepages"}
-_STOCK_WRITABLE=isolation.WRITABLE-({"/dev"}|_STOCK_SHARED)
+# Exact rev7 observed kernel/propagation mounts. None is accepted as a
+# live stock object: each must become the same inaccessible directory.
+_STOCK_BLOCKED_KERNEL={"/sys/kernel/security","/sys/kernel/config","/sys/kernel/tracing",
+                       "/sys/kernel/debug","/sys/fs/bpf","/sys/fs/fuse/connections","/sys/fs/pstore"}
+_STOCK_BLOCKED_HOME={"/root"}
+_STOCK_BLOCKED_PROPAGATION={"/run/systemd/incoming","/run/host/.os-release-stage"}
+_STOCK_BLOCKED=_STOCK_SHARED|_STOCK_BLOCKED_KERNEL|_STOCK_BLOCKED_HOME|_STOCK_BLOCKED_PROPAGATION
+_STOCK_WRITABLE=isolation.WRITABLE-({"/dev"}|_STOCK_BLOCKED)
 _STOCK_KERNEL={"/proc/mtrr","/proc/timer_stats","/sys/fs/bpf","/sys/fs/selinux",
                "/sys/kernel/debug","/sys/kernel/tracing"}
 _STOCK_HOME={"/home","/run/user","/root"}
@@ -159,7 +173,7 @@ _STOCK_HOME={"/home","/run/user","/root"}
 _MOUNT_CATEGORY=frozenset(("dev","proc","sys","run","home","root","usr","data","tmp","var","other"))
 _MOUNT_FS=frozenset(("tmpfs","devtmpfs","devpts","proc","sysfs","cgroup2","ext4","mqueue","hugetlbfs",
                      "securityfs","debugfs","tracefs","bpf","ramfs","overlay","other"))
-_MOUNT_KNOWN=frozenset(("device","shared","kernel","home","credentials","unknown"))
+_MOUNT_KNOWN=frozenset(("device","shared","kernel","home","propagation","credentials","unknown"))
 # Hash only the mountpoint in this exact synthetic disposable service. Never
 # include source paths, devices, mount IDs, options, raw names or content.
 def mount_projection(raw):
@@ -173,12 +187,13 @@ def mount_projection(raw):
         point=row[4];flags=frozenset(row[5].split(","))
         if not point.startswith("/") or point in points or ("ro" in flags)==("rw" in flags):return None
         points[point]=True
-        if point in isolation.REQUIRED|isolation.OPTIONAL and point not in _STOCK_SHARED:continue
+        if point in isolation.REQUIRED|isolation.OPTIONAL and point not in _STOCK_BLOCKED:continue
         category=point.split("/")[1] if point!="/" else "root"
         if category not in _MOUNT_CATEGORY:category="other"
         fs=row[sep+1] if row[sep+1] in _MOUNT_FS else "other"
         known=("device" if point in _STOCK_DEVICES else "shared" if point in _STOCK_SHARED
-               else "kernel" if point in _STOCK_KERNEL else "home" if point in _STOCK_HOME
+               else "kernel" if point in _STOCK_KERNEL|_STOCK_BLOCKED_KERNEL else "home" if point in _STOCK_HOME
+               else "propagation" if point in _STOCK_BLOCKED_PROPAGATION
                else "credentials" if point=="/run/credentials/"+UNIT else "unknown")
         rows.append([hashlib.sha256(point.encode("utf-8")).hexdigest(),category,fs,"ro" if "ro" in flags else "rw",known])
     # Never truncate and pretend all unknown mounts were captured.
@@ -212,9 +227,9 @@ def mount_issue(raw,device_identity,inaccessible_identity):
         if point in points:return "mount_duplicate"
         flags=frozenset(row[5].split(","))
         if ("ro" in flags)==("rw" in flags):return "mount_shape"
-        points[point]=(row[sep+1],flags)
+        points[point]=(row[sep+1],flags,tuple(row[6:sep]))
     unexpected=set(points)-isolation.REQUIRED-isolation.OPTIONAL
-    if unexpected-set(_STOCK_DEVICES)-_STOCK_SHARED-_STOCK_KERNEL-_STOCK_HOME:return "mount_unknown"
+    if unexpected-set(_STOCK_DEVICES)-_STOCK_BLOCKED-_STOCK_KERNEL-_STOCK_HOME:return "mount_unknown"
     devices=unexpected&set(_STOCK_DEVICES)
     if devices:
         try:
@@ -222,19 +237,24 @@ def mount_issue(raw,device_identity,inaccessible_identity):
         except (OSError,ValueError):return "mount_device_identity"
     # Known stock device/kernel/home rows are NOT an allow-list. Reject
     # shared IPC exposure ahead of incidental device rows.
-    # These exact stock shared mounts are accepted only as independently
-    # verified inaccessible nodes, not as rw API filesystems/unknown mounts.
-    if not _STOCK_SHARED<=set(points):return "mount_stock_shared"
-    try:
-        if any(points[path][0]!="tmpfs" or "ro" not in points[path][1]
-               or inaccessible_identity(path) is not True for path in _STOCK_SHARED):
-            return "mount_stock_shared"
-    except (OSError,ValueError):return "mount_stock_shared"
+    # Exact actual rev7 paths must all be replaced with the *same* pinned
+    # root-owned inaccessible directory, ro tmpfs, and no propagation
+    # optional fields (shared/master/propagate_from or any unknown field).
+    for expected,reason in ((_STOCK_SHARED,"mount_stock_shared"),(_STOCK_BLOCKED_KERNEL,"mount_stock_kernel"),
+                            (_STOCK_BLOCKED_HOME,"mount_stock_home"),(_STOCK_BLOCKED_PROPAGATION,"mount_stock_propagation")):
+        if not expected<=set(points):return reason
+        try:
+            if any(points[path][0]!="tmpfs" or "ro" not in points[path][1] or points[path][2]
+                   or inaccessible_identity(path) is not True for path in expected):return reason
+        except (OSError,ValueError):return reason
     if devices:return "mount_stock_devices"
-    if unexpected&_STOCK_KERNEL:return "mount_stock_kernel"
-    if unexpected&_STOCK_HOME:return "mount_stock_home"
+    if unexpected&(_STOCK_KERNEL-_STOCK_BLOCKED):return "mount_stock_kernel"
+    if unexpected&(_STOCK_HOME-_STOCK_BLOCKED):return "mount_stock_home"
     if not isolation.REQUIRED<=set(points):return "mount_required"
-    for point,(fs,flags) in points.items():
+    for point,(fs,flags,propagation) in points.items():
+        # A private namespace must not receive a later bind through any
+        # surviving shared/slave/master mount; only unbindable is stronger.
+        if any(field!="unbindable" for field in propagation):return "mount_stock_propagation"
         if ("rw" in flags)!=(point in _STOCK_WRITABLE):
             if point=="/proc":return "mount_flags_proc"
             if point=="/dev":return "mount_flags_dev"
@@ -382,10 +402,14 @@ def run():
         root.create_file(PRIVATE/name,b'fixed synthetic stock sentinel\n',0o400)
         require((PRIVATE/name).read_bytes()==b'fixed synthetic stock sentinel\n')
     root.create_directory(ROOT,mode=0o755)
-    for name in ('usr','opt','run','data','dev','proc','sys','tmp','var'):
+    for name in ('usr','opt','run','data','dev','proc','sys','tmp','var','root'):
         root.create_directory(ROOT/name,mode=0o755)
     for name in ('bin','sbin','lib','lib64'):(ROOT/name).symlink_to('usr/'+name)
     root.create_directory(ROOT/'var/tmp',mode=0o755)
+    # Exact empty destinations for restrictive duplicate winner before stock
+    # propagation/OS-release bind. No real data is copied or exposed.
+    for rel in ('run/systemd','run/systemd/incoming','run/host','run/host/.os-release-stage'):
+        root.create_directory(ROOT/rel,mode=0o755)
     root.create_directory(ROOT/'run/productbrain-context',mode=0o755)
     root.create_file(ROOT/'run/productbrain-context/broker.sock',b'',0o444)
     root.create_directory(ROOT/'opt/productbrain',mode=0o755)
