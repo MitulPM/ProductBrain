@@ -12,12 +12,13 @@ const messages:Record<string,string>={
   unavailable:'Local source access unavailable. Review and keep the source again; earlier evidence is unchanged.',
   ingestion_paused:'New evidence is paused. Resume in Settings → Sources, then select and grant access to the source again.',
   stale_source:'This kept revision has a linked correction. Select and review the current source before granting access.',
+  foreground_paused:'This check was not sent. When ProductBrain is visible, check access status to recheck the current permission.',
 };
 function utc(value:unknown):value is string{
   return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)&&Number.isFinite(Date.parse(value));
 }
 function result(value:unknown):Result{
-  if(!value||typeof value!=='object'||!('state'in value)||typeof value.state!=='string'||!Object.hasOwn(messages,value.state))return {state:'unavailable'};
+  if(!value||typeof value!=='object'||!('state'in value)||typeof value.state!=='string'||!Object.hasOwn(messages,value.state)||value.state==='foreground_paused')return {state:'unavailable'};
   const row=value as Result;
   if(['eligible','active','queued'].includes(row.state)&&(!/^[a-f0-9]{32}$/.test(row.selection??'')||typeof row.source!=='string'||!row.source||row.source.length>512))return {state:'unavailable'};
   if(['active','queued'].includes(row.state)&&(row.health!=='checked_local'||!utc(row.expires_at_utc)||!utc(row.last_success_utc)
@@ -51,7 +52,7 @@ export function LocalSourceAccess(){
       const reply=result(await invoke('edit_draft',{operation,value}));
       if(epoch.current!==generation)return;
       setStatus(reply);
-    }catch{if(epoch.current===generation)setStatus({state:'unavailable'});}
+    }catch(error){if(epoch.current===generation)setStatus({state:error==='Local source checks are available only while the product window is visible.'?'foreground_paused':'unavailable'});}
     finally{
       if(epoch.current===generation){pending.current=false;if(!silent){setBusy(false);setRechecking(false);}if(operation!=='read_local_connector')heading.current?.focus();}
     }

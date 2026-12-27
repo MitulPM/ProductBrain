@@ -247,6 +247,20 @@ def _is_fixture(workspace):
         return False
 
 
+def _job_fixture_action(workspace_root, value, suspend_jobs):
+    """Called only by the already-authenticated desktop owner dispatcher.
+
+    The private fixture instance is constructed once for the explicitly
+    marked workspace incarnation; ordinary owners have None. Existing
+    commit/reopen and the four fixed recovery actions share that same gate.
+    """
+    if suspend_jobs is None or not isinstance(value, str):
+        return {"state":"unavailable"}
+    if value in SUSPEND_ACTIONS:
+        return suspend_jobs(value)
+    return job_fixture(workspace_root, value)
+
+
 def run(stream=None, report=None):
     """The private pipe provides startup input and a parent-liveness lease."""
     stream = sys.stdin.buffer if stream is None else stream
@@ -410,7 +424,7 @@ def run(stream=None, report=None):
                                 return {"state": "unavailable"}
                         return {"state": "unavailable"}
                     if name == "job_fixture":
-                        return job_fixture(workspace_root, payload) if is_fixture else {"state": "unavailable"}
+                        return _job_fixture_action(workspace_root, payload, suspend_jobs)
                     if name in {"issue_evidence_grant", "revoke_evidence_grant"}:
                         # Only the existing disposable workspace marker permits a
                         # shorter test lease. The public CLI/MCP cannot issue any lease.

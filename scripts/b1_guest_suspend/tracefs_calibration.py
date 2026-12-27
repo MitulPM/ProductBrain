@@ -5,6 +5,7 @@ these source bytes, then call calibrate() inside its designated no-NIC guest.
 No mounts, kernel-wide tracing controls, raw trace output, or host fallbacks.
 """
 import json
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
@@ -33,8 +34,38 @@ NAMED_EVENT = re.compile(r"^(\w+):\s")
 SYSCALL_EVENT = re.compile(r"^sys_(openat|read|close)(\(|\s+->\s+)")
 
 
+# Publicly report only these fixed diagnostic stages, never exception text.
+# The host may expose stage as a bounded enum, and must retain HELD.
+STAGES = (
+    "root_guard", "dmi_guard", "nic_guard", "payload_guard", "guest_guard",
+    "mount_guard", "instance_create", "instance_setup", "event_inventory",
+    "positive_buffer", "positive_loss_before", "positive_filter",
+    "positive_execution", "positive_stop", "positive_loss_after",
+    "positive_rows", "positive_filter_clear", "positive_loss_gate", "positive_gate",
+    "overflow_buffer", "overflow_loss_before", "overflow_filter",
+    "overflow_execution", "overflow_stop", "overflow_loss_after",
+    "overflow_rows", "overflow_filter_clear", "overflow_gate",
+    "cleanup", "timeout", "unknown",
+)
+
+
 class Held(RuntimeError):
-    pass
+    def __init__(self, reason, stage=None):
+        super().__init__(reason)
+        self.stage = stage
+
+
+@contextmanager
+def at(stage):
+    require(stage in STAGES, "invalid_stage")
+    try:
+        yield
+    except Held as error:
+        if error.stage is None:
+            error.stage = stage
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise Held("stage_unavailable", stage) from error
 
 
 def require(ok, reason):
@@ -63,16 +94,22 @@ def mount_identity(raw):
 
 
 def guest_guard():
-    require(os.geteuid() == 0, "not_root")
-    require(bounded(Path("/sys/class/dmi/id/product_serial")).strip() == SERIAL, "wrong_dmi")
-    require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "nic_present")
-    require(Path(__file__).resolve() == Path("/run/pb-suspend-preview/tracefs_calibration.py"),
-            "wrong_payload")
-    result = subprocess.run(["systemd-detect-virt", "--vm"], capture_output=True,
-                            timeout=5, check=False)
-    require(result.returncode == 0 and result.stdout.strip() == b"qemu", "wrong_guest")
-    require(ROOT.resolve(strict=True) == ROOT and mount_identity(
-        bounded(Path("/proc/self/mountinfo"), 1024 * 1024)), "tracefs_unavailable")
+    with at("root_guard"):
+        require(os.geteuid() == 0, "not_root")
+    with at("dmi_guard"):
+        require(bounded(Path("/sys/class/dmi/id/product_serial")).strip() == SERIAL, "wrong_dmi")
+    with at("nic_guard"):
+        require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "nic_present")
+    with at("payload_guard"):
+        require(Path(__file__).resolve() == Path("/run/pb-suspend-preview/tracefs_calibration.py"),
+                "wrong_payload")
+    with at("guest_guard"):
+        result = subprocess.run(["systemd-detect-virt", "--vm"], capture_output=True,
+                                timeout=5, check=False)
+        require(result.returncode == 0 and result.stdout.strip() == b"qemu", "wrong_guest")
+    with at("mount_guard"):
+        require(ROOT.resolve(strict=True) == ROOT and mount_identity(
+            bounded(Path("/proc/self/mountinfo"), 1024 * 1024)), "tracefs_unavailable")
 
 
 def write(instance, name, value):
@@ -137,7 +174,7 @@ def wait_child(pid):
         if done:
             return status
         time.sleep(.01)
-    raise Held("control_timeout")
+    raise Held("control_timeout", "timeout")
 
 
 def control(pipe, repetitions):
@@ -159,103 +196,125 @@ def control(pipe, repetitions):
         os._exit(2)
 
 
-def run_phase(instance, repetitions, buffer_kb):
-    write(instance, "tracing_on", "0")
-    write(instance, "buffer_size_kb", str(buffer_kb))
-    require(int(bounded(instance / "buffer_size_kb").strip()) <= max(16, buffer_kb),
-            "unexpected_buffer_size")
-    write(instance, "trace", "")
-    before = stats(instance)
-    read_fd, write_fd = os.pipe()
-    pid = os.fork()
-    if pid == 0:
-        os.close(write_fd)
-        control(read_fd, repetitions)
-    os.close(read_fd)
+def run_phase(instance, repetitions, buffer_kb, phase):
+    require(phase in ("positive", "overflow"), "invalid_phase")
+    with at(phase+"_buffer"):
+        write(instance, "tracing_on", "0")
+        write(instance, "buffer_size_kb", str(buffer_kb))
+        require(int(bounded(instance / "buffer_size_kb").strip()) <= max(16, buffer_kb),
+                "unexpected_buffer_size")
+        write(instance, "trace", "")
+    with at(phase+"_loss_before"):
+        before = stats(instance)
+    with at(phase+"_execution"):
+        read_fd, write_fd = os.pipe()
+        try:
+            pid = os.fork()
+        except BaseException:
+            os.close(read_fd);os.close(write_fd)
+            raise
+        if pid == 0:
+            os.close(write_fd)
+            control(read_fd, repetitions)
+        os.close(read_fd)
     reaped = False
     try:
-        # Exact PID filtering; descendant tracing deliberately disabled. No
-        # unrelated guest processes or global trace controls are selected.
-        write(instance, "set_event_pid", str(pid))
-        require(bounded(instance / "set_event_pid").split() == [str(pid)], "pid_filter_unavailable")
-        write(instance, "tracing_on", "1")
-        require(bounded(instance / "tracing_on").strip() == "1", "tracing_unavailable")
-        require(os.write(write_fd, b"Y") == 1, "control_release_failed")
-        status = wait_child(pid)
-        reaped = True
-        require(status == 0, "control_failed")
+        # Exact PID filtering; descendant tracing deliberately disabled.
+        with at(phase+"_filter"):
+            write(instance, "set_event_pid", str(pid))
+            require(bounded(instance / "set_event_pid").split() == [str(pid)], "pid_filter_unavailable")
+            write(instance, "tracing_on", "1")
+            require(bounded(instance / "tracing_on").strip() == "1", "tracing_unavailable")
+        with at(phase+"_execution"):
+            require(os.write(write_fd, b"Y") == 1, "control_release_failed")
+            status = wait_child(pid)
+            reaped = True
+            require(status == 0, "control_failed")
     finally:
-        os.close(write_fd)
-        try:
-            write(instance, "tracing_on", "0")
-        finally:
-            if not reaped:
-                # This is our unreaped direct child, not an externally selected PID.
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                os.waitpid(pid, 0)
-    require(bounded(instance / "tracing_on").strip() == "0", "trace_not_stopped")
-    losses = delta(before, stats(instance))
-    counts = event_counts(bounded(instance / "trace", MAX_TRACE), pid)
-    write(instance, "set_event_pid", "")
+        with at(phase+"_stop"):
+            try:
+                os.close(write_fd)
+                write(instance, "tracing_on", "0")
+            finally:
+                if not reaped:
+                    # Unreaped direct child, not an externally selected PID.
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    os.waitpid(pid, 0)
+    with at(phase+"_stop"):
+        require(bounded(instance / "tracing_on").strip() == "0", "trace_not_stopped")
+    with at(phase+"_loss_after"):
+        losses = delta(before, stats(instance))
+    with at(phase+"_rows"):
+        counts = event_counts(bounded(instance / "trace", MAX_TRACE), pid)
+    with at(phase+"_filter_clear"):
+        write(instance, "set_event_pid", "")
     return counts, losses
 
 
 def calibrate():
     guest_guard()
-    instance = ROOT / "instances" / ("pb-b1-calibration-" + secrets.token_hex(8))
-    instance.mkdir(mode=0o700)
+    with at("instance_create"):
+        instance = ROOT / "instances" / ("pb-b1-calibration-" + secrets.token_hex(8))
+        instance.mkdir(mode=0o700)
     try:
-        write(instance, "tracing_on", "0")
-        write(instance, "current_tracer", "nop")
-        require(bounded(instance / "current_tracer").strip() == "nop", "unexpected_tracer")
-        write(instance, "options/event-fork", "0")
-        require(bounded(instance / "options/event-fork").strip() == "0", "descendant_filter_unavailable")
-        write(instance, "options/overwrite", "1")
-        require(bounded(instance / "options/overwrite").strip() == "1", "overwrite_unavailable")
-        write(instance, "events/enable", "0")
-        ids = {}
-        for group, event in EVENTS:
-            path = "events/" + group + "/" + event
-            ids[event] = int(bounded(instance / path / "id").strip())
-            require(ids[event] > 0 and len(set(ids.values())) == len(ids), "event_id_unavailable")
-            write(instance, path + "/enable", "1")
-            require(bounded(instance / path / "enable").strip() == "1", "event_unavailable")
-        positive, no_loss = run_phase(instance, 4, 256)
-        require(not any(no_loss.values()) and all(positive[event] > 0 for _, event in EVENTS),
-                "positive_control_held")
-        require(all(positive[name] >= 4 for _, name in EVENTS if name.startswith("sys_")),
-                "positive_count_held")
-        flood, lost = run_phase(instance, 8192, 1)
-        require(lost["overrun"] > 0 and flood["sys_enter_openat"] < 8192,
-                "forced_overrun_not_observed")
+        with at("instance_setup"):
+            write(instance, "tracing_on", "0")
+            write(instance, "current_tracer", "nop")
+            require(bounded(instance / "current_tracer").strip() == "nop", "unexpected_tracer")
+            write(instance, "options/event-fork", "0")
+            require(bounded(instance / "options/event-fork").strip() == "0", "descendant_filter_unavailable")
+            write(instance, "options/overwrite", "1")
+            require(bounded(instance / "options/overwrite").strip() == "1", "overwrite_unavailable")
+            write(instance, "events/enable", "0")
+        with at("event_inventory"):
+            ids = {}
+            for group, event in EVENTS:
+                path = "events/" + group + "/" + event
+                ids[event] = int(bounded(instance / path / "id").strip())
+                require(ids[event] > 0 and len(set(ids.values())) == len(ids), "event_id_unavailable")
+                write(instance, path + "/enable", "1")
+                require(bounded(instance / path / "enable").strip() == "1", "event_unavailable")
+        positive, no_loss = run_phase(instance, 4, 256, "positive")
+        with at("positive_loss_gate"):
+            require(not any(no_loss.values()), "positive_loss_held")
+        with at("positive_gate"):
+            require(all(positive[event] > 0 for _, event in EVENTS), "positive_control_held")
+            require(all(positive[name] >= 4 for _, name in EVENTS if name.startswith("sys_")),
+                    "positive_count_held")
+        flood, lost = run_phase(instance, 8192, 1, "overflow")
+        with at("overflow_gate"):
+            require(lost["overrun"] > 0 and flood["sys_enter_openat"] < 8192,
+                    "forced_overrun_not_observed")
         return {"state":"observed_calibration", "event_ids":ids,
                 "positive_counts":positive, "positive_loss":no_loss,
                 "overflow_counts":flood, "overflow_loss":lost,
                 "overflow_observation":"held_due_to_loss",
                 "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False}
     finally:
-        try:
-            write(instance, "tracing_on", "0")
-            write(instance, "events/enable", "0")
-        finally:
-            instance.rmdir()
+        with at("cleanup"):
+            try:
+                write(instance, "tracing_on", "0")
+                write(instance, "events/enable", "0")
+            finally:
+                instance.rmdir()
 
 
 def report():
     try:
         result = calibrate()
-    except (Held, OSError, ValueError, subprocess.SubprocessError):
+    except (Held, OSError, ValueError, subprocess.SubprocessError) as error:
         # Do not leak trace rows, paths, exception strings, PIDs or host state.
-        result = {"state":"held", "fd_object_causality_qualified":False,
+        stage=error.stage if isinstance(error,Held) and error.stage in STAGES else "unknown"
+        result = {"state":"held", "stage":stage, "fd_object_causality_qualified":False,
                   "stock_broker_causality_qualified":False}
     return result
 
 
 if __name__ == "__main__":
     def interrupted(_signum, _frame):
-        raise Held("control_interrupted")
+        raise Held("control_interrupted", "timeout")
     signal.signal(signal.SIGTERM, interrupted)
     print(json.dumps(report(),sort_keys=True,separators=(",",":")))

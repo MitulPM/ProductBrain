@@ -214,7 +214,19 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         shell: bash
-        run: timeout --kill-after=5s 14m bash scripts/b1_guest_suspend/run_packaged_preview.sh
+        run: |
+          # Keep four full minutes plus the kill grace outside the optional
+          # process. A late required result can use a shorter diagnostic window;
+          # no timeout, proof, or mandatory-result check is relaxed.
+          start=${PB_NATIVE_JOB_START_SECONDS:-}
+          now=$(cut -d. -f1 /proc/uptime)
+          cap=600
+          if [[ "$start" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] && (( now >= start )); then
+            cap=$((64*60-(now-start)-255))
+            if (( cap > 840 )); then cap=840; fi
+            if (( cap < 600 )); then cap=600; fi
+          fi
+          PB_PACKAGED_GUEST_CAP_SECONDS="$cap" timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh
       - name: Report optional packaged guest outcome separately
         if: >-
           always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
@@ -312,14 +324,36 @@ jobs:
           umask 077
           work=$(mktemp -d "$RUNNER_TEMP/pb-codex-acquire.XXXXXX")
           trap 'rm -rf -- "$work" "$prefix"' EXIT
-          if ! timeout --kill-after=3s 80s env -i PATH="$(dirname "$node_bin"):/usr/bin:/bin" \
-            HOME="$work" TMPDIR="$work" LANG=C LC_ALL=C npm_config_cache="$work/cache" \
-            npm_config_registry=https://registry.npmjs.org/ npm_config_userconfig=/dev/null \
-            npm_config_globalconfig=/dev/null "$npm_bin" install --prefix "$prefix" \
-            --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0 >/dev/null 2>&1; then
-            echo 'Combined Codex capability held: bounded public package acquisition refused.'
+          # npm rejects the same file as both user and global config.
+          # Two distinct empty private files preserve the no-auth boundary.
+          : > "$work/user.npmrc"
+          : > "$work/global.npmrc"
+          chmod 600 "$work/user.npmrc" "$work/global.npmrc"
+          clean=(env -i PATH="$(dirname "$node_bin"):/usr/bin:/bin"
+            HOME="$work" TMPDIR="$work" LANG=C LC_ALL=C npm_config_cache="$work/cache"
+            npm_config_registry=https://registry.npmjs.org/ npm_config_userconfig="$work/user.npmrc"
+            npm_config_globalconfig="$work/global.npmrc")
+          cd "$work"
+          # No network: prove npm can load only these exact configs.
+          if registry=$(timeout --kill-after=2s 8s "${clean[@]}" "$npm_bin" config get registry 2>/dev/null) && [[ "$registry" == 'https://registry.npmjs.org/' ]]; then
+            :
+          else
+            echo 'Combined Codex capability held: public package config refused.'
             exit 0
           fi
+          if timeout --kill-after=3s 72s "${clean[@]}" "$npm_bin" install --prefix "$prefix" \
+            --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0 >/dev/null 2>&1; then
+            :
+          else
+            status=$?
+            case "$status" in
+              124|137) echo 'Combined Codex capability held: public package acquisition timeout.' ;;
+              126|127) echo 'Combined Codex capability held: public package launcher unavailable.' ;;
+              *) echo 'Combined Codex capability held: bounded public package acquisition refused.' ;;
+            esac
+            exit 0
+          fi
+          cd "$GITHUB_WORKSPACE"
           native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
           if ! test -x "$native" || ! /usr/bin/python3 - "$prefix/package-lock.json" 2>/dev/null <<'PYTHON'
           import json,re,sys

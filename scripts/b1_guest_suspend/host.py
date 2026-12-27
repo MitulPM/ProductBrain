@@ -24,6 +24,15 @@ try:
 except ModuleNotFoundError:
     from scripts.b1_guest_suspend.broker_dispatch_control import STAGES as BROKER_STAGES, SERVICE_STAGES as BROKER_SERVICE_STAGES
 
+# Outer guest wrapper diagnostics, separate from the broker's own stages.
+BROKER_STAGES=frozenset(BROKER_STAGES)|{"wrapper_timeout","wrapper_empty","wrapper_malformed",
+                                      "wrapper_oversized","wrapper_nonzero","wrapper_launch"}
+
+try:
+    from tracefs_calibration import STAGES as TRACEFS_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.tracefs_calibration import STAGES as TRACEFS_STAGES
+
 ROOT=Path(__file__).resolve().parents[2]
 IMAGE_RELEASE="https://cloud-images.ubuntu.com/releases/noble/release-20261213/"
 IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
@@ -85,6 +94,8 @@ def fixture_bootcmd(source_hash,packaged_hash=None):
 
 
 BOOT_MARKERS={
+    **{f"tracefs_stage_{stage}":f"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in TRACEFS_STAGES},
     **{f"broker_stage_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
        for stage in BROKER_STAGES},
     **{f"broker_service_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_SERVICE_{stage.upper()}".encode("ascii")
@@ -310,6 +321,12 @@ class BootTrace:
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
         def read():
             tail=b""
+            # Broker diagnostics are exact complete lines. A terminal HELD
+            # must never match its STAGE/SERVICE prefixes. Bound transient
+            # line retention even on arbitrary console output.
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_"))}
+            max_line=max((len(needle)+1 for needle in exact),default=0)
+            partial=b"";overlong=False
             try:
                 while chunk:=sock.recv(4096):
                     with self.lock:
@@ -320,8 +337,24 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                self.seen[name]=self.seen[name] or needle in data
+                                if not name.startswith(("broker_","tracefs_")):
+                                    self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
+                            if exact:
+                                parts=sample.split(b"\n")
+                                for i,piece in enumerate(parts):
+                                    complete=i<len(parts)-1
+                                    if not overlong:
+                                        if len(partial)+len(piece)>max_line:
+                                            partial=b"";overlong=True
+                                        else:
+                                            partial+=piece
+                                    if complete:
+                                        if not overlong:
+                                            line=partial[:-1] if partial.endswith(b"\r") else partial
+                                            name=exact.get(line)
+                                            if name is not None:self.seen[name]=True
+                                        partial=b"";overlong=False
                 with self.lock:self.eof=True
             except OSError:
                 with self.lock:self.read_error=True
@@ -518,6 +551,18 @@ def optional_tracefs_result(trace,timeout=21):
     return "held"
 
 
+def tracefs_failure_detail(trace):
+    try:
+        flags=trace.flags()
+        if flags["capped"] or flags["read_error"] or flags["tracefs_control_pass"] or not flags["tracefs_control_held"]:
+            return {"stage":"unknown"}
+        stages=[stage for stage in TRACEFS_STAGES if flags.get("tracefs_stage_"+stage)]
+        if len(stages)==1:return {"stage":stages[0]}
+    except Exception:
+        pass
+    return {"stage":"unknown"}
+
+
 def launch(root,hash_value,source_hash,file_limit,packaged=None):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
@@ -558,8 +603,10 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
             broker_control=optional_broker_result(traces["boot"],15)
             if broker_control=="held":broker_detail=broker_failure_detail(traces["boot"])
         tracefs_control=None
+        tracefs_detail={}
         if packaged is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
             tracefs_control=optional_tracefs_result(traces["boot"])
+            if tracefs_control=="held":tracefs_detail=tracefs_failure_detail(traces["boot"])
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
@@ -585,7 +632,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
                               "positive_process_event_categories":2 if observed else None,
                               "positive_loss_count":0 if observed else None,
                               "forced_overrun_observation":"held_due_to_loss" if observed else "unknown",
-                              "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False},
+                              "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False,**tracefs_detail},
                              sort_keys=True),flush=True)
     except BaseException:
         for name,trace in traces.items():

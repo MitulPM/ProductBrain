@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 PATH = Path(__file__).resolve().parents[1] / "scripts/b1_guest_suspend/tracefs_calibration.py"
 SPEC = importlib.util.spec_from_file_location("guest_tracefs_calibration", PATH)
@@ -47,9 +48,27 @@ class GuestTracefsCalibrationTests(unittest.TestCase):
             with self.assertRaises(M.Held):
                 M.event_counts(row, 172)
 
+    def test_held_projection_stage_is_fixed_and_redacted(self):
+        for stage in M.STAGES:
+            with self.subTest(stage=stage), patch.object(M, "calibrate", side_effect=M.Held("PRIVATE", stage)):
+                self.assertEqual(M.report(), {"state":"held","stage":stage,
+                    "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False})
+        with patch.object(M, "calibrate", side_effect=M.Held("PRIVATE","PRIVATE")):
+            self.assertEqual(M.report()["stage"], "unknown")
+        with patch.object(M, "calibrate", side_effect=OSError("PRIVATE")):
+            self.assertEqual(M.report()["stage"], "unknown")
+
+    def test_stage_scope_preserves_specific_inner_failure_and_redacts_external_error(self):
+        for error in (M.Held("PRIVATE"), OSError("PRIVATE"), ValueError("PRIVATE")):
+            with self.assertRaises(M.Held) as failure:
+                with M.at("positive_gate"):
+                    with M.at("positive_rows"):
+                        raise error
+            self.assertEqual(failure.exception.stage, "positive_rows")
+
     def test_no_global_writer_or_host_fallback(self):
         source = PATH.read_text()
-        self.assertIn("guest_guard()\n    instance = ROOT /", source)
+        self.assertIn('guest_guard()\n    with at("instance_create"):\n        instance = ROOT /', source)
         self.assertIn('instance.rmdir()', source)
         self.assertNotIn('mount --', source)
         self.assertNotIn('trace_pipe', source)

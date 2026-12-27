@@ -420,38 +420,59 @@ def run_fixture(packaged=None):
     return proof["cycle_id"]
 
 
+def broker_result_projection(result, stages, service_stages):
+    """Fixed optional diagnostics only. No raw child content is returned."""
+    expected={"state":"synthetic_dispatch_controls_observed","control_calls":2,
+              "control_replies":2,"fd_adoptions":2,"service_pidfd_terminal":True,
+              "omission_refused":True,"incarnation_mismatch_refused":True,
+              "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,
+              "qualifies_product":False}
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError("duplicate optional field")
+            value[key]=item
+        return value
+    if not result.stdout:return ("wrapper_empty","none")
+    if len(result.stdout)>1024:return ("wrapper_oversized","none")
+    try:observed=json.loads(result.stdout,object_pairs_hook=unique)
+    except (ValueError,UnicodeError):return ("wrapper_malformed","none")
+    # Controller returns valid held JSON with exit0 on a normal held result.
+    # Preserve that exact fixed diagnostic regardless of exit status.
+    if (type(observed) is dict and set(observed)=={"state","stage","service_stage"}
+            and observed["state"]=="held" and type(observed["stage"]) is str
+            and type(observed["service_stage"]) is str and observed["stage"] in stages
+            and observed["service_stage"] in service_stages):
+        return (observed["stage"],observed["service_stage"])
+    if result.returncode!=0:return ("wrapper_nonzero","none")
+    if type(observed) is dict and observed==expected and all(type(observed[k]) is type(v) for k,v in expected.items()):
+        return None
+    return ("wrapper_malformed","none")
+
+
 def optional_broker_control():
     # Only a manifest-verified optional payload, after strict fixture_complete.
     # No raw child output on COM1/COM2 and no effect on the S3 result.
     script=Path("/run/pb-suspend-preview/broker_dispatch_control.py")
-    if not script.is_file():
-        return
+    if not script.is_file():return
     try:
-        expected={"state":"synthetic_dispatch_controls_observed","control_calls":2,
-                  "control_replies":2,"fd_adoptions":2,"service_pidfd_terminal":True,
-                  "omission_refused":True,"incarnation_mismatch_refused":True,
-                  "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,
-                  "qualifies_product":False}
+        from broker_dispatch_control import STAGES,SERVICE_STAGES
         result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
                               env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               timeout=13,check=False)
-        require(len(result.stdout)<=1024,"optional result cap")
-        observed=json.loads(result.stdout)
-        if result.returncode!=0:
-            from broker_dispatch_control import STAGES,SERVICE_STAGES
-            if (type(observed) is dict and set(observed)=={"state","stage","service_stage"}
-                    and observed["state"]=="held" and type(observed["stage"]) is str
-                    and type(observed["service_stage"]) is str and observed["stage"] in STAGES
-                    and observed["service_stage"] in SERVICE_STAGES):
-                diagnostic("BROKER_CONTROL_HELD_STAGE_"+observed["stage"].upper())
-                diagnostic("BROKER_CONTROL_HELD_SERVICE_"+observed["service_stage"].upper())
-            raise RuntimeError("optional control held")
-        require(type(observed) is dict and observed==expected and all(type(observed[k]) is type(v) for k,v in expected.items()),"optional result shape")
+        detail=broker_result_projection(result,STAGES,SERVICE_STAGES)
+    except subprocess.TimeoutExpired:
+        detail=("wrapper_timeout","none")
     except Exception:
-        diagnostic("BROKER_CONTROL_HELD")
-    else:
+        detail=("wrapper_launch","none")
+    if detail is None:
         diagnostic("BROKER_CONTROL_PASS")
+    else:
+        diagnostic("BROKER_CONTROL_HELD_STAGE_"+detail[0].upper())
+        diagnostic("BROKER_CONTROL_HELD_SERVICE_"+detail[1].upper())
+        # Terminal exact line comes *after* both fixed diagnostic lines.
+        diagnostic("BROKER_CONTROL_HELD")
 
 
 def valid_tracefs_projection(observed):
@@ -485,14 +506,34 @@ def valid_tracefs_projection(observed):
             and observed["overflow_counts"]["sys_enter_openat"]<8192)
 
 
+def tracefs_result_projection(out,returncode,stages):
+    # A valid child-held JSON diagnostic is independent of process exit code;
+    # a positive requires exit zero and the entire exact projection.
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError("duplicate optional field")
+            value[key]=item
+        return value
+    if not out or len(out)>2048:return False,"unknown"
+    try:observed=json.loads(out,object_pairs_hook=unique)
+    except (ValueError,UnicodeError):return False,"unknown"
+    if (type(observed) is dict and set(observed)=={"state","stage","fd_object_causality_qualified","stock_broker_causality_qualified"}
+            and observed["state"]=="held" and type(observed["stage"]) is str and observed["stage"] in stages
+            and observed["fd_object_causality_qualified"] is False and observed["stock_broker_causality_qualified"] is False):
+        return False,observed["stage"]
+    return (True,"unknown") if returncode==0 and valid_tracefs_projection(observed) else (False,"unknown")
+
+
 def optional_tracefs_control():
     # Only exact manifest-admitted source and source-only guest invocation.
     # Separate process group bounds the entire control including descendants.
     script=Path("/run/pb-suspend-preview/tracefs_calibration.py")
     if not script.is_file():
         return
-    process=None;observed=False
+    process=None;observed=False;stage="unknown"
     try:
+        from tracefs_calibration import STAGES
         process=subprocess.Popen(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
             env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
@@ -508,9 +549,9 @@ def optional_tracefs_control():
                 try:os.killpg(process.pid,signal.SIGKILL)
                 except ProcessLookupError:pass
                 process.communicate(timeout=.5)
+            stage="timeout"
             raise RuntimeError("tracefs timed out")
-        require(process.returncode==0 and len(out)<=2048,"tracefs projection unavailable")
-        observed=valid_tracefs_projection(json.loads(out))
+        observed,stage=tracefs_result_projection(out,process.returncode,STAGES)
     except Exception:
         observed=False
     finally:
@@ -519,7 +560,10 @@ def optional_tracefs_control():
             except ProcessLookupError:pass
             try:process.wait(timeout=.5)
             except subprocess.TimeoutExpired:pass
-    diagnostic("TRACEFS_CONTROL_PASS" if observed else "TRACEFS_CONTROL_HELD")
+    if observed:diagnostic("TRACEFS_CONTROL_PASS")
+    else:
+        diagnostic("TRACEFS_CONTROL_HELD_STAGE_"+stage.upper())
+        diagnostic("TRACEFS_CONTROL_HELD")
 
 
 def main():

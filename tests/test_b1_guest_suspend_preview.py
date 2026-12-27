@@ -71,6 +71,46 @@ class GuestSourceGuardTests(unittest.TestCase):
             self.assertEqual(host.broker_failure_detail(trace),{"stage":"unknown","service_stage":"none"})
         self.assertIn(b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER",host.BOOT_MARKERS.values())
 
+    def test_broker_exact_line_prefix_split_and_terminal_wait(self):
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER\r",
+                               b"\nPB_B1_BOOT BROKER_CONTROL_HELD_SERVICE_SERVICE_READY\n",
+                               b"private-canary PB_B1_BOOT BROKER_CONTROL_HELD\n",
+                               b"PB_B1_BOOT BROKER_CONTROL_HELD_SUFFIX\n",
+                               b"PB_B1_BOOT BROKER_CONTROL_HELD",b""]
+        partial=host.BootTrace(sock);partial.reader.join(2)
+        flags=partial.flags()
+        self.assertTrue(flags["broker_stage_first_fd_transfer"])
+        self.assertTrue(flags["broker_service_service_ready"])
+        self.assertFalse(flags["broker_control_held"])
+        self.assertNotIn("private-canary",str(flags))
+        self.assertEqual(host.broker_failure_detail(partial),{"stage":"unknown","service_stage":"none"})
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER\n",
+                               b"PB_B1_BOOT BROKER_CONTROL_HELD_SERVICE_SERVICE_READY\r\n",
+                               b"PB_B1_BOOT BROKER_CONTROL_HE",b"LD\r",b"\n",b""]
+        complete=host.BootTrace(sock);complete.reader.join(2)
+        self.assertTrue(complete.flags()["broker_control_held"])
+        self.assertEqual(host.broker_failure_detail(complete),{"stage":"first_fd_transfer","service_stage":"service_ready"})
+        trace=Mock()
+        trace.flags.side_effect=[{**flags,"eof":False},complete.flags()]
+        self.assertEqual(host.optional_broker_result(trace,1),"held")
+        self.assertEqual(trace.flags.call_count,2)
+
+    def test_broker_held_exit_zero_and_wrapper_fixed_reasons(self):
+        from types import SimpleNamespace
+        held={"state":"held","stage":"first_fd_transfer","service_stage":"service_ready"}
+        for rc in (0,1):
+            result=SimpleNamespace(stdout=json.dumps(held).encode(),returncode=rc)
+            self.assertEqual(guest.broker_result_projection(result,host.BROKER_STAGES,host.BROKER_SERVICE_STAGES),
+                             ("first_fd_transfer","service_ready"))
+        for raw,rc,reason in ((b"",1,"wrapper_empty"),(b"private canary",0,"wrapper_malformed"),
+                              (b"x"*1025,0,"wrapper_oversized"),(b"{}",1,"wrapper_nonzero"),
+                              (b'{"state":"held","state":"held"}',0,"wrapper_malformed")):
+            detail=guest.broker_result_projection(SimpleNamespace(stdout=raw,returncode=rc),
+                                                     host.BROKER_STAGES,host.BROKER_SERVICE_STAGES)
+            self.assertEqual(detail,(reason,"none"))
+
     def test_boot_trace_is_bounded_receive_only_and_redacted(self):
         sock=Mock()
         sock.recv.side_effect=[b"private-canary PB_B1_",b"BOOT RUNCMD\n",
@@ -263,6 +303,31 @@ class GuestSourceGuardTests(unittest.TestCase):
                     {**flags,"read_error":True},{**flags,"tracefs_control_pass":False,"eof":True}):
             trace.flags.return_value=bad
             self.assertEqual(host.optional_tracefs_result(trace,.1),"held")
+
+    def test_tracefs_held_shape_and_exact_terminal_stage(self):
+        import json
+        held={"state":"held","stage":"mount_guard","fd_object_causality_qualified":False,
+              "stock_broker_causality_qualified":False}
+        self.assertEqual(guest.tracefs_result_projection(json.dumps(held).encode(),0,host.TRACEFS_STAGES),(False,"mount_guard"))
+        self.assertEqual(guest.tracefs_result_projection(json.dumps({**held,"stage":"private value"}).encode(),0,host.TRACEFS_STAGES),(False,"unknown"))
+        self.assertEqual(guest.tracefs_result_projection(b'{"state":"held","stage":"mount_guard","stage":"root_guard"}',0,host.TRACEFS_STAGES),(False,"unknown"))
+        trace=Mock();trace.flags.return_value={"capped":False,"read_error":False,"tracefs_control_pass":False,
+                                              "tracefs_control_held":True,"tracefs_stage_mount_guard":True}
+        self.assertEqual(host.tracefs_failure_detail(trace),{"stage":"mount_guard"})
+        trace.flags.return_value={**trace.flags.return_value,"tracefs_stage_root_guard":True}
+        self.assertEqual(host.tracefs_failure_detail(trace),{"stage":"unknown"})
+        self.assertIn(b"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_MOUNT_GUARD",host.BOOT_MARKERS.values())
+        sock=Mock();sock.recv.side_effect=[b"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_MOUNT_GUARD\r",b"\n",
+                                          b"private-canary PB_B1_BOOT TRACEFS_CONTROL_HELD\n",b"PB_B1_BOOT TRACEFS_CONTROL_HELD",b""]
+        partial=host.BootTrace(sock);partial.reader.join(2)
+        self.assertTrue(partial.flags()["tracefs_stage_mount_guard"])
+        self.assertFalse(partial.flags()["tracefs_control_held"])
+        self.assertEqual(host.tracefs_failure_detail(partial),{"stage":"unknown"})
+        sock=Mock();sock.recv.side_effect=[b"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_MOUNT_GUARD\n",
+                                          b"PB_B1_BOOT TRACEFS_CONTROL_HELD\r",b"\n",b""]
+        complete=host.BootTrace(sock);complete.reader.join(2)
+        self.assertTrue(complete.flags()["tracefs_control_held"])
+        self.assertEqual(host.tracefs_failure_detail(complete),{"stage":"mount_guard"})
 
     def test_tracefs_optional_only_after_complete_and_never_packaged(self):
         guest_source=(ROOT/"scripts/b1_guest_suspend/guest.py").read_text()

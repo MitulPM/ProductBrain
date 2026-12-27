@@ -93,6 +93,9 @@ impl NativeLifecycle{
         }
     }
     pub fn termination(&self)->Option<&'static str>{self.0.lock().ok().and_then(|h|h.termination)}
+    // Unlike display-only termination history, a poisoned lock cannot
+    // establish that new foreground work remains admissible.
+    pub fn foreground_not_terminated(&self)->bool{self.0.lock().is_ok_and(|h|h.termination.is_none())}
     pub fn observe(&self,window:&'static str)->Observation{
         let mut sleep="unknown";let mut action="none";
         if let Ok(mut h)=self.0.lock(){
@@ -109,6 +112,12 @@ impl NativeLifecycle{
 mod tests{
     use super::*;
     #[test]fn scope_of_native_state(){
+        let lifecycle=NativeLifecycle::default();
+        assert!(lifecycle.foreground_not_terminated());
+        lifecycle.terminate("close");
+        assert!(!lifecycle.foreground_not_terminated());
+        lifecycle.terminate("quit");
+        assert!(!lifecycle.foreground_not_terminated());
         assert_eq!(window_state(Some(false),Some(true)),"minimized");
         assert_eq!(window_state(Some(false),Some(false)),"hidden");
         assert_eq!(window_state(Some(true),Some(false)),"visible");

@@ -1018,6 +1018,37 @@ fn is_hex_id(s: &str) -> bool {
     s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
+// Foreground-only source requests. A preflight is not an in-flight worker
+// cancellation receipt; check again immediately before authenticated dispatch.
+// The four operations below enter only via edit_draft's spawn_blocking path.
+// Other direct (including startup/main-thread) callers never rendezvous.
+fn foreground_source_check(app:&AppHandle,operation:&DraftOperation)->Result<(),&'static str>{
+    const REFUSED:&str="Local source checks are available only while the product window is visible.";
+    if !profile_selection_allowed(app)||!matches!(operation,DraftOperation::ReadLocalConnector|
+        DraftOperation::AuthorizeLocalConnector|DraftOperation::QueueLocalConnector|DraftOperation::RunLocalConnector) {
+        return Ok(());
+    }
+    let lifecycle=app.state::<native_lifecycle::NativeLifecycle>();
+    if !lifecycle.foreground_not_terminated(){return Err(REFUSED);}
+    // Never block indefinitely on a window dispatcher while holding
+    // DraftAccess: the main thread may be stopping this workspace. A bounded
+    // observation is read-only; a late reply cannot admit a request.
+    let (send,receive)=mpsc::sync_channel(1);
+    let cancelled=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let expired=cancelled.clone();
+    let handle=app.clone();
+    app.run_on_main_thread(move || {
+        if expired.load(std::sync::atomic::Ordering::Acquire){return;}
+        let ready=handle.state::<native_lifecycle::NativeLifecycle>().foreground_not_terminated()
+            && native_window_state(&handle)=="visible";
+        let _=send.try_send(ready);
+    }).map_err(|_|REFUSED)?;
+    let ready=receive.recv_timeout(Duration::from_millis(250));
+    cancelled.store(true,std::sync::atomic::Ordering::Release);
+    if ready!=Ok(true)||!lifecycle.foreground_not_terminated(){return Err(REFUSED);}
+    Ok(())
+}
+
 fn draft_request(
     app: &AppHandle, operation: DraftOperation, value: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, &'static str> {
@@ -1029,18 +1060,14 @@ fn draft_request(
         return Err("Evidence grant management is unavailable.");
     }
 
-    if profile_selection_allowed(app)&&matches!(operation,DraftOperation::ReadLocalConnector|
-        DraftOperation::AuthorizeLocalConnector|DraftOperation::QueueLocalConnector|DraftOperation::RunLocalConnector)
-        && native_window_state(app)!="visible" {
-        return Err("Local source checks are available only while the product window is visible.");
-    }
+    foreground_source_check(app,&operation)?;
     let state = app.state::<DraftAccess>();
     let guard = state.0.lock().map_err(|_| OFFLINE)?;
     let binding=guard.as_ref().ok_or("Open a local workspace before editing a draft.")?;
     draft_request_bound(app,binding,operation,value)
 }
 
-fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOperation,value:Option<serde_json::Value>)
+fn draft_request_bound(app:&AppHandle,binding:&BoundWorkspace,operation:DraftOperation,value:Option<serde_json::Value>)
     ->Result<serde_json::Value,&'static str>{
     const OFFLINE:&str="The workspace is unavailable. Your unsaved edit has not been applied.";
     const LIMIT:usize=274432;
@@ -1241,6 +1268,7 @@ fn draft_request_bound(_app:&AppHandle,binding:&BoundWorkspace,operation:DraftOp
         return Err("The draft is too large to save in this workspace.");
     }
     body.push(b'\n');
+    foreground_source_check(app,&operation)?;
     socket.write_all(&body).map_err(|_| OFFLINE)?;
     let mut body = Vec::new();
     BufReader::new(socket.take((LIMIT + 1) as u64)).read_until(b'\n', &mut body).map_err(|_| OFFLINE)?;

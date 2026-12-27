@@ -18,11 +18,16 @@ if not (pr['draft'] is True and row['repository']['private'] is False and
 PY
 now=$(cut -d. -f1 /proc/uptime)
 start=${PB_NATIVE_JOB_START_SECONDS:-}
-if [[ ! "$start" =~ ^[0-9]+$ || ! "$now" =~ ^[0-9]+$ ]] || (( now < start || now-start > 46*60 )); then
+cap=${PB_PACKAGED_GUEST_CAP_SECONDS:-840}
+# The workflow caps the entire subprocess, including setup and cleanup. Keep
+# four minutes and the five-second kill grace free under the original job cap.
+# A minimum ten-minute diagnostic window avoids knowingly futile acquisition.
+if [[ ! "$start" =~ ^[0-9]+$ || ! "$now" =~ ^[0-9]+$ || ! "$cap" =~ ^[0-9]+$ ]] ||     (( now < start || cap < 600 || cap > 840 || now-start+cap+245 > 64*60 )); then
   echo 'state=held_budget' >> "$GITHUB_OUTPUT"
-  echo '::notice::Optional packaged guest held: fewer than 18 minutes of the 64-minute native job budget remain (or start clock unavailable).'
+  echo '::notice::Optional packaged guest held: insufficient bounded diagnostic time within the 64-minute native job budget (or start clock unavailable).'
   exit 0
 fi
+printf 'Optional packaged guest admitted with %s seconds; 245-second job reserve retained.\n' "$cap"
 # Mandatory gate already built, installed and rolled back this artifact. No
 # package acquisition, local build, upload or release of ProductBrain here.
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]

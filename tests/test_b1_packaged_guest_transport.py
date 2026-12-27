@@ -95,7 +95,11 @@ class PackagedGuestTransport(unittest.TestCase):
         block=workflow[optional:report]
         for gate in ('success()','github.event.pull_request.draft == true','github.event.pull_request.head.repo.full_name == github.repository','timeout-minutes: 15'):
             self.assertIn(gate,block)
-        self.assertIn('timeout --kill-after=5s 14m bash scripts/b1_guest_suspend/run_packaged_preview.sh',block)
+        self.assertIn('timeout --kill-after=5s "${cap}s" bash scripts/b1_guest_suspend/run_packaged_preview.sh',block)
+        self.assertIn('cap=$((64*60-(now-start)-255))',block)
+        self.assertIn('if (( cap > 840 )); then cap=840; fi',block)
+        self.assertIn('if (( cap < 600 )); then cap=600; fi',block)
+        self.assertIn('timeout-minutes: 64',workflow)
         self.assertIn('B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled',workflow[report:])
         script=ROOT/'scripts/b1_guest_suspend/run_packaged_preview.sh'
         with TemporaryDirectory() as folder:
@@ -109,7 +113,28 @@ class PackagedGuestTransport(unittest.TestCase):
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(output.read_text(),'state=held_budget\n')
-            output.unlink();env['GITHUB_REPOSITORY']='foreign/repository'
+            # Synthetic time and event only; unknown runtime/host proof is
+            # unchanged. Exercise admission at precise monotonic boundaries.
+            # Only the test-local cut for /proc/uptime returns this fixed value.
+            now=10000
+            fakebin=root/'bin';fakebin.mkdir();cut=fakebin/'cut'
+            cut.write_text('#!/bin/sh\n[ "$3" = /proc/uptime ] || exit 1\nprintf "10000\\n"\n')
+            cut.chmod(0o700)
+            env['PATH']=str(fakebin)+os.pathsep+os.environ['PATH']
+            for elapsed,cap in ((47*60+20,840),(48*60,999),(51*60,600)):
+                output.unlink()
+                env.update(PB_NATIVE_JOB_START_SECONDS=str(now-elapsed),PB_PACKAGED_GUEST_CAP_SECONDS=str(cap))
+                result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(output.read_text(),'state=held_budget\n')
+            # Reproduce the measured 47m20s case: the remaining proof window
+            # is 745s, with 255s reserved; it passes admission, then fails at
+            # the intentional missing exact Git/package admission (no network).
+            output.unlink();env.update(PB_NATIVE_JOB_START_SECONDS=str(now-47*60-20),PB_PACKAGED_GUEST_CAP_SECONDS='740')
+            result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
+            self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
+            self.assertIn(b'admitted with 740 seconds',result.stdout)
+            env['GITHUB_REPOSITORY']='foreign/repository'
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
 
