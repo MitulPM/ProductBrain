@@ -244,3 +244,29 @@ class InstalledLocalConnector(TestCase):
                 self.assertEqual(send("run_local_connector",key),{"state":"unavailable"})
                 self.assertEqual(send("authorize_local_connector",grant),{"state":"unavailable"})
             print("PRODUCTBRAIN_INSTALLED_LOCAL_CONNECTOR_EXPIRY_OWNER_PASS",flush=True)
+
+
+@skipUnless(os.environ.get("PB_APPROVAL_PACKAGED_ENGINE"),"Exact installed ordinary owner only")
+class InstalledOwnerTerminal(TestCase):
+    def test_actual_ordinary_owner_eof_releases_queued_grant_no_evidence_change(self):
+        from test_owner_terminal_monitor import select
+        from test_approval_owner_ipc import owner
+        with TemporaryDirectory(prefix='pbmt-') as temp:
+            root=Path(temp);workspace=root/'work';runtime=root/'run';selected=root/'source'
+            for path in (workspace,runtime,selected):path.mkdir(mode=0o700)
+            original=b'Original selected source\n';source=selected/'report.md';source.write_bytes(original)
+            def files():return {p.name:p.read_bytes() for p in workspace.glob('*.sqlite3')}
+            with owner(workspace,runtime,require_clean_exit=True) as send:
+                send('read_draft',None);retained,key=select(send,selected)
+                before=files();source.write_bytes(b'Unreviewed edit after queue\n')
+                self.assertEqual(send('read_local_connector',{})['fetch_attempts'],0)
+            self.assertFalse((workspace/'.productbrain.owner.json').exists());self.assertEqual(list(runtime.iterdir()),[])
+            self.assertEqual(files(),before)
+            with owner(workspace,runtime,require_clean_exit=True) as send:
+                self.assertEqual(send('read_local_connector',{})['state'],'unselected')
+                self.assertEqual(send('run_local_connector',key),{'state':'unavailable'})
+                result=send('read_evidence',{'reference':retained,'start_line':None,'end_line':None})
+                self.assertEqual(result['state'],'passage')
+                import base64
+                self.assertEqual(base64.b64decode(result['passage']['bytes']),original)
+            self.assertEqual(files(),before)

@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
-from threading import Event, RLock, Timer
+from threading import Event, RLock, Timer, current_thread
 from time import monotonic
 from weakref import finalize
 
@@ -206,6 +206,7 @@ class SelectedFileWatch:
         self._notifications = notifications
         self._notice = None
         self._expiry_timer = None
+        self._expiry_thread = None
         self._needs_rearm = False
         self._last_read_stamp = {}
         self._observed_stamp = {target.source_id:target.selected.stamp for target in targets}
@@ -243,6 +244,7 @@ class SelectedFileWatch:
             try:
                 self._expiry_timer=Timer(max(0,self._grant.expires_at-self._authority_clock()),self.disable)
                 self._expiry_timer.daemon=True
+                self._expiry_thread=self._expiry_timer
                 self._expiry_timer.start()
             except (OSError,ValueError):
                 self.disable()
@@ -451,6 +453,23 @@ class SelectedFileWatch:
                 self._notice.close()
                 self._notice=None
             self._release()
+
+    def shutdown(self, timeout=1.0):
+        """Owner-loop terminal cleanup; never invoked from the timer itself.
+
+        Retain the original expiry thread handle even if disable already
+        cleared its scheduling slot. Join outside the watch lock, because
+        the expiry callback may be finishing its same descriptor cleanup.
+        """
+        self.disable()
+        thread=self._expiry_thread
+        if thread is not None:
+            if thread is current_thread():return False
+            if thread.ident is not None:thread.join(timeout)
+            if thread.is_alive():return False
+            self._expiry_thread=None
+        with self._lock:
+            return self._stopped and not self._queue and self._expiry_timer is None and self._notice is None and not self._pinned_descriptors
 
     def notify(self, source_id):
         """Hint for a known opaque selection only; input never becomes a path."""

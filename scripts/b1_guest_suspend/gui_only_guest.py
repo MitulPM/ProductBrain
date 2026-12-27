@@ -13,7 +13,7 @@ import subprocess
 if __name__=="__main__":sys.dont_write_bytecode=True
 SOURCE=Path('/run/pb-suspend-preview/gui_only_guest.py')
 NAMES=frozenset({'gui_only_guest.py','gui_orchestration.py','gui_offline_bundle.py','gui_offline_guest.py',
-                 'gui_first_launch_driver.py','gui_first_launch_storage.py','gui_first_launch_observer.py',
+                 'gui_first_launch_driver.py','gui_first_launch_storage.py','gui_first_launch_observer.py','negative_connect_control.py',
                  'tracefs_calibration.py','smoke_linux_ordinary_gui.py'})
 SHA=re.compile(r'[0-9a-f]{64}\Z')
 MARKER=b'PB_GUI_ONLY_RESULT '

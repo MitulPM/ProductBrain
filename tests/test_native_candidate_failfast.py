@@ -45,7 +45,10 @@ class CandidateOrder(TestCase):
             self.assertEqual(ast.literal_eval(wrapper.args[0]),phase)
             gate=parent[parent[wrapper]]
             self.assertIsInstance(gate,ast.If)
-            self.assertEqual(ast.unparse(gate.test),"args.baseline_engine")
+            self.assertEqual(ast.unparse(gate.test),"not args.early_independent_sharded")
+            outer=parent[gate]
+            self.assertIsInstance(outer,ast.If)
+            self.assertEqual(ast.unparse(outer.test),"args.baseline_engine")
         baseline=ordered[i+6]
         with_parent=parent[parent[baseline]]
         self.assertIsInstance(with_parent,ast.With)
@@ -59,7 +62,12 @@ class CandidateOrder(TestCase):
         direct=sorted((n for n in ast.walk(main) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)
                        and n.func.id in {"prepare_owner_test_imports","qualify_stable_case_edit","qualify_exact_reader_error_return","qualify_baseline"}),
                       key=lambda n:n.lineno)
-        self.assertEqual([n.func.id for n in direct],["prepare_owner_test_imports","qualify_stable_case_edit","qualify_exact_reader_error_return","qualify_baseline"])
+        self.assertEqual([n.func.id for n in direct],["prepare_owner_test_imports","prepare_owner_test_imports","qualify_stable_case_edit","qualify_exact_reader_error_return","qualify_baseline"])
+        parents={child:node for node in ast.walk(main) for child in ast.iter_child_nodes(node)}
+        for call,condition in zip(direct[:2],["args.early_independent_only","args.baseline_engine"]):
+            gate=parents[parents[call]]
+            self.assertIsInstance(gate,ast.If)
+            self.assertEqual(ast.unparse(gate.test),condition)
         # Match the installed runner's fresh interpreter from an unrelated
         # working directory: no inherited PYTHONPATH or test discovery paths.
         program="""import runpy, pathlib

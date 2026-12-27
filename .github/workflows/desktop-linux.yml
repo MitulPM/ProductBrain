@@ -312,7 +312,6 @@ jobs:
         id: optional_gui_guest
         if: >-
           !cancelled() && steps.installed_verify.outcome == 'success'
-          && steps.optional_packaged_guest.outcome == 'success' && steps.optional_packaged_guest.outputs.state == 'passed'
           && github.event_name == 'pull_request' && github.base_ref == 'develop'
           && github.head_ref == 'feat/ordinary-product-understanding'
           && github.event.pull_request.head.repo.full_name == github.repository
@@ -324,8 +323,6 @@ jobs:
           PB_B1_GUI_OFFLINE_PROVISION_REVIEWED: '1'
           PB_B1_SIGNED_IMAGE_REUSE_REVIEWED: '1'
           PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
-          PB_GUI_PRIOR_PACKAGED_OUTCOME: ${{ steps.optional_packaged_guest.outcome }}
-          PB_GUI_PRIOR_PACKAGED_STATE: ${{ steps.optional_packaged_guest.outputs.state }}
           PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
           PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
         shell: bash

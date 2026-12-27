@@ -174,6 +174,11 @@ class OwnerMetadataLifecycle:
         self._stopping = None
         return True
 
+    def native_lifecycle_bound(self,lifecycle):
+        # Internal channel constructor only, never a renderer claim.
+        return (lifecycle is not None and lifecycle is self._lifecycle and lifecycle is self._inhibitor
+                and self.phase=='awake' and self._termination is None)
+
     def inhibitor_releasable(self, lifecycle):
         # Adapter releases the delay inhibitor ONLY after admission fenced and
         # worker terminal proof; timeout/loss destroys authority, not proof.

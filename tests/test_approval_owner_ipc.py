@@ -79,7 +79,7 @@ def disconnect_when_exact_job_open(process,pid,path,conn,request):
 
 
 @contextmanager
-def owner(workspace, runtime):
+def owner(workspace, runtime, *, require_clean_exit=False):
     installed=os.getenv("PB_APPROVAL_PACKAGED_ENGINE")
     command=([str(Path(installed).resolve(strict=True))] if installed else [sys.executable,str(ENTRY)])+["--workspace-owner"]
     process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
@@ -131,6 +131,8 @@ def owner(workspace, runtime):
             process.kill()
             process.wait(timeout=5)
         process.stdout.close()
+        if require_clean_exit and process.returncode!=0:
+            raise AssertionError("The disposable owner did not terminate cleanly.")
 
 
 @skipUnless(sys.platform=="linux","Linux workspace owner transport")

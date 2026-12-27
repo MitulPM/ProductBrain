@@ -1,5 +1,5 @@
 import unittest
-from scripts.b1_guest_suspend import gui_orchestration as o, gui_first_launch_observer as obs
+from scripts.b1_guest_suspend import gui_orchestration as o, gui_first_launch_observer as obs, negative_connect_control as neg
 
 class OrchestrationTests(unittest.TestCase):
     def setUp(self):
@@ -28,9 +28,27 @@ class OrchestrationTests(unittest.TestCase):
         witness={'state':'ordinary_storage_and_syscall_window_observed_routes_held','ordinary':ordinary,
                  'positive_socket_control':True,'trace_loss_zero':True,'event_counts':counts,'post_quit_observation_seconds':2,
                  'fd_object_causality_qualified':False,'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False,
-                 'direct_socket_taxonomy':obs.domain_held()}
+                 'direct_socket_taxonomy':obs.domain_held(),'negative_connect_control':neg.held()}
         result=o.validate_receipt(witness,self.record);self.assertEqual(result['state'],'ordinary_storage_observed_privacy_held');self.assertFalse(result['qualifies_product'])
+        self.assertEqual(result['negative_connect_control'],neg.held())
+        positive={"state":"denied_loopback_connect_observed","stage":"none",**{key:True for key in neg.PROOF_FIELDS},
+                  "provider_trace_observed":False,"qualifies_product":False}
+        result=o.validate_receipt({**witness,'negative_connect_control':positive},self.record)
+        self.assertEqual(result['negative_connect_control'],positive)
+        self.assertEqual(result['direct_socket_taxonomy'],obs.domain_held())
+        self.assertFalse(result['provider_trace_observed'])
+        self.assertFalse(result['qualifies_product'])
+        from scripts.b1_guest_suspend import gui_only_host as h
+        raw=h.MARKER+o.canonical({**result,'admission_sha256':'d'*64})+b'\n'+h.TERMINAL+b'\n'
+        self.assertEqual(h.receipt(raw,self.record,'d'*64)['negative_connect_control'],positive)
+        with self.assertRaises(o.Held):h.receipt(raw.replace(b'"connect_denied":true',b'"connect_denied":false'),self.record,'d'*64)
+        with self.assertRaises(o.Held):o.validate_receipt({key:value for key,value in witness.items() if key!='negative_connect_control'},self.record)
         for wrong in ({'qualifies_product':True},{'provider_trace_observed':True},{'event_counts':{}},{'raw':'private'},
                       {'ordinary':{**ordinary,'candidate':'f'*40}},{'trace_loss_zero':False},
-                      {'direct_socket_taxonomy':{**obs.domain_held(),'product_execs':2}}):
+                      {'direct_socket_taxonomy':{**obs.domain_held(),'product_execs':2}},
+                      {'negative_connect_control':{**neg.held(),'connect_denied':True}},
+                      {'negative_connect_control':{**positive,'trace_loss_zero':False}},
+                      {'negative_connect_control':{**positive,'provider_trace_observed':True}},
+                      {'negative_connect_control':{**positive,'connect_denied':1}},
+                      {'negative_connect_control':{**positive,'raw':'private'}}):
             with self.assertRaises(o.Held):o.validate_receipt({**witness,**wrong},self.record)

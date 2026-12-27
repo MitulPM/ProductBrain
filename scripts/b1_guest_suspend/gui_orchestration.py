@@ -28,6 +28,7 @@ HOST_PAYLOAD_PATHS=(
     'scripts/b1_guest_suspend/gui_first_launch_driver.py',
     'scripts/b1_guest_suspend/gui_first_launch_storage.py',
     'scripts/b1_guest_suspend/gui_first_launch_observer.py',
+    'scripts/b1_guest_suspend/negative_connect_control.py',
     'scripts/b1_guest_suspend/tracefs_calibration.py',
     'scripts/smoke_linux_ordinary_gui.py',
 )
@@ -156,13 +157,22 @@ def validate_taxonomy(value):
     return value
 
 
+def validate_negative_connect(value):
+    if __package__:
+        from . import negative_connect_control as negative
+    else:
+        import negative_connect_control as negative
+    try:return negative.validate_result(value)
+    except negative.trace.Held:raise Held("GUI negative control receipt held") from None
+
+
 def validate_receipt(witness,record):
     if __package__:
         from .gui_first_launch_observer import NAMES
     else:
         from gui_first_launch_observer import NAMES
     fields={'state','ordinary','positive_socket_control','trace_loss_zero','event_counts','post_quit_observation_seconds',
-            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product','direct_socket_taxonomy'}
+            'fd_object_causality_qualified','delegated_queue_drain_qualified','provider_trace_observed','qualifies_product','direct_socket_taxonomy','negative_connect_control'}
     require(type(witness) is dict and set(witness)==fields and witness['state']=='ordinary_storage_and_syscall_window_observed_routes_held')
     require(witness['positive_socket_control'] is True and witness['trace_loss_zero'] is True and
             type(witness['post_quit_observation_seconds']) is int and witness['post_quit_observation_seconds']==2 and
@@ -176,13 +186,14 @@ def validate_receipt(witness,record):
     require(type(witness['ordinary']) is dict and witness['ordinary']==ordinary and
             all(type(witness['ordinary'][key]) is type(value) for key,value in ordinary.items()))
     taxonomy=validate_taxonomy(witness['direct_socket_taxonomy'])
+    negative=validate_negative_connect(witness['negative_connect_control'])
     # Fixed shape only, no raw events, never a privacy/product pass.
     return {'state':'ordinary_storage_observed_privacy_held','candidate':record['candidate'],'tree':record['tree'],
             'source_manifest_sha256':record['source_manifest_sha256'],'package_sha256':record['package_sha256'],
             'engine_sha256':record['engine_sha256'],'bundle_sha256':record['bundle_sha256'],
             'positive_socket_control':True,'trace_loss_zero':True,'zero_imported_sample_records':True,
             'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False,
-            'direct_socket_taxonomy':taxonomy}
+            'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative}
 
 
 def run_guest(raw,expected_sha,verified_source_sha,*,reviewed=False):

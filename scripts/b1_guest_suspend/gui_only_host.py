@@ -31,8 +31,7 @@ def now():return int(Path('/proc/uptime').read_text().split()[0].split('.')[0])
 
 def admit():
     host.guard();o.require(GUI_ONLY_REVIEWED is True and os.environ.get(o.REVIEW_FLAG)=='1' and
-                          os.environ.get('PB_OPTIONAL_MANDATORY_OUTCOME')=='success' and
-                          os.environ.get('PB_GUI_PRIOR_PACKAGED_OUTCOME')=='success' and os.environ.get('PB_GUI_PRIOR_PACKAGED_STATE')=='passed')
+                          os.environ.get('PB_OPTIONAL_MANDATORY_OUTCOME')=='success')
     start=os.environ.get('PB_NATIVE_JOB_START_SECONDS','');cap=os.environ.get('PB_GUI_ONLY_CAP_SECONDS','')
     o.require(start.isdigit() and cap.isdigit());start=int(start);cap=int(cap)
     began=now();return start,began,o.budget_seconds(start,began,cap,reviewed=True)
@@ -99,7 +98,8 @@ def receipt(raw,record,admission_sha):
               'engine_sha256':record['engine_sha256'],'bundle_sha256':record['bundle_sha256'],'admission_sha256':admission_sha,
               'positive_socket_control':True,'trace_loss_zero':True,'zero_imported_sample_records':True,
               'quit_writer_released':True,'ordinary_reopen_empty':True,'provider_trace_observed':False,'qualifies_product':False,
-              'direct_socket_taxonomy':o.validate_taxonomy(value.get('direct_socket_taxonomy') if type(value)is dict else None)}
+              'direct_socket_taxonomy':o.validate_taxonomy(value.get('direct_socket_taxonomy') if type(value)is dict else None),
+              'negative_connect_control':o.validate_negative_connect(value.get('negative_connect_control') if type(value)is dict else None)}
     o.require(type(value)is dict and value==expected and all(type(value[k])is type(v) for k,v in expected.items()))
     return expected
 
@@ -156,20 +156,39 @@ def launch(root,record,sha,file_limit,deadline):
         if proc.stdout:proc.stdout.close()
 
 
+def mandatory_artifact_identity():
+    runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    paths=(runner/'prb013-install/candidate.deb',host.ROOT/'desktop/src-tauri/generated/productbrain-engine')
+    expected=(os.environ.get('PB_OPTIONAL_PACKAGE_SHA'),os.environ.get('PB_OPTIONAL_ENGINE_SHA'))
+    for path,sha in zip(paths,expected,strict=True):
+        o.require(type(sha)is str and o.SHA.fullmatch(sha))
+        info=path.lstat();o.require(info.st_uid==os.geteuid() and not info.st_mode&0o022)
+        o.require(bundle.digest(path,bundle.MAX_PACKAGE)[0]==sha)
+    return expected
+
+
+def select_image(root):
+    if os.environ.get('PB_B1_SIGNED_IMAGE_REUSE_REVIEWED')!='1':return host.authenticate_image(root)
+    if __package__:from . import signed_image_reuse as reuse
+    else:import signed_image_reuse as reuse
+    o.require(reuse.requested())
+    runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    cache=runner/reuse.CACHE;pending=runner/(reuse.CACHE+'.pending')
+    o.require(not os.path.lexists(pending))
+    # Fresh signed acquisition only when no previous handoff exists. A
+    # malformed, foreign or partial cache is never treated as a cache miss.
+    if os.path.lexists(cache):return reuse.consume(root,runner,os.environ,host.verify_image)
+    return host.authenticate_image(root)
+
+
 def main():
     start,began,cap=admit();deadline=time.monotonic()+cap-10
+    package,engine=mandatory_artifact_identity()
     with tempfile.TemporaryDirectory(prefix='pbg-',dir=os.environ['RUNNER_TEMP']) as tmp:
         root=Path(tmp).resolve();o.require(stat.S_IMODE(root.stat().st_mode)==0o700)
-        if os.environ.get('PB_B1_SIGNED_IMAGE_REUSE_REVIEWED')=='1':
-            try:import signed_image_reuse as reuse
-            except ModuleNotFoundError:from scripts.b1_guest_suspend import signed_image_reuse as reuse
-            o.require(reuse.requested())
-            image,limit=reuse.consume(root,Path(os.environ['RUNNER_TEMP']).resolve(strict=True),os.environ,host.verify_image)
-        else:image,limit=host.authenticate_image(root)
+        image,limit=select_image(root)
         base=host.image_hash((root/'SHA256SUMS').read_text(),host.IMAGE_MANIFEST)
-        package=bundle.digest(Path(os.environ['RUNNER_TEMP'])/'prb013-install/candidate.deb',bundle.MAX_PACKAGE)[0]
-        engine=bundle.digest(host.ROOT/'desktop/src-tauri/generated/productbrain-engine',bundle.MAX_PACKAGE)[0]
-        o.require(package==os.environ.get('PB_OPTIONAL_PACKAGE_SHA') and engine==os.environ.get('PB_OPTIONAL_ENGINE_SHA'))
+        o.require(mandatory_artifact_identity()==(package,engine))
         _,prepared=o.prepare_host(root,host.ROOT,image_sha=image,base_sha=base,package_sha=package,engine_sha=engine,
                                    job_start=start,now=began,outer_remaining=cap)
         files,manifest=source_files(lambda path:host.git('show','HEAD:'+path))

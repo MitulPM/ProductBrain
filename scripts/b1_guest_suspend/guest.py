@@ -351,27 +351,34 @@ def run_fixture(packaged=None,ordinary=None,ordinary_requested=False):
     from unittest.mock import patch
     context=mp.get_context("spawn")
     if packaged is None:source_diagnostic("imports_done")
-    if packaged is not None:
-        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
-    if ordinary is not None:
-        try:ordinary.start()
-        except Exception:
-            ordinary.close();ordinary=None
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
     def resolve(s):
         return grant["token"] if s==scope and now()<grant["expires"] else None
     policy.opt_in(scope,now())
+    # Begin the actual BOOTTIME interval before independent controller
+    # startup. Initial grant still expires at zero: no check, content read,
+    # lease or agent work can run during this overlap. The original full
+    # interval remains the sole gate before fresh grant/check preparation.
+    deadline=policy.status()["next"]
+    if packaged is not None:
+        diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_INTERVAL_STARTED")
+        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
+    if ordinary is not None:
+        try:ordinary.start()
+        except Exception:
+            ordinary.close();ordinary=None
     # Real policy interval; no injected clock or shortening.
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_WAIT")
-    deadline=policy.status()["next"]
     if packaged is None:source_diagnostic("policy_wait")
     half=False;awake_limit=time.monotonic()+75
     while now()<deadline:
         if packaged is None:require(time.monotonic()<awake_limit,"policy wait did not advance")
-        if packaged is None and not half and deadline-now()<=30_000:
-            source_diagnostic("policy_half");half=True
+        if not half and deadline-now()<=30_000:
+            if packaged is None:source_diagnostic("policy_half")
+            else:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_HALF")
+            half=True
         time.sleep(max(0,min(1,(deadline-now())/1000)))
     if packaged is None:source_diagnostic("policy_ready")
     if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
@@ -660,7 +667,7 @@ def optional_fd_causality(prerequisites):
                     value[key]=item
                 return value
             row=json.loads(raw,object_pairs_hook=unique)
-            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":6,"monitor_copies":2,"monitor_closed":True,"service_writes":2,
                 "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                 "qualifies_product":False}
             passed=(process.returncode==0 and type(row) is dict and row==expected and
@@ -774,6 +781,26 @@ def optional_native_gio(gio):
         diagnostic("NATIVE_GIO_PREFLIGHT_HELD "+expected)
 
 
+def optional_stock_actuator():
+    # Only present through the authenticated source seed, separate from S3.
+    script=Path("/run/pb-suspend-preview/protected_stock_actuator.py")
+    if not script.is_file():return
+    passed=False
+    try:
+        from protected_stock_actuator import RESULT
+        result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+                              env={"PATH":"/usr/bin:/bin","LANG":"C","LC_ALL":"C"},
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              timeout=25,check=False)
+        raw=result.stdout
+        require(0<len(raw)<=1024,"stock actuator result unavailable")
+        value=json.loads(raw)
+        passed=(result.returncode==0 and type(value) is dict and value==RESULT and
+                all(type(value[k]) is type(v) for k,v in RESULT.items()))
+    except Exception:pass
+    diagnostic("STOCK_ACTUATOR_PASS" if passed else "STOCK_ACTUATOR_HELD")
+
+
 def main():
     # Do not touch any host serial device or call sleep even on direct import.
     diagnostic("SCRIPT")
@@ -809,6 +836,7 @@ def main():
         optional_fd_causality(broker_ok is True and trace_ok is True)
         # Independent of finite FD result; only the two prior actual controls.
         optional_deferred_control(broker_ok is True and trace_ok is True)
+    if len(args)==1:optional_stock_actuator()
     optional_native_gio(gio)
 
 

@@ -12,6 +12,7 @@ import select
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -265,6 +266,25 @@ def terminate(process, *, graceful=False):
         raise
 
 
+def monitor_identity(monitor,daemon_pid):
+    # Official dbus-python Connection.get_unix_fd is metadata-only; do not
+    # read, write, select, transfer or take ownership of this borrowed fd.
+    fd=monitor.get_unix_fd()
+    require(type(fd) is int and fd>=0)
+    info=os.fstat(fd)
+    # Metadata-only duplicate of the connection socket; ownership remains
+    # with libdbus. No body IO, selector, inheritance or transport override.
+    with socket.fromfd(fd,socket.AF_UNIX,socket.SOCK_STREAM) as metadata:
+        creds=struct.Struct("3i")
+        require(metadata.getsockopt(socket.SOL_SOCKET,socket.SO_TYPE)==socket.SOCK_STREAM and
+                creds.unpack(metadata.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,creds.size))
+                ==(daemon_pid,os.geteuid(),os.getegid()) and
+                os.fstat(metadata.fileno()).st_ino==info.st_ino)
+    require(stat.S_ISSOCK(info.st_mode) and info.st_ino>0 and
+            os.readlink(f"/proc/self/fd/{fd}")==f"socket:[{info.st_ino}]")
+    return fd,info.st_dev,info.st_ino
+
+
 def run(stage,traced=False):
     stage.set("guest_guard")
     guest_only()
@@ -300,6 +320,7 @@ def run(stage,traced=False):
                 time.sleep(.01)
             stage.set("monitor_connect")
             monitor = connect(address, DBusGMainLoop())
+            monitor_pin=monitor_identity(monitor,broker.pid) if traced else None
             rows = []
             overflow = []
             def capture(_, message):
@@ -356,8 +377,11 @@ def run(stage,traced=False):
                 require(type(objects) is list and len(objects)==2 and all(type(pair) is list and len(pair)==2 and
                         all(type(inode) is int and inode>0 for inode in pair) for pair in objects)
                         and len({inode for pair in objects for inode in pair})==4)
+                require(monitor_identity(monitor,broker.pid)==monitor_pin and
+                        monitor_pin[2] not in {inode for pair in objects for inode in pair})
                 private={"controller_pid":os.getpid(),"daemon_pid":broker.pid,
-                         "client_pid":child.pid,"service_pid":expected["service_pid"],"objects":objects}
+                         "client_pid":child.pid,"service_pid":expected["service_pid"],"objects":objects,
+                         "monitor_inode":monitor_pin[2]}
                 expected=expected["records"]
             require(len(expected) == 2)
             # Filter replies only by actual expected service unique sender and

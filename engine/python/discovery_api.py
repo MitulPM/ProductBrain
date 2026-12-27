@@ -52,13 +52,30 @@ def grant_clock():
     return now
 
 
+# Ordinary foreground fallback only: a paired suspend-inclusive clock gap
+# can invalidate prior authority after observed resume. It is NOT a trusted
+# pre-sleep notification, delay inhibitor, or background activation.
+RESUME_GAP_SECONDS=0.25
+
+def suspend_gap():
+    try:
+        before=time.clock_gettime(time.CLOCK_MONOTONIC)
+        boot=time.clock_gettime(time.CLOCK_BOOTTIME)
+        after=time.clock_gettime(time.CLOCK_MONOTONIC)
+    except (AttributeError,OSError,ValueError):return None
+    if not all(isfinite(n) and n>=0 for n in (before,boot,after)) or after<before or after-before>0.1:return None
+    gap=boot-(before+after)/2
+    return max(0,gap) if gap>=-0.1 else None
+
+
 class Discovery:
-    def __init__(self, workspace, *, approval_owner=None):
+    def __init__(self, workspace, *, approval_owner=None, owner_binding=None):
         self.workspace = Path(workspace)
         self._approvals = approval_owner
         self._choice = None
         self._eligible = None
         self._grant = None
+        self._grant_gap = None
         self._watch = None
         self._connector_state = "unselected"
         self._revoked_selection = None
@@ -68,18 +85,28 @@ class Discovery:
         self._last_success_utc = None
         self._last_change = None
         self._notification_mode=False
+        self._closed=False
+        self._retired_watch=None
         self._metadata_lifecycle=OwnerMetadataLifecycle()
         # No scheduler or IPC enables this runtime. The existing ordinary
         # owner remains default-off until exact native admission is qualified.
         self._metadata_runtime=OwnerMetadataRuntime(self._metadata_lifecycle,grant_clock,
-            lambda:self._grant,self._metadata_scope_current)
+            lambda:self._grant if self._resume_current() else None,self._metadata_scope_current,owner_binding=owner_binding)
+
+    def _resume_status(self):
+        baseline=self._grant_gap;gap=suspend_gap()
+        if baseline is None or gap is None or gap<baseline-0.1:return 'unavailable'
+        return 'resume_review_required' if gap-baseline>=RESUME_GAP_SECONDS else 'current'
+
+    def _resume_current(self):
+        return self._grant is not None and self._resume_status()=='current'
 
     def _metadata_scope_current(self,grant):
         # Only the serialized owner loop calls this: never the filesystem
         # worker. Revalidate mutable owner authority, ingestion policy and
         # active product before dispatch and after actual worker termination.
         try:
-            return (self._grant==grant and self._eligible is not None
+            return (self._grant==grant and self._resume_current() and self._eligible is not None
                     and self._notification_mode and self._watch is not None
                     and self._watch.active() and self._watch.metadata_borrow_current()
                     and not ingestion_policy(self.workspace)["paused"]
@@ -175,9 +202,12 @@ class Discovery:
         if self._watch is not None:
             self._watch.invalidate_metadata_borrow()
         self._grant=None
+        self._grant_gap=None
         if self._watch is not None:
             self._fetch_attempts=self._watch.fetch_attempts
-            self._watch.disable()
+            # Retain any not-yet-terminal expiry worker rather than lose the
+            # only cleanup identity. No grant remains active during cleanup.
+            if not self._watch.shutdown():self._retired_watch=self._watch
             self._watch=None
         self._revoked_selection=self._eligible["selection"] if self._eligible else None
         self._eligible=None
@@ -187,6 +217,17 @@ class Discovery:
             self._expires_utc=None
             self._last_success_utc=None
             self._last_change=None
+
+    def close_session(self):
+        """Exact parent lease ended. Fence queued/metadata work before exit."""
+        self._closed=True
+        self._choice=None
+        self._stop_connector('quit')
+        if self._retired_watch is not None:
+            if not self._retired_watch.shutdown():return False
+            self._retired_watch=None
+        return self._metadata_runtime.shutdown()
+
 
     def _local_connector(self,name,value):
         eligible=self._eligible
@@ -198,10 +239,14 @@ class Discovery:
             if not valid or self._grant and grant_clock()>=self._grant.expires_at:
                 self._stop_connector("expired")
                 eligible=None
+            elif self._grant is not None:
+                resume=self._resume_status()
+                if resume!='current':
+                    self._stop_connector(resume);eligible=None
         if name=="read_local_connector":
             if value!={}:return {"state":"unavailable"}
         elif eligible is None:
-            if (name=="run_local_connector" and self._connector_state in {"revoked","expired"}
+            if (name=="run_local_connector" and self._connector_state in {"revoked","expired","resume_review_required"}
                 and self._revoked_selection is not None and value=={"selection":self._revoked_selection}):
                 return self._connector_status()
             return {"state":"unavailable"}
@@ -227,6 +272,9 @@ class Discovery:
         elif name=="authorize_local_connector":
             if self._connector_state!="eligible" or eligible is None:
                 return {"state":"unavailable"}
+            gap=suspend_gap()
+            if gap is None:
+                self._stop_connector('unavailable');return {'state':'unavailable'}
             target=eligible["target"]
             links=self._linked_case_scope(eligible["product"],target)
             target=replace(target,cases=tuple(case for case,_ in links))
@@ -238,6 +286,7 @@ class Discovery:
             self._expires_utc=self._utc(datetime.now(timezone.utc)+timedelta(seconds=duration))
             self._last_success_utc=None
             self._grant=grant
+            self._grant_gap=gap
             def stage(observation,raw,allowed):
                 if (not allowed() or self._eligible is not eligible or
                     _existing_product(_private_file(self.workspace,"drafts-v1.sqlite3"))!=eligible["product"]):
@@ -261,7 +310,7 @@ class Discovery:
                         return None
                     return reference
             try:
-                self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant,stage,
+                self._watch=SelectedFileWatch(eligible["root"],(target,),grant,lambda:self._grant if self._resume_current() else None,stage,
                     coalesce=LOCAL_NOTIFICATION_SETTLE_SECONDS if notifications else 0,notifications=notifications,authority_clock=grant_clock)
             except (OSError,ValueError):
                 self._stop_connector("expired" if grant_clock()>=grant.expires_at else "unavailable")
@@ -320,6 +369,7 @@ class Discovery:
 
     def __call__(self, name, value):
         try:
+            if self._closed:return {"state":"unavailable"}
             if name == "change_ingestion_policy":
                 result = evidence_action(self.workspace,name,value)
                 if (result.get("state")=="ingestion_policy" and result.get("paused") is True
@@ -449,6 +499,10 @@ class Discovery:
         return {"state":"retained_evidence","reference":reference}
 
     def _handle(self, name, value):
+        if self._closed:return {"state":"unavailable"}
+        if self._retired_watch is not None:
+            if not self._retired_watch.shutdown():return {"state":"unavailable"}
+            self._retired_watch=None
         if not isinstance(value, dict):
             return {"state":"unavailable"}
         if name in {"read_local_connector","authorize_local_connector","queue_local_connector","run_local_connector","revoke_local_connector"}:

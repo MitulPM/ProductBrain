@@ -122,6 +122,7 @@ def fixture_bootcmd(source_hash,packaged_hash=None,ordinary=False,gio=None):
 DEFERRED_STAGES=frozenset({'prior_controls','timeout','launch','output','cleanup','unknown'})
 
 BOOT_MARKERS={
+    "stock_actuator_pass":b"PB_B1_BOOT STOCK_ACTUATOR_PASS","stock_actuator_held":b"PB_B1_BOOT STOCK_ACTUATOR_HELD",
     **{f'deferred_stage_{stage}':f'PB_B1_BOOT DEFERRED_CONTROL_HELD_STAGE_{stage.upper()}'.encode('ascii') for stage in DEFERRED_STAGES},
     'deferred_pass':b'PB_B1_BOOT DEFERRED_CONTROL_PASS','deferred_held':b'PB_B1_BOOT DEFERRED_CONTROL_HELD',
     **{f"fd_causality_stage_{stage}":f"PB_B1_BOOT FD_CAUSALITY_HELD_STAGE_{stage.upper()}".encode("ascii")
@@ -134,7 +135,7 @@ BOOT_MARKERS={
     **{f"packaged_wrapper_{stage}":f"PB_B1_BOOT PACKAGED_WRAPPER_STAGE_{stage.upper()}".encode("ascii")
        for stage in PACKAGED_WRAPPER_STAGES},
     **{f"packaged_fixture_{stage}":f"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
-       for stage in PACKAGED_FIXTURE_STAGES},
+       for stage in PACKAGED_FIXTURE_STAGES|{"policy_interval_started","policy_half"}},
     **{f"tracefs_stage_{stage}":f"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
        for stage in TRACEFS_STAGES},
     **{f"broker_stage_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
@@ -293,6 +294,10 @@ def seed(root,packaged_hash=None,ordinary=False,gio=None):
     if packaged_hash is None and os.environ.get('PB_B1_DEFERRED_CONTROL')=='1':
         require(os.environ.get('PB_B1_BROKER_CONTROL')=='1' and os.environ.get('PB_B1_TRACEFS_CONTROL')=='1','deferred control requires both prior controls')
         paths.append('scripts/b1_guest_suspend/broker_deferred_control.py')
+    if packaged_hash is None and os.environ.get("PB_B1_STOCK_ACTUATOR")=="1":
+        paths.extend("scripts/b1_guest_suspend/"+name for name in (
+            "protected_stock_actuator.py","protected_recipient_service.py","protected_recipient_root.py",
+            "protected_recipient_isolation.py","protected_recipient_terminal.py"))
     require(len(paths)<250,"guest source inventory over budget")
     files=[];size=0;manifest=[]
     for path in paths:
@@ -395,14 +400,15 @@ class BootTrace:
         self.seen={name:False for name in markers}
         self.gio_counts={name:0 for name in markers if name.startswith("native_gio_")}
         self.deferred_counts={name:0 for name in markers if name.startswith("deferred_")}
+        self.stock_counts={name:0 for name in markers if name.startswith("stock_actuator_")}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
-        self.started=time.monotonic();self.source_first={}
+        self.started=time.monotonic();self.source_first={};self.packaged_first={}
         def read():
             tail=b""
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -415,7 +421,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_","native_gio_","deferred_","stock_actuator_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -435,8 +441,11 @@ class BootTrace:
                                                 self.seen[name]=True
                                                 if name in self.gio_counts:self.gio_counts[name]+=1
                                                 if name in self.deferred_counts:self.deferred_counts[name]+=1
+                                                if name in self.stock_counts:self.stock_counts[name]+=1
                                                 if name.startswith("source_fixture_") and name not in self.source_first:
                                                     self.source_first[name]=time.monotonic()
+                                                if name.startswith("packaged_fixture_") and name not in self.packaged_first:
+                                                    self.packaged_first[name]=time.monotonic()
                                         partial=b"";overlong=False
                 with self.lock:self.eof=True
             except OSError:
@@ -447,6 +456,9 @@ class BootTrace:
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
                     "eof":self.eof,"read_error":self.read_error}
+    def stock_snapshot(self):
+        with self.lock:return dict(self.stock_counts),self.capped or self.read_error,self.eof
+
     def native_gio_snapshot(self):
         with self.lock:
             return dict(self.gio_counts),self.capped or self.read_error,self.eof
@@ -455,6 +467,9 @@ class BootTrace:
     def source_timing(self):
         with self.lock:
             return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.source_first.items()}
+    def packaged_timing(self):
+        with self.lock:
+            return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.packaged_first.items()}
     def recent_source_progress(self):
         """Diagnostic-only bounded extension; never establishes proof."""
         with self.lock:
@@ -758,6 +773,7 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
         result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"],ordinary)
         calibration,fixture=result[:2]
         if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
+        else:print(json.dumps({"packaged_stage_timing_diagnostic_only":traces["boot"].packaged_timing()},sort_keys=True),flush=True)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
         # COM2 strict proof is already complete. Optional control uses only
         # COM1 fixed diagnostics, never changes the strict schema or result.
@@ -802,15 +818,31 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
             # or clean owned process/serial completion.
             remaining=max(0,min(45,gio_deadline-time.monotonic()))
             if remaining>0:optional_gio_wait(traces["boot"],remaining)
+        stock_requested=packaged is None and os.environ.get("PB_B1_STOCK_ACTUATOR")=="1"
+        stock_state="held"
+        if stock_requested and source_deadline is not None:
+            until=min(time.monotonic()+28,source_deadline)
+            while time.monotonic()<until:
+                flags=traces["boot"].flags()
+                if flags["capped"] or flags["read_error"] or flags["eof"] or flags["stock_actuator_held"]:break
+                if flags["stock_actuator_pass"]:stock_state="stock_unit_preflight_observed";break
+                time.sleep(.05)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
-        if gio is not None or deferred_requested:traces["boot"].reader.join(2)
+        if gio is not None or deferred_requested or stock_requested:traces["boot"].reader.join(2)
+        if stock_requested:
+            counts,bad,eof=traces["boot"].stock_snapshot()
+            if bad or not eof or counts!={"stock_actuator_pass":1,"stock_actuator_held":0}:stock_state="held"
         print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+        if stock_requested:
+            print(json.dumps({"qualification":"guest_stock_unit_preflight_diagnostic_only","state":stock_state,
+                "candidate":os.environ["GITHUB_SHA"],"source_manifest_sha256":source_hash,
+                "codex_startup_bound":False,"qualifies_recipient":False,"qualifies_product":False},sort_keys=True),flush=True)
         if packaged is not None:
             print(json.dumps({"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":os.environ["GITHUB_SHA"],
                               "package":packaged[0],"manifest_sha256":packaged[1],"proof":result[2]},sort_keys=True),flush=True)
@@ -852,13 +884,17 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None,ordinary=False,g
             print(json.dumps({"qualification":"guest_private_finite_fd_causality_diagnostic_only",
                               "state":fd_causality,"stage":fd_stage,
                               "objects":2 if fd_causality=="finite_fd_causality_observed" else None,
-                              "legs_per_object":4 if fd_causality=="finite_fd_causality_observed" else None,
+                              "legs_per_object":6 if fd_causality=="finite_fd_causality_observed" else None,
+                              "monitor_copies":2 if fd_causality=="finite_fd_causality_observed" else None,
+                              "monitor_closed":True if fd_causality=="finite_fd_causality_observed" else None,
                               "whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                               "qualifies_product":False},sort_keys=True),flush=True)
     except BaseException:
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)
-            if name=="boot" and packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":trace.source_timing()},sort_keys=True),flush=True)
+            if name=="boot":
+                if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":trace.source_timing()},sort_keys=True),flush=True)
+                else:print(json.dumps({"packaged_stage_timing_diagnostic_only":trace.packaged_timing()},sort_keys=True),flush=True)
         raise
     finally:
         if qmp:qmp.close()

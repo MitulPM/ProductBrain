@@ -25,7 +25,7 @@ CORRELATION_STAGES=frozenset(("fd_frame","fd_ascii","fd_line_bound","fd_resume",
     "fd_role_inventory","fd_role_terminal","fd_lineage","fd_failed_rights","fd_return_shape",
     "fd_mmsg","fd_truncated","fd_control_count","fd_control_unknown","fd_stream_annotation",
     "fd_zero_fields","fd_zero_shape","fd_zero_lengths","fd_zero_flags","fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
-    "fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
+    "fd_monitor_close","fd_monitor_use","fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
 STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES|frozenset("control_"+stage for stage in CONTROL_STAGES)
 CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
          "service_pidfd_terminal":True,"omission_refused":True,"incarnation_mismatch_refused":True,
@@ -35,6 +35,10 @@ STREAM=r'[0-9]+<UNIX(?:-STREAM)?:\[([1-9][0-9]*)->([1-9][0-9]*)(?:,"?/tmp/pb-dis
 RIGHTS=re.compile(r'msg_control=\[\{cmsg_len=20, cmsg_level=SOL_SOCKET, cmsg_type=SCM_RIGHTS, cmsg_data=\['+OBJ+r'\]\}\]')
 TRANSFER=re.compile(r'^(sendmsg|recvmsg)\('+STREAM+r', ')
 WRITE=re.compile(r'^write\('+OBJ+r', .*?, 20\)\s+=\s+20$')
+# Monitor copy may lose peer annotation when the caller closes its socket;
+# require exact original adopted inode and exact received local fd number.
+MONITOR_CLOSE=re.compile(r'^close\(([0-9]+)<UNIX(?:-STREAM)?:\[([1-9][0-9]*)(?:->([1-9][0-9]*))?\]>\)\s+=\s+0$')
+MONITOR_OBJECT=re.compile(r'<UNIX(?:-STREAM)?:\[([1-9][0-9]*)(?:->([1-9][0-9]*))?\]>')
 FORK=re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s+=\s+([1-9][0-9]*)$')
 RETURN=re.compile(r'\)\s+=\s+([0-9]+)$')
 FAILED_SYSCALL=re.compile(r'\)\s+=\s+-1 [A-Z][A-Z0-9_]+(?: \(.*\))?$')
@@ -135,12 +139,14 @@ def private_receipt(value):
     require(type(value) is dict and set(value)==set(CONTROL)|{"private_trace_receipt"})
     require({k:value[k] for k in CONTROL}==CONTROL and all(type(value[k]) is type(v) for k,v in CONTROL.items()))
     receipt=value["private_trace_receipt"]
-    require(type(receipt) is dict and set(receipt)=={"controller_pid","daemon_pid","client_pid","service_pid","objects"})
+    require(type(receipt) is dict and set(receipt)=={"controller_pid","daemon_pid","client_pid","service_pid","objects","monitor_inode"})
     pids=[receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid")]
     require(all(type(pid) is int and pid>1 for pid in pids) and len(set(pids))==4)
     objects=receipt["objects"]
     require(type(objects) is list and len(objects)==2 and all(type(pair) is list and len(pair)==2 and
         all(type(inode) is int and inode>0 for inode in pair) for pair in objects) and len({n for pair in objects for n in pair})==4)
+    require(type(receipt["monitor_inode"]) is int and receipt["monitor_inode"]>0 and
+            receipt["monitor_inode"] not in {n for pair in objects for n in pair})
     return receipt
 
 
@@ -163,6 +169,7 @@ def traced_control_result(raw):
 def correlate(traces,receipt):
     controller,daemon,client,service=(receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid"))
     objects={tuple(pair) for pair in receipt["objects"]}
+    monitor_inode=receipt["monitor_inode"]
     correlate_require({controller,daemon,client,service}<=set(traces) and len(traces)<=MAX_FILES,"fd_role_inventory")
     rows={pid:joined_lines(raw) for pid,raw in traces.items()}
     for pid in (controller,client,service):correlate_require(rows[pid][-1]=="+++ exited with 0 +++","fd_role_terminal")
@@ -177,10 +184,24 @@ def correlate(traces,receipt):
         return seen
     correlate_require(set(rows)==descendants(controller) and service in descendants(daemon) and {client,daemon}<=lineage[controller],"fd_lineage")
     observed={pair:[] for pair in objects};writes={pair:0 for pair in objects}
+    monitor_fds={};monitor_closed=set()
     for pid,lines in rows.items():
         for line in lines:
             message=re.match(r'^(sendmsg|recvmsg|sendmmsg|recvmmsg)\(',line)
             if message is not None:
+                if pid==controller:
+                    # The first syscall argument is the connection being
+                    # used, not the SCM_RIGHTS payload. Check even failed or
+                    # zero-ancillary calls before their early-return paths.
+                    first=re.match(r'^(?:sendmsg|recvmsg|sendmmsg|recvmmsg)\(([0-9]+)',line)
+                    correlate_require(first is not None,"fd_monitor_use")
+                    leading=MONITOR_OBJECT.match(line,first.end())
+                    if leading is not None:
+                        correlate_require(int(leading.group(1)) not in {n for pair in objects for n in pair},"fd_monitor_use")
+                    # An unannotated still-owned copy cannot be treated as
+                    # an unrelated connection merely because the decode is missing.
+                    if leading is None:
+                        correlate_require(int(first.group(1)) not in {n for pair,n in monitor_fds.items() if pair not in monitor_closed},"fd_monitor_use")
                 if FAILED_SYSCALL.search(line):
                     correlate_require("SCM_RIGHTS" not in line,"fd_failed_rights")
                     continue
@@ -206,19 +227,48 @@ def correlate(traces,receipt):
                 correlate_require(int(result.group(1))>0,"fd_nonpositive")
                 pair=(int(rights.group(2)),int(rights.group(3)))
                 correlate_require(pair in observed,"fd_unexpected_object")
-                correlate_require(not (pid==controller and operation.group(1)=="recvmsg"),"fd_monitor_copy")
+                if pid==controller:
+                    correlate_require(operation.group(1)=="recvmsg" and int(operation.group(2))==monitor_inode
+                                      and pair not in monitor_fds,"fd_monitor_copy")
+                    # This is an actual monitor copy, not the service path.
+                    monitor_fds[pair]=int(rights.group(1))
                 observed[pair].append((pid,operation.group(1),int(operation.group(2)),int(operation.group(3))))
             elif "SCM_RIGHTS" in line:raise CorrelationHeld("fd_unexpected_rights")
+            elif pid==controller:
+                # The monitor may receive exactly one borrowed copy of each
+                # object. It must close that exact received fd, and may not
+                # use, duplicate or transfer the object in any traced call.
+                annotations=[(int(m.group(1)),int(m.group(2)) if m.group(2) else None)
+                             for m in MONITOR_OBJECT.finditer(line)]
+                matched=[pair for pair in objects if any(a==pair[0] for a,b in annotations)]
+                if matched:
+                    close=MONITOR_CLOSE.fullmatch(line)
+                    correlate_require(len(matched)==1 and close is not None,"fd_monitor_use")
+                    pair=matched[0]
+                    correlate_require(pair in monitor_fds and pair not in monitor_closed
+                        and int(close.group(1))==monitor_fds[pair] and int(close.group(2))==pair[0]
+                        and (close.group(3) is None or int(close.group(3))==pair[1]),"fd_monitor_close")
+                    monitor_closed.add(pair)
             elif pid==service and (match:=WRITE.fullmatch(line)):
                 pair=(int(match.group(2)),int(match.group(3)))
                 if pair in writes:writes[pair]+=1
+    correlate_require(set(monitor_fds)==monitor_closed==objects,"fd_monitor_close")
     for pair,legs in observed.items():
-        correlate_require(len(legs)==4,"fd_leg_count")
+        correlate_require(len(legs)==6,"fd_leg_count")
         correlate_require(writes[pair]==1,"fd_service_write_count")
-        indexed={(pid,operation):(first,second) for pid,operation,first,second in legs}
-        correlate_require(len(indexed)==4 and set(indexed)=={(client,"sendmsg"),(daemon,"recvmsg"),(daemon,"sendmsg"),(service,"recvmsg")},"fd_leg_roles")
-        correlate_require(indexed[(client,"sendmsg")]==indexed[(daemon,"recvmsg")][::-1] and
-                indexed[(daemon,"sendmsg")]==indexed[(service,"recvmsg")][::-1],"fd_reciprocal")
+        def unique_leg(pid,operation):
+            found=[(a,b) for role,op,a,b in legs if (role,op)==(pid,operation)]
+            correlate_require(len(found)==1,"fd_leg_roles")
+            return found[0]
+        ingress=unique_leg(client,"sendmsg")
+        accepted=unique_leg(daemon,"recvmsg")
+        delivered=unique_leg(service,"recvmsg")
+        monitor=unique_leg(controller,"recvmsg")
+        egress=[(a,b) for role,op,a,b in legs if (role,op)==(daemon,"sendmsg")]
+        correlate_require(len(egress)==2 and len(set(egress))==2,"fd_leg_roles")
+        correlate_require(ingress==accepted[::-1] and monitor[0]==monitor_inode and
+            set(egress)=={delivered[::-1],monitor[::-1]} and
+            len({i for edge in (ingress,delivered,monitor) for i in edge})==6,"fd_reciprocal")
     return True
 
 
@@ -263,7 +313,7 @@ def run():
             stage="fd_correlation"
             require(correlate(traces,receipt))
             stage="cleanup"
-        return {"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+        return {"state":"finite_fd_causality_observed","objects":2,"legs_per_object":6,"monitor_copies":2,"monitor_closed":True,"service_writes":2,
                 "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                 "qualifies_product":False}
     except (CorrelationHeld,ControlHeld) as error:

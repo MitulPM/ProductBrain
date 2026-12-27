@@ -88,21 +88,96 @@ fn fd_reply(reply:&DBusMessage)->Result<OwnedFd>{
     Ok(fd)
 }
 
-// Exact terminal acknowledgement shape. No constructor is exposed; real
-// reducer/worker wiring must bind freshly issued session + epoch and prove
-// terminal quiescence. Tests use a local synthetic value only.
-struct TerminalAck{epoch:u64,fence:Arc<SignalFence>}
+// Strict private owner-loop wire contract. Never renderer input, not ordinary
+// IPC, and no caller can activate the disabled native probe. One expected
+// request is bound to the exact owner incarnation, lifecycle lease and epoch.
+#[derive(Clone,Debug,PartialEq,Eq)]
+struct OwnerBinding { workspace:String,incarnation:String,lease:String,epoch:u64 }
+fn lower_hex(value:&str,len:usize)->bool{
+    value.len()==len && value.bytes().all(|b|b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+impl OwnerBinding {
+    fn valid(&self)->bool{
+        let Some((a,b))=self.workspace.split_once(':') else{return false;};
+        (1..=16).contains(&a.len()) && (1..=16).contains(&b.len()) && lower_hex(a,a.len()) && lower_hex(b,b.len())
+            && lower_hex(&self.incarnation,32) && lower_hex(&self.lease,32) && (1..(1u64<<53)).contains(&self.epoch)
+    }
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TerminalWire {
+    version:u64,workspace:String,incarnation:String,lease:String,epoch:u64,
+    sequence:u64,event:String,nonce:String,previous:serde_json::Value,state:String,
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+enum OwnerFenceEvent {Sleep,Stop}
+impl OwnerFenceEvent {fn wire(self)->&'static str{match self{Self::Sleep=>"prepare_sleep",Self::Stop=>"stop"}}}
+fn canonical_wire(value:serde_json::Value)->Result<Vec<u8>>{
+    let map=value.as_object().ok_or(Hold::Refused)?;
+    let ordered:std::collections::BTreeMap<_,_>=map.iter().collect();
+    serde_json::to_vec(&ordered).map_err(|_|Hold::Refused)
+}
+struct OwnerAckGate {binding:OwnerBinding,event:OwnerFenceEvent,nonce:String,fence:Arc<SignalFence>,consumed:bool}
+struct TerminalAck{epoch:u64,fence:Arc<SignalFence>,fence_state:u8,binding:OwnerBinding,nonce:String}
+impl OwnerAckGate {
+    fn new(binding:OwnerBinding,event:OwnerFenceEvent,nonce:String,fence:Arc<SignalFence>)->Result<Self>{
+        if !binding.valid() || !lower_hex(&nonce,32){return Err(Hold::Refused);}
+        Ok(Self{binding,event,nonce,fence,consumed:false})
+    }
+    // One canonical expected request, repeat bytes only while pending. The
+    // future private channel must itself authenticate the exact native owner.
+    fn expected_state(&self)->u8{match self.event{OwnerFenceEvent::Sleep=>SLEEP,OwnerFenceEvent::Stop=>LOST}}
+    fn request(&self,fence:&Arc<SignalFence>)->Result<Vec<u8>>{
+        if self.consumed || !Arc::ptr_eq(&self.fence,fence) || fence.0.load(Ordering::SeqCst)!=self.expected_state(){return Err(Hold::Refused);}
+        canonical_wire(serde_json::json!({"version":1,"workspace":self.binding.workspace,
+            "incarnation":self.binding.incarnation,"lease":self.binding.lease,"epoch":self.binding.epoch,
+            "sequence":1,"event":self.event.wire(),"nonce":self.nonce,"previous":null}))
+    }
+    fn terminal(&mut self,raw:&[u8],fence:&Arc<SignalFence>)->Result<Option<TerminalAck>>{
+        if self.consumed{return Err(Hold::Refused);}
+        let check=(||{
+            if raw.is_empty() || raw.len()>1024 || !Arc::ptr_eq(&self.fence,fence){return Err(Hold::Refused);}
+            let row:TerminalWire=serde_json::from_slice(raw).map_err(|_|Hold::Refused)?;
+            let state=fence.0.load(Ordering::SeqCst);
+            if row.version!=1 || row.workspace!=self.binding.workspace || row.incarnation!=self.binding.incarnation
+                || row.lease!=self.binding.lease || row.epoch!=self.binding.epoch || row.sequence!=1
+                || row.event!=self.event.wire() || row.nonce!=self.nonce || !row.previous.is_null()
+                || state!=self.expected_state(){return Err(Hold::Refused);}
+            if row.state=="pending"{return Ok(None);}
+            if row.state!="quiescent"{return Err(Hold::Refused);}
+            Ok(Some(TerminalAck{epoch:row.epoch,fence:fence.clone(),fence_state:state,binding:self.binding.clone(),nonce:self.nonce.clone()}))
+        })();
+        match &check {
+            Ok(None)=>(),
+            Ok(Some(_))=>self.consumed=true,
+            Err(_)=>{self.consumed=true;self.fence.lose();},
+        }
+        check
+    }
+}
 fn ack_matches(epoch:u64,fence:&Arc<SignalFence>,ack:&TerminalAck)->bool{
-    epoch!=0 && epoch==ack.epoch && Arc::ptr_eq(fence,&ack.fence)
+    epoch!=0 && epoch==ack.epoch && Arc::ptr_eq(fence,&ack.fence) &&
+        matches!(ack.fence_state,SLEEP|LOST) && fence.0.load(Ordering::SeqCst)==ack.fence_state
+}
+struct ClosedDelayReceipt{binding:OwnerBinding,previous:String}
+impl ClosedDelayReceipt {
+    // Cannot be constructed from a pending/late owner ack. This receipt is
+    // returned only from actual owned fd drop; no automatic resume/renewal.
+    fn confirm(self,nonce:&str)->Result<Vec<u8>>{
+        if !lower_hex(nonce,32) || nonce==self.previous{return Err(Hold::Refused);}
+        canonical_wire(serde_json::json!({"version":1,"workspace":self.binding.workspace,
+            "incarnation":self.binding.incarnation,"lease":self.binding.lease,"epoch":self.binding.epoch,
+            "sequence":2,"event":"release_confirmed","nonce":nonce,"previous":self.previous}))
+    }
 }
 struct DelayLease<'a>{fd:Option<OwnedFd>,epoch:u64,subscriptions:&'a Subscriptions}
 impl DelayLease<'_>{
-    fn release(&mut self,ack:TerminalAck)->Result<()>{
+    fn release(&mut self,ack:TerminalAck)->Result<ClosedDelayReceipt>{
         if !ack_matches(self.epoch,&self.subscriptions.fence,&ack) || self.fd.is_none(){return Err(Hold::Refused);}
-        // Exactly one owned FD is dropped. No claim of kernel/logind
-        // observation: an actual guest must witness release independently.
+        // Exactly one owned FD is dropped. Kernel/logind observation still
+        // requires actual disposable guest qualification.
         self.fd.take();
-        Ok(())
+        Ok(ClosedDelayReceipt{binding:ack.binding,previous:ack.nonce})
     }
 }
 
@@ -230,12 +305,32 @@ mod tests {
         assert_eq!(f.0.load(Ordering::SeqCst),LOST);
         let f=SignalFence::new();f.lose();assert!(f.arm().is_err());
     }
+    fn binding()->OwnerBinding{OwnerBinding{workspace:"a:b".into(),incarnation:"c".repeat(32),lease:"d".repeat(32),epoch:7}}
+    fn wire(state:&str)->Vec<u8>{serde_json::to_vec(&serde_json::json!({"version":1,"workspace":"a:b","incarnation":"c".repeat(32),"lease":"d".repeat(32),"epoch":7,"sequence":1,"event":"prepare_sleep","nonce":"a".repeat(32),"previous":null,"state":state})).unwrap()}
     #[test]
     fn wrong_ack_cannot_release(){
-        let f=Arc::new(SignalFence::new());
+        let f=Arc::new(SignalFence::new());f.arm().unwrap();f.sleep(true);
         let foreign=Arc::new(SignalFence::new());
-        assert!(!ack_matches(7,&f,&TerminalAck{epoch:6,fence:f.clone()}));
-        assert!(!ack_matches(7,&f,&TerminalAck{epoch:7,fence:foreign}));
-        assert!(ack_matches(7,&f,&TerminalAck{epoch:7,fence:f.clone()}));
+        let mut gate=OwnerAckGate::new(binding(),OwnerFenceEvent::Sleep,"a".repeat(32),f.clone()).unwrap();
+        assert!(gate.request(&f).is_ok());assert!(gate.terminal(&wire("pending"),&f).unwrap().is_none());
+        let ack=gate.terminal(&wire("quiescent"),&f).unwrap().unwrap();
+        assert!(!ack_matches(6,&f,&ack));assert!(!ack_matches(7,&foreign,&ack));assert!(ack_matches(7,&f,&ack));
+        assert!(gate.terminal(&wire("quiescent"),&f).is_err());assert!(gate.request(&f).is_err());
+        f.sleep(false);assert!(!ack_matches(7,&f,&ack));
+    }
+    #[test]
+    fn exact_owner_ack_shape_and_pre_sleep_fence(){
+        let f=Arc::new(SignalFence::new());f.arm().unwrap();
+        let mut gate=OwnerAckGate::new(binding(),OwnerFenceEvent::Sleep,"a".repeat(32),f.clone()).unwrap();
+        assert!(gate.request(&f).is_err());assert!(gate.terminal(&wire("quiescent"),&f).is_err());
+        assert_eq!(f.0.load(Ordering::SeqCst),LOST);
+        let raw=String::from_utf8(wire("quiescent")).unwrap();
+        for bad in [raw.replace("\"epoch\":7","\"epoch\":8"),raw.replace("\"sequence\":1","\"sequence\":1,\"sequence\":1"),raw.replace("\"previous\":null,",""),raw.replace("\"workspace\":\"a:b\"","\"workspace\":\"a:c\"")]{
+            let fence=Arc::new(SignalFence::new());fence.arm().unwrap();fence.sleep(true);
+            let mut bad_gate=OwnerAckGate::new(binding(),OwnerFenceEvent::Sleep,"a".repeat(32),fence.clone()).unwrap();
+            assert!(bad_gate.terminal(bad.as_bytes(),&fence).is_err());
+            assert!(bad_gate.terminal(&wire("quiescent"),&fence).is_err());
+            assert_eq!(fence.0.load(Ordering::SeqCst),LOST);
+        }
     }
 }

@@ -185,6 +185,39 @@ class ProtectedRecipientConsent:
         with self._lock:
             self._authorized_owner(key);self._retire()
 
+    def reconcile(self,key):
+        """Owner lifecycle tick, no new grant or restored recipient authority."""
+        with self._lock:
+            self._authorized_owner(key)
+            if self._review is not None:
+                try:
+                    require(self._now()<self._review.expires)
+                    self._current_review(self._review)
+                except Denied:self._review=None
+            active=self._active
+            if active is None:return False
+            try:
+                self._current_review(active.review)
+                scope=active.review.scope
+                self._store.authorize(active.grant["token"],active.review.session.principal,
+                                      scope.product,"read_evidence",scope.reference,READ_FIELDS)
+            except (Denied,sqlite3.Error,OSError):
+                self._retire()
+                return False
+            return True
+
+    def begin_request(self,session,request):
+        # Exact authenticated transport operation; no caller token or
+        # principal and no implicit narrowing/widening via packet fields.
+        with self._lock:
+            active=self._active
+            require(active is not None and type(request) is dict and
+                    set(request)=={"operation","product","reference","fields"} and
+                    request["operation"]=="read_evidence" and
+                    request["product"]==active.review.scope.product and
+                    type(request["fields"]) is list and request["fields"]==list(READ_FIELDS))
+            return self.begin_read(session,request["reference"],READ_FIELDS)
+
     def begin_read(self,session,reference,fields):
         # Only trusted adapter calls with actual independently authenticated
         # session object; no token or principal supplied by recipient.

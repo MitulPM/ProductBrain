@@ -7,6 +7,7 @@ continues to own admission and exact terminal acknowledgement.
 """
 from dataclasses import dataclass
 from threading import Event, Thread
+from time import monotonic, sleep
 
 if __package__:
     from .owner_metadata_lifecycle import OwnerMetadataLifecycle
@@ -24,7 +25,7 @@ class _Worker:
 
 
 class OwnerMetadataRuntime:
-    def __init__(self, policy, now, resolve_grant, scope_current):
+    def __init__(self, policy, now, resolve_grant, scope_current, *, owner_binding=None):
         if not isinstance(policy, OwnerMetadataLifecycle):
             raise ValueError("Owner policy unavailable.")
         self.policy=policy
@@ -36,6 +37,8 @@ class OwnerMetadataRuntime:
         self._worker=None
         self._changed=False
         self._cleanup_pending=False
+        self._native_events=None
+        self._owner_binding=owner_binding
 
     def admit(self, root, baseline, grant, lifecycle):
         """Owner-only after explicit choice and actual trusted native lease."""
@@ -51,6 +54,24 @@ class OwnerMetadataRuntime:
         self._baseline=baseline
         self._changed=False
         return True
+
+    def native_lifecycle_bound(self,lifecycle):
+        return self._root is not None and self.policy.native_lifecycle_bound(lifecycle)
+
+    def native_owner_binding_matches(self,workspace,incarnation):
+        return self._owner_binding==(workspace,incarnation)
+
+    def bind_native_events(self,lifecycle,workspace,incarnation,lease,epoch):
+        # No ordinary IPC invokes this. Exact native acquisition is still
+        # separately required; prevents a second channel for the same owner.
+        if self._native_events is not None or not self.native_owner_binding_matches(workspace,incarnation) or not self.native_lifecycle_bound(lifecycle):
+            raise ValueError("Native lifecycle channel unavailable.")
+        if __package__:
+            from .owner_metadata_events import OwnerMetadataEvents
+        else:
+            from owner_metadata_events import OwnerMetadataEvents
+        self._native_events=OwnerMetadataEvents(self,lifecycle,workspace,incarnation,lease,epoch)
+        return self._native_events
 
     def dispatch(self,lifecycle):
         """Called by the future owner clock; never schedules itself."""
@@ -170,6 +191,19 @@ class OwnerMetadataRuntime:
             return False
         self._fence_root()
         return self.policy.resume(lifecycle)
+
+    def shutdown(self, timeout=1.0):
+        """Actual owner lease terminal edge; no native inhibitor release claim."""
+        self.stop('quit')
+        deadline=monotonic()+timeout
+        while self._worker is not None and monotonic()<deadline:
+            self.poll_terminal(None)
+            if self._worker is not None:sleep(.01)
+        if self._worker is not None:return False
+        if not self.retry_cleanup():return False
+        status=self.policy.status()
+        return (status['phase']=='off' and status['termination']=='quit' and not status['worker_stop_pending']
+                and not status['inhibitor_release_pending'])
 
     def status(self):
         # No raw path, content, grant ID, internal descriptor or stamp.

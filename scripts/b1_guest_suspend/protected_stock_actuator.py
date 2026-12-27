@@ -1,0 +1,191 @@
+"""Stock-only signed guest diagnostic, independent of Codex startup.
+
+No Codex, MCP, account, grant, or recipient proof. The source controller must
+have already verified the signed NIC-less guest payload. Failure is held and
+the outer disposable guest is disposed; never fall back to host services.
+"""
+import json
+import os
+from pathlib import Path
+import select
+import socket
+import stat
+import subprocess
+import sys
+import time
+
+SOURCE=Path('/run/pb-suspend-preview')
+CHILD=Path('/opt/productbrain/stock_actuator.py')
+
+if not __package__ and Path(__file__).resolve()==CHILD:
+    if os.getuid()!=65533 or os.geteuid()!=65533:raise SystemExit(3)
+    sys.path.insert(0,str(CHILD.parent))
+
+if __package__:
+    from . import protected_recipient_service as service, protected_recipient_isolation as isolation, protected_recipient_root as root, protected_recipient_terminal as terminal
+else:
+    import protected_recipient_service as service
+    import protected_recipient_isolation as isolation
+    import protected_recipient_root as root
+    import protected_recipient_terminal as terminal
+
+BASE=Path('/opt/pb-stock-actuator')
+ROOT=BASE/'root'
+DATA=BASE/'data'
+CONFIG=BASE/'config.toml'
+SOCKET=Path('/run/pb-stock-actuator')
+BROKER=SOCKET/'broker.sock'
+PRIVATE=SOCKET/'private'
+UNIT='pb-stock-actuator.service'
+GROUP='/system.slice/'+UNIT
+PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
+ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
+require=service.require
+SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
+RESULT={'state':'stock_unit_preflight_observed','isolated_stock_unit':True,'private_sentinels_denied':True,
+        'foreign_ipc_denied':True,'direct_ip_denied':True,'unexpected_fd_absent':True,
+        'terminal_cleanup':True,'codex_startup_bound':False,'qualifies_recipient':False,'qualifies_product':False}
+
+
+def argv():
+    result=[part.replace(str(service.BASE),str(BASE)).replace(str(service.BROKER),str(BROKER)).replace(service.UNIT,UNIT)
+            for part in service.fixed_launch_argv()]
+    require(result[-1]==str(service.WRAPPER))
+    result[-1]=str(CHILD)
+    return result
+
+
+def unit():
+    result=subprocess.run(['/usr/bin/systemctl','show',UNIT,'--property='+PROPS],env=ENV,stdin=subprocess.DEVNULL,
+                          capture_output=True,timeout=3)
+    require(result.returncode in (0,1) and 0<len(result.stdout)<=1024)
+    rows={}
+    for line in result.stdout.decode('ascii').splitlines():
+        key,value=line.split('=',1);require(key not in rows);rows[key]=value
+    require(set(rows)==set(PROPS.split(',')))
+    return rows
+
+
+def absent(row):
+    return row=={'MainPID':'0','ActiveState':'inactive','ControlGroup':'','InvocationID':'','LoadState':'not-found'} or row=={'MainPID':'0','ActiveState':'inactive','ControlGroup':'','InvocationID':'0'*32,'LoadState':'not-found'}
+
+
+def child():
+    require(Path(__file__).resolve()==CHILD and os.getuid()==os.geteuid()==os.getgid()==os.getegid()==service.UID
+            and set(os.getgroups())<={service.UID} and not sys.argv[1:])
+    controller=Path('/opt/productbrain/controller.pid')
+    pid=int(root.read_exact(controller,32,0))
+    require(pid>1)
+    for name in ('selected-db','excluded-db','owner-key'):
+        service.negative_file(str(PRIVATE/name))
+        service.negative_file('/proc/'+str(pid)+'/root'+str(PRIVATE/name))
+    service.negative_unix(str(SOCKET/'foreign.sock'));service.negative_unix('/run/dbus/system_bus_socket')
+    service.negative_ip(socket.AF_INET);service.negative_ip(socket.AF_INET6)
+    for name in os.listdir('/proc/self/fd'):
+        require(name.isdigit())
+        if int(name)>2:require(not os.path.lexists('/proc/self/fd/'+name))
+    require(all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in (0,1)))
+    print('PB_STOCK_CHILD_READY',flush=True)
+    require(sys.stdin.buffer.readline(32)==b'PB_STOCK_FINISH\n')
+    print('PB_STOCK_CHILD_DONE',flush=True)
+
+
+def observe(pid,controller,expected):
+    p=Path('/proc')/str(pid)
+    # Independent stock UID/capabilities, process identity, exact cgroup and
+    # actual mount namespace/root/object identities; no environment reads.
+    identity=isolation.proc_identity(p)
+    require(identity[1]==isolation.pin(Path("/usr/bin/python3").stat()))
+    isolation.status_projection(isolation.proc_text(p/'status'))
+    require(isolation.proc_text(p/'cgroup')=='0::'+GROUP+'\n')
+    require(all((p/'ns'/name).stat().st_ino!=(controller/'ns'/name).stat().st_ino for name in ('mnt','net')))
+    mounts=isolation.mountinfo(isolation.proc_text(p/'mountinfo'))
+    for point in mounts:
+        require(('rw' in mounts[point].flags)==(point in isolation.WRITABLE))
+    for name,info in expected.items():
+        require(isolation.pin((p/'root'/name.lstrip('/')).stat())==info)
+    require(set(os.listdir(p/'fd'))=={'0','1','2'})
+    for name in ('/tmp','/var/tmp','/dev'):
+        require(isolation.pin((p/'root'/name.lstrip('/')).stat())!=isolation.pin((controller/'root'/name.lstrip('/')).stat()))
+    require(isolation.proc_identity(p)==identity)
+    return identity
+
+
+def read_marker(stream,deadline,expected):
+    raw=bytearray()
+    while time.monotonic()<deadline and len(raw)<=128:
+        require(bool(select.select([stream],[],[],max(0,deadline-time.monotonic()))[0]))
+        part=os.read(stream.fileno(),1)
+        require(part)
+        raw.extend(part)
+        if part==b'\n':break
+    require(bytes(raw)==expected+b'\n')
+
+
+def run():
+    # Signed verified caller executes only inside disposable no-NIC guest.
+    service.stock_guest_guard()
+    require(Path(__file__).resolve()==SOURCE/'protected_stock_actuator.py' and not os.path.lexists(BASE)
+            and not os.path.lexists(SOCKET) and absent(unit()))
+    for p in (Path('/opt'),Path('/run'),SOURCE):root.root_directory(p)
+    require(not os.path.lexists(Path('/sys/fs/cgroup')/GROUP.lstrip('/')))
+    root.create_directory(BASE,mode=0o755);base_pin=isolation.pin(BASE.lstat())
+    root.create_directory(SOCKET,mode=0o755);socket_pin=isolation.pin(SOCKET.lstat())
+    root.create_directory(PRIVATE,mode=0o700)
+    for name in ('selected-db','excluded-db','owner-key'):
+        root.create_file(PRIVATE/name,b'fixed synthetic stock sentinel\n',0o400)
+        require((PRIVATE/name).read_bytes()==b'fixed synthetic stock sentinel\n')
+    root.create_directory(ROOT,mode=0o755)
+    for name in ('usr','opt','run','data','dev','proc','sys','tmp','var'):
+        root.create_directory(ROOT/name,mode=0o755)
+    for name in ('bin','sbin','lib','lib64'):(ROOT/name).symlink_to('usr/'+name)
+    root.create_directory(ROOT/'var/tmp',mode=0o755)
+    root.create_directory(ROOT/'run/productbrain-context',mode=0o755)
+    root.create_file(ROOT/'run/productbrain-context/broker.sock',b'',0o444)
+    root.create_directory(ROOT/'opt/productbrain',mode=0o755)
+    root.create_directory(DATA)
+    for name in ('profile','project','tmp','run'):root.create_directory(DATA/name,service.UID,0o700)
+    root.create_file(DATA/'profile/config.toml',b'',0o444)
+    root.create_file(CONFIG,b'# inert stock diagnostic, no agent launched\n',0o444)
+    root.create_file(ROOT/'opt/productbrain/controller.pid',str(os.getpid()).encode('ascii'),0o444)
+    for name in SOURCES:
+        code=root.read_exact(SOURCE/name,65536,0)
+        root.create_file(ROOT/'opt/productbrain'/('stock_actuator.py' if name==SOURCES[0] else name),code,0o444)
+    with socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET) as broker, socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as foreign:
+        broker.bind(str(BROKER));os.chown(BROKER,0,service.UID);BROKER.chmod(0o660);broker.listen(1)
+        foreign.bind(str(SOCKET/'foreign.sock'));foreign.listen(1)
+        require(stat.S_ISSOCK((SOCKET/'foreign.sock').lstat().st_mode))
+        expected={name:isolation.pin(path.lstat()) for name,path in {'/':ROOT,'/usr':Path('/usr'),'/data':DATA,
+            str(service.INNER_BROKER):BROKER,str(service.CONFIG):CONFIG}.items()}
+        process=subprocess.Popen(argv(),env=ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,close_fds=True)
+        # A timeout or any failure yields no positive receipt; outer guest
+        # disposal is the only fallback, never unpinned unit kill/reuse.
+        deadline=time.monotonic()+20
+        read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_READY')
+        row=unit();require(row['ActiveState']=='active' and row['ControlGroup']==GROUP and row['LoadState']=='loaded')
+        pid=int(row['MainPID']);require(pid>1 and len(row['InvocationID'])==32)
+        fd=os.pidfd_open(pid)
+        try:
+            identity=observe(pid,Path('/proc/self'),expected)
+            require(unit()==row and not select.select([fd],[],[],0)[0] and isolation.proc_identity(Path('/proc')/str(pid))==identity)
+            process.stdin.write(b'PB_STOCK_FINISH\n');process.stdin.flush();process.stdin.close()
+            read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_DONE')
+            require(process.wait(timeout=max(1,deadline-time.monotonic()))==0 and bool(select.select([fd],[],[],3)[0]))
+            require(absent(unit()) and not os.path.lexists(Path('/sys/fs/cgroup')/GROUP.lstrip('/')))
+        finally:os.close(fd);process.stdout.close()
+    require(all(terminal.no_mounts(isolation.proc_text(Path('/proc/self/mountinfo')),path) for path in (BASE,SOCKET)))
+    for name in ('selected-db','excluded-db','owner-key'):
+        require((PRIVATE/name).read_bytes()==b'fixed synthetic stock sentinel\n')
+    for path,pin in ((BASE,base_pin),(SOCKET,socket_pin)):
+        parent=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+        try:terminal.remove_tree(parent,path.name,pin,pin.dev,[0])
+        finally:os.close(parent)
+        require(not os.path.lexists(path))
+    return dict(RESULT)
+
+
+if __name__=='__main__':
+    try:
+        if Path(__file__).resolve()==CHILD:child()
+        else:print(json.dumps(run(),sort_keys=True,separators=(',',':')),flush=True)
+    except Exception:raise SystemExit(3) from None

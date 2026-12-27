@@ -1,0 +1,71 @@
+# Protected recipient stock preflight (optional, held)
+
+This separate synthetic diagnostic does not run Codex, execute an agent tool,
+issue a grant, connect to a provider or authorize product use. Production
+`REVIEWED_*` guards remain unchanged. The same-job startup receipt proves only
+observation of a pinned Codex startup outside this service.
+
+`protected_recipient_stock_preflight.py` prepares the exact stock systemd argv
+with a distinct unit `pb-protected-stock-preflight.service`, distinct root and
+broker paths; its final executable is the diagnostic Python child, not Codex.
+Its admission parser checks the exact existing startup receipt digest, source
+candidate/tree, run/attempt, and pinned binary digest. No binary is launched.
+
+Prerequisites before a real diagnostic may run (not implemented by this child):
+
+1. The existing verified signed NIC-less guest controller authenticates the
+   exact checkout source, binds the same-job startup receipt without crossing
+   runner jobs, and confirms `stock_guest_guard()` (root, exact QEMU serial,
+   loopback-only host network). No host fallback. The controller must create
+   its own stock diagnostic root and socket only when absent, with the same
+   immutable root layout, config and private writable scratch policies as the
+   protected root. Copy only exact manifest-bound diagnostic/source helpers,
+   not provider credentials or personal data. Do not enable production guards.
+2. Install the exact child at `/opt/productbrain/stock_preflight.py`, its root
+   and service helper modules, exact immutable `stock_admission.json` and
+   `startup.json`. The child verifies fixed UID, path, admission and receipt;
+   no arbitrary arguments. Create separate disposable private outer sentinels
+   (selected/excluded DB and owner key) and unrelated listening Unix socket;
+   verify all exist and pin their identities before starting, to avoid vacuous
+   negatives. No protected workspace or real owner credential is used.
+3. Controller binds the exact synthetic root, config, socket and mount backing
+   identities. Independently observe the stock unit's invocation, PID/start
+   time, cgroup, UID/groups/capabilities, distinct namespaces and exact mount
+   inventory while alive; capture no arbitrary environment or file contents.
+   Unknown mount, inherited FD or changed object holds the diagnostic, never
+   filter inherited FDs. Child reports only fixed negative sentinel outcomes
+   and exact receipt hash; this is not independent kernel proof by itself.
+4. Normal child termination must be observed through pinned pidfd, exact unit
+   invocation, empty cgroup, released socket and bounded teardown of exclusively
+   owned pinned root. A forced stop or unknown cleanup state is held and the
+   disposable guest disposed. No service name reuse or generic cleanup.
+
+This commit deliberately stops at the child/argv/admission boundary: stock
+root provisioning, same-job guest transport, independently pinned live service
+and terminal receipt collection are not yet connected. It cannot generate a
+positive stock or recipient receipt itself. No host/guest action was run.
+
+## Independent stock-only actuator
+
+The source guest workflow now optionally sends a separate exact tracked source
+manifest with `PB_B1_STOCK_ACTUATOR=1`. It runs after the strict S3 fixture and
+existing optional controls and cannot affect the S3 result. The new
+`protected_stock_actuator.py` has its own fixed named unit and root/socket;
+the signed guest controller first verifies QEMU serial, loopback-only guest,
+and exact tracked source. Its out-of-root sentinels and foreign socket are
+created positively, then the child attempts actual denied access, including
+controller proc-root paths, IPv4/IPv6 socket creation and foreign AF_UNIX.
+Parent independently pins the Python process, exact unit invocation, UID/GID/
+capabilities, cgroup, distinct mount/network namespaces, exact mount inventory
+and object pins, distinct scratch devices, FD set, normal child/pidfd terminal
+state, inactive absent unit/cgroup and bounded exact root/socket cleanup.
+Only one complete stock PASS marker and no HELD, after guest terminal and clean
+serial, admits the optional stock observation receipt.
+
+This is independent of Codex startup because the latter is sealed in a
+different workflow job and must not be transferred as a same-job receipt.
+Thus even a green stock-only run is **not named recipient, product,
+Codex startup, grant, or model proof**. The previously hard-disabled recipient
+routes remain untouched. If actual stock systemd refuses any mount, namespace,
+FD or ownership proof, diagnostic stays held and the disposable guest is
+disposed; no host fallback. Source-only tests do not qualify stock behavior.

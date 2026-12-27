@@ -222,6 +222,24 @@ def positive(instance):
     except (trace.Held,ValueError):return False
 
 
+def optional_negative_connect(instance):
+    # The signed GUI-only inventory authenticates this module before import.
+    # A clean unavailable calibration stays separate; unknown cleanup aborts
+    # rather than contaminating the later real product trace.
+    if __package__:
+        from . import negative_connect_control as negative
+    else:
+        import negative_connect_control as negative
+    negative.clean_window(instance)
+    try:
+        result=negative.run(instance)
+    except negative.CleanupHeld:raise
+    except (trace.Held,OSError,ValueError):
+        result=negative.held()
+    negative.clean_window(instance)
+    return negative.validate_result(result)
+
+
 def observe(launch):
     """Future explicitly admitted guest caller; actual launch, no acceptance."""
     trace.guest_guard();require(Path(__file__).resolve()==SOURCE)
@@ -247,6 +265,7 @@ def observe(launch):
             global_clock='[global]' in trace.bounded(instance/'trace_clock').split()
         except OSError:pass
         domain_calibrated=positive(instance)
+        negative_connect=optional_negative_connect(instance)
         before=phase_begin(instance)
         try:
             result=launch()
@@ -265,7 +284,7 @@ def observe(launch):
         require(all(counts[name]>0 for name in ('sched_process_exec','sched_process_exit','sys_enter_socket')))
         return {'state':'ordinary_storage_and_syscall_window_observed_routes_held',
                 'ordinary':result,'positive_socket_control':True,'trace_loss_zero':True,'event_counts':counts,
-                'post_quit_observation_seconds':2,'direct_socket_taxonomy':taxonomy,'fd_object_causality_qualified':False,
+                'post_quit_observation_seconds':2,'direct_socket_taxonomy':taxonomy,'negative_connect_control':negative_connect,'fd_object_causality_qualified':False,
                 'delegated_queue_drain_qualified':False,'provider_trace_observed':False,'qualifies_product':False}
     finally:
         try:

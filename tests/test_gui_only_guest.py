@@ -42,3 +42,33 @@ class GUIOnlyTests(unittest.TestCase):
         body=text.split("def run(encoded,expected,source):",1)[1].split("if __name__",1)[0]
         self.assertLess(body.index("verify_exact("),body.index("from . import gui_orchestration"))
         self.assertIn("sys.dont_write_bytecode=True",text)
+
+    def test_gui_admission_independent_of_s3_but_requires_mandatory_and_budget(self):
+        from unittest.mock import patch
+        env={o.REVIEW_FLAG:'1','PB_OPTIONAL_MANDATORY_OUTCOME':'success','PB_NATIVE_JOB_START_SECONDS':'10','PB_GUI_ONLY_CAP_SECONDS':'800'}
+        with patch.dict(h.os.environ,env,clear=True),patch.object(h.host,'guard'),patch.object(h,'now',return_value=20):
+            self.assertEqual(h.admit(),(10,20,800))
+            h.os.environ['PB_OPTIONAL_MANDATORY_OUTCOME']='failure'
+            with self.assertRaises(o.Held):h.admit()
+
+    def test_cache_absent_fresh_signed_image_or_exact_existing_consume_never_invalid_fallback(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from scripts.b1_guest_suspend import signed_image_reuse as reuse
+        with TemporaryDirectory() as d:
+            root=Path(d);env={'RUNNER_TEMP':d,'PB_B1_SIGNED_IMAGE_REUSE_REVIEWED':'1'}
+            with patch.dict(h.os.environ,env,clear=True),patch.object(reuse,'requested',return_value=True),patch.object(h.host,'authenticate_image',return_value=('a',1)) as fresh,patch.object(reuse,'consume',return_value=('b',2)) as consume:
+                self.assertEqual(h.select_image(root),('a',1));fresh.assert_called_once();consume.assert_not_called()
+                fresh.reset_mock();(root/reuse.CACHE).mkdir();self.assertEqual(h.select_image(root),('b',2));consume.assert_called_once();fresh.assert_not_called()
+                consume.side_effect=reuse.Held('invalid');
+                with self.assertRaises(reuse.Held):h.select_image(root)
+                fresh.assert_not_called();(root/(reuse.CACHE+'.pending')).mkdir()
+                with self.assertRaises(o.Held):h.select_image(root)
+                fresh.assert_not_called()
+
+    def test_bad_mandatory_digest_prevents_image_acquisition(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as d,patch.object(h,'admit',return_value=(10,20,800)),patch.dict(h.os.environ,{'RUNNER_TEMP':d,'PB_OPTIONAL_PACKAGE_SHA':'bad'},clear=True),patch.object(h,'select_image') as image:
+            with self.assertRaises(o.Held):h.main()
+            image.assert_not_called()

@@ -84,3 +84,29 @@ class DirectDomainTests(unittest.TestCase):
                     rows[:3]+[(60,'sched_process_exec: filename=/usr/bin/productbrain pid=60 old_pid=99')]+rows[4:]):
             with self.assertRaises(obs.trace.Held):obs.direct_socket_taxonomy(self.raw(bad),self.binding)
         with self.assertRaises(obs.trace.Held):obs.direct_socket_taxonomy(self.raw(rows),{'driver_pid':51,'product_pids':[60,60]})
+
+class OptionalNegativeConnectTests(unittest.TestCase):
+    def test_clean_held_does_not_change_independent_taxonomy(self):
+        from unittest.mock import patch
+        from scripts.b1_guest_suspend import negative_connect_control as neg
+        with patch.object(neg,"clean_window") as cleanup,patch.object(neg,"run",side_effect=obs.trace.Held("failed")):
+            self.assertEqual(obs.optional_negative_connect("/private"),neg.held())
+            self.assertEqual(cleanup.call_count,2)
+        positive={"state":"denied_loopback_connect_observed","stage":"none",**{key:True for key in neg.PROOF_FIELDS},
+                  "provider_trace_observed":False,"qualifies_product":False}
+        with patch.object(neg,"clean_window") as cleanup,patch.object(neg,"run",return_value=positive):
+            self.assertEqual(obs.optional_negative_connect("/private"),positive)
+            self.assertEqual(cleanup.call_count,2)
+
+    def test_unconfirmed_child_or_window_cleanup_aborts(self):
+        from unittest.mock import patch
+        from scripts.b1_guest_suspend import negative_connect_control as neg
+        with patch.object(neg,"clean_window"),patch.object(neg,"run",side_effect=neg.CleanupHeld("cleanup")):
+            with self.assertRaises(neg.CleanupHeld):obs.optional_negative_connect("/private")
+        with patch.object(neg,"clean_window",side_effect=[None,neg.CleanupHeld("filter")]),patch.object(neg,"run",side_effect=obs.trace.Held("failed")):
+            with self.assertRaises(neg.CleanupHeld):obs.optional_negative_connect("/private")
+        # Exact existing event inventory includes every independent parser
+        # boundary; no app events or marker were added or removed.
+        for op in ("socket","bind","connect","close"):
+            for part in ("enter","exit"):self.assertIn("sys_"+part+"_"+op,obs.NAMES)
+        self.assertIn("sched_process_exit",obs.NAMES)

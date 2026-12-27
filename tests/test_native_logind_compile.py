@@ -29,3 +29,32 @@ class CompileReceiptTest(unittest.TestCase):
         for path in t.SOURCES:
             changed={**blobs,path:blobs[path]+b"changed"}
             with self.assertRaises(t.Held):c.source_digest_exact(blobs.__getitem__,changed.__getitem__)
+
+    def test_generated_tauri_inputs_exact_and_other_untracked_files_held(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        build=b'AppManifest::new().commands(&["read_one", "quit"])'
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();perms=c.generated_permissions(build)
+            for path,command in perms.items():
+                file=root/path;file.parent.mkdir(parents=True,exist_ok=True);slug=command.replace('_','-')
+                file.write_text(f'[[permission]]\nidentifier = "allow-{slug}"\ndescription = "Enables the {command} command without any pre-configured scope."\ncommands.allow = ["{command}"]\n[[permission]]\nidentifier = "deny-{slug}"\ndescription = "Denies the {command} command without any pre-configured scope."\ncommands.deny = ["{command}"]\n')
+            schema=next(iter(c.SCHEMA_OUTPUTS));(root/schema).parent.mkdir(parents=True);(root/schema).write_text('{}')
+            names=set(perms)|{schema};c.generated_inventory(root,names,build)
+            with self.assertRaises(t.Held):c.generated_inventory(root,names|{'unreviewed.py'},build)
+            original=next(iter(perms));file=root/original;raw=file.read_text();file.write_text(raw.replace('commands.allow','commands.deny'))
+            with self.assertRaises((t.Held,ValueError)):c.generated_inventory(root,names,build)
+            file.write_text(raw);unknown=file.parent/'extra.toml';unknown.write_text('')
+            with self.assertRaises(t.Held):c.generated_inventory(root,names,build)
+            unknown.unlink();file.unlink();file.symlink_to(root/schema)
+            with self.assertRaises(t.Held):c.generated_inventory(root,names,build)
+
+    def test_dirty_tracked_file_refused_before_generated_admission(self):
+        from unittest.mock import patch
+        def git(*args):
+            if args==('rev-parse','HEAD'):return b'a'*40+b'\n'
+            if args[:2]==('diff','--name-only'):return b'changed.rs\n'
+            raise AssertionError(args)
+        with patch.object(c.host,'git',side_effect=git),patch.object(c,'generated_inventory') as inventory:
+            with self.assertRaises(c.CompileHeld) as e:c.exact_source('a'*40)
+            self.assertEqual(e.exception.stage,'working_source_tracked');inventory.assert_not_called()

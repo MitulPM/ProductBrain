@@ -111,6 +111,31 @@ class GuestSourceGuardTests(unittest.TestCase):
                                                      host.BROKER_STAGES,host.BROKER_SERVICE_STAGES)
             self.assertEqual(detail,(reason,"none"))
 
+    def test_packaged_policy_interval_overlaps_only_independent_startup(self):
+        import inspect
+        source=inspect.getsource(guest.run_fixture)
+        # Structural source regression, not actual clock or guest proof.
+        ordered=('grant={"token":"initial","expires":0}',"policy.opt_in(scope,now())",
+                 'deadline=policy.status()["next"]',"packaged.start(diagnostic)","ordinary.start()",
+                 "while now()<deadline:",'grant["expires"]=now()+60_000',
+                 "policy.prepare(now(),resolve)","selected_source(root)","packaged.prepare(diagnostic)",
+                 "old.start()","ordinary.prepare()",'sleep_cycle("combined"')
+        offsets=[source.index(value) for value in ordered]
+        self.assertEqual(offsets,sorted(offsets))
+        self.assertIn("CLOCK_BOOTTIME",source)
+        self.assertIn('not policy.dispatch(check,now(),resolve,reads.append)',source)
+        self.assertIn('policy.prepare(now(),resolve) is None and not reads',source)
+
+    def test_packaged_timing_exact_fixed_markers_no_timeout_change(self):
+        sock=Mock()
+        sock.recv.side_effect=[b"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_INTERVAL_STARTED\n",
+                              b"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_HALF\r",b"\n",
+                              b"unknown PB_B1_BOOT PACKAGED_FIXTURE_STAGE_POLICY_READY\n",b""]
+        trace=host.BootTrace(sock);trace.reader.join(2)
+        self.assertEqual(set(trace.packaged_timing()),{"packaged_fixture_policy_interval_started","packaged_fixture_policy_half"})
+        self.assertFalse(trace.flags()["packaged_fixture_policy_ready"])
+        trace.close()
+
     def test_source_readiness_extension_is_one_bounded_attempt_only(self):
         import queue
         for packaged,recent,status,allowed in ((None,True,"running",True),(None,False,"running",False),

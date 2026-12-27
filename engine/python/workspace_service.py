@@ -282,7 +282,7 @@ def run(stream=None, report=None):
                 legacy_archive = LegacyArchiveOwner()
                 historical_import=HistoricalImportOwner(workspace_root)
                 approvals = ApprovalOwner(workspace_root, workspace_identity=identity.workspace, session=identity.incarnation)
-                discovery = Discovery(workspace_root, approval_owner=approvals)
+                discovery = Discovery(workspace_root, approval_owner=approvals,owner_binding=(identity.workspace,identity.incarnation))
 
                 statements=ProductStatementOwner(approvals)
                 check_reviews=CheckReviewOwner(approvals)
@@ -449,22 +449,28 @@ def run(stream=None, report=None):
                 _report(report, state="owned", workspace=identity.workspace,
                         incarnation=identity.incarnation, pid=identity.pid,
                         endpoint=str(endpoint))
-                while True:
-                    readable, _, _ = select.select([fd, listener], [], [])
-                    # Any further input, including EOF on parent exit, ends this
-                    # lease. No command or policy operation on the parent pipe.
-                    if fd in readable:
-                        return 0
-                    if listener in readable:
-                        try:
-                            serve_hello(
-                                listener, identity, desktop_key,
-                                desktop_action, authority.agent_read if authority else None,
-                                authority.cli_read if authority else None,
-                                authority.mcp_read if authority else None,
-                            )
-                        except (LocalPeerError, TimeoutError, ConnectionError):
-                            continue
+                try:
+                    while True:
+                        readable, _, _ = select.select([fd, listener], [], [])
+                        # Any further input, including EOF on parent exit, ends this
+                        # lease. No command or policy operation on the parent pipe.
+                        if fd in readable:
+                            return 0
+                        if listener in readable:
+                            try:
+                                serve_hello(
+                                    listener, identity, desktop_key,
+                                    desktop_action, authority.agent_read if authority else None,
+                                    authority.cli_read if authority else None,
+                                    authority.mcp_read if authority else None,
+                                )
+                            except (LocalPeerError, TimeoutError, ConnectionError):
+                                continue
+                finally:
+                    # Parent pipe is the real ordinary owner lease. No
+                    # successful owner exit until exact local cleanup holds.
+                    if not discovery.close_session():
+                        raise OSError("Local owner cleanup unavailable.")
     except WorkspaceBusy:
         try:
             current = _join_owner(target)
