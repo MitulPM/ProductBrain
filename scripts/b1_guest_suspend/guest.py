@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import signal
 import stat
 import subprocess
 import sys
@@ -77,7 +78,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -156,7 +157,7 @@ def kernel_pair():
             sum(line=="PM: suspend exit" for line in output.splitlines()))
 
 
-def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
+def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None,packaged=None):
     # Stock guest logind signals; absence of dbus/GI is an explicit hold.
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -220,6 +221,9 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
         require(phase=="combined","expected one combined real S3 cycle")
         ready={"cycle_id":cycle_id,"sleep_signal_subscribed":True,"delay_inhibitor":True}
         emit("calibration_ready",ready);emit("fixture_ready",ready)
+        if packaged is not None:
+            require(packaged.ready is not None and time.time_ns()//1_000_000<packaged.ready["expires"],"packaged lease expired before S3")
+            emit("packaged_ready",{"cycle_id":cycle_id,"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"]})
         try:
             manager.Suspend(dbus.Boolean(False),reply_handler=lambda:sleep_diagnostic(phase,"reply"),error_handler=error,timeout=25)
             sleep_diagnostic(phase,"request_sent")
@@ -324,11 +328,12 @@ def selected_source(root):
     return owner,key,workspace
 
 
-def run_fixture():
+def run_fixture(packaged=None):
     from engine.python.local_jobs import LocalJobs
     from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
     from unittest.mock import patch
     context=mp.get_context("spawn")
+    if packaged is not None:packaged.start()
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
@@ -349,6 +354,7 @@ def run_fixture():
         protected=journal()
         parent,child=context.Pipe()
         ack,parent_ack=context.Pipe(duplex=False)
+        if packaged is not None:packaged.prepare()
         old=context.Process(target=old_worker,args=(db,child,parent_ack))
         old.start();child.close();parent_ack.close()
         fresh=None
@@ -364,7 +370,7 @@ def run_fixture():
                 policy.transition("sleep")
                 require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
             def after():policy.transition("wake")
-            proof=sleep_cycle("combined",60_000,before,after)
+            proof=sleep_cycle("combined",60_000,before,after,packaged)
             # Same actual QMP/logind/kernel cycle, separate stock proof before
             # any fixture post-resume predicates. No second control is implied.
             emit("calibration_pass",proof)
@@ -404,6 +410,9 @@ def run_fixture():
                 sleep_policy_paused=True,overdue_policy_rechecked=True,one_fresh_local_check=True,
                 expired_selected_grant_no_fetch=True,journals_unchanged=True)
             emit("fixture_pass",proof)
+            if packaged is not None:
+                result=packaged.resume()
+                emit("packaged_pass",{"cycle_id":proof["cycle_id"],"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"],**result})
         finally:
             for worker in (old,fresh):
                 if worker is not None and worker.is_alive():
@@ -426,9 +435,18 @@ def optional_broker_control():
         result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
                               env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
                               stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                              timeout=13,check=True)
+                              timeout=13,check=False)
         require(len(result.stdout)<=1024,"optional result cap")
         observed=json.loads(result.stdout)
+        if result.returncode!=0:
+            from broker_dispatch_control import STAGES,SERVICE_STAGES
+            if (type(observed) is dict and set(observed)=={"state","stage","service_stage"}
+                    and observed["state"]=="held" and type(observed["stage"]) is str
+                    and type(observed["service_stage"]) is str and observed["stage"] in STAGES
+                    and observed["service_stage"] in SERVICE_STAGES):
+                diagnostic("BROKER_CONTROL_HELD_STAGE_"+observed["stage"].upper())
+                diagnostic("BROKER_CONTROL_HELD_SERVICE_"+observed["service_stage"].upper())
+            raise RuntimeError("optional control held")
         require(type(observed) is dict and observed==expected and all(type(observed[k]) is type(v) for k,v in expected.items()),"optional result shape")
     except Exception:
         diagnostic("BROKER_CONTROL_HELD")
@@ -436,22 +454,97 @@ def optional_broker_control():
         diagnostic("BROKER_CONTROL_PASS")
 
 
+def valid_tracefs_projection(observed):
+    # Authorize only the fixed synthetic category inventory and numeric bounds.
+    # No raw rows, paths, identities or variable diagnostics leave this guest.
+    syscalls={f"sys_{direction}_{name}" for direction in ("enter","exit")
+              for name in ("openat","read","close")}
+    categories=syscalls|{"sched_process_fork","sched_process_exit"}
+    loss={"overrun","commit overrun","dropped events"}
+    fields={"state","event_ids","positive_counts","positive_loss","overflow_counts",
+            "overflow_loss","overflow_observation","fd_object_causality_qualified",
+            "stock_broker_causality_qualified"}
+    if type(observed) is not dict or set(observed)!=fields:
+        return False
+    def numbers(key,keys,low,high):
+        row=observed[key]
+        return (type(row) is dict and set(row)==keys and
+                all(type(value) is int and low<=value<=high for value in row.values()))
+    return (observed["state"]=="observed_calibration"
+            and observed["overflow_observation"]=="held_due_to_loss"
+            and observed["fd_object_causality_qualified"] is False
+            and observed["stock_broker_causality_qualified"] is False
+            and numbers("event_ids",categories,1,65535)
+            and len(set(observed["event_ids"].values()))==len(categories)
+            and numbers("positive_counts",categories,1,128)
+            and all(observed["positive_counts"][event]>=4 for event in syscalls)
+            and numbers("positive_loss",loss,0,0)
+            and numbers("overflow_counts",categories,0,65536)
+            and numbers("overflow_loss",loss,0,1048576)
+            and observed["overflow_loss"]["overrun"]>0
+            and observed["overflow_counts"]["sys_enter_openat"]<8192)
+
+
+def optional_tracefs_control():
+    # Only exact manifest-admitted source and source-only guest invocation.
+    # Separate process group bounds the entire control including descendants.
+    script=Path("/run/pb-suspend-preview/tracefs_calibration.py")
+    if not script.is_file():
+        return
+    process=None;observed=False
+    try:
+        process=subprocess.Popen(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+            env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        try:
+            out,_=process.communicate(timeout=17)
+        except subprocess.TimeoutExpired:
+            # Only the new owned process group, never an external PID/group.
+            try:os.killpg(process.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
+            try:process.communicate(timeout=.5)
+            except subprocess.TimeoutExpired:
+                try:os.killpg(process.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                process.communicate(timeout=.5)
+            raise RuntimeError("tracefs timed out")
+        require(process.returncode==0 and len(out)<=2048,"tracefs projection unavailable")
+        observed=valid_tracefs_projection(json.loads(out))
+    except Exception:
+        observed=False
+    finally:
+        if process is not None and process.poll() is None:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=.5)
+            except subprocess.TimeoutExpired:pass
+    diagnostic("TRACEFS_CONTROL_PASS" if observed else "TRACEFS_CONTROL_HELD")
+
+
 def main():
     # Do not touch any host serial device or call sleep even on direct import.
     diagnostic("SCRIPT")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
-    stage="preflight"
+    stage="preflight";packaged=None
     try:
-        require(len(sys.argv)==2,"expected exact source manifest digest")
+        require(len(sys.argv) in (2,3),"expected exact source manifest digest")
         guest_guard(sys.argv[1])
-        stage="fixture";cycle_id=run_fixture()
+        if len(sys.argv)==3:
+            from packaged_guest import PackagedGuest
+            packaged=PackagedGuest(sys.argv[2])
+        stage="fixture";cycle_id=run_fixture(packaged)
+        if packaged is not None:packaged.close();packaged=None
         emit("fixture_complete",{"cleanup_complete":True,"cycle_id":cycle_id})
     except BaseException:
         # Only a fixed unqualified stage, never raw path or value.
         try:emit("failed",{"stage":stage})
         except Exception:pass
         raise
+    finally:
+        if packaged is not None:packaged.close()
     optional_broker_control()
+    if len(sys.argv)==2:optional_tracefs_control()
 
 
 if __name__=="__main__":

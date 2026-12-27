@@ -16,6 +16,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 64
     steps:
+      - name: Record optional packaged guest budget clock
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        shell: bash
+        run: echo "PB_NATIVE_JOB_START_SECONDS=$(cut -d. -f1 /proc/uptime)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -190,6 +200,43 @@ jobs:
             fi
           fi
           bash scripts/verify_desktop_linux.sh
+      # This is separate from the mandatory installed+rollback gate above.
+      # It cannot start unless that gate passed, never contends its resources,
+      # and never changes its result. Missing budget or proof is explicitly held.
+      - name: Optional real guest packaged owner (not installed acceptance)
+        id: optional_packaged_guest
+        if: >-
+          success() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: bash
+        run: timeout --kill-after=5s 14m bash scripts/b1_guest_suspend/run_packaged_preview.sh
+      - name: Report optional packaged guest outcome separately
+        if: >-
+          always() && github.event_name == 'pull_request' && github.base_ref == 'develop'
+          && github.head_ref == 'feat/ordinary-product-understanding'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.repository == 'MitulPM/ProductBrain' && github.event.repository.private == false
+          && github.event.pull_request.draft == true
+        env:
+          OPTIONAL_OUTCOME: ${{ steps.optional_packaged_guest.outcome }}
+          OPTIONAL_STATE: ${{ steps.optional_packaged_guest.outputs.state }}
+        shell: bash
+        run: |
+          if [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == passed ]]; then
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=qualified_fixture_only'
+          elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_budget ]]; then
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_budget'
+          elif [[ "$OPTIONAL_OUTCOME" == skipped ]]; then
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_not_run'
+          else
+            echo '::warning::Optional packaged guest proof held, not an installed acceptance result.'
+            echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_failed_or_cancelled'
+          fi
   prb012-host-capability:
     name: B1 hosted capability observation (not product acceptance)
     if: >-
@@ -198,7 +245,7 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.draft == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     permissions:
       contents: read
     steps:
@@ -243,6 +290,62 @@ jobs:
         env:
           PB_HOST_CAPABILITY_TRIAL: '1'
         run: python3 scripts/smoke_linux_host_capability.py
+      - name: Observe pinned no-model Codex inherited channel (diagnostic only)
+        if: always() && !cancelled() && steps.capability_checkout.outcome == 'success'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reuse this optional job, not the mandatory native critical path.
+          # Public exact npm package only, no auth, scripts, audit or provider.
+          if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo 'Combined Codex capability held: unexpected checkout.'
+            exit 0
+          fi
+          prefix="$RUNNER_TEMP/productbrain-codex-host"
+          npm_bin=$(command -v npm)
+          node_bin=$(command -v node)
+          if [[ "$npm_bin" != /* || "$node_bin" != /* || -e "$prefix" || ! -x /usr/bin/strace ]]; then
+            echo 'Combined Codex capability held: pinned acquisition unavailable.'
+            exit 0
+          fi
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/pb-codex-acquire.XXXXXX")
+          trap 'rm -rf -- "$work" "$prefix"' EXIT
+          if ! timeout --kill-after=3s 80s env -i PATH="$(dirname "$node_bin"):/usr/bin:/bin" \
+            HOME="$work" TMPDIR="$work" LANG=C LC_ALL=C npm_config_cache="$work/cache" \
+            npm_config_registry=https://registry.npmjs.org/ npm_config_userconfig=/dev/null \
+            npm_config_globalconfig=/dev/null "$npm_bin" install --prefix "$prefix" \
+            --ignore-scripts --no-audit --no-fund --save-exact @openai/codex@0.172.0 >/dev/null 2>&1; then
+            echo 'Combined Codex capability held: bounded public package acquisition refused.'
+            exit 0
+          fi
+          native="$prefix/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex"
+          if ! test -x "$native" || ! /usr/bin/python3 - "$prefix/package-lock.json" 2>/dev/null <<'PYTHON'
+          import json,re,sys
+          with open(sys.argv[1]) as f: lock=json.load(f)
+          packages=lock["packages"]
+          root=packages["node_modules/@openai/codex"]
+          platform=packages["node_modules/@openai/codex-linux-x64"]
+          assert root["version"]=="0.172.0"
+          for entry in (root,platform):
+              assert entry["resolved"].startswith("https://registry.npmjs.org/")
+              assert re.fullmatch(r"sha512-[A-Za-z0-9+/=]+",entry["integrity"])
+          PYTHON
+          then
+            echo 'Combined Codex capability held: public package identity unavailable.'
+            exit 0
+          fi
+          digest=$(sha256sum "$native" | cut -d' ' -f1)
+          parent_net=$(readlink /proc/self/ns/net)
+          if ! timeout --kill-after=4s 60s sudo unshare --net -- sudo -u "$USER" env -i \
+            PATH=/usr/bin:/bin LANG=C LC_ALL=C GITHUB_ACTIONS=true RUNNER_OS=Linux RUNNER_ARCH=X64 \
+            GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=develop GITHUB_HEAD_REF=feat/ordinary-product-understanding \
+            PB_HOST_CAPABILITY_TRIAL=1 PB_CODEX_STARTUP_CHARACTERIZATION=1 PB_CODEX_FD_CHARACTERIZATION=1 \
+            PB_STARTUP_PARENT_NET="$parent_net" PB_CODEX_STARTUP_SHA256="$digest" RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 scripts/smoke_codex_combined_capabilities.py; then
+            echo 'Combined Codex capability held; mandatory product gate unchanged.'
+          fi
   prb011-db-os-reviewed-comparison:
     name: PRB-011 Stage 2 reviewed offline SQLite comparison
     if: >-

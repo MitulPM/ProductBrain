@@ -58,7 +58,7 @@ if __package__:
     from .grant_api import LocalAuthority
     from .overview_api import action as overview
     from .name_fixture import action as explorer_fixture
-    from .job_fixture import action as job_fixture
+    from .job_fixture import action as job_fixture, SuspendJobFixture, SUSPEND_ACTIONS
     from .workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -110,7 +110,7 @@ else:
     from grant_api import LocalAuthority
     from overview_api import action as overview
     from name_fixture import action as explorer_fixture
-    from job_fixture import action as job_fixture
+    from job_fixture import action as job_fixture, SuspendJobFixture, SUSPEND_ACTIONS
     from workspace_ipc import (
         Identity, LocalPeerError, _pair_map, _valid_nonce, join, open_listener, owner_identity, serve_hello,
     )
@@ -277,6 +277,7 @@ def run(stream=None, report=None):
                 local_backup=LocalBackupOwner(workspace_root)
                 features=FeatureOwner(approvals)
                 relationships=RelationshipOwner(approvals)
+                suspend_jobs=SuspendJobFixture(workspace_root) if is_fixture else None
 
                 def desktop_action(name, payload):
                     if name in measurement_watch_operations:

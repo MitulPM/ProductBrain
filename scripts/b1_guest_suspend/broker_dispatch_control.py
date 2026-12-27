@@ -24,10 +24,82 @@ SERIAL = "ProductBrain-B1-Suspend-Guest ds=nocloud"
 UNIQUE = re.compile(r":[0-9]+\.[0-9]+\Z")
 TEXT = b"synthetic-fd-control"
 MAX = 128
+STAGES = frozenset(("guest_guard","dependencies","daemon_start","monitor_connect","monitor_permission",
+                    "client_start","client_wait","client_timeout","client_result",
+                    "client_connect","activation_precondition","first_activation_request",
+                    "first_fd_transfer","service_identity","second_recipient",
+                    "second_request","second_fd_transfer","terminal_pidfd","terminal_name",
+                    "reconciliation","cleanup","unknown"))
+SERVICE_STAGES = frozenset(("none","service_connect","service_name","service_ready",
+                            "service_first_fd","service_second_fd","service_terminal","invalid"))
+
 
 
 class Held(ValueError):
     pass
+
+
+class Stage:
+    def __init__(self, name="unknown"):
+        self.set(name)
+
+    def set(self,name):
+        if name not in STAGES:
+            raise Held()
+        self.name=name
+
+    def result(self, service="none"):
+        return {"state":"held","stage":self.name,
+                "service_stage":service if service in SERVICE_STAGES else "invalid"}
+
+
+def _record_service_stage(name):
+    # Fixed private diagnostic in the already-created synthetic directory.
+    # Never write arbitrary path/content or use public service diagnostics.
+    require(name in SERVICE_STAGES-{"none","invalid"})
+    root=Path(os.environ.get("HOME",""))
+    require(re.fullmatch(r"/tmp/pb-dispatch-[A-Za-z0-9_]+",str(root)))
+    info=root.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid==os.geteuid() and info.st_mode&0o777==0o700)
+    fd=os.open(root/"service-stage",os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
+    try:
+        info=os.fstat(fd);raw=(name+"\n").encode("ascii")
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1
+                and info.st_mode&0o777==0o600 and info.st_size+len(raw)<=512)
+        require(os.write(fd,raw)==len(raw))
+    finally:
+        os.close(fd)
+
+
+def service_stage(name):
+    # Diagnostic absence is not an added prerequisite for control success.
+    # Daemon activation may sanitize HOME; do not broaden or alter its policy.
+    try:
+        _record_service_stage(name)
+    except Exception:
+        pass
+
+
+def last_service_stage(root):
+    try:
+        fd=os.open(root/"service-stage",os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK)
+        try:
+            info=os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid() or info.st_nlink!=1
+                    or info.st_mode&0o777!=0o600 or not 0<info.st_size<=512):
+                return "invalid"
+            raw=os.read(fd,513)
+            rows=raw.decode("ascii").splitlines()
+            if len(raw)!=info.st_size or not raw.endswith(b"\n") or not rows or any(row not in SERVICE_STAGES-{"none","invalid"} for row in rows):
+                return "invalid"
+            return rows[-1]
+        finally:
+            os.close(fd)
+    except FileNotFoundError:
+        return "none"
+    except (OSError,UnicodeError):
+        return "invalid"
+
 
 
 def require(ok):
@@ -81,13 +153,16 @@ def service():
     import dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
+    service_stage("service_connect")
     bus = connect(os.environ.get("DBUS_STARTER_ADDRESS", ""), DBusGMainLoop())
+    service_stage("service_name")
     name = dbus.service.BusName(BUS, bus=bus, do_not_queue=True)
     loop = GLib.MainLoop()
     class Control(dbus.service.Object):
         count = 0
         @dbus.service.method(IFACE, in_signature="h", out_signature="tt")
         def Transfer(self, descriptor):
+            service_stage("service_first_fd" if self.count==0 else "service_second_fd")
             fd = descriptor.take()
             try:
                 info = os.fstat(fd)
@@ -101,17 +176,22 @@ def service():
             finally:
                 os.close(fd)
     obj = Control(name, OBJ)
+    service_stage("service_ready")
     GLib.timeout_add_seconds(6, lambda: (loop.quit(), False)[1])
     loop.run()
     require(obj.count == 2)
+    service_stage("service_terminal")
     bus.flush()
     bus.close()
 
 
-def client():
+def client(stage):
+    stage.set("guest_guard")
     guest_only()
     import dbus
+    stage.set("client_connect")
     bus = connect(os.environ.get("PB_SYNTHETIC_BUS", ""))
+    stage.set("activation_precondition")
     require(not bus.name_has_owner(BUS))
     records = []
     pidfd = None
@@ -119,8 +199,10 @@ def client():
         for index in range(2):
             destination = BUS if not index else records[0][3]
             if index:
+                stage.set("second_recipient")
                 require(not select.select([pidfd], [], [], 0)[0])
                 require(str(bus.get_name_owner(BUS)) == destination)
+            stage.set("first_activation_request" if not index else "second_request")
             adopted, receiver = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
             with adopted, receiver:
                 receiver.settimeout(2)
@@ -128,6 +210,7 @@ def client():
                 call = dbus.lowlevel.MethodCallMessage(destination, OBJ, IFACE, "Transfer")
                 call.append(dbus.types.UnixFd(adopted.fileno()), signature="h")
                 reply = bus.send_message_with_reply_and_block(call, timeout=3)
+                stage.set("first_fd_transfer" if not index else "second_fd_transfer")
                 require(reply.get_reply_serial() == call.get_serial())
                 peer = str(reply.get_sender())
                 require(UNIQUE.fullmatch(peer) and (not index or peer == destination))
@@ -136,6 +219,7 @@ def client():
                 require(receiver.recv(64) == TEXT)
                 records.append((bus.get_unique_name(), call.get_serial(), destination, peer))
                 if not index:
+                    stage.set("service_identity")
                     pid = int(bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
                               "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (peer,), timeout=2))
                     pidfd = os.pidfd_open(pid)
@@ -143,7 +227,9 @@ def client():
                     require(str(bus.get_name_owner(BUS)) == peer)
                     require(int(bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
                              "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (peer,), timeout=2)) == pid)
+        stage.set("terminal_pidfd")
         require(select.select([pidfd], [], [], 2)[0])
+        stage.set("terminal_name")
         require(not bus.name_has_owner(BUS))
     finally:
         if pidfd is not None:
@@ -164,8 +250,10 @@ def terminate(process):
     process.wait(timeout=2)
 
 
-def run():
+def run(stage):
+    stage.set("guest_guard")
     guest_only()
+    stage.set("dependencies")
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
     from gi.repository import GLib
@@ -187,6 +275,7 @@ def run():
         env = {"PATH": "/usr/bin:/bin", "HOME": folder, "TMPDIR": folder, "LANG": "C"}
         broker = child = monitor = None
         try:
+            stage.set("daemon_start")
             broker = subprocess.Popen([str(daemon), "--nofork", "--config-file=" + str(config)],
                                       cwd=root, env=env, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -194,6 +283,7 @@ def run():
             while not (root / "bus").exists():
                 require(broker.poll() is None and time.monotonic() < limit)
                 time.sleep(.01)
+            stage.set("monitor_connect")
             monitor = connect(address, DBusGMainLoop())
             rows = []
             overflow = []
@@ -212,23 +302,36 @@ def run():
                 else:
                     overflow.append(True)
             monitor.add_message_filter(capture)
+            stage.set("monitor_permission")
             monitor.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Monitoring",
                                   "BecomeMonitor", "asu", ([], 0), timeout=2)
+            stage.set("client_start")
             child = subprocess.Popen([str(python), str(script), "--client"], env={**env, "PB_SYNTHETIC_BUS": address},
                                      cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
+            stage.set("client_wait")
             context = GLib.MainContext.default()
             deadline = time.monotonic() + 9
             while child.poll() is None or context.pending():
-                require(time.monotonic() < deadline and not overflow)
+                if time.monotonic() >= deadline:
+                    stage.set("client_timeout")
+                    raise Held()
+                require(not overflow)
                 if context.pending():
                     context.iteration(False)
                 else:
                     time.sleep(.01)
-            require(child.returncode == 0)
+            stage.set("client_result")
             raw = child.stdout.read(2049)
             require(len(raw) <= 2048)
             expected = json.loads(raw)
+            if child.returncode != 0:
+                if (type(expected) is dict and set(expected)=={"state","stage","service_stage"}
+                        and expected["state"]=="held" and type(expected["stage"]) is str
+                        and expected["stage"] in STAGES and expected["service_stage"]=="none"):
+                    stage.set(expected["stage"])
+                raise Held()
+            stage.set("reconciliation")
             require(len(expected) == 2)
             # Filter replies only by actual expected service unique sender and
             # client recipient. Missing/duplicate/unexpected control call fails.
@@ -245,22 +348,35 @@ def run():
                     "control_replies": 2, "fd_adoptions": 2, "service_pidfd_terminal": True, "omission_refused": True,
                     "incarnation_mismatch_refused": True, "whole_broker_loss_accounted": False,
                     "delegated_kernel_observed": False, "qualifies_product": False}
+        except Exception:
+            return stage.result(last_service_stage(root))
         finally:
-            if monitor is not None:
-                monitor.close()
-            terminate(child)
-            terminate(broker)
+            try:
+                try:
+                    if monitor is not None:
+                        monitor.close()
+                finally:
+                    try:
+                        terminate(child)
+                    finally:
+                        terminate(broker)
+            except Exception:
+                stage.set("cleanup")
+                raise
 
 
 if __name__ == "__main__":
+    stage=Stage()
     try:
         if sys.argv[1:] == ["--service"]:
             service()
         elif sys.argv[1:] == ["--client"]:
-            client()
+            client(stage)
         elif not sys.argv[1:]:
-            print(json.dumps(run(), sort_keys=True))
+            print(json.dumps(run(stage), sort_keys=True))
         else:
             raise Held()
     except Exception:
-        raise SystemExit("Synthetic dispatch calibration held.") from None
+        if sys.argv[1:] != ["--service"]:
+            print(json.dumps(stage.result(),sort_keys=True),flush=True)
+        raise SystemExit(1) from None

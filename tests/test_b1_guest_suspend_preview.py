@@ -61,6 +61,16 @@ class GuestSourceGuardTests(unittest.TestCase):
         self.assertNotIn("broker",str(host.PHASES))
         self.assertNotIn("broker",str(host.QMP_METHODS))
 
+    def test_broker_held_fixed_phase_requires_exact_one_of_each(self):
+        trace=Mock();trace.flags.return_value={"capped":False,"read_error":False,"broker_control_pass":False,
+                                              "broker_control_held":True,"broker_stage_first_fd_transfer":True,
+                                              "broker_service_service_ready":True}
+        self.assertEqual(host.broker_failure_detail(trace),{"stage":"first_fd_transfer","service_stage":"service_ready"})
+        for field in ("capped","read_error","broker_control_pass","broker_stage_terminal_pidfd"):
+            flags=dict(trace.flags.return_value);flags[field]=True;trace.flags.return_value=flags
+            self.assertEqual(host.broker_failure_detail(trace),{"stage":"unknown","service_stage":"none"})
+        self.assertIn(b"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_FIRST_FD_TRANSFER",host.BOOT_MARKERS.values())
+
     def test_boot_trace_is_bounded_receive_only_and_redacted(self):
         sock=Mock()
         sock.recv.side_effect=[b"private-canary PB_B1_",b"BOOT RUNCMD\n",
@@ -227,6 +237,42 @@ class GuestSourceGuardTests(unittest.TestCase):
             self.assertIn(token,s)
         self.assertNotIn('push:',s)
         self.assertEqual(host.HEAD_BRANCH,'feat/ordinary-product-understanding')
+    def test_tracefs_projection_is_fixed_loss_and_category_contract(self):
+        categories={name for _,name in module("tracefs_calibration").EVENTS}
+        loss={"overrun":0,"commit overrun":0,"dropped events":0}
+        row={"state":"observed_calibration","event_ids":{name:i+1 for i,name in enumerate(sorted(categories))},
+             "positive_counts":{name:4 for name in categories},"positive_loss":loss,
+             "overflow_counts":{name:2 for name in categories},"overflow_loss":{**loss,"overrun":100},
+             "overflow_observation":"held_due_to_loss","fd_object_causality_qualified":False,
+             "stock_broker_causality_qualified":False}
+        self.assertTrue(guest.valid_tracefs_projection(row))
+        for bad in ({**row,"raw":"private"},
+                    {**row,"positive_loss":{**loss,"dropped events":1}},
+                    {**row,"overflow_loss":loss},
+                    {**row,"overflow_counts":{**row["overflow_counts"],"sys_enter_openat":8192}},
+                    {**row,"event_ids":{name:1 for name in categories}},
+                    {**row,"positive_counts":{**row["positive_counts"],"sys_enter_read":True}},
+                    {**row,"fd_object_causality_qualified":True}):
+            self.assertFalse(guest.valid_tracefs_projection(bad))
+        flags={"tracefs_control_held":False,"tracefs_control_pass":True,"capped":False,
+               "read_error":False,"eof":False}
+        trace=Mock()
+        trace.flags.return_value=flags
+        self.assertEqual(host.optional_tracefs_result(trace,.1),"synthetic_loss_calibration_observed")
+        for bad in ({**flags,"tracefs_control_held":True},{**flags,"capped":True},
+                    {**flags,"read_error":True},{**flags,"tracefs_control_pass":False,"eof":True}):
+            trace.flags.return_value=bad
+            self.assertEqual(host.optional_tracefs_result(trace,.1),"held")
+
+    def test_tracefs_optional_only_after_complete_and_never_packaged(self):
+        guest_source=(ROOT/"scripts/b1_guest_suspend/guest.py").read_text()
+        host_source=(ROOT/"scripts/b1_guest_suspend/host.py").read_text()
+        self.assertLess(guest_source.index('emit("fixture_complete"'),guest_source.index('if len(sys.argv)==2:optional_tracefs_control()'))
+        self.assertIn('if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":',host_source)
+        self.assertIn('if packaged is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":',host_source)
+        self.assertLess(host_source.index('result=combined_cycle(qmp,serial'),host_source.index('tracefs_control=optional_tracefs_result'))
+        self.assertNotIn("tracefs",str(host.PHASES))
+
     def test_disposable_selected_source_real_queue_no_fetch_revocation(self):
         with TemporaryDirectory() as name:
             owner,key,_=guest.selected_source(Path(name))

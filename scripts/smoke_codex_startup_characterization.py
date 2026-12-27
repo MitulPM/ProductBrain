@@ -228,7 +228,7 @@ def probe(binary, root):
             stream.close()
 
 
-def main():
+def qualified_binary():
     if not is_trial(os.environ) or os.environ.get("PB_CODEX_STARTUP_CHARACTERIZATION") != "1" or os.geteuid() == 0:
         raise SystemExit("Optional startup characterization refused outside designated native preview.")
     # Existing native wrapper records its initial namespace before sudo unshare.
@@ -250,6 +250,11 @@ def main():
             or not re.fullmatch(r"[a-f0-9]{64}", expected)
             or digest != expected):
         raise SystemExit("Optional startup characterization requires exact existing pinned native binary.")
+    return runner,binary
+
+
+def main():
+    runner,binary=qualified_binary()
     with tempfile.TemporaryDirectory(prefix="pb-startup-", dir=runner) as folder:
         result = probe(binary, Path(folder))
     print(json.dumps({"kind": "codex-startup-characterization", "qualifies_recipient": False,
