@@ -103,6 +103,14 @@ jobs:
           PB_B1_NATIVE_INSTALLER_OUTCOME: ${{ steps.desktop_build.outcome }}
         shell: bash
         run: bash scripts/b1_guest_suspend/compile_native_logind_early.sh
+      # Status-only distinction visible while the long mandatory GUI runs.
+      # An optional wrapper exit is never an installed or monitoring claim.
+      - name: Report early native compile passed (diagnostic only)
+        if: steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'compiled'
+        run: echo 'B1_NATIVE_GIO_EARLY_STATUS=compiled_not_installed_acceptance'
+      - name: Report early native compile held (diagnostic only)
+        if: steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == 'held'
+        run: echo 'B1_NATIVE_GIO_EARLY_STATUS=held_not_installed_acceptance'
       - name: Prepare pinned Codex for the synthetic host qualification
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/develop')

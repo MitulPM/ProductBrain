@@ -25,7 +25,7 @@ CORRELATION_STAGES=frozenset(("fd_frame","fd_ascii","fd_line_bound","fd_resume",
     "fd_role_inventory","fd_role_terminal","fd_lineage","fd_failed_rights","fd_return_shape",
     "fd_mmsg","fd_truncated","fd_control_count","fd_control_unknown","fd_stream_annotation",
     "fd_zero_fields","fd_zero_shape","fd_zero_lengths","fd_zero_flags","fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
-    "fd_monitor_close","fd_monitor_use","fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
+    "fd_monitor_close","fd_monitor_use","fd_monitor_fcntl","fd_monitor_duplicate","fd_monitor_unannotated","fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
 STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES|frozenset("control_"+stage for stage in CONTROL_STAGES)
 CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
          "service_pidfd_terminal":True,"omission_refused":True,"incarnation_mismatch_refused":True,
@@ -39,6 +39,15 @@ WRITE=re.compile(r'^write\('+OBJ+r', .*?, 20\)\s+=\s+20$')
 # require exact original adopted inode and exact received local fd number.
 MONITOR_CLOSE=re.compile(r'^close\(([0-9]+)<UNIX(?:-STREAM)?:\[([1-9][0-9]*)(?:->([1-9][0-9]*))?\]>\)\s+=\s+0$')
 MONITOR_OBJECT=re.compile(r'<UNIX(?:-STREAM)?:\[([1-9][0-9]*)(?:->([1-9][0-9]*))?\]>')
+# libdbus _dbus_socket_unpack_or_close_scm_rights explicitly applies
+# _dbus_fd_set_close_on_exec to received descriptors, even with
+# MSG_CMSG_CLOEXEC. The helper performs F_GETFD then F_SETFD(CLOEXEC).
+# No duplicate, shared file status change, read, write or transfer admitted.
+MONITOR_FD=r'([0-9]+)<UNIX(?:-STREAM)?:\[([1-9][0-9]*)(?:->([1-9][0-9]*))?\]>'
+MONITOR_GETFD=re.compile(r'^fcntl\('+MONITOR_FD+r', F_GETFD\)\s+=\s+(?:0|0x1 \(flags FD_CLOEXEC\))$')
+MONITOR_SETFD=re.compile(r'^fcntl\('+MONITOR_FD+r', F_SETFD, FD_CLOEXEC\)\s+=\s+0$')
+MONITOR_FD_OP=re.compile(r'^(?:fcntl|close|dup|dup2|dup3|write)\(([0-9]+)(?:<[^>]*>)?(?:,|\))')
+MONITOR_DUP_TARGET=re.compile(r'^dup[23]\([0-9]+(?:<[^>]*>)?, ([0-9]+)(?:<[^>]*>)?(?:,|\))')
 FORK=re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s+=\s+([1-9][0-9]*)$')
 RETURN=re.compile(r'\)\s+=\s+([0-9]+)$')
 FAILED_SYSCALL=re.compile(r'\)\s+=\s+-1 [A-Z][A-Z0-9_]+(?: \(.*\))?$')
@@ -184,7 +193,7 @@ def correlate(traces,receipt):
         return seen
     correlate_require(set(rows)==descendants(controller) and service in descendants(daemon) and {client,daemon}<=lineage[controller],"fd_lineage")
     observed={pair:[] for pair in objects};writes={pair:0 for pair in objects}
-    monitor_fds={};monitor_closed=set()
+    monitor_fds={};monitor_closed=set();monitor_fd_flags={}
     for pid,lines in rows.items():
         for line in lines:
             message=re.match(r'^(sendmsg|recvmsg|sendmmsg|recvmmsg)\(',line)
@@ -235,19 +244,44 @@ def correlate(traces,receipt):
                 observed[pair].append((pid,operation.group(1),int(operation.group(2)),int(operation.group(3))))
             elif "SCM_RIGHTS" in line:raise CorrelationHeld("fd_unexpected_rights")
             elif pid==controller:
-                # The monitor may receive exactly one borrowed copy of each
-                # object. It must close that exact received fd, and may not
-                # use, duplicate or transfer the object in any traced call.
+                # Only raw close and the exact protective libdbus CLOEXEC
+                # pair are allowed on the original monitor copy. No body
+                # decode/FD extraction, duplicate or retransfer is admitted.
                 annotations=[(int(m.group(1)),int(m.group(2)) if m.group(2) else None)
                              for m in MONITOR_OBJECT.finditer(line)]
                 matched=[pair for pair in objects if any(a==pair[0] for a,b in annotations)]
-                if matched:
-                    close=MONITOR_CLOSE.fullmatch(line)
-                    correlate_require(len(matched)==1 and close is not None,"fd_monitor_use")
-                    pair=matched[0]
-                    correlate_require(pair in monitor_fds and pair not in monitor_closed
-                        and int(close.group(1))==monitor_fds[pair] and int(close.group(2))==pair[0]
-                        and (close.group(3) is None or int(close.group(3))==pair[1]),"fd_monitor_close")
+                active={number for pair,number in monitor_fds.items() if pair not in monitor_closed}
+                first=MONITOR_FD_OP.match(line);target=MONITOR_DUP_TARGET.match(line)
+                if target is not None and int(target.group(1)) in active:
+                    raise CorrelationHeld("fd_monitor_duplicate")
+                if not matched:
+                    if first is not None and int(first.group(1)) in active:
+                        raise CorrelationHeld("fd_monitor_unannotated")
+                    continue
+                correlate_require(len(matched)==1,"fd_monitor_use")
+                pair=matched[0]
+                getfd=MONITOR_GETFD.fullmatch(line)
+                setfd=MONITOR_SETFD.fullmatch(line)
+                close=MONITOR_CLOSE.fullmatch(line)
+                if "F_DUPFD" in line or line.startswith(("dup(","dup2(","dup3(")):
+                    raise CorrelationHeld("fd_monitor_duplicate")
+                shape=getfd or setfd or close
+                if shape is None:
+                    raise CorrelationHeld("fd_monitor_fcntl" if line.startswith("fcntl(") else "fd_monitor_use")
+                correlate_require(pair in monitor_fds and pair not in monitor_closed
+                    and int(shape.group(1))==monitor_fds[pair] and int(shape.group(2))==pair[0]
+                    and (shape.group(3) is None or int(shape.group(3))==pair[1]),
+                    "fd_monitor_close" if close else "fd_monitor_fcntl")
+                if getfd:
+                    correlate_require(pair not in monitor_fd_flags,"fd_monitor_fcntl")
+                    monitor_fd_flags[pair]="get"
+                elif setfd:
+                    correlate_require(monitor_fd_flags.get(pair)=="get","fd_monitor_fcntl")
+                    monitor_fd_flags[pair]="set"
+                else:
+                    # Implementations can already have CLOEXEC without the
+                    # redundant pair, but a partial or failed pair never passes.
+                    correlate_require(monitor_fd_flags.get(pair) in (None,"set"),"fd_monitor_fcntl")
                     monitor_closed.add(pair)
             elif pid==service and (match:=WRITE.fullmatch(line)):
                 pair=(int(match.group(2)),int(match.group(3)))

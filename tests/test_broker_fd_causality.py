@@ -55,6 +55,30 @@ class FiniteFDCausalityTests(TestCase):
         with self.assertRaises(fd.CorrelationHeld) as caught:fd.correlate(bad,self.receipt)
         self.assertEqual(caught.exception.stage,"fd_reciprocal")
 
+    def test_monitor_exact_protective_cloexec_pair_only(self):
+        original=b"close(7<UNIX:[100->101]>) = 0"
+        get=b"fcntl(7<UNIX:[100->101]>, F_GETFD) = 0x1 (flags FD_CLOEXEC)"
+        setfd=b"fcntl(7<UNIX:[100->101]>, F_SETFD, FD_CLOEXEC) = 0"
+        def trace(*ops):
+            value=self.fixture();value[10]=value[10].replace(original,b"\n".join((*ops,original)),1);return value
+        self.assertTrue(fd.correlate(trace(get,setfd),self.receipt))
+        self.assertTrue(fd.correlate(trace(get.replace(b"0x1 (flags FD_CLOEXEC)",b"0"),setfd),self.receipt))
+        for ops,reason in (
+            ((get,),"fd_monitor_fcntl"),((setfd,),"fd_monitor_fcntl"),
+            ((get,get,setfd),"fd_monitor_fcntl"),((get,setfd,setfd),"fd_monitor_fcntl"),
+            ((get,setfd.replace(b"FD_CLOEXEC",b"0")),"fd_monitor_fcntl"),
+            ((get,setfd.replace(b"= 0",b"= -1 EBADF")),"fd_monitor_fcntl"),
+            ((get.replace(b"7<UNIX",b"8<UNIX"),setfd),"fd_monitor_fcntl"),
+            ((get.replace(b"100->101",b"100->999"),setfd),"fd_monitor_fcntl"),
+            ((b"fcntl(7<UNIX:[100->101]>, F_DUPFD_CLOEXEC, 3) = 8<UNIX:[100->101]>",),"fd_monitor_duplicate"),
+            ((b"dup2(99, 7) = 7",),"fd_monitor_duplicate"),
+            ((b"fcntl(7, F_GETFD) = 0x1 (flags FD_CLOEXEC)",),"fd_monitor_unannotated"),
+            ((b"write(7<UNIX:[100->101]>, x, 1) = 1",),"fd_monitor_use"),
+        ):
+            with self.subTest(reason=reason,ops=ops),self.assertRaises(fd.CorrelationHeld) as caught:
+                fd.correlate(trace(*ops),self.receipt)
+            self.assertEqual(caught.exception.stage,reason)
+
     def test_unfinished_resumed_and_missing_terminal_held(self):
         self.assertEqual(fd.joined_lines(b'sendmsg(3, <unfinished ...>\n<... sendmsg resumed>{}, 0) = 1\n+++ exited with 0 +++\n')[0],
                          'sendmsg(3,{}, 0) = 1')

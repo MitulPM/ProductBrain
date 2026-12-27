@@ -27,7 +27,7 @@ BINARY="desktop/src-tauri/target/release/examples/b1_logind_preflight"
 
 class CompileHeld(t.Held):
     def __init__(self,stage):
-        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","artifact_fence","binary_binding","receipt","command"} else "command"
+        self.stage=stage if stage in {"scope","budget","working_source","working_source_tracked","working_source_generated","working_source_unexpected","working_source_bytes","artifact_fence","resource_copy","binary_binding","receipt","command"} else "command"
         super().__init__("native preflight compile held")
 
 
@@ -210,6 +210,37 @@ def artifact_fence(root):
     return hashlib.sha256(json.dumps(values,separators=(',',':'),ensure_ascii=True).encode('ascii')).hexdigest()
 
 
+def discard_exact_resource_copy(root):
+    # tauri-build 2.8.1 unconditionally fs::copy()s configured resources
+    # into target/release. Its first build preserves the source's 0500 mode,
+    # so a second feature-graph build cannot overwrite the existing cache.
+    # Remove only this verified disposable copy, never the source sidecar
+    # or the built installer. https://github.com/tauri-apps/tauri/blob/tauri-build-v2.8.1/crates/tauri-build/src/lib.rs
+    if __package__:from .packaged_transport import MAX_ENGINE
+    else:from packaged_transport import MAX_ENGINE
+    source=root/'desktop/src-tauri/generated/productbrain-engine'
+    target=root/'desktop/src-tauri/target/release/engine/productbrain-engine'
+    original=artifact_pin(root,source,MAX_ENGINE)
+    require(stat.S_IMODE(original[1][3])==0o500)
+    if not os.path.lexists(target):return
+    copied=artifact_pin(root,target,MAX_ENGINE)
+    require(stat.S_IMODE(copied[1][3])==0o500 and original[1][:2]!=copied[1][:2]
+            and original[1][5]==copied[1][5] and original[2]==copied[2])
+    parent=target.parent;before=parent.lstat()
+    require(parent.resolve()==parent and stat.S_ISDIR(before.st_mode) and before.st_uid==os.geteuid()
+            and not before.st_mode&0o022)
+    fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
+    try:
+        opened=os.fstat(fd)
+        require((opened.st_dev,opened.st_ino)==(before.st_dev,before.st_ino))
+        info=os.stat(target.name,dir_fd=fd,follow_symlinks=False)
+        signature=[info.st_dev,info.st_ino,info.st_uid,info.st_mode,info.st_nlink,info.st_size,info.st_mtime_ns,info.st_ctime_ns]
+        require(signature==copied[1])
+        os.unlink(target.name,dir_fd=fd)
+    finally:os.close(fd)
+    require(not os.path.lexists(target) and artifact_pin(root,source,MAX_ENGINE)==original)
+
+
 def guard():
     def scope():
         compile_scope()
@@ -282,6 +313,10 @@ if __name__=="__main__":
     try:
         if sys.argv[1:]==["--admit"]:guard()
         elif sys.argv[1:]==["--seal"]:seal()
+        elif sys.argv[1:]==["--prepare-resource-copy"]:
+            stage('scope',compile_scope)
+            stage('working_source',lambda:exact_source(os.environ['GITHUB_SHA']))
+            stage('resource_copy',lambda:discard_exact_resource_copy(host.ROOT))
         elif sys.argv[1:]==["--artifact-fence"]:
             stage('scope',compile_scope)
             print(stage('artifact_fence',lambda:artifact_fence(host.ROOT)))

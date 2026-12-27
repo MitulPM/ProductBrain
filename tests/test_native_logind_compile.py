@@ -102,6 +102,9 @@ class CompileReceiptTest(unittest.TestCase):
         self.assertLess(workflow.index('id: desktop_build'),workflow.index('id: native_gio_compile'))
         self.assertLess(workflow.index('id: native_gio_compile'),workflow.index('id: installed_verify'))
         self.assertIn("steps.installed_verify.outcome == 'success' && steps.native_gio_compile.outcome == 'success'",workflow)
+        for state in ('compiled','held'):
+            self.assertIn("if: steps.native_gio_compile.outcome == 'success' && steps.native_gio_compile.outputs.state == '"+state+"'",workflow)
+        self.assertLess(workflow.index('Report early native compile held'),workflow.index('id: installed_verify'))
 
     def test_tracked_category_projection_never_exposes_paths_or_accepts_dirt(self):
         paths=b'desktop/src-tauri/Cargo.toml\0desktop/src-tauri/Cargo.lock\0desktop/package-lock.json\0desktop/src-tauri/gen/schemas/schema.json\0sensitive-name.rs\0'
@@ -117,3 +120,34 @@ class CompileReceiptTest(unittest.TestCase):
         data=tomllib.loads((root/'desktop/src-tauri/Cargo.toml').read_text())
         self.assertEqual(data['dependencies']['tauri'],{'version':'=2.13.1','features':[]})
         self.assertEqual(data['build-dependencies']['tauri-build'],{'version':'=2.8.1','features':[]})
+
+
+    def test_exact_readonly_tauri_resource_cache_only_removed(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            source=root/'desktop/src-tauri/generated/productbrain-engine';source.parent.mkdir(parents=True)
+            target=root/'desktop/src-tauri/target/release/engine/productbrain-engine';target.parent.mkdir(parents=True)
+            package=root/'desktop/src-tauri/target/release/bundle/deb/product.deb';package.parent.mkdir(parents=True)
+            source.write_bytes(b'exact-engine');source.chmod(0o500);package.write_bytes(b'exact-deb')
+            fence=c.artifact_fence(root)
+            c.discard_exact_resource_copy(root) # no copy, no mutation
+            def put(content=b'exact-engine',mode=0o500):
+                target.write_bytes(content);target.chmod(mode)
+            put();c.discard_exact_resource_copy(root);self.assertFalse(target.exists())
+            self.assertEqual(c.artifact_fence(root),fence)
+            for content,mode in ((b'other-engine',0o500),(b'exact-engine',0o700)):
+                put(content,mode)
+                with self.assertRaises(t.Held):c.discard_exact_resource_copy(root)
+                self.assertTrue(target.exists());target.unlink()
+            target.symlink_to(source)
+            with self.assertRaises(t.Held):c.discard_exact_resource_copy(root)
+            self.assertTrue(target.is_symlink());target.unlink()
+            other=target.parent/'unrelated';put();os.link(target,other)
+            with self.assertRaises(t.Held):c.discard_exact_resource_copy(root)
+            self.assertTrue(target.exists());self.assertTrue(other.exists());target.unlink();other.unlink()
+            self.assertEqual(c.artifact_fence(root),fence)
+            wrapper=(Path(__file__).resolve().parents[1]/'scripts/b1_guest_suspend/compile_native_logind_preview.sh').read_text()
+            self.assertEqual(wrapper.count('--prepare-resource-copy'),2)
+            self.assertEqual(wrapper.count('--features tauri/custom-protocol'),2)

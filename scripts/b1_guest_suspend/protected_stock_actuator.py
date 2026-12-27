@@ -42,7 +42,7 @@ PROPS='MainPID,ActiveState,ControlGroup,InvocationID,LoadState'
 ENV={'PATH':'/usr/bin:/bin','LANG':'C','LC_ALL':'C'}
 require=service.require
 SOURCES=('protected_stock_actuator.py','protected_recipient_service.py','protected_recipient_root.py','protected_recipient_isolation.py','protected_recipient_terminal.py')
-STAGES=frozenset({'guard','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
+STAGES=frozenset({'guard','provision','launch','child_identity','child_files','child_ipc','child_network','child_fds','child_stdio','child_ready','systemd_chdir','systemd_exec','systemd_group','systemd_user','systemd_namespace','systemd_privileges','systemd_seccomp','systemd_setup','systemd_child_exit','systemd_signal','systemd_timeout','systemd_unknown','unit_identity','observe_identity','observe_status','observe_cgroup','observe_namespaces','observe_mounts','observe_objects','observe_fds','observe_scratch','finish','terminal','cleanup','unknown'})
 STAGE='unknown'
 
 def stage(value):
@@ -71,6 +71,34 @@ def unit():
         key,value=line.split('=',1);require(key not in rows);rows[key]=value
     require(set(rows)==set(PROPS.split(',')))
     return rows
+
+
+def failure_stage(raw):
+    # Fixed systemd status projection only. No freeform Result, path,
+    # stdout/stderr, journal or environment is returned to the host.
+    require(type(raw) is bytes and 0<len(raw)<=1024)
+    rows={}
+    for line in raw.decode('ascii').splitlines():
+        key,value=line.split('=',1);require(key not in rows);rows[key]=value
+    require(set(rows)=={"LoadState","ActiveState","InvocationID","Result","ExecMainCode","ExecMainStatus"})
+    require(rows["LoadState"]=="loaded" and rows["ActiveState"]=="failed"
+            and len(rows["InvocationID"])==32 and all(c in "0123456789abcdef" for c in rows["InvocationID"])
+            and rows["InvocationID"]!="0"*32)
+    if rows["Result"]=="timeout":return "systemd_timeout"
+    if rows["Result"] in ("signal","core-dump"):return "systemd_signal"
+    if rows["Result"]!="exit-code" or rows["ExecMainCode"]!="1":return "systemd_unknown"
+    status=int(rows["ExecMainStatus"])
+    return {200:"systemd_chdir",203:"systemd_exec",216:"systemd_group",217:"systemd_user",
+            226:"systemd_namespace",227:"systemd_privileges",228:"systemd_seccomp",
+            3:"systemd_child_exit"}.get(status,"systemd_setup" if 200<=status<=255 else "systemd_unknown")
+
+
+def observe_unit_failure():
+    result=subprocess.run(["/usr/bin/systemctl","show",UNIT,
+        "--property=LoadState,ActiveState,InvocationID,Result,ExecMainCode,ExecMainStatus"],env=ENV,
+        stdin=subprocess.DEVNULL,capture_output=True,timeout=3)
+    require(result.returncode==0)
+    return failure_stage(result.stdout)
 
 
 def absent(row):
@@ -189,7 +217,12 @@ def run():
         # disposal is the only fallback, never unpinned unit kill/reuse.
         deadline=time.monotonic()+20
         stage('child_ready')
-        read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_READY')
+        try:read_marker(process.stdout,deadline,b'PB_STOCK_CHILD_READY')
+        except Exception:
+            if STAGE=='child_ready':
+                try:stage(observe_unit_failure())
+                except Exception:pass
+            raise
         stage("unit_identity")
         row=unit();require(row['ActiveState']=='active' and row['ControlGroup']==GROUP and row['LoadState']=='loaded')
         pid=int(row['MainPID']);require(pid>1 and len(row['InvocationID'])==32)

@@ -79,20 +79,26 @@ def startup_record(raw,expected):
     return row
 
 
-def lock_identity(raw):
+def lock_identity(raw,*,stage_observer=lambda _:None):
+    stage_observer("lock_shape")
     row=decode(raw,1024*1024)
     try:
         packages=row["packages"];wrapper=packages["node_modules/@openai/codex"];platform=packages[PLATFORM]
-        require(row["lockfileVersion"]==3 and wrapper["version"]==PACKAGE
-                and wrapper["resolved"]=="https://registry.npmjs.org/@openai/codex/-/codex-"+PACKAGE+".tgz"
-                and wrapper["integrity"]==WRAPPER_INTEGRITY
-                and wrapper["optionalDependencies"]["@openai/codex-linux-x64"]=="npm:@openai/codex@"+PLATFORM_VERSION)
-        # npm alias installs the actual scoped package in the platform-named
-        # directory. The same-job stock npm install verified its lock SRI;
-        # exact binary bytes are separately bound by the startup receipt.
-        require(platform["name"]=="@openai/codex" and platform["version"]==PLATFORM_VERSION
-                and platform["resolved"]=="https://registry.npmjs.org/@openai/codex/-/codex-"+PLATFORM_VERSION+".tgz"
-                and type(platform["integrity"]) is str and re.fullmatch(r"sha512-[A-Za-z0-9+/]+={0,2}",platform["integrity"])
+        stage_observer("lock_wrapper")
+        require(row["lockfileVersion"]==3 and wrapper["version"]==PACKAGE)
+        stage_observer("lock_wrapper_resolved")
+        require(wrapper["resolved"]=="https://registry.npmjs.org/@openai/codex/-/codex-"+PACKAGE+".tgz")
+        stage_observer("lock_wrapper_integrity")
+        require(wrapper["integrity"]==WRAPPER_INTEGRITY)
+        stage_observer("lock_wrapper_alias")
+        require(wrapper["optionalDependencies"]["@openai/codex-linux-x64"]=="npm:@openai/codex@"+PLATFORM_VERSION)
+        # Exact same stock alias checks; stage labels reveal no metadata.
+        stage_observer("lock_platform")
+        require(platform["name"]=="@openai/codex" and platform["version"]==PLATFORM_VERSION)
+        stage_observer("lock_platform_resolved")
+        require(platform["resolved"]=="https://registry.npmjs.org/@openai/codex/-/codex-"+PLATFORM_VERSION+".tgz")
+        stage_observer("lock_platform_integrity")
+        require(type(platform["integrity"]) is str and re.fullmatch(r"sha512-[A-Za-z0-9+/]+={0,2}",platform["integrity"])
                 and len(base64.b64decode(platform["integrity"][7:],validate=True))==64)
     except (KeyError,TypeError,ValueError):raise service.Held("Pinned package identity held.") from None
     return True

@@ -52,3 +52,46 @@ class OrchestrationTests(unittest.TestCase):
                       {'negative_connect_control':{**positive,'connect_denied':1}},
                       {'negative_connect_control':{**positive,'raw':'private'}}):
             with self.assertRaises(o.Held):o.validate_receipt({**witness,**wrong},self.record)
+
+    def test_entire_host_bundle_preflight_has_fixed_failure_boundaries(self):
+        import os
+        from pathlib import Path
+        import stat
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.b1_guest_suspend import host,gui_offline_bundle as bundle,gui_offline_transport as transport
+        with TemporaryDirectory() as tmp:
+            runner=Path(tmp).resolve();root=runner/'private';root.mkdir(mode=0o700)
+            image=root/host.IMAGE_NAME;manifest=root/host.IMAGE_MANIFEST
+            image.write_bytes(b'fixture image');manifest.write_bytes(b'fixture manifest')
+            image_sha=o.digest(image.read_bytes());base=o.digest(manifest.read_bytes())
+            sums=root/'SHA256SUMS';sums.write_text(f'{image_sha} *{host.IMAGE_NAME}\n{base} *{host.IMAGE_MANIFEST}\n')
+            signature=root/'SHA256SUMS.gpg';signature.write_bytes(b'synthetic signer receipt')
+            iso=root/'gui.iso';iso.write_bytes(b'fixture iso');iso.chmod(0o400)
+            keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg');original_lstat=Path.lstat
+            def stat_path(path):
+                if path==keyring:return SimpleNamespace(st_mode=stat.S_IFREG|0o644,st_uid=0)
+                return original_lstat(path)
+            signer=SimpleNamespace(stdout=f'[GNUPG:] VALIDSIG {host.SIGNER}\n'.encode())
+            env={'RUNNER_TEMP':str(runner),o.REVIEW_FLAG:'1','GITHUB_SHA':'a'*40}
+            def call(**overrides):
+                args=dict(image_sha=image_sha,base_sha=base,package_sha='c'*64,engine_sha='d'*64,
+                          job_start=0,now=1,outer_remaining=840);args.update(overrides)
+                return o.prepare_host(root,root,**args)
+            def held(stage,**overrides):
+                with self.assertRaises(o.StageHeld) as error:call(**overrides)
+                self.assertEqual(error.exception.stage,stage)
+                self.assertEqual(o.held_projection(stage),{'state':'held','stage':stage,'qualifies_product':False})
+            with patch.dict(os.environ,env,clear=True),patch.object(Path,'lstat',stat_path),patch.object(host,'guard'),\
+                 patch.object(o.subprocess,'run',return_value=signer),patch.object(host,'git',side_effect=lambda *a:b'b'*40+b'\n' if a[0]=='rev-parse' else b'fixture driver'),\
+                 patch.object(transport,'create_gui_bundle',return_value=(iso,'e'*64)):
+                self.assertEqual(call()[0],iso)
+                held('bundle_admission',outer_remaining=1)
+                signature.unlink();held('bundle_signed_files');signature.write_bytes(b'synthetic signer receipt')
+                with patch.object(o.subprocess,'run',side_effect=RuntimeError('private')):held('bundle_signed_image_recheck')
+                with patch.object(o.subprocess,'run',return_value=SimpleNamespace(stdout=b'invalid signer')):held('bundle_signer')
+                image.write_bytes(b'wrong image');held('bundle_image_rehash');image.write_bytes(b'fixture image')
+                with patch.object(host,'git',side_effect=RuntimeError('private')):held('bundle_source_binding')
+                with patch.object(transport,'create_gui_bundle',side_effect=o.StageHeld('bundle_solver')):held('bundle_solver')
+                with patch.object(transport,'create_gui_bundle',return_value=(root/'wrong.iso','e'*64)):held('bundle_iso_binding')

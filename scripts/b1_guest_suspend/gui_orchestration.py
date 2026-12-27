@@ -42,6 +42,7 @@ class Held(ValueError):pass
 
 HOST_STAGES=frozenset({'admission','artifact','private_root','image_selection','image_cache_contract','image_cache_reverify',
     'image_fresh_authenticated','image_source_binding','artifact_recheck','bundle','bundle_admission','bundle_signed_image_recheck',
+    'bundle_import','bundle_signed_files','bundle_signer','bundle_image_rehash','bundle_source_binding','bundle_iso_binding',
     'bundle_transfer','bundle_package_inventory','bundle_package_archive','bundle_apt_config','bundle_apt_update','bundle_indexes',
     'bundle_solver','bundle_download','bundle_iso','source_inventory','budget_seal','seed','guest_launch','guest_reported_held','unknown'})
 class StageHeld(Held):
@@ -122,31 +123,48 @@ def prepare_host(root,checkout,*,image_sha,base_sha,package_sha,engine_sha,job_s
     Host must arm its existing hard timeout around acquisition+guest lifetime.
     Signed cloud image and manifest must already exist in exact private root.
     """
-    if __package__:
-        from . import host,gui_offline_bundle as bundle,gui_offline_transport as transport
-    else:
-        import host
-        import gui_offline_bundle as bundle
-        import gui_offline_transport as transport
-    at("bundle_admission",host.guard)
-    cap=budget_seconds(job_start,now,outer_remaining,reviewed=os.environ.get(REVIEW_FLAG)=='1')
-    root=Path(root);checkout=Path(checkout);runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
-    require(root.resolve()==root and root.parent==runner and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700)
-    for key in (image_sha,base_sha,package_sha,engine_sha):require(type(key)is str and SHA.fullmatch(key))
+    def helpers():
+        if __package__:
+            from . import host,gui_offline_bundle as bundle,gui_offline_transport as transport
+        else:
+            import host
+            import gui_offline_bundle as bundle
+            import gui_offline_transport as transport
+        return host,bundle,transport
+    host,bundle,transport=at('bundle_import',helpers)
+    root=Path(root);checkout=Path(checkout)
+    def admit_bundle():
+        host.guard()
+        cap=budget_seconds(job_start,now,outer_remaining,reviewed=os.environ.get(REVIEW_FLAG)=='1')
+        runner=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+        require(root.resolve()==root and root.parent==runner and root.stat().st_uid==os.geteuid() and stat.S_IMODE(root.stat().st_mode)==0o700)
+        for key in (image_sha,base_sha,package_sha,engine_sha):require(type(key)is str and SHA.fullmatch(key))
+        return cap
+    cap=at('bundle_admission',admit_bundle)
     sums=root/'SHA256SUMS';signature=root/'SHA256SUMS.gpg';manifest=root/host.IMAGE_MANIFEST
-    for path in (sums,signature,manifest):bundle.digest(path,65536)
-    keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg');info=keyring.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022)
+    keyring=Path('/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg')
+    def signed_files():
+        for path in (sums,signature,manifest):bundle.digest(path,65536)
+        info=keyring.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o022)
+    at('bundle_signed_files',signed_files)
     env={'PATH':'/usr/bin:/bin','HOME':str(root),'LANG':'C'}
-    checked=at("bundle_signed_image_recheck",lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
-    valid=[line.split() for line in checked.stdout.decode('ascii').splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
-    require(len(valid)==1 and valid[0][2]==host.SIGNER)
-    signed=sums.read_text();require(host.image_hash(signed)==image_sha and host.image_hash(signed,host.IMAGE_MANIFEST)==base_sha and
-                                  bundle.digest(manifest,65536)[0]==base_sha and bundle.digest(root/host.IMAGE_NAME,800*1024**2)[0]==image_sha)
-    candidate=os.environ['GITHUB_SHA'];tree=host.git('rev-parse','HEAD^{tree}').decode().strip()
-    driver=host.git('show','HEAD:scripts/smoke_linux_ordinary_gui.py');require(0<len(driver)<=128*1024**2)
-    iso,bundle_sha=at("bundle_transfer",lambda:transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha))
-    require(iso==root/'gui.iso' and iso.resolve()==iso and stat.S_IMODE(iso.stat().st_mode)==0o400)
+    checked=at('bundle_signed_image_recheck',lambda:subprocess.run(['/usr/bin/gpgv','--status-fd','1','--keyring',str(keyring),str(signature),str(sums)],capture_output=True,check=True,timeout=10,env=env))
+    def signer():
+        valid=[line.split() for line in checked.stdout.decode('ascii').splitlines() if line.startswith('[GNUPG:] VALIDSIG ')]
+        require(len(valid)==1 and valid[0][2]==host.SIGNER)
+    at('bundle_signer',signer)
+    def image_rehash():
+        signed=sums.read_text();require(host.image_hash(signed)==image_sha and host.image_hash(signed,host.IMAGE_MANIFEST)==base_sha and
+                                      bundle.digest(manifest,65536)[0]==base_sha and bundle.digest(root/host.IMAGE_NAME,800*1024**2)[0]==image_sha)
+    at('bundle_image_rehash',image_rehash)
+    def source_binding():
+        candidate=os.environ['GITHUB_SHA'];tree=host.git('rev-parse','HEAD^{tree}').decode().strip()
+        driver=host.git('show','HEAD:scripts/smoke_linux_ordinary_gui.py');require(0<len(driver)<=128*1024**2)
+        return candidate,tree,driver
+    candidate,tree,driver=at('bundle_source_binding',source_binding)
+    iso,bundle_sha=at('bundle_transfer',lambda:transport.create_gui_bundle(root,checkout,manifest,base_sha,package_sha,engine_sha))
+    at('bundle_iso_binding',lambda:require(iso==root/'gui.iso' and iso.resolve()==iso and stat.S_IMODE(iso.stat().st_mode)==0o400))
     return iso,{'candidate':candidate,'tree':tree,'image_sha256':image_sha,'base_sha256':base_sha,'package_sha256':package_sha,
                 'engine_sha256':engine_sha,'bundle_sha256':bundle_sha,'driver_sha256':digest(driver),'driver_size':len(driver),'budget_seconds':cap}
 

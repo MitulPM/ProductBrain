@@ -24,3 +24,13 @@ class StockActuator(unittest.TestCase):
         self.assertTrue(probe.absent(row))
         self.assertFalse(probe.absent({**row,'MainPID':'1'}))
         self.assertFalse(probe.absent({**row,'LoadState':'loaded'}))
+
+    def test_exact_unit_failure_status_projection_no_raw_info(self):
+        row={"LoadState":"loaded","ActiveState":"failed","InvocationID":"a"*32,
+             "Result":"exit-code","ExecMainCode":"1","ExecMainStatus":"226"}
+        encode=lambda v:("\n".join(k+"="+value for k,value in v.items())+"\n").encode()
+        self.assertEqual(probe.failure_stage(encode(row)),"systemd_namespace")
+        self.assertEqual(probe.failure_stage(encode({**row,"ExecMainStatus":"217"})),"systemd_user")
+        self.assertEqual(probe.failure_stage(encode({**row,"ExecMainStatus":"3"})),"systemd_child_exit")
+        with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"InvocationID":"0"*32}))
+        with self.assertRaises(service.Held):probe.failure_stage(encode({**row,"extra":"/private/path"}))
