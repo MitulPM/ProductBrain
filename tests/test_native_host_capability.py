@@ -113,12 +113,35 @@ class HostCapabilityTests(TestCase):
                 self.assertFalse(data["qualifies_recipient"])
                 self.assertNotIn("private-canary",str(data))
 
+    def test_protected_broker_probe_holds_without_complete_exit_or_cleanup(self):
+        for status,report,survivor,expected in (
+            ("ok",b"synthetic-protected-broker-complete\n",False,"synthetic-broker-observed"),
+            ("refused",b"synthetic-protected-broker-complete\n",False,"held"),
+            ("ok",b"synthetic-protected-broker-complete\nprivate-canary",False,"held"),
+            ("ok",b"synthetic-protected-broker-complete\n",True,"held")):
+            with TemporaryDirectory() as folder,mock.patch.object(cap,"stock",return_value=True):
+                root=Path(folder)
+                def execute(args,cwd,**kwargs):
+                    if args[0]==cap.TOOLS["cc"]:
+                        (root/"control").write_bytes(b"synthetic")
+                        return "ok",b""
+                    if survivor:(cwd/"synthetic-survivor").touch()
+                    return status,report
+                with mock.patch.object(cap,"run",side_effect=execute):
+                    data=cap.protected_broker_probe(root,{"state":"synthetic-controls-observed"})
+                self.assertEqual(data["state"],expected)
+                self.assertFalse(data["qualifies_recipient"])
+                self.assertFalse(data["durable_grant_revocation"])
+                self.assertNotIn("private-canary",str(data))
+
     def test_product_acceptance_never_emitted(self):
         with TemporaryDirectory() as folder,mock.patch.dict(os.environ,{**ENV,"RUNNER_TEMP":folder},clear=True), \
                 mock.patch.object(cap.os,"geteuid",return_value=Path(folder).stat().st_uid), \
                 mock.patch.object(cap,"namespace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"trace_probe",return_value={"state":"observed"}), \
                 mock.patch.object(cap,"self_restriction_probe",return_value={"state":"synthetic-controls-observed"}), \
+                mock.patch.object(cap,"protected_broker_probe",return_value={"state":"synthetic-broker-observed"}), \
+                mock.patch("scripts.host_capability_grant_calibration.calibrate",return_value={"state":"synthetic-grant-calibration-observed","qualifies_recipient":False}), \
                 mock.patch("builtins.print") as printed:
             if Path(folder).stat().st_uid==0:
                 self.skipTest("runtime refuses root")
@@ -147,7 +170,7 @@ class HostCapabilityTests(TestCase):
             self.assertIn(item,step)
         for item in ("success()","needs:","continue-on-error","github.event_name == 'push'","GITHUB_OUTPUT","--allow-unauthenticated","trusted=yes"):
             self.assertNotIn(item,step)
-        for item in ("timeout-minutes: 5","timeout-minutes: 3",
+        for item in ("timeout-minutes: 8","timeout-minutes: 3",
                      "Dir::Etc::sourceparts=-","Dir::State::lists=",
                      "https://archive.ubuntu.com/ubuntu noble main universe",
                      "https://security.ubuntu.com/ubuntu noble-security main universe",
@@ -161,6 +184,32 @@ class HostCapabilityTests(TestCase):
         acquire=step[step.index("Acquire only signed stock"):step.index("Observe disposable host")]
         self.assertEqual(acquire.count("sudo apt-get"),2)
         self.assertNotIn("install -y strace",acquire)
+        # The job budget is intentionally 8m only for its optional
+        # parallel public-package and offline inherited-channel control.
+        header=step[:step.index("    steps:")]
+        self.assertEqual(re.findall(r"^    timeout-minutes: ([0-9]+)$",header,re.M),["8"])
+        self.assertIn("permissions:\n      contents: read",header)
+        native=workflow[:start]
+        self.assertNotIn("needs: prb012-host-capability",native)
+        self.assertNotIn("PB_CODEX_FD_CHARACTERIZATION",native)
+        self.assertNotIn("smoke_codex_combined_capabilities.py",native)
+        combined=step[step.index("Observe pinned no-model Codex inherited channel"):]
+        for item in ("timeout-minutes: 3","timeout --kill-after=2s 8s",
+                     "timeout --kill-after=3s 72s","timeout --kill-after=4s 60s",
+                     "npm_config_registry=https://registry.npmjs.org/",
+                     'npm_config_userconfig="$work/user.npmrc"','npm_config_globalconfig="$work/global.npmrc"',
+                     'chmod 600 "$work/user.npmrc" "$work/global.npmrc"',
+                     '@openai/codex@0.172.0','--ignore-scripts --no-audit --no-fund --save-exact',
+                     'sha512-[A-Za-z0-9+/=]+','sudo unshare --net -- sudo -u "$USER" env -i',
+                     "PB_CODEX_STARTUP_CHARACTERIZATION=1 PB_CODEX_FD_CHARACTERIZATION=1",
+                     "smoke_codex_combined_capabilities.py",
+                     "public package acquisition timeout","public package launcher unavailable",
+                     "bounded public package acquisition refused"):
+            self.assertIn(item,combined)
+        for item in ("npm_config_userconfig=/dev/null","npm_config_globalconfig=/dev/null",
+                     "PB_CODEX_STARTUP_OBSERVED=1","GITHUB_TOKEN","OPENAI_API_KEY","NPM_TOKEN",
+                     "turn/start","--allow-unauthenticated"):
+            self.assertNotIn(item,combined)
         wrapper=(root/"scripts/verify_desktop_linux.sh").read_text()
         self.assertNotIn("host_capability",wrapper)
         self.assertNotIn("Native CI capability",wrapper)

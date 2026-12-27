@@ -132,12 +132,32 @@ def proof_or_pending(condition):
 
 
 class Desktop:
-    def __init__(self, api, bus_error):
+    def __init__(self, api, bus_error, *, recheck_replaced_reads=False):
         self.api = api
         self.bus_error = bus_error
+        self.recheck_replaced_reads = recheck_replaced_reads
+
+    def replaced_read(self, process, read, reason):
+        """Retry read-only AX observation of a replaced object; never an action."""
+        if not self.recheck_replaced_reads:
+            return read()
+        for attempt in range(4):
+            if process.poll() is not None:
+                raise Failed("Installed app exited during accessibility observation.")
+            try:
+                return read()
+            except self.bus_error as error:
+                # Match the observed AT-SPI Properties.Get disappearing object,
+                # not arbitrary D-Bus errors, failed assertions or timeouts.
+                if not re.search(r'Method "Get".*interface "org\.freedesktop\.DBus\.Properties".*object /org/a11y/atspi/accessible/[0-9]+ does not exist',
+                                 str(error)):
+                    raise
+                if attempt==3:
+                    raise Failed(reason + ": accessibility observation remained unavailable.") from None
+                time.sleep(.12)
 
     @staticmethod
-    def nodes(root):
+    def nodes(root, *, require_complete=False):
         # Do not search unrelated apps or allow an unexpectedly huge tree.
         started = _profile_start()
         seen = 0
@@ -150,9 +170,18 @@ class Desktop:
                 if started is not None:
                     seen += 1
                 yield node
-                count = min(max(node.getChildCount(), 0), 180)
+                raw_count=node.getChildCount()
+                if require_complete and not 0<=raw_count<=180:
+                    raise Failed("Complete accessibility observation exceeded the child bound.")
+                count = min(max(raw_count, 0), 180)
                 children = (node.getChildAtIndex(index) for index in range(count - 1, -1, -1))
+                if require_complete:
+                    children=list(children)
+                    if any(child is None for child in children):
+                        raise LookupError("Complete accessibility observation lost a child.")
                 todo.extend(child for child in children if child is not None)
+            if require_complete and todo:
+                raise Failed("Complete accessibility observation exceeded the tree bound.")
         finally:
             # Inclusive generator lifetime, not a claim of exclusive AX CPU.
             _profile_finish("ax_walk_inclusive", started, seen)
@@ -352,21 +381,25 @@ class Desktop:
         self.wait(process, locate, f"Missing keyboard target: {label}", unsupported=not required)
         seen = set()
         for _ in range(attempts):
-            target = locate()
+            def observe():
+                target = locate()
+                if target is not None:
+                    target.clearCache()
+                    if self.has(target, self.api.STATE_FOCUSED):
+                        return target, None
+                # On required paths the extra focus scan is diagnostic only.
+                if not (_NATIVE_FAST_AX and required):
+                    document = self.document(window)
+                    focused = next((node for node in self.nodes(document)
+                                    if self.has(node, self.api.STATE_FOCUSED)), None) if document else None
+                    if focused is not None:
+                        return None, (focused.getRoleName(), self.label(focused))
+                return None, None
+            target, observation = self.replaced_read(process, observe, "Fresh keyboard target: " + label)
             if target is not None:
-                target.clearCache()
-                if self.has(target, self.api.STATE_FOCUSED):
-                    return target
-            # On required paths the failure classification does not depend
-            # on seen. Its extra whole-document focus scan is diagnostic only;
-            # the target is still freshly located and cache-cleared on every
-            # attempt, and actual focused state is still required to return.
-            if not (_NATIVE_FAST_AX and required):
-                document = self.document(window)
-                focused = next((node for node in self.nodes(document)
-                                if self.has(node, self.api.STATE_FOCUSED)), None) if document else None
-                if focused is not None:
-                    seen.add((focused.getRoleName(), self.label(focused)))
+                return target
+            if observation is not None:
+                seen.add(observation)
             keyboard.key("Tab")
             time.sleep(0.12)
         if required or len(seen) >= 2:
@@ -544,6 +577,29 @@ class Desktop:
             except Unsupported:
                 continue
         return None
+    def serializer_refusal(self,window,expected):
+        """One complete current document must prove exact refusal and no output."""
+        document=self.document(window)
+        if document is None:return None
+        disabled=[];status=False
+        for node in self.nodes(document,require_complete=True):
+            role=node.getRoleName()
+            if role not in {"push button","status bar","paragraph","static","text","label"}:continue
+            node.clearCache()
+            if not self.has(node,self.api.STATE_VISIBLE):continue
+            name=self.label(node)
+            if role=="push button":
+                if name=="Save reviewed contract…":
+                    raise Failed("Failed CSV exposed an output.")
+                if name=="Prepare checked contract":
+                    disabled.append(not self.has(node,self.api.STATE_SENSITIVE))
+                continue
+            if name==expected:status=True
+            else:
+                try:status=status or self.value(node).strip()==expected
+                except Unsupported:pass
+        return True if disabled==[True] and status else None
+
     def recovery_description(self, window, label, expected):
         """The exact focused reselect control must carry its reason in the AX tree."""
         target=self.button(window,label,enabled=True)
@@ -6918,17 +6974,24 @@ class DiscoveryPicker(ManagedWindow):
                 and self.directory_identity(self.root.parent)==self.parent_identity
                 and self.directory_identity()==self.root_identity)
 
-    def click_verified(self, locate, guard, bounds):
+    def click_verified(self, locate, guard, bounds, *, observe=None):
         """A bounded single pointer action; exact controller/selection proof is repeated."""
-        self.check()
-        target=locate()
-        if target is None or not guard():
-            raise Failed("Verified chooser target unavailable; no click sent.")
+        read=observe if observe is not None else lambda operation:operation()
+        # Only AX observation is retryable; no pointer action or Save is
+        # inside the callback. The same exact target must survive both reads.
+        def observe_target():
+            self.check()
+            target=locate()
+            if target is None or not guard():
+                raise Failed("Verified chooser target unavailable; no click sent.")
+            return target
+        target=read(observe_target)
         def point():
             self.check()
-            if locate()!=target or not guard():
+            current=locate()
+            if current!=target or not guard():
                 raise Failed("Verified chooser target changed; no click sent.")
-            x,y,w,h=bounds(target)
+            x,y,w,h=bounds(current)
             geometry=dict(line.split("=",1) for line in x11("getwindowgeometry","--shell",self.id).splitlines() if "=" in line)
             try:
                 gx,gy,gw,gh=(int(geometry[k]) for k in ("X","Y","WIDTH","HEIGHT"))
@@ -6938,11 +7001,11 @@ class DiscoveryPicker(ManagedWindow):
                     or not (gx<=x and gy<=y and x+w<=gx+gw and y+h<=gy+gh)):
                 raise Failed("Verified chooser target outside window; no click sent.")
             return (x+w//2,y+h//2)
-        px,py=point()
+        px,py=read(point)
         self.check()
         x11("mousemove",str(px),str(py))
         pointer=dict(line.split("=",1) for line in x11("getmouselocation","--shell").splitlines() if "=" in line)
-        if point()!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
+        if read(point)!=(px,py) or pointer.get("X")!=str(px) or pointer.get("Y")!=str(py):
             raise Failed("Verified chooser target or pointer moved; no click sent.")
         self.check()
         x11("click","1")
@@ -7024,6 +7087,10 @@ def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,
                     or x11("getwindowname",active)!=title or dialog() is None):return None
             return DiscoveryPicker(process,active,folder,title=title)
         except Unsupported:return None
+    def note(stage):
+        if ui.recheck_replaced_reads:print("Native serializer chooser stage: "+stage,flush=True)
+    observe=(lambda read:ui.replaced_read(process,read,"Exact document chooser observation")) if ui.recheck_replaced_reads else None
+    note("dialog")
     ui.activate(process,window,keyboard,trigger)
     picker=ui.wait(process,picker_instance,"No verified native local document folder chooser.",unsupported=True)
     if cancel:
@@ -7042,18 +7109,23 @@ def select_native_artifact_folder(ui,process,window,keyboard,folder,format_name,
         def bounds(node):
             return tuple(node.queryComponent().getExtents(api.DESKTOP_COORDS))
         ui.wait(process,row,"No exact private document folder row.",unsupported=True)
-        picker.click_verified(row,parent_verified,bounds)
+        note("row-preclick")
+        picker.click_verified(row,parent_verified,bounds,observe=observe)
+        note("row-clicked")
         ui.wait(process,lambda:row(True),"Exact private document folder was not selected.")
         def accept():
             picker.check()
             return gtk_discovery_accept_button(ui,dialog(),label="Save private copy")
         ui.wait(process,accept,"No exact native Save private copy action.",unsupported=True)
-        picker.click_verified(accept,lambda:parent_verified() and row(True) is not None,bounds)
+        note("accept-preclick")
+        picker.click_verified(accept,lambda:parent_verified() and row(True) is not None,bounds,observe=observe)
+        note("accept-clicked")
     def returned():
         try:return True if dialog() is None and x11("getactivewindow")==keyboard.id else None
         except Unsupported:return None
     ui.wait(process,returned,"Local document chooser did not return to ProductBrain.")
     keyboard.check()
+    note("returned")
 
 
 def kernel_stat_device(device):
@@ -10009,7 +10081,7 @@ def qualify_feature_approved_retrieval(api,bus_error,binary,cwd,engine):
     def journals(path):
         return {p.name:p.read_bytes() for p in sorted(path.glob("*.sqlite3"))}
     parent_before=journals(parent)
-    with TemporaryDirectory(prefix="pbt-",dir=cwd.resolve().parent) as temporary:
+    with TemporaryDirectory(prefix="pbv-",dir=cwd.resolve().parent) as temporary:
         root=Path(temporary).resolve()
         xdg={key:str(root/leaf) for key,leaf in (("HOME","home"),("XDG_CACHE_HOME","cache"),("XDG_CONFIG_HOME","config"),
             ("XDG_DATA_HOME","data"),("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp"))}
@@ -10761,7 +10833,7 @@ def qualify_serializer_recovery(api,bus_error,binary,cwd,engine):
                 raise Failed("Actual CSV budget failure absent in installed owner.")
             if send("prepare_local_artifact_document",{**export,"receipt":"f"*32,"format":"qa-csv","audience":"qa"})!={"state":"unavailable"}:
                 raise Failed("Wrong authority exposed serializer failure metadata.")
-        before=snapshot(workspace);ui=Desktop(api,bus_error)
+        before=snapshot(workspace);ui=Desktop(api,bus_error,recheck_replaced_reads=True)
         with launched(binary,root,env=env) as process:
             window,keyboard=enter(ui,process)
             def select(label):
@@ -10774,13 +10846,16 @@ def qualify_serializer_recovery(api,bus_error,binary,cwd,engine):
                 ui.tab_to(process,window,keyboard,lambda:select(label),label,required=True)
                 for _ in range(count):keyboard.key(key)
                 keyboard.key("Tab")
+            print("Native serializer stage: select-saved-case",flush=True)
             ui.activate(process,window,keyboard,"Review saved case")
             choose("Saved case","Down")
             ui.fill(process,window,keyboard,"Exact citation",ref,authorized_values={"Exact citation":ref},required=True)
+            print("Native serializer stage: approved-packet",flush=True)
             ui.activate(process,window,keyboard,"Read case and citation")
             ui.activate(process,window,keyboard,"Compare with approved baseline")
             ui.activate(process,window,keyboard,"Preview approved implementation packet")
             ui.activate(process,window,keyboard,"Save build checks to a file")
+            print("Native serializer stage: csv-prepare",flush=True)
             choose("Contract format","Down",2)
             ui.activate(process,window,keyboard,"Prepare checked contract")
             ui.wait(process,lambda:ui.has_status(window,"QA · CSV exceeds the file size limit for these reviewed checks. Choose another available format."),
@@ -10792,19 +10867,24 @@ def qualify_serializer_recovery(api,bus_error,binary,cwd,engine):
                 return node if not ui.has(node,api.STATE_SENSITIVE) else None
             ui.wait(process,failed_control,"Failed selected serializer remained enabled.")
             keyboard.check()
-            if ui.button(window,"Save reviewed contract…") is not None or list(destination.iterdir()):
+            print("Native serializer stage: csv-refusal",flush=True)
+            ui.wait(process,lambda:ui.serializer_refusal(window,"QA · CSV exceeds the file size limit for these reviewed checks. Choose another available format."),
+                "Exact complete failed CSV refusal unavailable.")
+            if list(destination.iterdir()):
                 raise Failed("Failed CSV exposed an output or created private bytes.")
             info=workspace.stat()
             independent=LocalArtifactDocument(ApprovalOwner(workspace,workspace_identity=f"{info.st_dev:x}:{info.st_ino:x}",session="f"*32))
             for fmt,audience,display,filename,key in (
                 ("engineering-markdown","engineering","Markdown","ProductBrain-checks.md","Home"),
                 ("coding-agent-json","coding-agent","JSON","ProductBrain-checks.json","Down")):
+                print("Native serializer stage: alternate-prepare",flush=True)
                 choose("Contract format",key)
                 ui.activate(process,window,keyboard,"Prepare checked contract")
                 exact=independent.prepare({**export,"format":fmt,"audience":audience})
                 if (exact.get("state")!="document_preview" or exact["display"]["decision"]["receipt"]!=approved["receipt"]
                         or exact["display"]["typedReview"]["receipt"]!=checked["check_receipt"]):
                     raise Failed("Alternative exact installed serializer could not be reconstructed.")
+                print("Native serializer stage: alternate-save",flush=True)
                 select_native_artifact_folder(ui,process,window,keyboard,destination,display,trigger="Save reviewed contract…",selected_home=home)
                 ui.wait(process,lambda:ui.has_status(window,f"Saved {filename} privately. Nothing was executed or sent."),
                     "Another supported format did not recover.")
@@ -12245,6 +12325,7 @@ def main():
     except ImportError:
         print("UNVERIFIED: the CI Python interpreter cannot import pyatspi.", file=sys.stderr)
         return 77
+    independent=None
     try:
         print("Mode: managed native X11 input; AT-SPI observation only. Physical keyboard unverified.", flush=True)
         pyatspi.setTimeout(1200, 4000)
@@ -12305,22 +12386,19 @@ def main():
             with qualification_timing("local-backup-recovery"):
                 qualify_local_backup_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
             if args.build_results:
-                with qualification_timing("serializer-recovery"):
-                    qualify_serializer_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("scoped-temporal-history"):
-                qualify_scoped_temporal_history(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("fixed-case-matrix"):
-                qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
-            with qualification_timing("feature-approved-retrieval"):
-                qualify_feature_approved_retrieval(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True))
+                run_independent("serializer-recovery",lambda:qualify_serializer_recovery(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("scoped-temporal-history",lambda:qualify_scoped_temporal_history(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("fixed-case-matrix",lambda:qualify_fixed_case_matrix(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
+            run_independent("feature-approved-retrieval",lambda:qualify_feature_approved_retrieval(pyatspi,GLib.Error,binary,Path.cwd(),args.baseline_engine.resolve(strict=True)))
             if args.same_profile_codex:
                 with qualification_timing("project-skill-setup"):
                     qualify_project_skill_setup(pyatspi,GLib.Error,binary,Path.cwd(),args.same_profile_codex.resolve(strict=True))
     except Unsupported as error:
         print(f"UNVERIFIED: {error}", file=sys.stderr)
-        return 77
+        return 1 if independent is not None and independent.status()==1 else 77
     except (Failed, GLib.Error, OSError, subprocess.TimeoutExpired) as error:
         print(f"FAIL: {error}", file=sys.stderr)
+        if independent is not None:independent.status()
         return 1
     return independent.status() if args.baseline_engine else 0
 

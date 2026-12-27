@@ -14,7 +14,10 @@ test -s "${candidates[0]}"
 cp "${candidates[0]}" "$root/candidate.deb"
 printf 'Candidate package: %s\n' "$(basename "${candidates[0]}")"
 dpkg-deb -f "$root/candidate.deb" Package Version Architecture
-printf 'Candidate package SHA-256: %s\n' "$(sha256sum "$root/candidate.deb" | cut -d' ' -f1)"
+candidate_hash=$(sha256sum "$root/candidate.deb" | cut -d' ' -f1)
+printf 'Candidate package SHA-256: %s\n' "$candidate_hash"
+generated_engine=desktop/src-tauri/generated/productbrain-engine
+generated_hash=$(sha256sum "$generated_engine" 2>/dev/null | cut -d' ' -f1 || true)
 test -s "$(find desktop/dist/assets -name '*.woff' -print -quit)"
 
 smoke_first_launch() {
@@ -704,6 +707,17 @@ test "$baseline_status" -eq 0
 printf '::group::Upgrade, uninstall, rollback, wrong architecture and missing WebView\n'
 time rehearse
 printf '::endgroup::\n'
+
+# The known isolated serializer AX observation failure is not a package
+# failure. Qualify only the already-built/installed exact package for a
+# separate disposable diagnostic; preserve the mandatory failure result.
+if [[ "$parallel_gui" == 1 && "$ordinary_status" == 1 && "$approval_status" == 0 && "$legacy_status" == 0 && "$discovery_status" == 0 &&
+      "${GITHUB_EVENT_NAME:-}" == pull_request && "${GITHUB_BASE_REF:-}" == develop && "${GITHUB_HEAD_REF:-}" == feat/ordinary-product-understanding &&
+      -n "${GITHUB_OUTPUT:-}" ]]; then
+  if python scripts/b1_guest_suspend/optional_artifact_admission.py "$root" scripts/smoke_linux_marker_registry.json "$candidate_hash" "$generated_engine" "$generated_hash" "${candidates[0]}"; then
+    printf 'optional_artifact_ready=1\noptional_package_sha=%s\noptional_engine_sha=%s\n' "$candidate_hash" "$generated_hash" >> "$GITHUB_OUTPUT"
+  fi
+fi
 
 # Preserve the core rollback evidence even if this opt-in experiment fails.
 if [[ "$ordinary_status" != 0 && ( "$ordinary_status" != 77 || "${PB_ORDINARY_BASELINE_GUI_SMOKE:-0}" == 1 ) ]]; then

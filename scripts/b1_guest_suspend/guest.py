@@ -6,19 +6,48 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import time
 from contextlib import closing
 
-SERIAL = "ProductBrain-B1-Suspend-Guest"
+SERIAL = "ProductBrain-B1-Suspend-Guest ds=nocloud"
 A, B = "guest-commit-a", "guest-expire-b"
 INPUT = {"case":"Guest comments","evidence":"fixture#text"}
 EFFECT = {"result":"Existing editors retain access"}
 BUS = "org.freedesktop.login1"
 OBJ = "/org/freedesktop/login1"
 IFACE = BUS+".Manager"
+SOURCE_STAGES=("imports_done","policy_wait","policy_half","policy_ready","selected_source_begin",
+               "selected_source_ready","worker_spawn","worker_ready","sleep_cycle_enter")
+SLEEP_PHASES=("calibration","fixture","combined")
+SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
+              "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
+              "signal_wake","after_ok","callback_failed","request_failed","timeout",
+              "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
+
+
+def source_diagnostic(stage):
+    require(stage in SOURCE_STAGES,"unexpected source diagnostic")
+    diagnostic("SOURCE_FIXTURE_STAGE_"+stage.upper())
+
+
+def sleep_diagnostic(phase,stage):
+    require(phase in SLEEP_PHASES and stage in SLEEP_STAGES,"unexpected cycle diagnostic")
+    diagnostic("CYCLE_"+phase.upper()+"_"+stage.upper())
+
+
+def sleep_error(error):
+    try:name=error.get_dbus_name()
+    except Exception:return "error_other"
+    return {"org.freedesktop.DBus.Error.NoReply":"error_no_reply",
+            "org.freedesktop.DBus.Error.AccessDenied":"error_access_denied",
+            "org.freedesktop.login1.OperationInProgress":"error_in_progress",
+            "org.freedesktop.login1.SleepVerbNotSupported":"error_not_supported",
+            "org.freedesktop.DBus.Error.NotSupported":"error_not_supported"}.get(name,"error_other")
 
 
 def require(ok, why):
@@ -35,7 +64,45 @@ def diagnostic(stage):
     print("PB_B1_BOOT "+stage,flush=True)
 
 
-def guest_guard():
+def verify_payload(root, expected):
+    """Authenticate the bounded exact NoCloud tracked source before imports."""
+    require(re.fullmatch(r"[0-9a-f]{64}",expected) is not None,"invalid guest source digest")
+    root=root.resolve(strict=True)
+    def bounded_file(name,limit):
+        path=root/name
+        info=path.lstat()
+        require(path.resolve(strict=True)==path and stat.S_ISREG(info.st_mode) and info.st_nlink==1
+                and info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o644 and 0<info.st_size<=limit,
+                "guest source file unavailable")
+        with path.open("rb") as file:raw=file.read(limit+1)
+        require(len(raw)==info.st_size,"guest source changed")
+        return raw
+    raw=bounded_file("manifest.json",65536)
+    require(hashlib.sha256(raw).hexdigest()==expected,"guest source manifest mismatch")
+    entries=json.loads(raw)
+    require(type(entries) is list and 0<len(entries)<250,"guest source inventory unavailable")
+    names=set();total=0
+    for row in entries:
+        require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
+        name,digest=row
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+                all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
+                re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
+        names.add(name)
+        data=bounded_file(name,3*1024*1024-total);total+=len(data)
+        require(hashlib.sha256(data).hexdigest()==digest,"guest source bytes mismatch")
+    require("guest.py" in names and "engine/python/local_jobs.py" in names,"required guest source unavailable")
+    actual=set()
+    for i,path in enumerate(root.rglob("*")):
+        require(i<512 and not path.is_symlink(),"guest source inventory unavailable")
+        info=path.lstat()
+        require(info.st_uid==os.geteuid() and not stat.S_IMODE(info.st_mode)&0o022,"guest source ownership unavailable")
+        if stat.S_ISREG(info.st_mode):actual.add(str(path.relative_to(root)))
+        else:require(stat.S_ISDIR(info.st_mode),"unexpected guest source entry")
+    require(actual==names|{"manifest.json"},"unexpected guest source inventory")
+
+
+def guest_guard(source_hash):
     # This is additionally only delivered by the reviewed NoCloud seed. The
     # fixed SMBIOS identity and no-NIC check prevent any host suspend fallback.
     require(os.geteuid()==0, "guest controller root required")
@@ -48,6 +115,11 @@ def guest_guard():
     require(subprocess.run(["systemd-detect-virt","--vm"],capture_output=True,text=True,timeout=5).stdout.strip()=="qemu",
             "not TCG QEMU guest")
     diagnostic("QEMU_OK")
+    require(subprocess.run(["systemctl","show","-p","ActiveState","--value","cloud-config.service"],
+                           capture_output=True,text=True,check=True,timeout=5).stdout.strip()=="active",
+            "guest config stage incomplete")
+    verify_payload(Path("/run/pb-suspend-preview"),source_hash)
+    diagnostic("PAYLOAD_VERIFIED")
     require("mem" in text("/sys/power/state").split() and "deep" in text("/sys/power/mem_sleep").replace("[","").replace("]","").split(),"S3 unsupported")
     diagnostic("S3_SUPPORTED")
     require("[none]" in text("/sys/power/pm_test"),"kernel PM test mode")
@@ -92,7 +164,7 @@ def kernel_pair():
             sum(line=="PM: suspend exit" for line in output.splitlines()))
 
 
-def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
+def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None,packaged=None):
     # Stock guest logind signals; absence of dbus/GI is an explicit hold.
     import dbus
     from dbus.mainloop.glib import DBusGMainLoop
@@ -102,13 +174,25 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
     bus=dbus.SystemBus()
     peer=str(bus.get_name_owner(BUS))
     diagnostic("LOGIND_OK")
-    manager=dbus.Interface(bus.get_object(peer,OBJ,introspect=False),IFACE)
+    obj=bus.get_object(peer,OBJ,introspect=False)
+    manager=dbus.Interface(obj,IFACE)
+    # Observations only; unavailable does not invent a state or change proof.
+    try:
+        value=dbus.Interface(obj,"org.freedesktop.DBus.Properties").Get(IFACE,"PreparingForSleep",timeout=5)
+        sleep_diagnostic(phase,"preparing_true" if value is True or type(value) is dbus.Boolean and bool(value) else
+                         "preparing_false" if value is False or type(value) is dbus.Boolean else "preparing_unknown")
+    except Exception:sleep_diagnostic(phase,"preparing_unknown")
+    try:
+        value=str(manager.CanSuspend(timeout=5))
+        sleep_diagnostic(phase,"can_"+value if value in ("yes","no","challenge","na") else "can_unknown")
+    except Exception:sleep_diagnostic(phase,"can_unknown")
     lock=manager.Inhibit("sleep","ProductBrain guest fixture","Commit and policy boundary","delay").take()
-    diagnostic("INHIBITOR_OK")
+    diagnostic("INHIBITOR_OK");sleep_diagnostic(phase,"inhibitor")
     phases=[]; failures=[]; loop=GLib.MainLoop()
     boot=text("/proc/sys/kernel/random/boot_id"); instance=identity(os.getpid())
     successes=int(text("/sys/power/suspend_stats/success"));entries,exits=kernel_pair()
     times=clock_pair()
+    cycle_id=hashlib.sha256(json.dumps([boot,instance,times[1]],separators=(",",":")).encode("ascii")).hexdigest()
     def close_lock():
         nonlocal lock
         if lock is not None:
@@ -120,24 +204,38 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
             require(phases==([] if state else [True]),"unexpected sleep signal order")
             phases.append(state)
             if state:
-                before()
-                close_lock()
+                sleep_diagnostic(phase,"signal_sleep")
+                before();sleep_diagnostic(phase,"before_ok")
+                close_lock();sleep_diagnostic(phase,"inhibitor_closed")
             else:
-                after()
+                sleep_diagnostic(phase,"signal_wake")
+                after();sleep_diagnostic(phase,"after_ok")
                 loop.quit()
         except Exception:
+            sleep_diagnostic(phase,"callback_failed")
             failures.append(True);close_lock();loop.quit()
     match=bus.add_signal_receiver(signal,signal_name="PrepareForSleep",dbus_interface=IFACE,
         bus_name=peer,path=OBJ,sender_keyword="sender")
-    diagnostic("SUBSCRIBED")
-    def error(_):
+    diagnostic("SUBSCRIBED");sleep_diagnostic(phase,"subscribed")
+    def error(exc):
+        sleep_diagnostic(phase,sleep_error(exc))
         failures.append(True);loop.quit()
     def timed_out():
+        sleep_diagnostic(phase,"timeout")
         failures.append(True);loop.quit();return False
     timeout=GLib.timeout_add_seconds(35,timed_out)
     try:
-        emit(phase+"_ready",{"sleep_signal_subscribed":True,"delay_inhibitor":True})
-        manager.Suspend(dbus.Boolean(False),reply_handler=lambda:None,error_handler=error,timeout=25)
+        require(phase=="combined","expected one combined real S3 cycle")
+        ready={"cycle_id":cycle_id,"sleep_signal_subscribed":True,"delay_inhibitor":True}
+        emit("calibration_ready",ready);emit("fixture_ready",ready)
+        if packaged is not None:
+            require(packaged.ready is not None and time.time_ns()//1_000_000<packaged.ready["expires"],"packaged lease expired before S3")
+            emit("packaged_ready",{"cycle_id":cycle_id,"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"]})
+        try:
+            manager.Suspend(dbus.Boolean(False),reply_handler=lambda:sleep_diagnostic(phase,"reply"),error_handler=error,timeout=25)
+            sleep_diagnostic(phase,"request_sent")
+        except Exception:
+            sleep_diagnostic(phase,"request_failed");raise
         loop.run()
         require(not failures and phases==[True,False],"missing authenticated sleep/wake signals")
         require(str(bus.get_name_owner(BUS))==peer,"logind incarnation changed")
@@ -150,7 +248,7 @@ def sleep_cycle(phase, minimum_ms, before=lambda:None, after=lambda:None):
         slept=(end[0]-times[0]-(end[1]-times[1]))//1_000_000
         require(minimum_ms<=slept<=120_000,"actual suspend clock delta unavailable")
         require(end[2]>times[2],"guest wall clock did not advance")
-        return {"suspend_ms":slept,"kernel_success_delta":1,"same_boot_process":True,
+        return {"cycle_id":cycle_id,"suspend_ms":slept,"kernel_success_delta":1,"same_boot_process":True,
                 "logind_signal_pair":True,"kernel_pm_pair":True,"delay_released_before_sleep":lock is None}
     finally:
         close_lock();match.remove()
@@ -237,11 +335,14 @@ def selected_source(root):
     return owner,key,workspace
 
 
-def run_fixture():
+def run_fixture(packaged=None):
     from engine.python.local_jobs import LocalJobs
     from engine.python.background_policy import BackgroundPolicy,INTERVAL_MS
     from unittest.mock import patch
     context=mp.get_context("spawn")
+    if packaged is None:source_diagnostic("imports_done")
+    if packaged is not None:
+        diagnostic("PACKAGED_FIXTURE_STAGE_START");packaged.start(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_INITIALIZED")
     policy=BackgroundPolicy();require(policy.status()["scope"] is None,"background default not off")
     now=lambda:time.clock_gettime_ns(time.CLOCK_BOOTTIME)//1_000_000
     scope="Local fixture";grant={"token":"initial","expires":0};reads=[]
@@ -249,24 +350,40 @@ def run_fixture():
         return grant["token"] if s==scope and now()<grant["expires"] else None
     policy.opt_in(scope,now())
     # Real policy interval; no injected clock or shortening.
+    if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_WAIT")
     deadline=policy.status()["next"]
+    if packaged is None:source_diagnostic("policy_wait")
+    half=False;awake_limit=time.monotonic()+75
     while now()<deadline:
+        if packaged is None:require(time.monotonic()<awake_limit,"policy wait did not advance")
+        if packaged is None and not half and deadline-now()<=30_000:
+            source_diagnostic("policy_half");half=True
         time.sleep(max(0,min(1,(deadline-now())/1000)))
+    if packaged is None:source_diagnostic("policy_ready")
+    if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_POLICY_READY")
     grant["expires"]=now()+60_000
     check=policy.prepare(now(),resolve);require(check is not None,"pre-sleep local check missing")
     with tempfile.TemporaryDirectory(prefix="pb-guest-work-") as tmp:
         root=Path(tmp)
         db=str(root/"jobs.sqlite3")
+        if packaged is None:source_diagnostic("selected_source_begin")
         owner,key,workspace=selected_source(root)
+        if packaged is None:source_diagnostic("selected_source_ready")
+        if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_SOURCE_READY")
         journal=lambda:{p.name:p.read_bytes() for p in workspace.glob("*.sqlite3")}
         protected=journal()
         parent,child=context.Pipe()
         ack,parent_ack=context.Pipe(duplex=False)
+        if packaged is not None:
+            diagnostic("PACKAGED_FIXTURE_STAGE_PREPARE");packaged.prepare(diagnostic);diagnostic("PACKAGED_FIXTURE_STAGE_PREPARED")
         old=context.Process(target=old_worker,args=(db,child,parent_ack))
         old.start();child.close();parent_ack.close()
+        if packaged is None:source_diagnostic("worker_spawn")
         fresh=None
         try:
             expires_a,expires_b,old_fence=read_pipe(parent)
+            if packaged is None:source_diagnostic("worker_ready")
+            if packaged is not None:diagnostic("PACKAGED_FIXTURE_STAGE_WORKER_READY")
             worker=identity(old.pid)
             rows,results=snapshot(db)
             require(len(rows)==2 and rows[0][:2]==(A,"done") and rows[1][:2]==(B,"leased"),
@@ -277,7 +394,11 @@ def run_fixture():
                 policy.transition("sleep")
                 require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append) and not reads,"sleep did not suppress old work")
             def after():policy.transition("wake")
-            proof=sleep_cycle("fixture",60_000,before,after)
+            if packaged is None:source_diagnostic("sleep_cycle_enter")
+            proof=sleep_cycle("combined",60_000,before,after,packaged)
+            # Same actual QMP/logind/kernel cycle, separate stock proof before
+            # any fixture post-resume predicates. No second control is implied.
+            emit("calibration_pass",proof)
             require(identity(old.pid)==worker and time.time_ns()//1_000_000>=max(expires_a,expires_b),"former worker or expiry not preserved")
             require(not ack.poll() and snapshot(db)==(rows,results),"effect/ack changed during suspend")
             require(policy.status()["paused"] and not policy.dispatch(check,now(),resolve,reads.append)
@@ -314,27 +435,235 @@ def run_fixture():
                 sleep_policy_paused=True,overdue_policy_rechecked=True,one_fresh_local_check=True,
                 expired_selected_grant_no_fetch=True,journals_unchanged=True)
             emit("fixture_pass",proof)
+            if packaged is not None:
+                result=packaged.resume(diagnostic)
+                emit("packaged_pass",{"cycle_id":proof["cycle_id"],"manifest_sha256":packaged.expected,"engine_sha256":packaged.evidence["engine_sha256"],**result})
         finally:
             for worker in (old,fresh):
                 if worker is not None and worker.is_alive():
                     worker.terminate();worker.join(3)
+    return proof["cycle_id"]
+
+
+def broker_result_projection(result, stages, service_stages):
+    """Fixed optional diagnostics only. No raw child content is returned."""
+    expected={"state":"synthetic_dispatch_controls_observed","control_calls":2,
+              "control_replies":2,"fd_adoptions":2,"service_pidfd_terminal":True,
+              "omission_refused":True,"incarnation_mismatch_refused":True,
+              "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,
+              "qualifies_product":False}
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError("duplicate optional field")
+            value[key]=item
+        return value
+    if not result.stdout:return ("wrapper_empty","none")
+    if len(result.stdout)>1024:return ("wrapper_oversized","none")
+    try:observed=json.loads(result.stdout,object_pairs_hook=unique)
+    except (ValueError,UnicodeError):return ("wrapper_malformed","none")
+    # Controller returns valid held JSON with exit0 on a normal held result.
+    # Preserve that exact fixed diagnostic regardless of exit status.
+    if (type(observed) is dict and set(observed)=={"state","stage","service_stage"}
+            and observed["state"]=="held" and type(observed["stage"]) is str
+            and type(observed["service_stage"]) is str and observed["stage"] in stages
+            and observed["service_stage"] in service_stages):
+        return (observed["stage"],observed["service_stage"])
+    if result.returncode!=0:return ("wrapper_nonzero","none")
+    if type(observed) is dict and observed==expected and all(type(observed[k]) is type(v) for k,v in expected.items()):
+        return None
+    return ("wrapper_malformed","none")
+
+
+def optional_broker_control():
+    # Only a manifest-verified optional payload, after strict fixture_complete.
+    # No raw child output on COM1/COM2 and no effect on the S3 result.
+    script=Path("/run/pb-suspend-preview/broker_dispatch_control.py")
+    if not script.is_file():return
+    try:
+        from broker_dispatch_control import STAGES,SERVICE_STAGES
+        result=subprocess.run(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+                              env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                              timeout=13,check=False)
+        detail=broker_result_projection(result,STAGES,SERVICE_STAGES)
+    except subprocess.TimeoutExpired:
+        detail=("wrapper_timeout","none")
+    except Exception:
+        detail=("wrapper_launch","none")
+    if detail is None:
+        diagnostic("BROKER_CONTROL_PASS")
+    else:
+        diagnostic("BROKER_CONTROL_HELD_STAGE_"+detail[0].upper())
+        diagnostic("BROKER_CONTROL_HELD_SERVICE_"+detail[1].upper())
+        # Terminal exact line comes *after* both fixed diagnostic lines.
+        diagnostic("BROKER_CONTROL_HELD")
+    return detail is None
+
+
+def valid_tracefs_projection(observed):
+    # Authorize only the fixed synthetic category inventory and numeric bounds.
+    # No raw rows, paths, identities or variable diagnostics leave this guest.
+    syscalls={f"sys_{direction}_{name}" for direction in ("enter","exit")
+              for name in ("openat","read","close")}
+    categories=syscalls|{"sched_process_fork","sched_process_exit"}
+    loss={"overrun","commit overrun","dropped events"}
+    fields={"state","event_ids","positive_counts","positive_loss","overflow_counts",
+            "overflow_loss","overflow_observation","fd_object_causality_qualified",
+            "stock_broker_causality_qualified"}
+    if type(observed) is not dict or set(observed)!=fields:
+        return False
+    def numbers(key,keys,low,high):
+        row=observed[key]
+        return (type(row) is dict and set(row)==keys and
+                all(type(value) is int and low<=value<=high for value in row.values()))
+    return (observed["state"]=="observed_calibration"
+            and observed["overflow_observation"]=="held_due_to_loss"
+            and observed["fd_object_causality_qualified"] is False
+            and observed["stock_broker_causality_qualified"] is False
+            and numbers("event_ids",categories,1,65535)
+            and len(set(observed["event_ids"].values()))==len(categories)
+            and numbers("positive_counts",categories,1,128)
+            and all(observed["positive_counts"][event]>=4 for event in syscalls)
+            and numbers("positive_loss",loss,0,0)
+            and numbers("overflow_counts",categories,0,65536)
+            and numbers("overflow_loss",loss,0,1048576)
+            and observed["overflow_loss"]["overrun"]>0
+            and observed["overflow_counts"]["sys_enter_openat"]<8192)
+
+
+def tracefs_result_projection(out,returncode,stages):
+    # A valid child-held JSON diagnostic is independent of process exit code;
+    # a positive requires exit zero and the entire exact projection.
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value:raise ValueError("duplicate optional field")
+            value[key]=item
+        return value
+    if not out or len(out)>2048:return False,"unknown"
+    try:observed=json.loads(out,object_pairs_hook=unique)
+    except (ValueError,UnicodeError):return False,"unknown"
+    if (type(observed) is dict and set(observed)=={"state","stage","fd_object_causality_qualified","stock_broker_causality_qualified"}
+            and observed["state"]=="held" and type(observed["stage"]) is str and observed["stage"] in stages
+            and observed["fd_object_causality_qualified"] is False and observed["stock_broker_causality_qualified"] is False):
+        return False,observed["stage"]
+    return (True,"unknown") if returncode==0 and valid_tracefs_projection(observed) else (False,"unknown")
+
+
+def optional_tracefs_control():
+    # Only exact manifest-admitted source and source-only guest invocation.
+    # Separate process group bounds the entire control including descendants.
+    script=Path("/run/pb-suspend-preview/tracefs_calibration.py")
+    if not script.is_file():
+        return
+    process=None;observed=False;stage="unknown"
+    try:
+        from tracefs_calibration import STAGES
+        process=subprocess.Popen(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+            env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            start_new_session=True)
+        try:
+            out,_=process.communicate(timeout=17)
+        except subprocess.TimeoutExpired:
+            # Only the new owned process group, never an external PID/group.
+            try:os.killpg(process.pid,signal.SIGTERM)
+            except ProcessLookupError:pass
+            try:process.communicate(timeout=.5)
+            except subprocess.TimeoutExpired:
+                try:os.killpg(process.pid,signal.SIGKILL)
+                except ProcessLookupError:pass
+                process.communicate(timeout=.5)
+            stage="timeout"
+            raise RuntimeError("tracefs timed out")
+        observed,stage=tracefs_result_projection(out,process.returncode,STAGES)
+    except Exception:
+        observed=False
+    finally:
+        if process is not None and process.poll() is None:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=.5)
+            except subprocess.TimeoutExpired:pass
+    if observed:diagnostic("TRACEFS_CONTROL_PASS")
+    else:
+        diagnostic("TRACEFS_CONTROL_HELD_STAGE_"+stage.upper())
+        diagnostic("TRACEFS_CONTROL_HELD")
+    return observed
+
+
+def optional_fd_causality(prerequisites):
+    script=Path("/run/pb-suspend-preview/broker_fd_causality.py")
+    if not script.is_file():return
+    stage="unknown";process=None;passed=False
+    if not prerequisites:
+        diagnostic("FD_CAUSALITY_HELD_STAGE_PRIOR_CONTROLS")
+        diagnostic("FD_CAUSALITY_HELD")
+        return
+    try:
+        from broker_fd_causality import STAGES
+        process=subprocess.Popen(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+            env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+        try:raw,_=process.communicate(timeout=24)
+        except subprocess.TimeoutExpired:
+            stage="timeout"
+            raise RuntimeError("finite FD control timed out") from None
+        if 0<len(raw)<=1024:
+            def unique(pairs):
+                value={}
+                for key,item in pairs:
+                    if key in value:raise ValueError("duplicate finite FD field")
+                    value[key]=item
+                return value
+            row=json.loads(raw,object_pairs_hook=unique)
+            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+                "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
+                "qualifies_product":False}
+            passed=(process.returncode==0 and type(row) is dict and row==expected and
+                    all(type(row[k]) is type(v) for k,v in expected.items()))
+            if (type(row) is dict and set(row)=={"state","stage","qualifies_product"} and row["state"]=="held"
+                    and row["qualifies_product"] is False and type(row["stage"]) is str and row["stage"] in STAGES):
+                stage=row["stage"]
+    except Exception:passed=False
+    finally:
+        if process is not None and process.poll() is None:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=2)
+            except subprocess.TimeoutExpired:pass
+    if passed:diagnostic("FD_CAUSALITY_PASS")
+    else:
+        diagnostic("FD_CAUSALITY_HELD_STAGE_"+stage.upper())
+        diagnostic("FD_CAUSALITY_HELD")
 
 
 def main():
     # Do not touch any host serial device or call sleep even on direct import.
     diagnostic("SCRIPT")
     require(text("/sys/class/dmi/id/product_serial")==SERIAL,"not designated guest")
-    stage="preflight"
+    stage="preflight";packaged=None
     try:
-        guest_guard()
-        stage="calibration";emit("calibration_pass",sleep_cycle("calibration",3000))
-        stage="fixture";run_fixture()
-        emit("fixture_complete",{"cleanup_complete":True})
+        require(len(sys.argv) in (2,3),"expected exact source manifest digest")
+        guest_guard(sys.argv[1])
+        if len(sys.argv)==3:
+            from packaged_guest import PackagedGuest
+            packaged=PackagedGuest(sys.argv[2])
+        stage="fixture";cycle_id=run_fixture(packaged)
+        if packaged is not None:packaged.close();packaged=None
+        emit("fixture_complete",{"cleanup_complete":True,"cycle_id":cycle_id})
     except BaseException:
         # Only a fixed unqualified stage, never raw path or value.
         try:emit("failed",{"stage":stage})
         except Exception:pass
         raise
+    finally:
+        if packaged is not None:packaged.close()
+    broker_ok=optional_broker_control()
+    if len(sys.argv)==2:
+        trace_ok=optional_tracefs_control()
+        optional_fd_causality(broker_ok is True and trace_ok is True)
 
 
 if __name__=="__main__":

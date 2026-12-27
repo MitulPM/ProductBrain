@@ -75,12 +75,31 @@ class GrantStore:
         self._incarnation = incarnation
         self._owner_key = owner_key
         self._now = now or (lambda: int(time.time()))
+        self._last_clock = None
+        self._clock_failed = False
         with _write(self._db):
             self._db.execute(_DB)
 
     def _require_owner(self, key):
         if key is not self._owner_key:
             raise Denied()
+
+    def _checked_now(self):
+        # An unknown/reversed clock must not make an expired lease current.
+        # Retire this instance's read/issue authority until owner restart.
+        # Production still requires a suspend-inclusive clock and a new
+        # owner incarnation after restart; this is not that qualification.
+        try:
+            now=self._now()
+        except Exception:
+            self._clock_failed=True
+            raise Denied() from None
+        if (self._clock_failed or type(now) is not int or not 0<=now<2**53-3600
+                or self._last_clock is not None and now<self._last_clock):
+            self._clock_failed=True
+            raise Denied()
+        self._last_clock=now
+        return now
 
     def issue(self, key, principal, product, reference, fields, ttl):
         self._require_owner(key)
@@ -91,7 +110,7 @@ class GrantStore:
             raise Denied()
         fields = _fields(fields)
         ident, token = token_hex(16), token_hex(32)
-        expires = self._now() + ttl
+        expires = self._checked_now() + ttl
         with _write(self._db):
             self._db.execute(
                 "INSERT INTO local_grants VALUES (?,?,?,?,?,?,?,?,?,1,0)",
@@ -121,10 +140,18 @@ class GrantStore:
         if result is None:
             raise Denied()
         ident, inc, who, scope, allowed, ref, allowed_fields, exp, epoch, revoked = result
+        try:
+            permitted=_fields(json.loads(allowed_fields))
+        except (TypeError,ValueError,RecursionError):
+            raise Denied() from None
         if (
-            inc != self._incarnation or revoked or self._now() >= exp or who != principal
+            inc != self._incarnation or type(revoked) is not int or revoked!=0
+            or type(exp) is not int or not 0<exp<2**53
+            or type(epoch) is not int or not 1<=epoch<2**53
+            or not _matches(ident,_OPAQUE_ID)
+            or self._checked_now() >= exp or who != principal
             or scope != product or allowed != operation or ref != reference
-            or not set(fields) <= set(json.loads(allowed_fields))
+            or not set(fields) <= set(permitted)
         ):
             raise Denied()
         return ReadLease(token_hash, ident, epoch, inc, who, scope, allowed, ref, fields, exp)

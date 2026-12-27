@@ -11,6 +11,7 @@ from dataclasses import replace
 from math import ceil, isfinite
 
 if __package__:
+    from .owner_metadata_lifecycle import OwnerMetadataLifecycle
     from .draft_store import DraftStore, _readonly
     from .draft_api import action as draft_action
     from .evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
@@ -18,6 +19,7 @@ if __package__:
     from .selected_files import MAX_FILE, MAX_TOTAL, Staging, owner_selected, preview
     from .selected_file_watch import SelectedFileWatch, WatchGrant, WatchTarget, selection_digest, stage_local_evidence
 else:
+    from owner_metadata_lifecycle import OwnerMetadataLifecycle
     from draft_store import DraftStore, _readonly
     from draft_api import action as draft_action
     from evidence_api import _existing_product, _private_file, ingestion_policy, action as evidence_action
@@ -64,6 +66,7 @@ class Discovery:
         self._last_success_utc = None
         self._last_change = None
         self._notification_mode=False
+        self._metadata_lifecycle=OwnerMetadataLifecycle()
 
     @staticmethod
     def _utc(value):
@@ -146,6 +149,9 @@ class Discovery:
         return result
 
     def _stop_connector(self,state="revoked"):
+        # Future background mode must share this exact owner revocation edge.
+        # No worker or inhibitor is activated by the current ordinary path.
+        self._metadata_lifecycle.stop(state)
         self._grant=None
         if self._watch is not None:
             self._fetch_attempts=self._watch.fetch_attempts

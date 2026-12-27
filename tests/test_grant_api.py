@@ -55,6 +55,23 @@ class AuthorityTests(unittest.TestCase):
             self.assertEqual(authorize(normal)["result"]["quote"], "a-1\r\n")
 
 
+    def test_clock_failure_transport_denial_without_raw_error(self):
+        with tempfile.TemporaryDirectory() as directory, closing(sqlite3.connect(":memory:", isolation_level=None)) as db:
+            draft(directory,"read_draft",None)
+            source=evidence(directory,"add_evidence",{"caption":"private-title.md","bytes":"YS0xDQo=","replaces":None})
+            fail=[False]
+            def clock():
+                if fail[0]:raise OSError("private clock error")
+                return 100
+            authority=LocalAuthority(Path(directory),"active",db,clock)
+            grant=authority.owner_action("issue_evidence_grant",{"principal":"productbrain-mcp-v1","reference":source["reference"]})
+            fail[0]=True
+            request={"version":1,"operation":"context.read","id":"fixture","args":{"reference":source["reference"]}}
+            result=authority.mcp_read({"request":request,"grant":grant["token"]})
+            self.assertFalse(result["ok"])
+            self.assertNotIn("private",str(result))
+            self.assertEqual(authority.owner_action("revoke_evidence_grant",{"id":grant["id"]}),{"state":"revoked"})
+
 
 if __name__ == "__main__":
     unittest.main()

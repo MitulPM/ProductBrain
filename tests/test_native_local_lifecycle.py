@@ -25,8 +25,33 @@ class LocalLifecycleBoundaries(unittest.TestCase):
         self.assertIn('window.minimize().map_err',rust)
         self.assertIn('tauri::WindowEvent::CloseRequested{..}=>state.terminate("close")',rust)
         self.assertIn('state.terminate("quit")',rust)
-        self.assertIn('native_window_state(app)!="visible"',rust)
+        self.assertIn('native_window_state(&handle)=="visible"',rust)
         self.assertIn('DraftOperation::AuthorizeLocalConnector|DraftOperation::QueueLocalConnector|DraftOperation::RunLocalConnector',rust)
+        guard=rust[rust.index("fn foreground_source_check"):rust.index("fn draft_request(")]
+        self.assertIn('DraftOperation::ReadLocalConnector|',guard)
+        self.assertIn('foreground_not_terminated()',guard)
+        self.assertIn('app.run_on_main_thread(move ||',guard)
+        self.assertIn('receive.recv_timeout(Duration::from_millis(250))',guard)
+        self.assertIn('cancelled.store(true,std::sync::atomic::Ordering::Release)',guard)
+        self.assertIn('ready!=Ok(true)||!lifecycle.foreground_not_terminated()',guard)
+        self.assertIn('send.try_send(ready)',guard)
+        self.assertNotIn('socket.write',guard)
+        self.assertLess(guard.index('return Ok(());'),guard.index('app.run_on_main_thread'))
+        lifecycle=(ROOT/"desktop/src-tauri/src/native_lifecycle.rs").read_text()
+        self.assertIn('self.0.lock().is_ok_and(|h|h.termination.is_none())',lifecycle)
+        command=rust[rust.index("async fn edit_draft("):rust.index("fn history_lens_fixture_allowed")]
+        self.assertIn('spawn_blocking(move || draft_request(&app, operation, value)',command)
+        self.assertNotIn('DraftOperation::RevokeLocalConnector',guard)
+        request=rust[rust.index("fn draft_request("):rust.index("fn draft_request_bound(")]
+        self.assertLess(request.index("foreground_source_check(app,&operation)?"),request.index("state.0.lock()"))
+        send=rust[rust.index("fn draft_request_bound("):rust.index("async fn edit_draft(")]
+        self.assertLess(send.index("libc::SO_PEERCRED"),send.index("foreground_source_check(app,&operation)?"))
+        self.assertIn("foreground_source_check(app,&operation)?;\n    socket.write_all(&body)",send)
+        self.assertEqual(send.count("socket.write_all("),1)
+        ui=(ROOT/"desktop/src/local-source-access.tsx").read_text()
+        self.assertIn("value.state==='foreground_paused'",ui)
+        self.assertIn("error==='Local source checks are available only while the product window is visible.'?'foreground_paused':'unavailable'",ui)
+        self.assertIn("This check was not sent. When ProductBrain is visible, check access status to recheck the current permission.",ui)
         caps=json.loads((ROOT/"desktop/src-tauri/capabilities/first-launch.json").read_text())["permissions"]
         for cmd in ("inspect-local-lifecycle","minimize-product-window"):
             self.assertIn("allow-"+cmd,caps)

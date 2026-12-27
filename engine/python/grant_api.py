@@ -109,4 +109,11 @@ class LocalAuthority:
                         "quote":b64decode(raw["bytes"],validate=True).decode("utf-8","strict")}
             except (Denied, ValueError, sqlite3.Error):
                 return None
-        return invoke(request,auth,workspace=self._incarnation,now=self._grants._now(),fetch=fetch)
+        try:
+            now=self._grants._checked_now()
+        except Denied:
+            # Maintain generic transport denial even when the clock itself
+            # fails; do not invoke any fetch or expose the cause.
+            auth=None
+            now=0
+        return invoke(request,auth,workspace=self._incarnation,now=now,fetch=fetch)

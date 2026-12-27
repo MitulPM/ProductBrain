@@ -325,6 +325,9 @@ const legacyInspection=process.argv.includes('--legacy-archive-inspection');
 const localConnectorExpiry=process.argv.includes('--local-source-expiry');
 const ingestionPause=process.argv.includes('--ingestion-pause');
 const localConnector=linkedLocalWatcher||localConnectorExpiry||ingestionPause||process.argv.includes('--local-source-connector');
+const foregroundSourceDenial=process.argv.includes('--foreground-source-denial');
+if(foregroundSourceDenial&&(!process.argv.includes('--local-source-connector')||linkedLocalWatcher))throw Error('Foreground denial needs ordinary explicit local source connector.');
+let refuseNextForegroundStatus=false,foregroundStatusDenied=0;
 const selectedRoot=join(temp,'selected-notes');
 const localSource=join(selectedRoot,linkedLocalWatcher?'B/Plan.md':'policy.md');
 const linkedSibling=join(selectedRoot,'A/Plan.md');
@@ -584,6 +587,10 @@ for line in sys.stdin:
     }
     if(command==='edit_draft'&&connectorOps.has(args?.operation)){
       assert.ok(!Object.hasOwn(args.value??{},'path'));
+      if(foregroundSourceDenial&&refuseNextForegroundStatus&&args.operation==='read_local_connector'){
+        refuseNextForegroundStatus=false;foregroundStatusDenied++;
+        return {testOnlyNativeForegroundRefusal:true};
+      }
       if(localConnector)return connectorCall(args.operation,args.value);
       assert.equal(args.operation,'read_local_connector');
       return {state:'unselected',fetch_attempts:0};
@@ -673,6 +680,7 @@ for line in sys.stdin:
   await context.addInitScript(()=>Object.defineProperty(window,'__TAURI_INTERNALS__',{
     value:{invoke:async(command,args)=>{
       const result=await window.productbrainBrowserOwner(command,args);
+      if(result?.testOnlyNativeForegroundRefusal===true)throw 'Local source checks are available only while the product window is visible.';
       if(result?.drainRetainedTestReply){
         requestAnimationFrame(()=>requestAnimationFrame(()=>{window.retainedTestReplyDrained=true;}));
         return {state:result.state};
@@ -6108,6 +6116,25 @@ print(json.dumps(verify_reviewed_contract_files(p/"ProductBrain-checks.md",p/"Pr
     await visible(button('Authorize this local source'));
     await button('Authorize this local source').press('Enter');
     await visible(button('Queue local refresh'));
+    if(foregroundSourceDenial){
+      const prior=await connectorCall('read_local_connector',{});
+      assert.equal(prior.state,'active');assert.equal(prior.fetch_attempts,0);
+      const before=await readFile(join(workspace,'evidence-v1.sqlite3'));
+      refuseNextForegroundStatus=true;
+      await button('Check access status').press('Enter');
+      await visible(page.getByText('This check was not sent. When ProductBrain is visible, check access status to recheck the current permission.',{exact:true}));
+      assert.equal(foregroundStatusDenied,1);
+      assert.equal(await button('Queue local refresh').count(),0);
+      assert.equal(await button('Run queued refresh').count(),0);
+      assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),before);
+      await button('Check access status').press('Enter');
+      await visible(button('Queue local refresh'));
+      const current=await connectorCall('read_local_connector',{});
+      assert.equal(current.state,'active');assert.equal(current.selection,prior.selection);
+      assert.equal(current.expires_at_utc,prior.expires_at_utc);assert.equal(current.fetch_attempts,0);
+      assert.deepEqual(await readFile(join(workspace,'evidence-v1.sqlite3')),before);
+      console.log('Ordinary foreground denial copy: injected native transport refusal, withheld owner request, exact current grant recheck and no fetch/write.');
+    }
     await button('Queue local refresh').press('Enter');
     await visible(button('Run queued refresh'));
     await button('Run queued refresh').press('Enter');

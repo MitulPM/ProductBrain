@@ -18,24 +18,127 @@ import tempfile
 import threading
 import time
 
+# Script invocation and isolated source-test loader use different import roots.
+try:
+    from broker_dispatch_control import STAGES as BROKER_STAGES, SERVICE_STAGES as BROKER_SERVICE_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.broker_dispatch_control import STAGES as BROKER_STAGES, SERVICE_STAGES as BROKER_SERVICE_STAGES
+
+# Outer guest wrapper diagnostics, separate from the broker's own stages.
+BROKER_STAGES=frozenset(BROKER_STAGES)|{"wrapper_timeout","wrapper_empty","wrapper_malformed",
+                                      "wrapper_oversized","wrapper_nonzero","wrapper_launch"}
+
+try:
+    from tracefs_calibration import STAGES as TRACEFS_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.tracefs_calibration import STAGES as TRACEFS_STAGES
+
+try:
+    from packaged_guest import CONTROL_STAGES as PACKAGED_STAGES, WRAPPER_STAGES as PACKAGED_WRAPPER_STAGES, FIXTURE_STAGES as PACKAGED_FIXTURE_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.packaged_guest import CONTROL_STAGES as PACKAGED_STAGES, WRAPPER_STAGES as PACKAGED_WRAPPER_STAGES, FIXTURE_STAGES as PACKAGED_FIXTURE_STAGES
+
+try:
+    from broker_fd_causality import STAGES as FD_CAUSALITY_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.broker_fd_causality import STAGES as FD_CAUSALITY_STAGES
+FD_CAUSALITY_STAGES=FD_CAUSALITY_STAGES|{"prior_controls","timeout"}
+
 ROOT=Path(__file__).resolve().parents[2]
 IMAGE_RELEASE="https://cloud-images.ubuntu.com/releases/noble/release-20261213/"
 IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
 IMAGE_MANIFEST="ubuntu-24.04-server-cloudimg-amd64.manifest"
 SIGNER="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"
 HEAD_BRANCH="feat/ordinary-product-understanding"
-SERIAL="ProductBrain-B1-Suspend-Guest"
+SERIAL="ProductBrain-B1-Suspend-Guest ds=nocloud"
 QMP_METHODS=frozenset({"qmp_capabilities","query-current-machine","query-status","system_wakeup"})
 MAX_SERIAL=2*1024*1024
 MAX_PAYLOAD=3*1024*1024
+# Only this intentionally NIC-less disposable guest needs its networkd
+# wait service masked at runtime. Never mask any host or other guest unit.
+GUEST_UNITS=("systemd-networkd-wait-online.service","network-online.target","cloud-config.service",
+             "multi-user.target","time-sync.target","rc-local.service","cloud-final.service","snapd.seeded.service","pb-suspend-fixture.service")
+GUEST_STAGES=(30,120,180)
+GUEST_UNIT_STATES=("active","inactive","activating","deactivating","failed","unknown")
+OFFLINE_BOOTCMD=(
+    'set -eu; [ "$(id -u)" = 0 ]; '
+    '[ "$(cat /sys/class/dmi/id/product_serial)" = "ProductBrain-B1-Suspend-Guest ds=nocloud" ]; '
+    '[ "$(ls -1 /sys/class/net)" = lo ]; '
+    'if timeout 10 /usr/bin/systemctl --runtime mask systemd-networkd-wait-online.service >/dev/null 2>&1 '
+    '&& timeout 5 /usr/bin/systemctl --no-block stop systemd-networkd-wait-online.service >/dev/null 2>&1; '
+    'then printf "%s\\n" "PB_B1_BOOT OFFLINE_WAIT_MASKED" > /dev/ttyS0; '
+    'else printf "%s\\n" "PB_B1_BOOT OFFLINE_WAIT_HELD" > /dev/ttyS0; fi; '
+    '(previous=0; for stage in 30 120 180; do sleep "$((stage-previous))"; previous=$stage; '
+    'i=0; for unit in '+' '.join(GUEST_UNITS)+'; do '
+    'state=$(timeout 3 /usr/bin/systemctl show -p ActiveState --value "$unit" 2>/dev/null) || state=unknown; '
+    'case "$state" in active|inactive|activating|deactivating|failed) ;; *) state=unknown;; esac; '
+    'printf "PB_B1_BOOT UNIT_%s_%s_%s\\n" "$stage" "$i" "$state" > /dev/ttyS0; i=$((i+1)); done; done) '
+    '</dev/null >/dev/null 2>&1 &'
+)
+SOURCE_STAGES=("imports_done","policy_wait","policy_half","policy_ready","selected_source_begin",
+               "selected_source_ready","worker_spawn","worker_ready","sleep_cycle_enter")
+SLEEP_PHASES=("calibration","fixture","combined")
+SLEEP_STAGES=("preparing_true","preparing_false","preparing_unknown","can_yes","can_no","can_challenge","can_na","can_unknown",
+              "inhibitor","subscribed","request_sent","reply","signal_sleep","before_ok","inhibitor_closed",
+              "signal_wake","after_ok","callback_failed","request_failed","timeout",
+              "error_no_reply","error_access_denied","error_in_progress","error_not_supported","error_other")
+def fixture_bootcmd(source_hash,packaged_hash=None):
+    require(re.fullmatch(r"[0-9a-f]{64}",source_hash) is not None,"invalid fixture manifest digest")
+    require(packaged_hash is None or re.fullmatch(r"[0-9a-f]{64}",packaged_hash) is not None,"invalid packaged manifest digest")
+    extra="" if packaged_hash is None else " "+packaged_hash
+    # Bootcmd runs before write_files, so enqueue instead of waiting for an
+    # ordered transient service. Cloud-config completes after init/write_files.
+    # The guest identity and NIC checks precede all state change, and a private
+    # runtime latch prevents a second admission even after the service exits.
+    return (
+        'set -eu; [ "$(id -u)" = 0 ]; '
+        '[ "$(cat /sys/class/dmi/id/product_serial)" = "ProductBrain-B1-Suspend-Guest ds=nocloud" ]; '
+        '[ "$(ls -1 /sys/class/net)" = lo ]; '
+        'if mkdir -m 700 /run/pb-suspend-fixture-once && '
+        'timeout 10 /usr/bin/systemd-run --no-block --unit=pb-suspend-fixture '
+        '--property="After=cloud-config.service systemd-logind.service dbus.service" '
+        '--property="Requires=cloud-config.service systemd-logind.service dbus.service" '
+        '--property=Type=exec --property=Restart=no --property=StandardOutput=tty '
+        '--property=TTYPath=/dev/ttyS0 --property=StandardError=null '
+        '/usr/bin/python3 /run/pb-suspend-preview/guest.py '+source_hash+extra+' >/dev/null 2>&1; '
+        'then printf "%s\\n" "PB_B1_BOOT FIXTURE_UNIT_QUEUED" > /dev/ttyS0; '
+        'else printf "%s\\n" "PB_B1_BOOT FIXTURE_UNIT_HELD" > /dev/ttyS0; exit 1; fi'
+    )
+
+
 BOOT_MARKERS={
+    **{f"fd_causality_stage_{stage}":f"PB_B1_BOOT FD_CAUSALITY_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in FD_CAUSALITY_STAGES},
+    "fd_causality_pass":b"PB_B1_BOOT FD_CAUSALITY_PASS","fd_causality_held":b"PB_B1_BOOT FD_CAUSALITY_HELD",
+    **{f"source_fixture_{stage}":f"PB_B1_BOOT SOURCE_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
+       for stage in SOURCE_STAGES},
+    **{f"packaged_control_{stage}":f"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_STAGES},
+    **{f"packaged_wrapper_{stage}":f"PB_B1_BOOT PACKAGED_WRAPPER_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_WRAPPER_STAGES},
+    **{f"packaged_fixture_{stage}":f"PB_B1_BOOT PACKAGED_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
+       for stage in PACKAGED_FIXTURE_STAGES},
+    **{f"tracefs_stage_{stage}":f"PB_B1_BOOT TRACEFS_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in TRACEFS_STAGES},
+    **{f"broker_stage_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in BROKER_STAGES},
+    **{f"broker_service_{stage}":f"PB_B1_BOOT BROKER_CONTROL_HELD_SERVICE_{stage.upper()}".encode("ascii")
+       for stage in BROKER_SERVICE_STAGES},
+    **{f"cycle_{phase}_{stage}":f"PB_B1_BOOT CYCLE_{phase.upper()}_{stage.upper()}".encode("ascii")
+       for phase in SLEEP_PHASES for stage in SLEEP_STAGES},
     "kernel":b"Linux version ", "cloud_init":b"Cloud-init v.",
     "nocloud":b"DataSourceNoCloud", "cloud_final":b"modules:final",
+    "init_local":b"init-local", "init_stage":b"running 'init'",
+    "cloud_config":b"modules:config","datasource_none":b"DataSourceNone",
+    "networkd_wait":b"networkd-wait-online","cloud_error":b"Traceback",
     **{stage.lower():b"PB_B1_BOOT "+stage.encode("ascii") for stage in (
-        "RUNCMD","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
+        "SEED_APPLIED","OFFLINE_WAIT_MASKED","OFFLINE_WAIT_HELD","RUNCMD","FIXTURE_UNIT_QUEUED","FIXTURE_UNIT_HELD","PAYLOAD_VERIFIED","SCRIPT","DMI_OK","ROOT_OK","NO_NIC_OK","QEMU_OK",
         "S3_SUPPORTED","PM_TEST_OK","STATS_OK","DEEP_SELECTED",
         "DBUS_IMPORT_OK","LOGIND_OK","INHIBITOR_OK","SUBSCRIBED",
-        "COM2_WRITE_OK","COM2_WRITE_FAILED")},
+        "COM2_WRITE_OK","COM2_WRITE_FAILED","BROKER_CONTROL_PASS","BROKER_CONTROL_HELD",
+        "TRACEFS_CONTROL_PASS","TRACEFS_CONTROL_HELD")},
+    **{f"unit_{stage}_{i}_{state}":f"PB_B1_BOOT UNIT_{stage}_{i}_{state}".encode("ascii")
+       for stage in GUEST_STAGES for i in range(len(GUEST_UNITS)) for state in GUEST_UNIT_STATES},
 }
 # Firmware debug port is distinct from Linux COM1 and the strict COM2.
 # See https://seabios.org/Debugging.html and QEMU's documented boot index:
@@ -47,13 +150,16 @@ FIRMWARE_MARKERS={
     "disk_not_bootable":b"Boot failed: not a bootable disk",
     "no_bootable_device":b"No bootable device",
 }
+PACKAGED_PASS_FIELDS={"same_owner","before_ack","expired_worker_denied","fresh_fence","one_effect_per_job","cold_replay","ordinary_denied","cleanup_complete"}
 PHASES={
-    "calibration_ready":{"sleep_signal_subscribed","delay_inhibitor"},
-    "calibration_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
-    "fixture_ready":{"sleep_signal_subscribed","delay_inhibitor"},
-    "fixture_pass":{"suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep",
+    "packaged_ready":{"cycle_id","manifest_sha256","engine_sha256"},
+    "packaged_pass":{"cycle_id","manifest_sha256","engine_sha256"}|PACKAGED_PASS_FIELDS,
+    "calibration_ready":{"cycle_id","sleep_signal_subscribed","delay_inhibitor"},
+    "calibration_pass":{"cycle_id","suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep"},
+    "fixture_ready":{"cycle_id","sleep_signal_subscribed","delay_inhibitor"},
+    "fixture_pass":{"cycle_id","suspend_ms","kernel_success_delta","same_boot_process","logind_signal_pair","kernel_pm_pair","delay_released_before_sleep",
                      "commit_before_ack","old_worker_same","expired_worker_denied","fresh_fence","one_effect_per_job","exact_cold_replay",
-                     "sleep_policy_paused","overdue_policy_rechecked","one_fresh_local_check","expired_selected_grant_no_fetch","journals_unchanged"},    "fixture_complete":{"cleanup_complete"},
+                     "sleep_policy_paused","overdue_policy_rechecked","one_fresh_local_check","expired_selected_grant_no_fetch","journals_unchanged"},    "fixture_complete":{"cycle_id","cleanup_complete"},
 }
 
 
@@ -115,7 +221,10 @@ def authenticate_image(root):
     require(len(valid)==1 and valid[0][2]==SIGNER,"unexpected cloud image signer")
     signed=(root/"SHA256SUMS").read_text()
     require(digest(root/IMAGE_MANIFEST)==image_hash(signed,IMAGE_MANIFEST),"guest manifest checksum mismatch")
-    require(stock_guest_packages((root/IMAGE_MANIFEST).read_text()),"stock guest dependency unavailable")
+    manifest_text=(root/IMAGE_MANIFEST).read_text()
+    require(stock_guest_packages(manifest_text),"stock guest dependency unavailable")
+    if os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+        require(any(line.split()==["strace","6.8-0ubuntu2"] for line in manifest_text.splitlines()),"stock finite FD observer unavailable")
     expected=image_hash(signed)
     acquire(IMAGE_NAME,800*1024**2)
     require(digest(root/IMAGE_NAME)==expected,"cloud image checksum mismatch")
@@ -127,23 +236,41 @@ def authenticate_image(root):
     return expected,limit
 
 
-def seed(root):
+def seed(root,packaged_hash=None):
     # Only exact tracked source from the candidate commit, never working
     # directory, environment, git credentials or arbitrary host material.
     paths=git("ls-tree","-r","--name-only","HEAD","engine/python").decode().splitlines()
     paths=[path for path in paths if re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",path)]
     paths.append("scripts/b1_guest_suspend/guest.py")
+    if packaged_hash is not None:paths.append("scripts/b1_guest_suspend/packaged_guest.py")
+    if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
+        paths.append("scripts/b1_guest_suspend/broker_dispatch_control.py")
+    if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
+        paths.append("scripts/b1_guest_suspend/tracefs_calibration.py")
+    if packaged_hash is None and os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+        require(os.environ.get("PB_B1_BROKER_CONTROL")=="1" and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1",
+                "finite FD proof requires both prior controls")
+        paths.append("scripts/b1_guest_suspend/broker_fd_causality.py")
     require(len(paths)<250,"guest source inventory over budget")
     files=[];size=0;manifest=[]
     for path in paths:
         raw=git("show","HEAD:"+path);size+=len(raw)
         require(size<=MAX_PAYLOAD,"guest source too large")
-        guest_path=path if path.startswith("engine/") else "guest.py"
+        guest_path=path if path.startswith("engine/") else Path(path).name
         manifest.append((guest_path,hashlib.sha256(raw).hexdigest()))
         files.append({"path":"/run/pb-suspend-preview/"+guest_path,"owner":"root:root","permissions":"0644",
                       "encoding":"b64","content":base64.b64encode(raw).decode("ascii")})
+    # Explicit offline NoCloud DMI identity selects the local datasource
+    # before CIDATA scanning; no seed URL, networking or package action.
+    # https://docs.cloud-init.io/en/24.2/reference/datasources/nocloud.html
+    manifest_raw=json.dumps(manifest,separators=(",",":")).encode("ascii")
+    source_hash=hashlib.sha256(manifest_raw).hexdigest()
+    files.append({"path":"/run/pb-suspend-preview/manifest.json","owner":"root:root","permissions":"0644",
+                  "encoding":"b64","content":base64.b64encode(manifest_raw).decode("ascii")})
     config={"users":[],"disable_root":True,"ssh_pwauth":False,"package_update":False,"package_upgrade":False,
-            "write_files":files,"runcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT RUNCMD" > /dev/ttyS0; exec /usr/bin/python3 /run/pb-suspend-preview/guest.py > /dev/ttyS0']]}
+            "bootcmd":[["/bin/sh","-c",'printf "%s\\n" "PB_B1_BOOT SEED_APPLIED" > /dev/ttyS0'],
+                       ["/bin/sh","-c",OFFLINE_BOOTCMD],["/bin/sh","-c",fixture_bootcmd(source_hash,packaged_hash)]],
+            "write_files":files}
     (root/"user-data").write_text("#cloud-config\n"+json.dumps(config,separators=(",",":"))+"\n")
     (root/"meta-data").write_text("instance-id: pb-b1-suspend-20261213\nlocal-hostname: pb-b1-suspend\n")
     (root/"network-config").write_text("version: 2\nethernets: {}\n")
@@ -158,7 +285,7 @@ def seed(root):
         raw=checked(["isoinfo","-R","-i",str(root/"seed.img"),"-x","/"+name],capture_output=True).stdout
         require(raw==(root/name).read_bytes(),"NoCloud seed content mismatch")
     (root/"seed.img").chmod(0o400)
-    return hashlib.sha256(json.dumps(manifest,separators=(",",":")).encode()).hexdigest()
+    return source_hash
 
 
 def parse_record(line):
@@ -176,8 +303,9 @@ def parse_record(line):
     require(type(body) is dict and body.get("phase") in PHASES,"unqualified or unexpected guest phase")
     phase=body.pop("phase");require(set(body)==PHASES[phase],"guest record shape")
     for key,value in body.items():
-        if key=="suspend_ms":
-            require(type(value) is int and (3000 if phase=="calibration_pass" else 60000)<=value<=120000,"guest sleep duration")
+        if key in {"cycle_id","manifest_sha256","engine_sha256"}:require(type(value) is str and re.fullmatch(r"[0-9a-f]{64}",value) is not None,"guest cycle or artifact identity")
+        elif key=="suspend_ms":
+            require(type(value) is int and 60000<=value<=120000,"guest sleep duration")
         elif key=="kernel_success_delta":require(type(value) is int and value==1,"guest kernel success")
         else:require(value is True,"guest evidence failed")
     return phase,body
@@ -222,8 +350,15 @@ class BootTrace:
         self.lock=threading.Lock()
         self.seen={name:False for name in markers}
         self.total=0;self.capped=False;self.eof=False;self.read_error=False
+        self.started=time.monotonic();self.source_first={}
         def read():
             tail=b""
+            # Broker diagnostics are exact complete lines. A terminal HELD
+            # must never match its STAGE/SERVICE prefixes. Bound transient
+            # line retention even on arbitrary console output.
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_"))}
+            max_line=max((len(needle)+1 for needle in exact),default=0)
+            partial=b"";overlong=False
             try:
                 while chunk:=sock.recv(4096):
                     with self.lock:
@@ -234,8 +369,27 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                self.seen[name]=self.seen[name] or needle in data
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_")):
+                                    self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
+                            if exact:
+                                parts=sample.split(b"\n")
+                                for i,piece in enumerate(parts):
+                                    complete=i<len(parts)-1
+                                    if not overlong:
+                                        if len(partial)+len(piece)>max_line:
+                                            partial=b"";overlong=True
+                                        else:
+                                            partial+=piece
+                                    if complete:
+                                        if not overlong:
+                                            line=partial[:-1] if partial.endswith(b"\r") else partial
+                                            name=exact.get(line)
+                                            if name is not None:
+                                                self.seen[name]=True
+                                                if name.startswith("source_fixture_") and name not in self.source_first:
+                                                    self.source_first[name]=time.monotonic()
+                                        partial=b"";overlong=False
                 with self.lock:self.eof=True
             except OSError:
                 with self.lock:self.read_error=True
@@ -245,6 +399,17 @@ class BootTrace:
         with self.lock:
             return {**self.seen,"bytes_seen":self.total>0,"capped":self.capped,
                     "eof":self.eof,"read_error":self.read_error}
+    def source_timing(self):
+        with self.lock:
+            return {stage:round(min(600,max(0,value-self.started)),3) for stage,value in self.source_first.items()}
+    def recent_source_progress(self):
+        """Diagnostic-only bounded extension; never establishes proof."""
+        with self.lock:
+            if self.capped or self.eof or self.read_error:return False
+            if not self.seen.get("payload_verified") or not self.seen.get("deep_selected"):return False
+            if "source_fixture_policy_wait" not in self.source_first:return False
+            latest=max(self.source_first.values())
+            return 0<=time.monotonic()-latest<=75
     def close(self):
         try:self.sock.shutdown(socket.SHUT_RD)
         except OSError:pass
@@ -299,10 +464,10 @@ class QMP:
         self.stream.close();self.socket.close()
 
 
-def qemu_args(root):
+def qemu_args(root,packaged=False):
     # Explicit os disk boot order; the read-only NoCloud seed is never a boot
     # candidate. Do not mix bootindex and the ambiguous -boot order=c.
-    return ["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
+    args=["qemu-system-x86_64","-machine","pc-q35-8.2,accel=tcg","-cpu","max","-smp","2","-m","3072",
           "-nic","none","-nodefaults","-no-user-config","-display","none","-monitor","none",
           "-chardev",f"socket,id=boot,path={root/'boot.sock'},server=on,wait=on",
           "-chardev",f"socket,id=firmware,path={root/'firmware.sock'},server=on,wait=on",
@@ -313,6 +478,10 @@ def qemu_args(root):
           "-device","virtio-blk-pci,drive=osdisk,bootindex=1",
           "-drive",f"file={root/'seed.img'},format=raw,if=none,id=seed,readonly=on",
           "-device","virtio-blk-pci,drive=seed","-no-reboot"]
+    if packaged:
+        args+=["-drive",f"file={root/'engine.iso'},format=raw,if=none,id=packaged,readonly=on",
+               "-device","virtio-blk-pci,drive=packaged"]
+    return args
 
 
 def connect_trace(path,proc,markers):
@@ -331,10 +500,132 @@ def connect_trace(path,proc,markers):
     except BaseException:sock.close();raise
 
 
-def launch(root,hash_value,source_hash,file_limit):
+def serial_failure_flags(serial):
+    # On an already failed QMP cycle only: classify a pending strict record
+    # without printing its payload or treating a guest record as QMP proof.
+    try:kind,body=serial.items.get_nowait()
+    except queue.Empty:return {"record_pending":False}
+    return {"record_pending":True,"calibration_failed":kind=="failed" and body=={"stage":"calibration"},
+            "fixture_failed":kind=="failed" and body=={"stage":"fixture"},
+            "preflight_failed":kind=="failed" and body=={"stage":"preflight"},
+            "invalid":kind=="invalid","eof":kind=="eof"}
+
+
+def require_cycle(qmp,serial,seconds):
+    try:qmp.cycle(seconds)
+    except BaseException:
+        print(json.dumps({"qmp_cycle_failure_diagnostic_only":serial_failure_flags(serial)},sort_keys=True),flush=True)
+        raise
+
+
+def calibration_ready(qmp,serial,packaged,boot_trace):
+    try:return serial.expect("calibration_ready",300)
+    except queue.Empty:
+        # Prior actual source success used nearly the full 300s. Allow one
+        # bounded extra 60s ONLY for recent observed source setup progress.
+        # No packaged budget, S3, lease, strict COM2 or cleanup change.
+        if (packaged is None and boot_trace is not None and boot_trace.recent_source_progress()
+                and qmp.execute("query-status").get("status")=="running"):
+            print(json.dumps({"source_readiness_extension_diagnostic_only":60},sort_keys=True),flush=True)
+            try:return serial.expect("calibration_ready",60)
+            except queue.Empty:pass
+        raise RuntimeError("guest calibration record absent") from None
+
+
+def combined_cycle(qmp,serial,hash_value,source_hash,packaged=None,boot_trace=None):
+    ready=calibration_ready(qmp,serial,packaged,boot_trace)
+    fixture_ready=serial.expect("fixture_ready",150)
+    require(fixture_ready==ready,"guest pre-cycle identity mismatch")
+    if packaged is not None:
+        manifest,manifest_hash=packaged
+        packaged_ready=serial.expect("packaged_ready",15)
+        require(packaged_ready=={"cycle_id":ready["cycle_id"],"manifest_sha256":manifest_hash,"engine_sha256":manifest["engine_sha256"]},"packaged pre-cycle identity mismatch")
+    # Exactly one real guest S3; both preconditions already received.
+    require_cycle(qmp,serial,70)
+    calibration=serial.expect("calibration_pass",35)
+    require(calibration["cycle_id"]==ready["cycle_id"],"guest calibration identity mismatch")
+    print(json.dumps({"qualification":"real_guest_S3_combined_cycle_calibration_only","candidate":os.environ["GITHUB_SHA"],
+                      "image_sha256":hash_value,"source_manifest_sha256":source_hash,"calibration":calibration},sort_keys=True),flush=True)
+    fixture=serial.expect("fixture_pass",60)
+    require({key:fixture[key] for key in PHASES["calibration_pass"]}==calibration,"guest common S3 proof mismatch")
+    packaged_pass=None
+    if packaged is not None:
+        packaged_pass=serial.expect("packaged_pass",60)
+        require({key:packaged_pass[key] for key in PHASES["packaged_ready"]}==packaged_ready,"packaged post-cycle identity mismatch")
+    complete=serial.expect("fixture_complete",15)
+    require(complete["cycle_id"]==ready["cycle_id"],"guest completion identity mismatch")
+    return (calibration,fixture) if packaged is None else (calibration,fixture,packaged_pass)
+
+
+def optional_broker_result(trace,timeout):
+    # Optional and post-complete only. No live QMP operation or serial gate.
+    # A missing, conflicting, or truncated observation is held.
+    try:
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            flags=trace.flags()
+            if flags["broker_control_held"] or flags["capped"] or flags["read_error"]:
+                return "held"
+            if flags["broker_control_pass"]:
+                return "synthetic_controls_observed"
+            if flags["eof"]:
+                return "held"
+            time.sleep(.05)
+    except Exception:
+        pass
+    return "held"
+
+
+def broker_failure_detail(trace):
+    # No inferred result from partial/conflicting marker streams.
+    try:
+        flags=trace.flags()
+        if flags["capped"] or flags["read_error"] or flags["broker_control_pass"] or not flags["broker_control_held"]:
+            return {"stage":"unknown","service_stage":"none"}
+        stages=[stage for stage in BROKER_STAGES if flags.get("broker_stage_"+stage)]
+        services=[stage for stage in BROKER_SERVICE_STAGES if flags.get("broker_service_"+stage)]
+        if len(stages)==len(services)==1:
+            return {"stage":stages[0],"service_stage":services[0]}
+    except Exception:
+        pass
+    return {"stage":"unknown","service_stage":"none"}
+
+
+def optional_tracefs_result(trace,timeout=21):
+    # Independent diagnostic only, after strict COM2 and any broker result.
+    # Missing/conflicting/truncated observations stay held.
+    try:
+        deadline=time.monotonic()+timeout
+        while time.monotonic()<deadline:
+            flags=trace.flags()
+            if flags["tracefs_control_held"] or flags["capped"] or flags["read_error"]:
+                return "held"
+            if flags["tracefs_control_pass"]:
+                return "synthetic_loss_calibration_observed"
+            if flags["eof"]:
+                return "held"
+            time.sleep(.05)
+    except Exception:
+        pass
+    return "held"
+
+
+def tracefs_failure_detail(trace):
+    try:
+        flags=trace.flags()
+        if flags["capped"] or flags["read_error"] or flags["tracefs_control_pass"] or not flags["tracefs_control_held"]:
+            return {"stage":"unknown"}
+        stages=[stage for stage in TRACEFS_STAGES if flags.get("tracefs_stage_"+stage)]
+        if len(stages)==1:return {"stage":stages[0]}
+    except Exception:
+        pass
+    return {"stage":"unknown"}
+
+
+def launch(root,hash_value,source_hash,file_limit,packaged=None):
     checked(["qemu-img","create","-f","qcow2","-F","qcow2","-b",str(root/IMAGE_NAME),str(root/"work.qcow2")])
     qmp_path=root/"qmp.sock"
-    args=qemu_args(root)
+    args=qemu_args(root,packaged=packaged is not None)
     # No guest access to the QMP socket, no inherited credentials or host files.
     environment={"PATH":os.defpath,"HOME":str(root),"TMPDIR":str(root),"LANG":"C"}
     def file_cap():resource.setrlimit(resource.RLIMIT_FSIZE,(file_limit,file_limit))
@@ -360,25 +651,76 @@ def launch(root,hash_value,source_hash,file_limit):
         qmp=QMP(qmp_path,proc.pid)
         require(qmp.execute("query-current-machine").get("wakeup-suspend-support") is True,"guest wake unsupported")
         serial=Serial(proc.stdout)
-        try:serial.expect("calibration_ready",300)
-        except queue.Empty:raise RuntimeError("guest calibration record absent") from None
-        qmp.cycle(6)
-        calibration=serial.expect("calibration_pass",35)
-        serial.expect("fixture_ready",150);qmp.cycle(70)
-        fixture=serial.expect("fixture_pass",60)
-        serial.expect("fixture_complete",15)
+        result=combined_cycle(qmp,serial,hash_value,source_hash,packaged,traces["boot"])
+        calibration,fixture=result[:2]
+        if packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":traces["boot"].source_timing()},sort_keys=True),flush=True)
         require(qmp.execute("query-status").get("status")=="running","guest not running at cleanup completion")
+        # COM2 strict proof is already complete. Optional control uses only
+        # COM1 fixed diagnostics, never changes the strict schema or result.
+        broker_control = None
+        broker_detail = {}
+        if os.environ.get("PB_B1_BROKER_CONTROL")=="1":
+            broker_control=optional_broker_result(traces["boot"],15)
+            if broker_control=="held":broker_detail=broker_failure_detail(traces["boot"])
+        tracefs_control=None
+        tracefs_detail={}
+        if packaged is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
+            tracefs_control=optional_tracefs_result(traces["boot"])
+            if tracefs_control=="held":tracefs_detail=tracefs_failure_detail(traces["boot"])
+        fd_causality=None;fd_stage="unknown"
+        if packaged is None and os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+            deadline=time.monotonic()+28
+            fd_causality="held"
+            while time.monotonic()<deadline:
+                flags=traces["boot"].flags()
+                if flags["capped"] or flags["read_error"] or flags["eof"]:break
+                if flags["fd_causality_held"]:
+                    stages=[name for name in FD_CAUSALITY_STAGES if flags.get("fd_causality_stage_"+name)]
+                    if len(stages)==1:fd_stage=stages[0]
+                    break
+                if flags["fd_causality_pass"]:
+                    if broker_control=="synthetic_controls_observed" and tracefs_control=="synthetic_loss_calibration_observed":
+                        fd_causality="finite_fd_causality_observed"
+                    break
+                time.sleep(.05)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
         except subprocess.TimeoutExpired:proc.kill();proc.wait(timeout=5);raise RuntimeError("guest did not terminate cleanly")
         serial.finish(5)
-        print(json.dumps({"qualification":"real_guest_S3_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
+        print(json.dumps({"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":os.environ["GITHUB_SHA"],
                           "image_sha256":hash_value,"source_manifest_sha256":source_hash,
                           "calibration":calibration,"fixture":fixture},sort_keys=True),flush=True)
+        if packaged is not None:
+            print(json.dumps({"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":os.environ["GITHUB_SHA"],
+                              "package":packaged[0],"manifest_sha256":packaged[1],"proof":result[2]},sort_keys=True),flush=True)
+        if broker_control is not None:
+            print(json.dumps({"qualification":"guest_private_broker_control_diagnostic_only",
+                              "state":broker_control,"qualifies_product":False,
+                              "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,**broker_detail},
+                             sort_keys=True),flush=True)
+        if tracefs_control is not None:
+            observed=tracefs_control=="synthetic_loss_calibration_observed"
+            # Report category cardinalities and zero-loss/overflow class only.
+            print(json.dumps({"qualification":"guest_private_tracefs_diagnostic_only",
+                              "state":tracefs_control,"qualifies_product":False,
+                              "positive_syscall_event_categories":6 if observed else None,
+                              "positive_process_event_categories":2 if observed else None,
+                              "positive_loss_count":0 if observed else None,
+                              "forced_overrun_observation":"held_due_to_loss" if observed else "unknown",
+                              "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False,**tracefs_detail},
+                             sort_keys=True),flush=True)
+        if fd_causality is not None:
+            print(json.dumps({"qualification":"guest_private_finite_fd_causality_diagnostic_only",
+                              "state":fd_causality,"stage":fd_stage,
+                              "objects":2 if fd_causality=="finite_fd_causality_observed" else None,
+                              "legs_per_object":4 if fd_causality=="finite_fd_causality_observed" else None,
+                              "whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
+                              "qualifies_product":False},sort_keys=True),flush=True)
     except BaseException:
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)
+            if name=="boot" and packaged is None:print(json.dumps({"source_stage_timing_diagnostic_only":trace.source_timing()},sort_keys=True),flush=True)
         raise
     finally:
         if qmp:qmp.close()
@@ -395,8 +737,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pb-s3-",dir=os.environ["RUNNER_TEMP"]) as tmp:
         root=Path(tmp).resolve()
         require(stat.S_IMODE(root.stat().st_mode)==0o700,"private guest temp required")
-        image,limit=authenticate_image(root);source=seed(root)
-        launch(root,image,source,limit)
+        packaged=None
+        if os.environ.get("PB_B1_PACKAGED_SUSPEND_REVIEWED")=="1":
+            from packaged_transport import create_transport
+            packaged=create_transport(root,ROOT,os.environ["GITHUB_SHA"],git("rev-parse","HEAD^{tree}").decode().strip())
+        image,limit=authenticate_image(root);source=seed(root,packaged[1] if packaged else None)
+        launch(root,image,source,limit,packaged)
 
 
 if __name__=="__main__":

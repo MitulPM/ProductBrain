@@ -62,3 +62,33 @@ class LocalGrantStoreTest(unittest.TestCase):
         with self.assertRaises(Denied):
             self.authorize(a)
         self.assertEqual(self.store.deliver(untouched, {"reference":"r1#text"}), {"reference":"r1#text"})
+
+    def test_unknown_or_reversed_clock_fences_instance(self):
+        for invalid in (float("nan"),float("inf"),True,None,99):
+            with self.subTest(invalid=invalid):
+                db=sqlite3.connect(":memory:",isolation_level=None)
+                clock=[100]
+                store=GrantStore(db,"current",self.owner,now=lambda:clock[0])
+                try:
+                    grant=store.issue(self.owner,"agent-a","product-a","r1#text",["reference"],30)
+                    lease=store.authorize(grant["token"],"agent-a","product-a","read_evidence","r1#text",("reference",))
+                    clock[0]=invalid
+                    with self.assertRaises(Denied):
+                        store.deliver(lease,{"reference":"r1#text"})
+                    clock[0]=101
+                    with self.assertRaises(Denied):
+                        store.authorize(grant["token"],"agent-a","product-a","read_evidence","r1#text",("reference",))
+                    with self.assertRaises(Denied):
+                        store.issue(self.owner,"agent-a","product-a","r1#text",["reference"],30)
+                    # Revocation remains available even when clock is failed.
+                    store.revoke(self.owner,grant["id"])
+                    self.assertEqual(db.execute("SELECT revoked,generation FROM local_grants").fetchone(),(1,2))
+                finally:db.close()
+
+    def test_malformed_stored_scope_never_leaks_or_authorizes(self):
+        grant=self.issue()
+        for corrupted in ("not-json",'{"reference":true}','["reference","reference"]','["private"]'):
+            self.db.execute("UPDATE local_grants SET fields=? WHERE grant_id=?",(corrupted,grant["id"]))
+            with self.assertRaises(Denied) as error:
+                self.authorize(grant)
+            self.assertEqual(str(error.exception),"Access is not available.")
