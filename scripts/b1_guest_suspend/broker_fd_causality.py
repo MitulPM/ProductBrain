@@ -6,6 +6,10 @@ Observe only the exact private controller and its descendants.
 import json
 import os
 from pathlib import Path
+try:
+    from broker_dispatch_control import STAGES as CONTROL_STAGES, SERVICE_STAGES as CONTROL_SERVICE_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.broker_dispatch_control import STAGES as CONTROL_STAGES, SERVICE_STAGES as CONTROL_SERVICE_STAGES
 import re
 import resource
 import stat
@@ -22,7 +26,7 @@ CORRELATION_STAGES=frozenset(("fd_frame","fd_ascii","fd_line_bound","fd_resume",
     "fd_mmsg","fd_truncated","fd_control_count","fd_control_unknown","fd_stream_annotation",
     "fd_rights_shape","fd_nonpositive","fd_unexpected_object","fd_monitor_copy",
     "fd_unexpected_rights","fd_leg_count","fd_service_write_count","fd_leg_roles","fd_reciprocal"))
-STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES
+STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))|CORRELATION_STAGES|frozenset("control_"+stage for stage in CONTROL_STAGES)
 CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
          "service_pidfd_terminal":True,"omission_refused":True,"incarnation_mismatch_refused":True,
          "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,"qualifies_product":False}
@@ -35,6 +39,36 @@ FORK=re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s+=\s+([1-9][0-9]*)$')
 RETURN=re.compile(r'\)\s+=\s+([0-9]+)$')
 FAILED_SYSCALL=re.compile(r'\)\s+=\s+-1 [A-Z][A-Z0-9_]+(?: \(.*\))?$')
 EMPTY_CONTROL=re.compile(r'msg_control=(?:NULL|\[\]), msg_controllen=0(?:,|\})')
+# Exact v6.8 src/msghdr.c: decode_msg_control returns before printing
+# msg_control if original control length is zero. print_struct_msghdr
+# still emits explicit msg_controllen and msg_flags; tests/recvmsg.c
+# demonstrates the shape for both successful sendmsg and recvmsg.
+ZERO_IOV=r'\{iov_base="(?:[^"\\]|\\.)*"(?:\.\.\.)?, iov_len=[0-9]+\}'
+OMITTED_ZERO_CONTROL=re.compile(
+    r'^(?:sendmsg|recvmsg)\([^\n]*?, \{msg_name=(NULL|\{sa_family=AF_(?:UNIX|NETLINK|INET|INET6)(?:, [^{}]*?)?\}), '
+    r'msg_namelen=([0-9]+(?:=>[0-9]+)?), msg_iov=(NULL|\[(?:'+ZERO_IOV+r'(?:, '+ZERO_IOV+r')*)?\]), '
+    r'msg_iovlen=([0-9]+), msg_controllen=0, msg_flags=0\}, ([A-Z0-9_|]+)\)\s+=\s+[0-9]+$')
+ZERO_FIELDS=("msg_name","msg_namelen","msg_iov","msg_iovlen","msg_controllen","msg_flags")
+ZERO_OUTER_FLAGS=frozenset({"MSG_DONTWAIT","MSG_NOSIGNAL","MSG_CMSG_CLOEXEC"})
+
+
+def omitted_zero_control(line):
+    # No inference from absence: require a complete known decoded shape,
+    # a single explicit zero control length and recognized outer flags.
+    if ("SCM_RIGHTS" in line or "cmsg_type=" in line or "msg_control=" in line or
+            "MSG_TRUNC" in line or "MSG_CTRUNC" in line or
+            any(line.count(field+"=")!=1 for field in ZERO_FIELDS)):
+        return False
+    match=OMITTED_ZERO_CONTROL.fullmatch(line)
+    if match is None:return False
+    name,name_length,iov,iov_length,outer=match.groups()
+    if name=="NULL" and any(int(n)!=0 for n in name_length.split("=>")):return False
+    if iov=="NULL":
+        if int(iov_length)!=0:return False
+    elif len(re.findall(ZERO_IOV,iov))!=int(iov_length):return False
+    flags=outer.split("|")
+    return flags==["0"] or (len(flags)==len(set(flags)) and set(flags)<=ZERO_OUTER_FLAGS)
+
 TERMINAL=re.compile(r'^\+\+\+ (?:exited with [0-9]+|killed by SIG[A-Z0-9]+) \+\+\+$')
 
 
@@ -50,6 +84,12 @@ class CorrelationHeld(Held):
 
 def correlate_require(ok,stage):
     if not ok:raise CorrelationHeld(stage)
+
+
+class ControlHeld(Held):
+    def __init__(self,stage):
+        self.stage="control_"+stage if type(stage) is str and stage in CONTROL_STAGES else "private_receipt"
+        super().__init__(self.stage)
 
 
 def require(ok):
@@ -93,6 +133,22 @@ def private_receipt(value):
     return receipt
 
 
+def traced_control_result(raw):
+    """Strict private receipt or fixed intentional controller hold, no raw."""
+    require(type(raw) is bytes and 0<len(raw)<=2048)
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            require(key not in result);result[key]=value
+        return result
+    value=json.loads(raw,object_pairs_hook=unique)
+    if (type(value) is dict and set(value)=={"state","stage","service_stage"} and value["state"]=="held"
+            and type(value["stage"]) is str and value["stage"] in CONTROL_STAGES
+            and type(value["service_stage"]) is str and value["service_stage"] in CONTROL_SERVICE_STAGES):
+        raise ControlHeld(value["stage"])
+    return private_receipt(value)
+
+
 def correlate(traces,receipt):
     controller,daemon,client,service=(receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid"))
     objects={tuple(pair) for pair in receipt["objects"]}
@@ -123,10 +179,12 @@ def correlate(traces,receipt):
                 # Do not infer zero unexplained transfers from an undecoded
                 # ancillary pointer, array, truncated message or ioctl.
                 correlate_require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line,"fd_truncated")
-                correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 if "SCM_RIGHTS" not in line:
-                    correlate_require(EMPTY_CONTROL.search(line) is not None,"fd_control_unknown")
+                    count=line.count("msg_control=")
+                    correlate_require(count==1 or (count==0 and omitted_zero_control(line)),"fd_control_count")
+                    correlate_require(EMPTY_CONTROL.search(line) is not None or omitted_zero_control(line),"fd_control_unknown")
                     continue
+                correlate_require(line.count("msg_control=")==1,"fd_control_count")
                 operation=TRANSFER.match(line);rights=RIGHTS.search(line)
                 correlate_require(operation is not None,"fd_stream_annotation")
                 correlate_require(rights is not None and line.count("SCM_RIGHTS")==1 and line.count("cmsg_type=")==1,"fd_rights_shape")
@@ -184,8 +242,7 @@ def run():
                   "-e","trace="+TRACE_SYSCALLS,"/usr/bin/python3",str(script),"--traced-control"],env=env,cwd=root,
                   stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,preexec_fn=cap)
             stage="private_receipt"
-            require(0<len(result.stdout)<=2048)
-            receipt=private_receipt(json.loads(result.stdout))
+            receipt=traced_control_result(result.stdout)
             stage="trace_inventory"
             traces=read_traces(root)
             stage="fd_correlation"
@@ -194,7 +251,7 @@ def run():
         return {"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
                 "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
                 "qualifies_product":False}
-    except CorrelationHeld as error:
+    except (CorrelationHeld,ControlHeld) as error:
         return {"state":"held","stage":error.stage,"qualifies_product":False}
     except Exception:
         return {"state":"held","stage":stage if stage in STAGES else "unknown","qualifies_product":False}

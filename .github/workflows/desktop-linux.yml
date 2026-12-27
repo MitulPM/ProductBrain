@@ -216,6 +216,9 @@ jobs:
         continue-on-error: true
         timeout-minutes: 15
         env:
+          # Actual prior packaged fixture proof has been independently reviewed.
+          # This explicit opt-in qualifies ordinary disposable recovery only.
+          PB_B1_ORDINARY_SUSPEND_REVIEWED: '1'
           PB_OPTIONAL_MANDATORY_OUTCOME: ${{ steps.installed_verify.outcome }}
           PB_OPTIONAL_PACKAGE_SHA: ${{ steps.installed_verify.outputs.optional_package_sha }}
           PB_OPTIONAL_ENGINE_SHA: ${{ steps.installed_verify.outputs.optional_engine_sha }}
@@ -243,10 +246,16 @@ jobs:
         env:
           OPTIONAL_OUTCOME: ${{ steps.optional_packaged_guest.outcome }}
           OPTIONAL_STATE: ${{ steps.optional_packaged_guest.outputs.state }}
+          ORDINARY_STATE: ${{ steps.optional_packaged_guest.outputs.ordinary_state }}
         shell: bash
         run: |
           if [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == passed ]]; then
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=qualified_fixture_only'
+            case "${ORDINARY_STATE:-}" in
+              passed) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=qualified_challenge_only' ;;
+              held) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held' ;;
+              *) echo 'B1_ORDINARY_GUEST_OPTIONAL_RESULT=held_missing' ;;
+            esac
           elif [[ "$OPTIONAL_OUTCOME" == success && "$OPTIONAL_STATE" == held_budget ]]; then
             echo 'B1_PACKAGED_GUEST_OPTIONAL_RESULT=held_budget'
           elif [[ "$OPTIONAL_OUTCOME" == skipped ]]; then

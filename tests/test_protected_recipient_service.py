@@ -1,0 +1,54 @@
+"""Pure contract tests; never invoke systemd, network probes, or an agent."""
+import hashlib
+import json
+from unittest import TestCase,mock
+from scripts.b1_guest_suspend.protected_recipient_service import *
+
+
+class ServiceContract(TestCase):
+    def record(self):
+        return {"candidate":"1"*40,"tree":"2"*40,"binary_sha256":"3"*64,"binary_size":100,
+                "helper_sha256":"4"*64,"helper_size":20,"config_sha256":hashlib.sha256(config_bytes()).hexdigest(),
+                "controller_pid":42,"session_id":"5"*32}
+
+    def test_hard_disabled_no_service_or_guest_probe(self):
+        with mock.patch("scripts.b1_guest_suspend.protected_recipient_service.subprocess.run",side_effect=AssertionError("external action")):
+            with self.assertRaises(Held):qualified_launch_argv()
+            argv=fixed_launch_argv()
+        self.assertEqual(argv[:4],["/usr/bin/systemd-run","--pipe","--wait","--unit=pb-protected-recipient.service"])
+        self.assertIn("--property=User=65533",argv)
+        self.assertIn("--property=Group=65533",argv)
+        self.assertIn("--property=RootDirectory=/opt/pb-protected-recipient/root",argv)
+        self.assertIn("--property=PrivateNetwork=yes",argv)
+        self.assertIn("--property=RestrictAddressFamilies=AF_UNIX",argv)
+        self.assertIn("--property=BindReadOnlyPaths=/run/pb-protected-recipient/broker.sock:/run/productbrain-context/broker.sock",argv)
+        self.assertEqual(argv[-4:],["--","/usr/bin/python3","-I","/opt/productbrain/preflight.py"])
+        self.assertNotIn("--collect",argv)
+
+    def test_exact_config_standard_stdio_no_token_or_fd(self):
+        text=config_bytes()
+        self.assertIn(b'[mcp_servers.productbrain]\ncommand = "/usr/bin/python3"',text)
+        self.assertIn(b'args = ["-I", "/opt/productbrain/mcp_helper.py"]',text)
+        for word in (b'token',b'http',b'fd=',b'/home/',b'credentials'):
+            self.assertNotIn(word,text)
+
+    def test_admission_shape_and_strict_identity(self):
+        row=self.record()
+        self.assertEqual(admission(json.dumps(row).encode()),row)
+        for key,value in (("controller_pid",True),("binary_size",0),("binary_sha256","bad"),("candidate","other"),("session_id","bad")):
+            with self.subTest(key=key),self.assertRaises(Held):admission(json.dumps({**row,key:value}).encode())
+        with self.assertRaises(Held):admission(json.dumps({**row,"path":"/arbitrary"}).encode())
+        with self.assertRaises(Held):admission(b'{"candidate":"a","candidate":"b"}')
+
+    def test_negative_guards_refuse_successful_open_and_socket(self):
+        with mock.patch("scripts.b1_guest_suspend.protected_recipient_service.os.open",return_value=10),mock.patch("scripts.b1_guest_suspend.protected_recipient_service.os.close") as close:
+            with self.assertRaises(Held):negative_file("/synthetic/canary")
+            close.assert_called_once_with(10)
+        with mock.patch("scripts.b1_guest_suspend.protected_recipient_service.os.open",side_effect=PermissionError):negative_file("/synthetic/canary")
+        with mock.patch("scripts.b1_guest_suspend.protected_recipient_service.socket.socket") as sock:
+            with self.assertRaises(Held):negative_ip(socket.AF_INET)
+            sock.return_value.close.assert_called_once()
+
+    def test_child_preflight_refuses_wrong_uid_before_access(self):
+        with mock.patch("scripts.b1_guest_suspend.protected_recipient_service.os.getuid",return_value=0),mock.patch("scripts.b1_guest_suspend.protected_recipient_service.Path.lstat",side_effect=AssertionError("file read")):
+            with self.assertRaises(Held):child_preflight()

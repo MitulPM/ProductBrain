@@ -102,3 +102,30 @@ class OwnerLifecycleTest(unittest.TestCase):
         self.assertIsNone(self.policy.status()["next"])
         self.assertIsNone(self.prepare(120))
         self.assertEqual(self.policy.status()["phase"],"off")
+
+    def test_expiry_timer_fences_active_worker_independently(self):
+        from dataclasses import replace
+        self.grant=replace(self.grant,expires_at=61)
+        self.current=self.grant
+        self.activate()
+        token=self.prepare(60)
+        self.assertIsNotNone(token)
+        self.assertEqual(self.policy.authority_deadline(),61)
+        self.assertEqual(self.policy.authority_tick(60,self.native,self.resolve,self.filesystem),"unchanged")
+        self.assertEqual(self.policy.authority_tick(61,self.native,self.resolve,self.filesystem),"cancel_and_wait")
+        self.assertIsNone(self.policy.authority_deadline())
+        self.assertFalse(self.finish(token,61))
+        self.assertFalse(self.policy.inhibitor_releasable(self.native))
+        self.assertTrue(self.policy.worker_stopped(token))
+        self.assertTrue(self.policy.inhibitor_releasable(self.native))
+
+    def test_expiry_timer_fences_when_no_observation_can_be_scheduled(self):
+        from dataclasses import replace
+        self.grant=replace(self.grant,expires_at=60)
+        self.current=self.grant
+        self.activate()
+        self.assertIsNone(self.policy.status()["next"])
+        self.assertEqual(self.policy.authority_deadline(),60)
+        self.assertEqual(self.policy.authority_tick(60,self.native,self.resolve,self.filesystem),"quiescent")
+        self.assertIsNone(self.policy.authority_deadline())
+        self.assertTrue(self.policy.inhibitor_releasable(self.native))

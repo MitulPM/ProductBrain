@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import tarfile
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock,patch
@@ -42,11 +43,22 @@ class PackagedGuestTransport(unittest.TestCase):
                     self.assertFalse(dest.exists())
 
     def test_unreviewed_source_gate_never_touches_package_or_host(self):
-        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"6a9d429ebf8699477213ab4d1796a44f2bc6bd7f","preview":"6ce8b2de54cf203513f0442954aeb35ec9caee99","tree":"a4ec2b38410eba2e285e90e56cc5a266230b8283","job":160896400928})
+        self.assertEqual(transport.REVIEWED_SOURCE_PROOF, {"source_head":"f6a80711f131683bc2e27608c1985050a9fa52e7","preview":"377c72911686d9dfe3f046a9854869d4bf8f2e48","tree":"48be7cbbe66295be083ee1531d8b67659cfd86c8","job":161040498853})
         with patch.object(transport,"REVIEWED_SOURCE_PROOF",None),patch.object(transport.subprocess,'run') as run:
             with self.assertRaisesRegex(RuntimeError,'pending reviewed real source S3'):
                 transport.create_transport(Path('/not-real'),Path('/not-real'),'a'*40,'b'*40)
             run.assert_not_called()
+
+    def test_single_reviewed_source_identity_and_post_fetch_recheck(self):
+        script=ROOT/"scripts/b1_guest_suspend/packaged_transport.py"
+        output=subprocess.run([sys.executable,"-I",str(script),"--reviewed-source-identity"],capture_output=True,check=True).stdout.decode().split()
+        self.assertEqual(output,list(transport.reviewed_source_identity()))
+        wrapper=(script.parent/"run_packaged_preview.sh").read_text()
+        self.assertIn("--reviewed-source-identity",wrapper)
+        self.assertNotIn("6a9d429ebf8699477213ab4d1796a44f2bc6bd7f",wrapper)
+        recheck=wrapper.rindex('git merge-base --is-ancestor "$reviewed" HEAD')
+        self.assertGreater(recheck,wrapper.index("--ordinary-admission-only"))
+        self.assertLess(recheck,wrapper.index("# Stock Ubuntu-only prerequisite acquisition"))
 
     def test_manifest_is_exact_and_default_no_iso(self):
         data={'candidate':'a'*40,'tree':'b'*40,'package_sha256':'c'*64,'engine_sha256':'d'*64,
@@ -236,6 +248,36 @@ class PackagedGuestTransport(unittest.TestCase):
             result=subprocess.run(['bash',str(script)],cwd=root,env=env,capture_output=True,timeout=5)
             self.assertNotEqual(result.returncode,0);self.assertFalse(output.exists())
 
+    def test_ordinary_mode_requires_both_bound_phases_and_preserves_incumbent_proof(self):
+        cycle='a'*64;ready={'cycle_id':cycle,'sleep_signal_subscribed':True,'delay_inhibitor':True}
+        cal={k:True for k in host.PHASES['calibration_pass']};cal.update(cycle_id=cycle,suspend_ms=70000,kernel_success_delta=1)
+        fixture={k:True for k in host.PHASES['fixture_pass']};fixture.update(cal)
+        bound={'cycle_id':cycle,'manifest_sha256':'b'*64,'engine_sha256':'c'*64}
+        pkg={**bound,**{k:True for k in host.PACKAGED_PASS_FIELDS}}
+        ordinary_ready={**bound,**{k:True for k in host.ORDINARY_READY_FIELDS}}
+        ordinary_pass={**bound,**{k:True for k in host.ORDINARY_PASS_FIELDS}}
+        complete={'cycle_id':cycle,'cleanup_complete':True}
+        prefix=[('calibration_ready',ready),('fixture_ready',ready),('packaged_ready',bound)]
+        middle=[('calibration_pass',cal),('fixture_pass',fixture),('packaged_pass',pkg)]
+        suffix=[('fixture_complete',complete)]
+        def wire(rows):return host.Serial(io.BytesIO(b''.join(b'PB_GUEST_SUSPEND '+json.dumps({'phase':p,**v}).encode()+b'\n' for p,v in rows)))
+        artifact=({'engine_sha256':'c'*64},'b'*64)
+        with patch.dict(os.environ,{'GITHUB_SHA':'disposable'}),patch('builtins.print'):
+            for start,end,state in ((('ordinary_ready',ordinary_ready),('ordinary_pass',ordinary_pass),'passed'),
+                                    (('ordinary_ready_held',bound),('ordinary_held',bound),'held'),
+                                    (('ordinary_ready',ordinary_ready),('ordinary_held',bound),'held')):
+                serial=wire(prefix+[start]+middle+[end]+suffix);qmp=Mock()
+                result=host.combined_cycle(qmp,serial,'image','source',artifact,ordinary=True);serial.finish(1)
+                self.assertEqual(result[:3],(cal,fixture,pkg));self.assertEqual(result[3]['state'],state);qmp.cycle.assert_called_once_with(70)
+            for rows in (prefix+middle+[('ordinary_pass',ordinary_pass)]+suffix,
+                         prefix+[('ordinary_ready_held',bound)]+middle+[('ordinary_pass',ordinary_pass)]+suffix,
+                         prefix+[('ordinary_ready',{**ordinary_ready,'cycle_id':'d'*64})]+middle+[('ordinary_pass',ordinary_pass)]+suffix,
+                         prefix+[('ordinary_ready',ordinary_ready)]+middle+[('ordinary_pass',{**ordinary_pass,'same_owners':False})]+suffix,
+                         prefix+[('ordinary_ready',ordinary_ready)]+middle+suffix):
+                with self.assertRaises(RuntimeError):host.combined_cycle(Mock(),wire(rows),'image','source',artifact,ordinary=True)
+        self.assertIn(' ordinary ',host.fixture_bootcmd('e'*64,'b'*64,True))
+        with self.assertRaises(RuntimeError):host.fixture_bootcmd('e'*64,None,True)
+
     def test_optional_serial_proof_cannot_substitute_or_mismatch(self):
         id='a'*64;ready={'cycle_id':id,'sleep_signal_subscribed':True,'delay_inhibitor':True}
         calibration={k:True for k in host.PHASES['calibration_pass']};calibration.update(cycle_id=id,suspend_ms=70000,kernel_success_delta=1)
@@ -259,3 +301,99 @@ class PackagedGuestTransport(unittest.TestCase):
             qmp.cycle.assert_called_once_with(70)
             # Source-only mode refuses any unexpected packaged frame.
             with self.assertRaises(RuntimeError):host.combined_cycle(Mock(),stream(rows),'image','source')
+
+    def test_ordinary_activation_refuses_missing_reviewed_packaged_proof(self):
+        self.assertEqual(host.REVIEWED_ORDINARY_BASE_PROOF["job_id"],161014592571)
+        with patch.object(host,"REVIEWED_ORDINARY_BASE_PROOF",None),patch.dict(os.environ,{"PB_B1_ORDINARY_SUSPEND_REVIEWED":"1","PB_B1_PACKAGED_SUSPEND_REVIEWED":"1"}),patch.object(host,"guard"),patch.object(host.tempfile,"TemporaryDirectory") as temp:
+            with self.assertRaisesRegex(RuntimeError,"ordinary base packaged proof not reviewed"):host.main()
+            temp.assert_not_called()
+        src=(ROOT/"scripts/b1_guest_suspend/ordinary_packaged_guest.py").read_text()
+        self.assertIn("with owner(engine,ws,runtime,home,temp=EXEC_TMP)",src)
+        self.assertIn("'TMPDIR':str(EXEC_TMP)",src)
+        self.assertEqual(src.count("executable_identity("),2)
+        self.assertNotIn("ROOT/'productbrain-engine'",src)
+
+    def test_reviewed_base_record_validates_exact_actual_shape_and_ancestry(self):
+        # Invented exact protocol-shape data, not a genuine observed record.
+        cycle='1'*64;base='2'*40;head='3'*40;preview='4'*40;tree='5'*40
+        cal={k:True for k in host.PHASES["calibration_pass"]}
+        cal.update(cycle_id=cycle,suspend_ms=69000,kernel_success_delta=1)
+        fixture={**{k:True for k in host.PHASES["fixture_pass"]},**cal}
+        source={"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":preview,
+                "image_sha256":"6"*64,"source_manifest_sha256":"7"*64,"calibration":cal,"fixture":fixture}
+        package={"candidate":preview,"tree":tree,"package_sha256":"8"*64,"engine_sha256":"9"*64,
+                 "engine_size":100,"package":"product-brain","version":"0.0.3","architecture":"amd64"}
+        manifest=hashlib.sha256(json.dumps(package,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+        proof={"cycle_id":cycle,"manifest_sha256":manifest,"engine_sha256":package["engine_sha256"],**{k:True for k in host.PACKAGED_PASS_FIELDS}}
+        packaged={"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":preview,"package":package,"manifest_sha256":manifest,"proof":proof}
+        record={"source_head":head,"base":base,"preview":preview,"tree":tree,"run_id":1,"job_id":2,
+                "source":source,"packaged":packaged,"optional_terminal":"qualified_fixture_only","mandatory_outcome":"failure"}
+        results=[f"{tree} {base} {head}\n".encode(),(tree+"\n").encode(),b""]
+        with patch.object(host,"git",side_effect=results) as git:
+            host.ordinary_base_admission(record)
+            self.assertEqual(git.call_args_list[-1].args,("merge-base","--is-ancestor",head,"HEAD"))
+        for invalid in (None,{**record,"optional_terminal":"held_not_run"},
+                        {**record,"source":{**source,"fixture":{**fixture,"old_worker_same":False}}},
+                        {**record,"packaged":{**packaged,"proof":{**proof,"cleanup_complete":False}}},
+                        {**record,"packaged":{**packaged,"proof":{**proof,"cycle_id":"0"*64}}},
+                        {**record,"packaged":{**packaged,"manifest_sha256":"f"*64}},
+                        {**record,"job_id":True}):
+            with patch.object(host,"git") as git,self.assertRaises(RuntimeError):host.ordinary_base_admission(invalid)
+            git.assert_not_called()
+        with patch.object(host,"git",return_value=b"wrong tree or parents"),self.assertRaisesRegex(RuntimeError,"preview tree or parents"):
+            host.ordinary_base_admission(record)
+        with patch.object(host,"git",side_effect=results[:2]+[subprocess.CalledProcessError(1,"git")]),self.assertRaises(subprocess.CalledProcessError):
+            host.ordinary_base_admission(record)
+
+    def test_wrapper_ordinary_result_projection_distinct_from_base(self):
+        # Exercise only the actual wrapper's terminal parser with synthetic
+        # rows, never its downloads, package extraction or guest launch.
+        wrapper=(ROOT/"scripts/b1_guest_suspend/run_packaged_preview.sh").read_text()
+        script=wrapper.split("python3 -I - \"$log\" <<'PY'\n",1)[1].split("\nPY\n",1)[0]
+        candidate='a'*40;cycle='b'*64;manifest='c'*64;engine='d'*64
+        package={"candidate":candidate,"engine_sha256":engine}
+        ids={"cycle_id":cycle,"manifest_sha256":manifest,"engine_sha256":engine}
+        source={"qualification":"real_guest_S3_combined_cycle_source_fixture_only","candidate":candidate,"fixture":{"cycle_id":cycle}}
+        packaged={"qualification":"real_guest_S3_packaged_owner_fixture_only","candidate":candidate,"package":package,"manifest_sha256":manifest,"proof":{**ids,**{k:True for k in host.PACKAGED_PASS_FIELDS}}}
+        ordinary={"qualification":"real_guest_S3_ordinary_packaged_build_finding_challenge","candidate":candidate,"package":package,"manifest_sha256":manifest,"state":"held","proof":ids}
+        with TemporaryDirectory() as folder:
+            root=Path(folder);log=root/'log';out=root/'output'
+            def run(extra,requested):
+                log.write_text("\n".join(json.dumps(row) for row in [source,packaged,*extra])+"\n")
+                out.unlink(missing_ok=True)
+                env={**os.environ,"GITHUB_SHA":candidate,"GITHUB_OUTPUT":str(out),"PB_B1_ORDINARY_SUSPEND_REVIEWED":"1" if requested else "0"}
+                return subprocess.run([sys.executable,"-I","-",str(log)],input=script,text=True,capture_output=True,env=env)
+            self.assertEqual(run([],False).returncode,0);self.assertFalse(out.exists())
+            self.assertEqual(run([ordinary],True).returncode,0);self.assertEqual(out.read_text(),"ordinary_state=held\n")
+            passed={**ordinary,"state":"passed","proof":{**ids,**{k:True for k in host.ORDINARY_PASS_FIELDS}}}
+            self.assertEqual(run([passed],True).returncode,0);self.assertEqual(out.read_text(),"ordinary_state=passed\n")
+            for extra,requested in (([],True),([ordinary],False),([ordinary,ordinary],True),([{**passed,"proof":{**passed["proof"],"cleanup_complete":False}}],True),([{**ordinary,"proof":{**ids,"cycle_id":"0"*64}}],True)):
+                self.assertNotEqual(run(extra,requested).returncode,0);self.assertFalse(out.exists())
+
+    def test_ordinary_preflight_precedes_acquisition_and_stays_disabled(self):
+        wrapper=(ROOT/"scripts/b1_guest_suspend/run_packaged_preview.sh").read_text()
+        self.assertLess(wrapper.index("host.py --ordinary-admission-only"),wrapper.index("sudo apt-get"))
+        self.assertIn('if [[ "${PB_B1_ORDINARY_SUSPEND_REVIEWED:-}" == 1 ]]',wrapper)
+        with patch.object(host,"REVIEWED_ORDINARY_BASE_PROOF",None),patch.dict(os.environ,{"PB_B1_ORDINARY_SUSPEND_REVIEWED":"1","PB_B1_PACKAGED_SUSPEND_REVIEWED":"1"}),patch.object(host,"git") as git:
+            with self.assertRaisesRegex(RuntimeError,"ordinary base packaged proof not reviewed"):host.ordinary_requested()
+            git.assert_not_called()
+        with patch.dict(os.environ,{"PB_B1_ORDINARY_SUSPEND_REVIEWED":"0"}),patch.object(host,"git") as git:
+            self.assertFalse(host.ordinary_requested());git.assert_not_called()
+
+
+    def test_actual_review_record_guard_keeps_ordinary_explicitly_scoped(self):
+        proof=host.REVIEWED_ORDINARY_BASE_PROOF
+        self.assertEqual(proof["preview"],"ecb3dcf459094524aac3f98e28e95db323168522")
+        self.assertEqual(proof["source_head"],"8c2cbd96ad76526233d84e3c76341a6dbdceb6d9")
+        self.assertEqual(proof["source"]["calibration"]["suspend_ms"],70149)
+        self.assertEqual(proof["optional_terminal"],"qualified_fixture_only")
+        results=[f'{proof["tree"]} {proof["base"]} {proof["source_head"]}\n'.encode(),(proof["tree"]+"\n").encode(),b""]
+        with patch.object(host,"git",side_effect=results):
+            host.ordinary_base_admission(proof)
+        wrapper=(ROOT/"scripts/b1_guest_suspend/run_packaged_preview.sh").read_text()
+        workflow=(ROOT/".github/workflows/desktop-linux.yml").read_text()
+        self.assertIn("PB_OPTIONAL_PACKAGE_SHA",wrapper)
+        self.assertIn(proof["preview"],wrapper)
+        self.assertIn("PB_B1_ORDINARY_SUSPEND_REVIEWED: '1'",workflow)
+        self.assertIn("B1_ORDINARY_GUEST_OPTIONAL_RESULT=qualified_challenge_only",workflow)
+        self.assertIn("B1_ORDINARY_GUEST_OPTIONAL_RESULT=held",workflow)
