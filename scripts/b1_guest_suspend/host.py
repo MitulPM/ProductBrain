@@ -38,6 +38,12 @@ try:
 except ModuleNotFoundError:
     from scripts.b1_guest_suspend.packaged_guest import CONTROL_STAGES as PACKAGED_STAGES, WRAPPER_STAGES as PACKAGED_WRAPPER_STAGES, FIXTURE_STAGES as PACKAGED_FIXTURE_STAGES
 
+try:
+    from broker_fd_causality import STAGES as FD_CAUSALITY_STAGES
+except ModuleNotFoundError:
+    from scripts.b1_guest_suspend.broker_fd_causality import STAGES as FD_CAUSALITY_STAGES
+FD_CAUSALITY_STAGES=FD_CAUSALITY_STAGES|{"prior_controls","timeout"}
+
 ROOT=Path(__file__).resolve().parents[2]
 IMAGE_RELEASE="https://cloud-images.ubuntu.com/releases/noble/release-20261213/"
 IMAGE_NAME="ubuntu-24.04-server-cloudimg-amd64.img"
@@ -101,6 +107,9 @@ def fixture_bootcmd(source_hash,packaged_hash=None):
 
 
 BOOT_MARKERS={
+    **{f"fd_causality_stage_{stage}":f"PB_B1_BOOT FD_CAUSALITY_HELD_STAGE_{stage.upper()}".encode("ascii")
+       for stage in FD_CAUSALITY_STAGES},
+    "fd_causality_pass":b"PB_B1_BOOT FD_CAUSALITY_PASS","fd_causality_held":b"PB_B1_BOOT FD_CAUSALITY_HELD",
     **{f"source_fixture_{stage}":f"PB_B1_BOOT SOURCE_FIXTURE_STAGE_{stage.upper()}".encode("ascii")
        for stage in SOURCE_STAGES},
     **{f"packaged_control_{stage}":f"PB_B1_BOOT PACKAGED_CONTROL_HELD_STAGE_{stage.upper()}".encode("ascii")
@@ -212,7 +221,10 @@ def authenticate_image(root):
     require(len(valid)==1 and valid[0][2]==SIGNER,"unexpected cloud image signer")
     signed=(root/"SHA256SUMS").read_text()
     require(digest(root/IMAGE_MANIFEST)==image_hash(signed,IMAGE_MANIFEST),"guest manifest checksum mismatch")
-    require(stock_guest_packages((root/IMAGE_MANIFEST).read_text()),"stock guest dependency unavailable")
+    manifest_text=(root/IMAGE_MANIFEST).read_text()
+    require(stock_guest_packages(manifest_text),"stock guest dependency unavailable")
+    if os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+        require(any(line.split()==["strace","6.8-0ubuntu2"] for line in manifest_text.splitlines()),"stock finite FD observer unavailable")
     expected=image_hash(signed)
     acquire(IMAGE_NAME,800*1024**2)
     require(digest(root/IMAGE_NAME)==expected,"cloud image checksum mismatch")
@@ -235,6 +247,10 @@ def seed(root,packaged_hash=None):
         paths.append("scripts/b1_guest_suspend/broker_dispatch_control.py")
     if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
         paths.append("scripts/b1_guest_suspend/tracefs_calibration.py")
+    if packaged_hash is None and os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+        require(os.environ.get("PB_B1_BROKER_CONTROL")=="1" and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1",
+                "finite FD proof requires both prior controls")
+        paths.append("scripts/b1_guest_suspend/broker_fd_causality.py")
     require(len(paths)<250,"guest source inventory over budget")
     files=[];size=0;manifest=[]
     for path in paths:
@@ -340,7 +356,7 @@ class BootTrace:
             # Broker diagnostics are exact complete lines. A terminal HELD
             # must never match its STAGE/SERVICE prefixes. Bound transient
             # line retention even on arbitrary console output.
-            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_"))}
+            exact={needle:name for name,needle in markers.items() if name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_"))}
             max_line=max((len(needle)+1 for needle in exact),default=0)
             partial=b"";overlong=False
             try:
@@ -353,7 +369,7 @@ class BootTrace:
                         if sample:
                             data=tail+sample
                             for name,needle in markers.items():
-                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_")):
+                                if not name.startswith(("broker_","tracefs_","packaged_","source_fixture_","fd_causality_")):
                                     self.seen[name]=self.seen[name] or needle in data
                             tail=data[-128:]
                             if exact:
@@ -651,6 +667,22 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
         if packaged is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":
             tracefs_control=optional_tracefs_result(traces["boot"])
             if tracefs_control=="held":tracefs_detail=tracefs_failure_detail(traces["boot"])
+        fd_causality=None;fd_stage="unknown"
+        if packaged is None and os.environ.get("PB_B1_FD_CAUSALITY_CONTROL")=="1":
+            deadline=time.monotonic()+28
+            fd_causality="held"
+            while time.monotonic()<deadline:
+                flags=traces["boot"].flags()
+                if flags["capped"] or flags["read_error"] or flags["eof"]:break
+                if flags["fd_causality_held"]:
+                    stages=[name for name in FD_CAUSALITY_STAGES if flags.get("fd_causality_stage_"+name)]
+                    if len(stages)==1:fd_stage=stages[0]
+                    break
+                if flags["fd_causality_pass"]:
+                    if broker_control=="synthetic_controls_observed" and tracefs_control=="synthetic_loss_calibration_observed":
+                        fd_causality="finite_fd_causality_observed"
+                    break
+                time.sleep(.05)
         qmp.close();qmp=None
         proc.terminate()
         try:proc.wait(timeout=5)
@@ -678,6 +710,13 @@ def launch(root,hash_value,source_hash,file_limit,packaged=None):
                               "forced_overrun_observation":"held_due_to_loss" if observed else "unknown",
                               "fd_object_causality_qualified":False,"stock_broker_causality_qualified":False,**tracefs_detail},
                              sort_keys=True),flush=True)
+        if fd_causality is not None:
+            print(json.dumps({"qualification":"guest_private_finite_fd_causality_diagnostic_only",
+                              "state":fd_causality,"stage":fd_stage,
+                              "objects":2 if fd_causality=="finite_fd_causality_observed" else None,
+                              "legs_per_object":4 if fd_causality=="finite_fd_causality_observed" else None,
+                              "whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
+                              "qualifies_product":False},sort_keys=True),flush=True)
     except BaseException:
         for name,trace in traces.items():
             print(json.dumps({name+"_diagnostic_only":trace.flags()},sort_keys=True),flush=True)

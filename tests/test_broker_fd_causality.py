@@ -1,0 +1,63 @@
+"""Synthetic parser and projection regressions only; never launch strace or VM."""
+from copy import deepcopy
+from unittest import TestCase
+from scripts.b1_guest_suspend import broker_fd_causality as fd
+
+
+class FiniteFDCausalityTests(TestCase):
+    receipt={"controller_pid":10,"daemon_pid":11,"client_pid":12,"service_pid":13,"objects":[[100,101],[102,103]]}
+
+    def fixture(self):
+        # Invented trace grammar fixture, not observed host output.
+        done="+++ exited with 0 +++"
+        def leg(direction,first,second,obj,peer):
+            return (f'{direction}(5<UNIX-STREAM:[{first}->{second}]>, {{msg_control=[{{cmsg_len=20, cmsg_level=SOL_SOCKET, '
+                    f'cmsg_type=SCM_RIGHTS, cmsg_data=[7<UNIX:[{obj}->{peer}]>]}}], msg_flags=0}}, 0) = 8')
+        rows={10:["clone(flags=SIGCHLD) = 11","clone(flags=SIGCHLD) = 12",done],11:["clone(flags=SIGCHLD) = 13"],12:[],13:[]}
+        for obj,peer in self.receipt["objects"]:
+            rows[12].append(leg("sendmsg",201,202,obj,peer))
+            rows[11].extend((leg("recvmsg",202,201,obj,peer),leg("sendmsg",301,302,obj,peer)))
+            rows[13].extend((leg("recvmsg",302,301,obj,peer),f'write(7<UNIX:[{obj}->{peer}]>, "s"..., 20) = 20'))
+        rows[11].append("+++ killed by SIGTERM +++")
+        rows[12].append(done);rows[13].append(done)
+        return {pid:("\n".join(lines)+"\n").encode() for pid,lines in rows.items()}
+
+    def test_two_actual_shape_canaries_require_every_leg_and_object(self):
+        self.assertTrue(fd.correlate(self.fixture(),self.receipt))
+        for pid,old,new in ((11,b"202->201",b"202->999"),(13,b"100->101",b"100->105"),
+                            (13,b"= 20",b"= 19"),(11,b"SCM_RIGHTS",b"SCM_CREDENTIALS"),
+                            (12,b"msg_flags=0",b"msg_flags=MSG_CTRUNC"),(13,b"+++ exited with 0 +++",b"+++ killed by SIGKILL +++")):
+            bad=self.fixture();bad[pid]=bad[pid].replace(old,new,1)
+            with self.subTest(pid=pid,old=old),self.assertRaises(fd.Held):fd.correlate(bad,self.receipt)
+        bad=self.fixture();bad[10]=bad[10].replace(b"+++ exited",b"clone(flags=SIGCHLD) = 99\n+++ exited")
+        with self.assertRaises(fd.Held):fd.correlate(bad,self.receipt)
+        bad=self.fixture();bad[11]=bad[11].replace(b"cmsg_len=20",b"cmsg_len=24",1)
+        with self.assertRaises(fd.Held):fd.correlate(bad,self.receipt)
+
+    def test_unfinished_resumed_and_missing_terminal_held(self):
+        self.assertEqual(fd.joined_lines(b'sendmsg(3, <unfinished ...>\n<... sendmsg resumed>{}, 0) = 1\n+++ exited with 0 +++\n')[0],
+                         'sendmsg(3,{}, 0) = 1')
+        for raw in (b'<... recvmsg resumed>{}, 0) = 1\n+++ exited with 0 +++\n',
+                    b'sendmsg(3, <unfinished ...>\n<... recvmsg resumed>{}, 0) = 1\n+++ exited with 0 +++\n',
+                    b'write(3,"s",1) = 1\n'):
+            with self.assertRaises(fd.Held):fd.joined_lines(raw)
+
+    def test_private_receipt_strict_and_not_product_acceptance(self):
+        exact={**fd.CONTROL,"private_trace_receipt":deepcopy(self.receipt)}
+        self.assertEqual(fd.private_receipt(exact),self.receipt)
+        for bad in ({**exact,"qualifies_product":True},{**exact,"private_trace_receipt":{**self.receipt,"objects":[[1,2],[1,3]]}},
+                    {**exact,"private_trace_receipt":{**self.receipt,"service_pid":12}}):
+            with self.assertRaises(fd.Held):fd.private_receipt(bad)
+
+
+    def test_extra_unresolved_control_or_mid_file_terminal_is_held(self):
+        for line in (b'sendmsg(5, {msg_control=0x1234, msg_controllen=24}, 0) = 8',
+                     b'recvmsg(5, {msg_control=..., msg_controllen=24}, 0) = 8',
+                     b'sendmmsg(5, [], 1, 0) = 1',
+                     b'+++ exited with 0 +++'):
+            bad=self.fixture()
+            bad[12]=bad[12].replace(b"+++ exited with 0 +++",line+b"\n+++ exited with 0 +++")
+            with self.subTest(line=line),self.assertRaises(fd.Held):fd.correlate(bad,self.receipt)
+        good=self.fixture()
+        good[12]=good[12].replace(b"+++ exited with 0 +++",b"recvmsg(5, {msg_control=NULL, msg_controllen=0, msg_flags=0}, 0) = 8\n+++ exited with 0 +++")
+        self.assertTrue(fd.correlate(good,self.receipt))

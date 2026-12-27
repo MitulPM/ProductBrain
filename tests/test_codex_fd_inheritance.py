@@ -91,3 +91,15 @@ class FDCharacterizationTest(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"scripts/smoke_codex_fd_inheritance.py").read_text()
         self.assertLess(source.index("reason=classify_tool_result(result)"),source.index("worker.join(3)"))
         self.assertLess(source.index("worker.join(3)"),source.index('if report!=["observed"]'))
+
+
+    def test_cleanup_held_does_not_promote_prior_observation_or_raw_reason(self):
+        from scripts.smoke_codex_fd_inheritance import CleanupHeld
+        observed={"state":"synthetic-inherited-channel-observed","phase":"direct_tool_return","reason":"PRIVATE"}
+        projected=CleanupHeld("host_term_timeout",observed).safe_result
+        self.assertEqual(projected,{"state":"fd-inheritance-held","phase":"cleanup","reason":"cleanup_unverified",
+                                    "cleanup_stage":"host_term_timeout","prior_phase":"direct_tool_return"})
+        held={"state":"fd-inheritance-held","phase":"direct_tool","reason":"helper_fd_dup","broker_stage":"pending"}
+        self.assertEqual(CleanupHeld("worker_join",held).safe_result["prior_reason"],"helper_fd_dup")
+        self.assertNotIn("prior_reason",CleanupHeld("PRIVATE",{**held,"reason":"PRIVATE"}).safe_result)
+        self.assertNotIn("PRIVATE",str(CleanupHeld([],held).safe_result))

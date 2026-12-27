@@ -1,0 +1,178 @@
+"""Finite guest-only FD correlation for the two real synthetic D-Bus canaries.
+
+No whole-broker, kernel loss, deferred delegation or product acceptance claim.
+Observe only the exact private controller and its descendants.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import stat
+import subprocess
+import tempfile
+
+CAP=256*1024
+MAX_FILES=16
+TOTAL=2*1024*1024
+TRACE_SYSCALLS=("socket,socketpair,connect,accept,accept4,sendmsg,recvmsg,sendmmsg,recvmmsg,"
+                "dup,dup2,dup3,fcntl,close,write,execve,execveat,clone,clone3,fork,vfork,exit,exit_group")
+STAGES=frozenset(("guest_guard","stock_tool","trace_run","private_receipt","trace_inventory","fd_correlation","cleanup","unknown"))
+CONTROL={"state":"synthetic_dispatch_controls_observed","control_calls":2,"control_replies":2,"fd_adoptions":2,
+         "service_pidfd_terminal":True,"omission_refused":True,"incarnation_mismatch_refused":True,
+         "whole_broker_loss_accounted":False,"delegated_kernel_observed":False,"qualifies_product":False}
+OBJ=r'([0-9]+)<UNIX:\[([1-9][0-9]*)->([1-9][0-9]*)\]>'
+STREAM=r'[0-9]+<UNIX(?:-STREAM)?:\[([1-9][0-9]*)->([1-9][0-9]*)(?:,"?/tmp/pb-dispatch-[A-Za-z0-9_]+/bus"?)?\]>'
+RIGHTS=re.compile(r'msg_control=\[\{cmsg_len=20, cmsg_level=SOL_SOCKET, cmsg_type=SCM_RIGHTS, cmsg_data=\['+OBJ+r'\]\}\]')
+TRANSFER=re.compile(r'^(sendmsg|recvmsg)\('+STREAM+r', ')
+WRITE=re.compile(r'^write\('+OBJ+r', .*?, 20\)\s+=\s+20$')
+FORK=re.compile(r'^(?:clone|clone3|fork|vfork)\(.*\)\s+=\s+([1-9][0-9]*)$')
+RETURN=re.compile(r'\)\s+=\s+([0-9]+)$')
+FAILED_SYSCALL=re.compile(r'\)\s+=\s+-1 [A-Z][A-Z0-9_]+(?: \(.*\))?$')
+EMPTY_CONTROL=re.compile(r'msg_control=(?:NULL|\[\]), msg_controllen=0(?:,|\})')
+TERMINAL=re.compile(r'^\+\+\+ (?:exited with [0-9]+|killed by SIG[A-Z0-9]+) \+\+\+$')
+
+
+class Held(ValueError):pass
+
+
+def require(ok):
+    if not ok:raise Held()
+
+
+def joined_lines(raw):
+    require(type(raw) is bytes and 0<len(raw)<CAP and raw.endswith(b"\n"))
+    output=[];pending=None
+    for line in raw.decode("ascii","strict").splitlines():
+        require(len(line)<=8192)
+        if line.endswith("<unfinished ...>"):
+            require(pending is None)
+            name=re.match(r'^([a-z0-9_]+)\(',line)
+            require(name is not None)
+            pending=(name.group(1),line.removesuffix("<unfinished ...>").rstrip())
+        elif line.startswith("<... "):
+            match=re.match(r'^<\.\.\. ([a-z0-9_]+) resumed>(.*)$',line)
+            require(pending is not None and match is not None and match.group(1)==pending[0])
+            output.append(pending[1]+match.group(2));pending=None
+        else:
+            require(pending is None or line.startswith("--- "))
+            output.append(line)
+    require(pending is None and 0<len(output)<10000 and bool(TERMINAL.fullmatch(output[-1]))
+            and sum(bool(TERMINAL.fullmatch(line)) for line in output)==1)
+    return output
+
+
+def private_receipt(value):
+    require(type(value) is dict and set(value)==set(CONTROL)|{"private_trace_receipt"})
+    require({k:value[k] for k in CONTROL}==CONTROL and all(type(value[k]) is type(v) for k,v in CONTROL.items()))
+    receipt=value["private_trace_receipt"]
+    require(type(receipt) is dict and set(receipt)=={"controller_pid","daemon_pid","client_pid","service_pid","objects"})
+    pids=[receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid")]
+    require(all(type(pid) is int and pid>1 for pid in pids) and len(set(pids))==4)
+    objects=receipt["objects"]
+    require(type(objects) is list and len(objects)==2 and all(type(pair) is list and len(pair)==2 and
+        all(type(inode) is int and inode>0 for inode in pair) for pair in objects) and len({n for pair in objects for n in pair})==4)
+    return receipt
+
+
+def correlate(traces,receipt):
+    controller,daemon,client,service=(receipt[name] for name in ("controller_pid","daemon_pid","client_pid","service_pid"))
+    objects={tuple(pair) for pair in receipt["objects"]}
+    require({controller,daemon,client,service}<=set(traces) and len(traces)<=MAX_FILES)
+    rows={pid:joined_lines(raw) for pid,raw in traces.items()}
+    for pid in (controller,client,service):require(rows[pid][-1]=="+++ exited with 0 +++")
+    require(rows[daemon][-1] in ("+++ exited with 0 +++","+++ killed by SIGTERM +++"))
+    lineage={pid:{int(m.group(1)) for line in lines if (m:=FORK.fullmatch(line))} for pid,lines in rows.items()}
+    def descendants(pid):
+        seen=set();todo=[pid]
+        while todo:
+            current=todo.pop()
+            if current in seen:continue
+            seen.add(current);todo.extend(lineage.get(current,()))
+        return seen
+    require(set(rows)==descendants(controller) and service in descendants(daemon) and {client,daemon}<=lineage[controller])
+    observed={pair:[] for pair in objects};writes={pair:0 for pair in objects}
+    for pid,lines in rows.items():
+        for line in lines:
+            message=re.match(r'^(sendmsg|recvmsg|sendmmsg|recvmmsg)\(',line)
+            if message is not None:
+                if FAILED_SYSCALL.search(line):
+                    require("SCM_RIGHTS" not in line)
+                    continue
+                result=RETURN.search(line)
+                require(result is not None and message.group(1) in ("sendmsg","recvmsg"))
+                # Do not infer zero unexplained transfers from an undecoded
+                # ancillary pointer, array, truncated message or ioctl.
+                require("MSG_TRUNC" not in line and "MSG_CTRUNC" not in line and line.count("msg_control=")==1)
+                if "SCM_RIGHTS" not in line:
+                    require(EMPTY_CONTROL.search(line) is not None)
+                    continue
+                operation=TRANSFER.match(line);rights=RIGHTS.search(line)
+                require(operation is not None and rights is not None and int(result.group(1))>0
+                        and line.count("SCM_RIGHTS")==1 and line.count("cmsg_type=")==1)
+                pair=(int(rights.group(2)),int(rights.group(3)))
+                require(pair in observed)
+                observed[pair].append((pid,operation.group(1),int(operation.group(2)),int(operation.group(3))))
+            elif "SCM_RIGHTS" in line:raise Held()
+            elif pid==service and (match:=WRITE.fullmatch(line)):
+                pair=(int(match.group(2)),int(match.group(3)))
+                if pair in writes:writes[pair]+=1
+    for pair,legs in observed.items():
+        require(len(legs)==4 and writes[pair]==1)
+        indexed={(pid,operation):(first,second) for pid,operation,first,second in legs}
+        require(len(indexed)==4 and set(indexed)=={(client,"sendmsg"),(daemon,"recvmsg"),(daemon,"sendmsg"),(service,"recvmsg")})
+        require(indexed[(client,"sendmsg")]==indexed[(daemon,"recvmsg")][::-1] and
+                indexed[(daemon,"sendmsg")]==indexed[(service,"recvmsg")][::-1])
+    return True
+
+
+def read_traces(root):
+    traces={};total=0
+    files=list(root.iterdir());require(0<len(files)<=MAX_FILES)
+    for path in files:
+        match=re.fullmatch(r"trace\.([1-9][0-9]*)",path.name)
+        require(match is not None)
+        info=path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid==os.geteuid() and info.st_nlink==1 and
+                stat.S_IMODE(info.st_mode)==0o600 and 0<info.st_size<CAP)
+        raw=path.read_bytes();require(len(raw)==info.st_size)
+        total+=len(raw);require(total<TOTAL)
+        traces[int(match.group(1))]=raw
+    return traces
+
+
+def run():
+    import broker_dispatch_control as control
+    stage="guest_guard"
+    try:
+        control.guest_only()
+        require(os.geteuid()==0 and Path(__file__).resolve()==Path("/run/pb-suspend-preview/broker_fd_causality.py"))
+        require(subprocess.run(["/usr/bin/systemd-detect-virt","--vm"],capture_output=True,check=True,timeout=5).stdout.strip()==b"qemu")
+        stage="stock_tool"
+        tracer=control.trusted("/usr/bin/strace")
+        require(subprocess.run(["/usr/bin/dpkg-query","-W","-f="+chr(36)+"{Version}","strace"],capture_output=True,check=True,timeout=5).stdout==b"6.8-0ubuntu2")
+        script=Path(control.__file__).resolve(strict=True)
+        env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"}
+        with tempfile.TemporaryDirectory(prefix="pb-fd-trace-",dir="/tmp") as folder:
+            root=Path(folder)
+            def cap():resource.setrlimit(resource.RLIMIT_FSIZE,(CAP,CAP));os.umask(0o077)
+            stage="trace_run"
+            result=subprocess.run([str(tracer),"-ff","-yy","-v","-s","1","--kill-on-exit","-o",str(root/"trace"),
+                  "-e","trace="+TRACE_SYSCALLS,"/usr/bin/python3",str(script),"--traced-control"],env=env,cwd=root,
+                  stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,check=True,preexec_fn=cap)
+            stage="private_receipt"
+            require(0<len(result.stdout)<=2048)
+            receipt=private_receipt(json.loads(result.stdout))
+            stage="trace_inventory"
+            traces=read_traces(root)
+            stage="fd_correlation"
+            require(correlate(traces,receipt))
+            stage="cleanup"
+        return {"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+                "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
+                "qualifies_product":False}
+    except Exception:
+        return {"state":"held","stage":stage if stage in STAGES else "unknown","qualifies_product":False}
+
+
+if __name__=="__main__":print(json.dumps(run(),sort_keys=True),flush=True)

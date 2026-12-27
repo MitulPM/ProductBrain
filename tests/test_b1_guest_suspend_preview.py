@@ -371,7 +371,8 @@ class GuestSourceGuardTests(unittest.TestCase):
     def test_tracefs_optional_only_after_complete_and_never_packaged(self):
         guest_source=(ROOT/"scripts/b1_guest_suspend/guest.py").read_text()
         host_source=(ROOT/"scripts/b1_guest_suspend/host.py").read_text()
-        self.assertLess(guest_source.index('emit("fixture_complete"'),guest_source.index('if len(sys.argv)==2:optional_tracefs_control()'))
+        self.assertLess(guest_source.index('emit("fixture_complete"'),guest_source.index('if len(sys.argv)==2:\n        trace_ok=optional_tracefs_control()'))
+        self.assertIn('optional_fd_causality(broker_ok is True and trace_ok is True)',guest_source)
         self.assertIn('if packaged_hash is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":',host_source)
         self.assertIn('if packaged is None and os.environ.get("PB_B1_TRACEFS_CONTROL")=="1":',host_source)
         self.assertLess(host_source.index('result=combined_cycle(qmp,serial'),host_source.index('tracefs_control=optional_tracefs_result'))

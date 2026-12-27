@@ -61,4 +61,6 @@ jobs:
           PB_B1_BROKER_CONTROL: "1"
           # Separate synthetic positive/loss calibration, no stock agent or FD causality claim.
           PB_B1_TRACEFS_CONTROL: "1"
+          # Finite actual stock descriptor correlation, only after both controls pass.
+          PB_B1_FD_CAUSALITY_CONTROL: "1"
         run: python3 scripts/b1_guest_suspend/host.py

@@ -23,6 +23,10 @@ from uuid import uuid4
 
 SERIAL="ProductBrain-B1-Suspend-Guest ds=nocloud"
 ROOT=Path("/run/pb-suspend-packaged")
+# Normal guest executable installation location; /run can be noexec.
+EXEC_ROOT=Path("/opt/pb-suspend-packaged-exec")
+ENGINE=EXEC_ROOT/"productbrain-engine"
+EXEC_TMP=EXEC_ROOT/"tmp"
 UID=65534
 MAX_ENGINE=64*1024**2
 MAX_LINE=2048
@@ -93,10 +97,10 @@ def sendline(stream,value):
 
 
 @contextmanager
-def owner(engine,workspace,runtime,home):
+def owner(engine,workspace,runtime,home,*,temp=None):
     # Import only the framed transport, never LocalJobs or the fixture source.
     from engine.python.workspace_ipc import MAX_DESKTOP_FRAME,_send_frame,_read_frame
-    env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(home),"XDG_DATA_HOME":str(home),"XDG_CONFIG_HOME":str(home),"LANG":"C"}
+    env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(temp if temp is not None else home),"XDG_DATA_HOME":str(home),"XDG_CONFIG_HOME":str(home),"LANG":"C"}
     endpoint=None
     process=subprocess.Popen([str(engine),"--workspace-owner"],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
     try:
@@ -164,22 +168,57 @@ def validate_snapshot(value,complete):
         require(row==(job,expected,effect,receipt),"packaged result receipt mismatch")
 
 
+def executable_mount(path):
+    return not (os.statvfs(path).f_flag & os.ST_NOEXEC)
+
+
+def exact_directory(path,uid,mode):
+    info=path.lstat()
+    require(path.resolve()==path and stat.S_ISDIR(info.st_mode) and
+            info.st_uid==uid and stat.S_IMODE(info.st_mode)==mode,"packaged directory identity")
+    return info
+
+
+def executable_parent():
+    parent=EXEC_ROOT.parent
+    info=parent.lstat()
+    require(parent.resolve()==parent and stat.S_ISDIR(info.st_mode) and
+            info.st_uid==0 and not (info.st_mode & 0o022),"packaged executable parent")
+    require(executable_mount(parent),"packaged executable parent unavailable")
+
+
+def executable_identity(evidence,stage):
+    exact_directory(EXEC_ROOT,0,0o755)
+    exact_directory(EXEC_TMP,UID,0o700)
+    info=ENGINE.lstat()
+    require(ENGINE.resolve()==ENGINE and stat.S_ISREG(info.st_mode) and info.st_uid==0 and
+            stat.S_IMODE(info.st_mode)==0o555 and info.st_nlink==1 and
+            info.st_size==evidence["engine_size"] and sha(ENGINE)==evidence["engine_sha256"],
+            "packaged executable identity")
+    if not (executable_mount(ENGINE) and executable_mount(EXEC_TMP)):
+        stage("run_noexec")
+        raise RuntimeError("packaged execution mount unavailable")
+    return ENGINE
+
+
+def remove_executable_tree(original):
+    executable_parent()
+    current=exact_directory(EXEC_ROOT,0,0o755)
+    require((current.st_dev,current.st_ino)==original,"packaged executable root replaced")
+    shutil.rmtree(EXEC_ROOT)
+
+
 def controller(expected,stage):
     stage("guard")
     require(os.geteuid()==UID and {p.name for p in Path("/sys/class/net").iterdir()}=={"lo"},"wrong packaged controller scope")
     require(ROOT.is_dir() and ROOT.resolve()==ROOT and ROOT.stat().st_uid==UID and stat.S_IMODE(ROOT.stat().st_mode)==0o700,"packaged private root")
     stage("manifest")
     evidence=manifest((ROOT/"manifest.json").read_bytes(),expected)
-    engine=ROOT/"productbrain-engine"
-    require(engine.stat().st_size==evidence["engine_size"] and sha(engine)==evidence["engine_sha256"],"packaged engine digest")
+    engine=executable_identity(evidence,stage)
     stage("home")
     home=ROOT/"home";home.mkdir(mode=0o700)
-    # This is an observation, not a remount or an execution-policy bypass.
-    if os.statvfs(home).f_flag & os.ST_NOEXEC:
-        stage("run_noexec")
-        raise RuntimeError("packaged execution mount unavailable")
     challenge=uuid4().hex
-    env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(home),"LANG":"C"}
+    env={"PATH":"/usr/bin:/bin","HOME":str(home),"TMPDIR":str(EXEC_TMP),"LANG":"C"}
     stage("handshake_launch")
     reply=subprocess.run([str(engine),"--handshake",challenge],cwd=home,env=env,stderr=subprocess.DEVNULL,stdout=subprocess.PIPE,timeout=15,check=True).stdout
     stage("handshake_identity")
@@ -189,7 +228,7 @@ def controller(expected,stage):
     workspace=ROOT/"org.productbrain.desktop"/"workspace-v1";workspace.parent.mkdir(mode=0o700);workspace.mkdir(mode=0o700)
     path=workspace/JOURNAL
     stage("unmarked_owner_boot")
-    with owner(engine,workspace,runtime,home) as (send,_,_):
+    with owner(engine,workspace,runtime,home,temp=EXEC_TMP) as (send,_,_):
         stage("unmarked_owner_ready")
         stage("unmarked_denial")
         require(send("suspend-prepare")=={"state":"unavailable"} and not path.exists(),"ordinary packaged fixture denied")
@@ -197,7 +236,7 @@ def controller(expected,stage):
     stage("marked_marker")
     (ROOT/".productbrain-draft-smoke").write_bytes(b"fixture!\n")
     stage("marked_owner_boot")
-    with owner(engine,workspace,runtime,home) as (send,incarnation,token):
+    with owner(engine,workspace,runtime,home,temp=EXEC_TMP) as (send,incarnation,token):
         stage("marked_owner_ready")
         sendline(sys.stdout.buffer,{"state":"initialized"})
         stage("prepare_command")
@@ -225,7 +264,7 @@ def controller(expected,stage):
         final=snapshot(path);validate_snapshot(final,True)
         require(final[1][0]==results[0] and cold["receipts"]==[r[3] for r in final[1]],"packaged independent exact result proof")
     stage("cold_owner")
-    with owner(engine,workspace,runtime,home) as (send,new_owner,new_token):
+    with owner(engine,workspace,runtime,home,temp=EXEC_TMP) as (send,new_owner,new_token):
         require(new_token!=token and send("suspend-reopen")==cold and send("suspend-reopen")==cold and snapshot(path)==final,"packaged cold replay")
     stage("cleanup")
     sendline(sys.stdout.buffer,{"state":"passed",**{key:True for key in PASS_FIELDS}})
@@ -262,7 +301,22 @@ class PackagedGuest:
         require(os.geteuid()==0 and Path("/sys/class/dmi/id/product_serial").read_text().strip()==SERIAL and
                 {p.name for p in Path("/sys/class/net").iterdir()}=={"lo"},"wrong packaged guest scope")
         require(subprocess.run(["systemd-detect-virt","--vm"],capture_output=True,timeout=5,check=True).stdout.strip()==b"qemu","wrong packaged guest virtualization")
+        executable_parent()
+        # Exclusive creation on a normal executable guest filesystem, never a remount.
+        EXEC_ROOT.mkdir(mode=0o755)
+        EXEC_ROOT.chmod(0o755)
+        identity_info=exact_directory(EXEC_ROOT,0,0o755)
+        self.exec_identity=(identity_info.st_dev,identity_info.st_ino)
+        try:
+            self.admit(expected)
+        except BaseException:
+            remove_executable_tree(self.exec_identity)
+            raise
+
+    def admit(self,expected):
         ROOT.mkdir(mode=0o700)
+        root_info=ROOT.lstat()
+        self.data_identity=(root_info.st_dev,root_info.st_ino)
         mount=ROOT/"media";mount.mkdir(mode=0o700)
         device=Path("/dev/disk/by-label/PBENGINE").resolve(strict=True)
         require(re.fullmatch(r"/dev/vd[b-z]",str(device)) and stat.S_ISBLK(device.stat().st_mode),"packaged data device")
@@ -275,21 +329,24 @@ class PackagedGuest:
             raw=manifest_path.read_bytes();self.evidence=manifest(raw,expected)
             source=mount/"productbrain-engine";info=source.lstat()
             require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_size==self.evidence["engine_size"] and sha(source)==self.evidence["engine_sha256"],"packaged ISO engine mismatch")
-            engine=ROOT/"productbrain-engine"
+            engine=ENGINE
             with source.open("rb") as input,engine.open("xb") as output:shutil.copyfileobj(input,output,1024*1024)
             (ROOT/"manifest.json").write_bytes(raw)
             require(sha(engine)==self.evidence["engine_sha256"],"packaged copy mismatch")
         finally:
             subprocess.run(["umount",str(mount)],capture_output=True,timeout=10,check=True)
             mount.rmdir()
-        for path,mode in ((engine,0o500),(ROOT/"manifest.json",0o400),(ROOT,0o700)):
+        os.chown(engine,0,0);engine.chmod(0o555)
+        EXEC_TMP.mkdir(mode=0o700)
+        os.chown(EXEC_TMP,UID,UID);EXEC_TMP.chmod(0o700)
+        for path,mode in ((ROOT/"manifest.json",0o400),(ROOT,0o700)):
             os.chown(path,UID,UID);path.chmod(mode)
         self.expected=expected;self.process=None;self.child=None;self.ready=None
 
     def start(self,diagnostic=lambda _:None):
         require(self.process is None,"packaged controller already started")
         self.process=subprocess.Popen(["/usr/bin/python3",str(Path(__file__).resolve()),"controller",self.expected],cwd=ROOT,
-            env={"PATH":"/usr/bin:/bin","HOME":str(ROOT),"TMPDIR":str(ROOT),"LANG":"C","PYTHONDONTWRITEBYTECODE":"1"},
+            env={"PATH":"/usr/bin:/bin","HOME":str(ROOT),"TMPDIR":str(EXEC_TMP),"LANG":"C","PYTHONDONTWRITEBYTECODE":"1"},
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,user=UID,group=UID,extra_groups=[],umask=0o077,start_new_session=True)
         self.child=identity(self.process.pid)
         require(controller_frame(self.process.stdout,60,"start",diagnostic)=={"state":"initialized"},"packaged controller initialization")
@@ -315,14 +372,21 @@ class PackagedGuest:
 
     def close(self):
         if self.process is not None:
-            if self.process.poll() is None:
+            interrupted=self.process.poll() is None
+            if interrupted:
                 self.process.terminate()
                 try:self.process.wait(timeout=5)
                 except subprocess.TimeoutExpired:self.process.kill();self.process.wait(timeout=5)
             if not self.process.stdin.closed:self.process.stdin.close()
             self.process.stdout.close()
-        # Root removes only the fixed temporary guest tree after owner exit.
+            # On held/forced controller shutdown a nested owner may still be
+            # unwinding. Let the outer disposable VM teardown own that case.
+            require(not interrupted and self.process.returncode==0,"packaged controller cleanup held")
+        # Root removes only the exact created private tree after owner exit.
+        data=exact_directory(ROOT,UID,0o700)
+        require((data.st_dev,data.st_ino)==self.data_identity,"packaged data root replaced")
         shutil.rmtree(ROOT)
+        remove_executable_tree(self.exec_identity)
 
 
 if __name__=="__main__":

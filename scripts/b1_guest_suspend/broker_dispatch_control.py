@@ -185,7 +185,7 @@ def service():
     bus.close()
 
 
-def client(stage):
+def client(stage, traced=False):
     stage.set("guest_guard")
     guest_only()
     import dbus
@@ -193,7 +193,7 @@ def client(stage):
     bus = connect(os.environ.get("PB_SYNTHETIC_BUS", ""))
     stage.set("activation_precondition")
     require(not bus.name_has_owner(BUS))
-    records = []
+    records = [];objects=[];service_pid=None
     pidfd = None
     try:
         for index in range(2):
@@ -207,6 +207,10 @@ def client(stage):
             with adopted, receiver:
                 receiver.settimeout(2)
                 identity = os.fstat(adopted.fileno())
+                receiver_identity=os.fstat(receiver.fileno())
+                if traced:
+                    require(identity.st_ino>0 and receiver_identity.st_ino>0 and identity.st_ino!=receiver_identity.st_ino)
+                    objects.append([identity.st_ino,receiver_identity.st_ino])
                 call = dbus.lowlevel.MethodCallMessage(destination, OBJ, IFACE, "Transfer")
                 call.append(dbus.types.UnixFd(adopted.fileno()), signature="h")
                 # dbus-python lowlevel Connection takes timeout_s, unlike
@@ -226,6 +230,7 @@ def client(stage):
                     pid = int(bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
                               "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", (peer,), timeout=2))
                     pidfd = os.pidfd_open(pid)
+                    service_pid=pid
                     require(not select.select([pidfd], [], [], 0)[0])
                     require(str(bus.get_name_owner(BUS)) == peer)
                     require(int(bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
@@ -239,21 +244,28 @@ def client(stage):
             os.close(pidfd)
         bus.close()
     # Private pipe to the synthetic controller only; never public diagnostics.
-    print(json.dumps(records), flush=True)
+    if traced:
+        require(type(service_pid) is int and service_pid>1 and len(objects)==2 and len({x for pair in objects for x in pair})==4)
+        print(json.dumps({"records":records,"objects":objects,"client_pid":os.getpid(),"service_pid":service_pid}),flush=True)
+    else:print(json.dumps(records), flush=True)
 
 
-def terminate(process):
+def terminate(process, *, graceful=False):
     if process is None:
         return
     # Dedicated process group contains stock daemon and its synthetic service.
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        os.killpg(process.pid, signal.SIGTERM if graceful else signal.SIGKILL)
     except ProcessLookupError:
         pass
-    process.wait(timeout=2)
+    try:process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        if graceful:
+            os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=2)
+        raise
 
 
-def run(stage):
+def run(stage,traced=False):
     stage.set("guest_guard")
     guest_only()
     stage.set("dependencies")
@@ -309,7 +321,7 @@ def run(stage):
             monitor.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Monitoring",
                                   "BecomeMonitor", "asu", ([], 0), timeout=2)
             stage.set("client_start")
-            child = subprocess.Popen([str(python), str(script), "--client"], env={**env, "PB_SYNTHETIC_BUS": address},
+            child = subprocess.Popen([str(python),str(script),"--traced-client" if traced else "--client"], env={**env, "PB_SYNTHETIC_BUS": address},
                                      cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
             stage.set("client_wait")
@@ -335,6 +347,18 @@ def run(stage):
                     stage.set(expected["stage"])
                 raise Held()
             stage.set("reconciliation")
+            private=None
+            if traced:
+                require(type(expected) is dict and set(expected)=={"records","objects","client_pid","service_pid"})
+                require(expected["client_pid"]==child.pid and type(expected["service_pid"]) is int
+                        and expected["service_pid"]>1 and expected["service_pid"] not in (child.pid,broker.pid,os.getpid()))
+                objects=expected["objects"]
+                require(type(objects) is list and len(objects)==2 and all(type(pair) is list and len(pair)==2 and
+                        all(type(inode) is int and inode>0 for inode in pair) for pair in objects)
+                        and len({inode for pair in objects for inode in pair})==4)
+                private={"controller_pid":os.getpid(),"daemon_pid":broker.pid,
+                         "client_pid":child.pid,"service_pid":expected["service_pid"],"objects":objects}
+                expected=expected["records"]
             require(len(expected) == 2)
             # Filter replies only by actual expected service unique sender and
             # client recipient. Missing/duplicate/unexpected control call fails.
@@ -347,10 +371,12 @@ def run(stage):
             require(not reconcile(relevant, altered))
             # No claim of kernel/global observation: only explicit synthetic
             # control counts and the deliberate omission/mismatch checks.
-            return {"state": "synthetic_dispatch_controls_observed", "control_calls": 2,
+            result={"state": "synthetic_dispatch_controls_observed", "control_calls": 2,
                     "control_replies": 2, "fd_adoptions": 2, "service_pidfd_terminal": True, "omission_refused": True,
                     "incarnation_mismatch_refused": True, "whole_broker_loss_accounted": False,
                     "delegated_kernel_observed": False, "qualifies_product": False}
+            if traced:result["private_trace_receipt"]=private
+            return result
         except Exception:
             return stage.result(last_service_stage(root))
         finally:
@@ -362,7 +388,7 @@ def run(stage):
                     try:
                         terminate(child)
                     finally:
-                        terminate(broker)
+                        terminate(broker,graceful=traced)
             except Exception:
                 stage.set("cleanup")
                 raise
@@ -375,6 +401,10 @@ if __name__ == "__main__":
             service()
         elif sys.argv[1:] == ["--client"]:
             client(stage)
+        elif sys.argv[1:] == ["--traced-client"]:
+            client(stage,traced=True)
+        elif sys.argv[1:] == ["--traced-control"]:
+            print(json.dumps(run(stage,traced=True),sort_keys=True))
         elif not sys.argv[1:]:
             print(json.dumps(run(stage), sort_keys=True))
         else:

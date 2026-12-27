@@ -45,8 +45,13 @@ def main():
         if (checked_runner,checked_binary)!=(runner,binary):
             result={"state":"fd-inheritance-held","phase":"binary_changed"}
         else:
-            with tempfile.TemporaryDirectory(prefix="pb-fd-control-",dir=runner) as folder:
-                result=inherited.run(binary,Path(folder))
+            try:
+                with tempfile.TemporaryDirectory(prefix="pb-fd-control-",dir=runner) as folder:
+                    result=inherited.run(binary,Path(folder))
+            except inherited.CleanupHeld as error:
+                result=error.safe_result
+            except OSError:
+                result=inherited.CleanupHeld("temp_cleanup").safe_result
     print(json.dumps({"kind":"codex-inherited-channel-characterization","qualifies_product":False,
                       "qualifies_recipient":False,"confined":False,**result},sort_keys=True),flush=True)
 

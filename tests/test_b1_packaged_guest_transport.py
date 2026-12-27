@@ -120,6 +120,62 @@ class PackagedGuestTransport(unittest.TestCase):
         self.assertFalse(flags["packaged_fixture_initialized"]);self.assertFalse(flags["packaged_wrapper_start"])
         self.assertNotIn("unknown PB",str(flags));trace.close()
 
+    def test_guest_exec_mount_is_separate_from_private_workspace(self):
+        self.assertEqual(guest.ROOT,Path("/run/pb-suspend-packaged"))
+        self.assertEqual(guest.EXEC_ROOT,Path("/opt/pb-suspend-packaged-exec"))
+        self.assertEqual(guest.ENGINE,guest.EXEC_ROOT/"productbrain-engine")
+        self.assertEqual(guest.EXEC_TMP,guest.EXEC_ROOT/"tmp")
+        # No guest mount or process required: exercise exact statvfs admission.
+        with patch.object(guest.os,"statvfs",return_value=Mock(f_flag=os.ST_NOEXEC)):
+            self.assertFalse(guest.executable_mount(guest.ENGINE))
+        with patch.object(guest.os,"statvfs",return_value=Mock(f_flag=0)):
+            self.assertTrue(guest.executable_mount(guest.ENGINE))
+        src=(ROOT/"scripts/b1_guest_suspend/packaged_guest.py").read_text()
+        self.assertEqual(src.count("with owner(engine,workspace,runtime,home,temp=EXEC_TMP)"),3)
+        self.assertEqual(src.count('"TMPDIR":str(EXEC_TMP)'),2)
+        self.assertIn('os.chown(engine,0,0);engine.chmod(0o555)',src)
+        self.assertIn('EXEC_ROOT.mkdir(mode=0o755)',src)
+        self.assertNotIn('remount,exec',src)
+
+    def test_exact_executable_identity_and_mount_refusal(self):
+        with TemporaryDirectory() as name:
+            root=Path(name);engine=root/"engine";raw=b"synthetic verified engine"
+            engine.write_bytes(raw);engine.chmod(0o555)
+            temp=root/"tmp";temp.mkdir(mode=0o700)
+            evidence={"engine_size":len(raw),"engine_sha256":hashlib.sha256(raw).hexdigest()}
+            real_lstat=Path.lstat
+            def fake_lstat(path):
+                info=real_lstat(path)
+                if path==engine:
+                    return Mock(st_mode=info.st_mode,st_uid=0,st_nlink=info.st_nlink,st_size=info.st_size)
+                return info
+            stage=Mock()
+            with patch.object(guest,"ENGINE",engine),patch.object(guest,"EXEC_ROOT",root),patch.object(guest,"EXEC_TMP",temp),patch.object(guest,"exact_directory"),patch.object(Path,"lstat",fake_lstat),patch.object(guest,"executable_mount",return_value=True):
+                self.assertEqual(guest.executable_identity(evidence,stage),engine)
+                stage.assert_not_called()
+                with patch.object(guest,"executable_mount",side_effect=[True,False]):
+                    with self.assertRaisesRegex(RuntimeError,"execution mount unavailable"):
+                        guest.executable_identity(evidence,stage)
+                    stage.assert_called_once_with("run_noexec")
+                with self.assertRaisesRegex(RuntimeError,"executable identity"):
+                    guest.executable_identity({**evidence,"engine_sha256":"0"*64},stage)
+
+    def test_exec_cleanup_refuses_replaced_root(self):
+        with patch.object(guest,"executable_parent"),patch.object(guest,"exact_directory",return_value=Mock(st_dev=7,st_ino=9)),patch.object(guest.shutil,"rmtree") as remove:
+            with self.assertRaisesRegex(RuntimeError,"root replaced"):
+                guest.remove_executable_tree((7,8))
+            remove.assert_not_called()
+            guest.remove_executable_tree((7,9))
+            remove.assert_called_once_with(guest.EXEC_ROOT)
+
+    def test_failed_controller_does_not_remove_runtime_or_executable(self):
+        instance=guest.PackagedGuest.__new__(guest.PackagedGuest)
+        instance.process=Mock(returncode=1)
+        instance.process.poll.return_value=1
+        with patch.object(guest.shutil,"rmtree") as remove,patch.object(guest,"remove_executable_tree") as exe:
+            with self.assertRaisesRegex(RuntimeError,"controller cleanup held"):instance.close()
+            remove.assert_not_called();exe.assert_not_called()
+
     def test_partial_child_frame_has_bounded_deadline(self):
         read,write=os.pipe()
         try:

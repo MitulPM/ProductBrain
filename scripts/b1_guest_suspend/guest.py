@@ -85,7 +85,7 @@ def verify_payload(root, expected):
     for row in entries:
         require(type(row) is list and len(row)==2 and all(type(x) is str for x in row),"invalid guest source entry")
         name,digest=row
-        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
+        require((name in {"guest.py","broker_dispatch_control.py","packaged_guest.py","tracefs_calibration.py","broker_fd_causality.py"} or re.fullmatch(r"engine/python/[A-Za-z0-9_/.-]+\.py",name)) and
                 all(part not in ("", ".", "..") for part in name.split("/")) and name not in names and
                 re.fullmatch(r"[0-9a-f]{64}",digest),"invalid guest source path")
         names.add(name)
@@ -498,6 +498,7 @@ def optional_broker_control():
         diagnostic("BROKER_CONTROL_HELD_SERVICE_"+detail[1].upper())
         # Terminal exact line comes *after* both fixed diagnostic lines.
         diagnostic("BROKER_CONTROL_HELD")
+    return detail is None
 
 
 def valid_tracefs_projection(observed):
@@ -589,6 +590,53 @@ def optional_tracefs_control():
     else:
         diagnostic("TRACEFS_CONTROL_HELD_STAGE_"+stage.upper())
         diagnostic("TRACEFS_CONTROL_HELD")
+    return observed
+
+
+def optional_fd_causality(prerequisites):
+    script=Path("/run/pb-suspend-preview/broker_fd_causality.py")
+    if not script.is_file():return
+    stage="unknown";process=None;passed=False
+    if not prerequisites:
+        diagnostic("FD_CAUSALITY_HELD_STAGE_PRIOR_CONTROLS")
+        diagnostic("FD_CAUSALITY_HELD")
+        return
+    try:
+        from broker_fd_causality import STAGES
+        process=subprocess.Popen(["/usr/bin/python3",str(script)],cwd="/run/pb-suspend-preview",
+            env={"PATH":"/usr/bin:/bin","HOME":"/tmp","LANG":"C"},stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+        try:raw,_=process.communicate(timeout=24)
+        except subprocess.TimeoutExpired:
+            stage="timeout"
+            raise RuntimeError("finite FD control timed out") from None
+        if 0<len(raw)<=1024:
+            def unique(pairs):
+                value={}
+                for key,item in pairs:
+                    if key in value:raise ValueError("duplicate finite FD field")
+                    value[key]=item
+                return value
+            row=json.loads(raw,object_pairs_hook=unique)
+            expected={"state":"finite_fd_causality_observed","objects":2,"legs_per_object":4,"service_writes":2,
+                "unexplained_fd_transfers":0,"whole_broker_loss_accounted":False,"deferred_after_caller_exit":False,
+                "qualifies_product":False}
+            passed=(process.returncode==0 and type(row) is dict and row==expected and
+                    all(type(row[k]) is type(v) for k,v in expected.items()))
+            if (type(row) is dict and set(row)=={"state","stage","qualifies_product"} and row["state"]=="held"
+                    and row["qualifies_product"] is False and type(row["stage"]) is str and row["stage"] in STAGES):
+                stage=row["stage"]
+    except Exception:passed=False
+    finally:
+        if process is not None and process.poll() is None:
+            try:os.killpg(process.pid,signal.SIGKILL)
+            except ProcessLookupError:pass
+            try:process.wait(timeout=2)
+            except subprocess.TimeoutExpired:pass
+    if passed:diagnostic("FD_CAUSALITY_PASS")
+    else:
+        diagnostic("FD_CAUSALITY_HELD_STAGE_"+stage.upper())
+        diagnostic("FD_CAUSALITY_HELD")
 
 
 def main():
@@ -612,8 +660,10 @@ def main():
         raise
     finally:
         if packaged is not None:packaged.close()
-    optional_broker_control()
-    if len(sys.argv)==2:optional_tracefs_control()
+    broker_ok=optional_broker_control()
+    if len(sys.argv)==2:
+        trace_ok=optional_tracefs_control()
+        optional_fd_causality(broker_ok is True and trace_ok is True)
 
 
 if __name__=="__main__":

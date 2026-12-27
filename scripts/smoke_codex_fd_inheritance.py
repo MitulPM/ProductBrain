@@ -45,6 +45,32 @@ class Held(ValueError):
     pass
 
 
+CLEANUP_STAGES=frozenset(("worker_join","host_term_timeout","host_wait","host_signal",
+                         "helper_exit_timeout","helper_wait","stream_close","descriptor_close","temp_cleanup","unknown_cleanup"))
+PRIOR_PHASES=frozenset(("setup","host_start","initialize","thread_start","direct_tool","inherited_channel","direct_tool_return"))
+PRIOR_REASONS=frozenset(("guard","transport_failure","host_eof","frame_limit","message_limit","invalid_json",
+    "invalid_packet","server_request_forbidden","notification_forbidden","response_id","result_shape","response_timeout",
+    "rpc_error_malformed","rpc_parse_error","rpc_invalid_request","rpc_method_missing","rpc_invalid_params","rpc_internal_error",
+    "rpc_other_error","broker_pending","tool_error","tool_result_mismatch"))|{"helper_"+value for value in HELPER_REASONS}
+BROKER_STAGES=frozenset(("pending","observed","nonce_send","nonce_receive","nonce_check","peer_credentials","peer_ancestry",
+                         "peer_identity","passage_send","peer_recheck"))
+
+
+class CleanupHeld(Held):
+    """An incomplete cleanup cannot report a positive observation."""
+    def __init__(self,stage,prior=None):
+        super().__init__("cleanup_unverified")
+        self.safe_result={"state":"fd-inheritance-held","phase":"cleanup","reason":"cleanup_unverified",
+                          "cleanup_stage":stage if type(stage) is str and stage in CLEANUP_STAGES else "unknown_cleanup"}
+        if type(prior) is dict:
+            phase=prior.get("phase")
+            if type(phase) is str and phase in PRIOR_PHASES:self.safe_result["prior_phase"]=phase
+            if prior.get("state")=="fd-inheritance-held":
+                reason=prior.get("reason");broker_stage=prior.get("broker_stage")
+                if type(reason) is str and reason in PRIOR_REASONS:self.safe_result["prior_reason"]=reason
+                if type(broker_stage) is str and broker_stage in BROKER_STAGES:self.safe_result["prior_broker_stage"]=broker_stage
+
+
 def require(value, reason="guard"):
     if not value:
         raise Held(reason)
@@ -242,7 +268,7 @@ def broker(endpoint,pinned,host_exe,helper_exe,nonce,report,peer_handles):
 def run(binary,root):
     profile=root/"profile";project=root/"project";runtime=root/"runtime"
     for folder in (profile,project,runtime):folder.mkdir(mode=0o700)
-    stage="setup";process=None;worker=None;pidfd=None;peer_handles=[];report=[]
+    stage="setup";process=None;worker=None;pidfd=None;peer_handles=[];report=[];pending_result=None
     overall_deadline=time.monotonic()+26
     parent,child=socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET|socket.SOCK_CLOEXEC)
     with parent,child:
@@ -298,12 +324,14 @@ def run(binary,root):
             worker.join(3)
             require(not worker.is_alive(),"broker_pending")
             if report!=["observed"]:
-                return {"state":"fd-inheritance-held","phase":"inherited_channel",
-                        "broker_stage":report[0] if report else "pending"}
+                pending_result={"state":"fd-inheritance-held","phase":"inherited_channel",
+                                "broker_stage":report[0] if report else "pending"}
+                return pending_result
             require(result.get("isError") is not True,"tool_error")
             require(result.get("structuredContent")=={"reference":REF,"quote":PASSAGE.decode("ascii")},
                     "tool_result_mismatch")
-            return {"state":"synthetic-inherited-channel-observed","phase":"direct_tool_return"}
+            pending_result={"state":"synthetic-inherited-channel-observed","phase":"direct_tool_return"}
+            return pending_result
         except (Held,OSError,ValueError,KeyError,IndexError,subprocess.SubprocessError,AttributeError) as failure:
             result={"state":"fd-inheritance-held","phase":stage}
             if stage=="direct_tool":
@@ -312,38 +340,57 @@ def run(binary,root):
                 result["reason"]=failure.args[0] if isinstance(failure,Held) and failure.args else "transport_failure"
                 # Snapshot before cleanup, which deliberately shuts down the peer.
                 result["broker_stage"]=report[0] if report else "pending"
-            return result
+            pending_result=result
+            return pending_result
         finally:
-            if inherited>=0:os.close(inherited)
-            # Closing the endpoint cancels a pending control. No persistent
-            # helper or channel; kill only the dedicated owned host group.
+            # Preserve all original cleanup deadlines. If a specific cleanup
+            # step failed, still release other exact owned handles, and emit
+            # only a redacted held result rather than losing the earlier RPC.
+            cleanup_stage=None
+            def failed(value):
+                nonlocal cleanup_stage
+                if cleanup_stage is None:cleanup_stage=value
+            if inherited>=0:
+                try:os.close(inherited)
+                except OSError:failed("descriptor_close")
             try:parent.shutdown(socket.SHUT_RDWR)
             except OSError:pass
-            cleanup_ok=True
             try:
                 if worker is not None:
                     worker.join(3)
-                    cleanup_ok=not worker.is_alive()
+                    if worker.is_alive():failed("worker_join")
                 if process is not None:
                     try:os.killpg(process.pid,signal.SIGTERM)
                     except ProcessLookupError:pass
+                    except OSError:failed("host_signal")
                     try:process.wait(timeout=3)
                     except subprocess.TimeoutExpired:
-                        cleanup_ok=False
-                        os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=2)
-                    for stream in (process.stdin,process.stdout):stream.close()
+                        failed("host_term_timeout")
+                        try:
+                            os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=2)
+                        except (OSError,subprocess.SubprocessError):failed("host_wait")
+                    except (OSError,subprocess.SubprocessError):failed("host_wait")
+                    for stream in (process.stdin,process.stdout):
+                        try:stream.close()
+                        except (OSError,ValueError):failed("stream_close")
             finally:
                 if worker is not None and worker.is_alive():worker.join(2)
                 for helperfd in peer_handles:
                     try:
                         if not select.select([helperfd],[],[],2)[0]:
-                            cleanup_ok=False
+                            failed("helper_exit_timeout")
                             signal.pidfd_send_signal(helperfd,signal.SIGKILL)
-                            require(select.select([helperfd],[],[],2)[0])
+                            if not select.select([helperfd],[],[],2)[0]:failed("helper_wait")
+                    except (OSError,ValueError):failed("helper_wait")
                     finally:
-                        os.close(helperfd)
-                if pidfd is not None:os.close(pidfd)
-            require(cleanup_ok and (worker is None or not worker.is_alive()))
+                        try:os.close(helperfd)
+                        except OSError:failed("descriptor_close")
+                if pidfd is not None:
+                    try:os.close(pidfd)
+                    except OSError:failed("descriptor_close")
+            if worker is not None and worker.is_alive():failed("worker_join")
+            if cleanup_stage is not None:
+                raise CleanupHeld(cleanup_stage,pending_result) from None
 
 
 def main():
